@@ -1707,6 +1707,12 @@ async def generate_response(
             raise AIProviderUnavailable("monthly_budget_exceeded", status_code=429)
 
     tokens_used = None
+    model_used = str(model_used)
+
+    def note_model_used(model: str) -> None:
+        nonlocal model_used
+        model_used = str(model or PROVIDER_MODEL)[:100]
+
     try:
         retry_count = int(provider.get("retry_count", 0))
         timeout_seconds = max(
@@ -1723,7 +1729,7 @@ async def generate_response(
                 answer, tokens_used = await request_with_fallback(
                     session, payload, timeout_seconds=timeout_seconds,
                     retry_count=retry_count, complete=_complete_with_retries,
-                    logger=LOGGER,
+                    logger=LOGGER, on_model_used=note_model_used,
                 )
             finally:
                 runtime_diagnostics.record_timing(
@@ -1734,7 +1740,7 @@ async def generate_response(
         elapsed = time.monotonic() - started
         LOGGER.warning(
             "[AI] Gemini request timed out model=%s primary_timeout=%ss total_elapsed=%.1fs",
-            str(payload.get("model") or PROVIDER_MODEL),
+            str(model_used),
             int(provider.get("timeout_seconds", 30)),
             elapsed,
         )
@@ -1750,7 +1756,7 @@ async def generate_response(
             "[AI] Gemini transport error type=%s detail=%s model=%s elapsed=%.1fs",
             type(error).__name__,
             str(detail or "no_os_error_detail")[:120],
-            str(payload.get("model") or PROVIDER_MODEL),
+            str(model_used),
             elapsed,
         )
         await record_outcome(
@@ -1764,7 +1770,7 @@ async def generate_response(
             "[AI] Gemini provider request failed status=%s reason=%s model=%s",
             error.status_code if error.status_code is not None else "n/a",
             str(error)[:80] or "unknown",
-            str(payload.get("model") or PROVIDER_MODEL)[:80],
+            str(model_used)[:80],
         )
         await record_outcome(
             "failed",
@@ -1787,7 +1793,7 @@ async def generate_response(
         )
     await record_outcome(
         "success",
-        f"provider={PROVIDER_NAME} · model={payload['model']} · "
+        f"provider={PROVIDER_NAME} · model={model_used} · "
         f"prompt_chars={len(value)} · answer_chars={len(answer)}",
         tokens_used=tokens_used,
     )
