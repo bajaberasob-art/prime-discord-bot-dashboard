@@ -120,3 +120,11 @@ The profile-store API is served by the existing authenticated dashboard backend.
 Uploaded catalog images are validated server-side and accept PNG, JPEG/JPG, WebP, and bounded animated GIFs. GIF uploads preserve animation with a maximum of 60 frames, 32 million aggregate frame pixels, and a 5MB sanitized output limit; APNG and animated WebP remain rejected. Static files are re-encoded to strip source metadata and stored outside the public dashboard directory beside the configured database volume, under `profile_store_assets/catalog/`. Set `PROFILE_STORE_ASSET_DIR` to an alternate private persistent directory if needed; paths inside `dashboard/` are rejected. The profile-card output remains a static PNG and uses the first GIF frame.
 
 The custom-upload toggle and price are global store settings, but the member-facing custom-upload workflow is not yet wired into the public storefront routes. The shop does have a separate `user_profile_gem_wallets` table and transactional gem debiting in the existing purchase service; do not treat the custom-upload toggle as proof that the member upload purchase flow is implemented.
+
+## PRIME AI: free-only text route
+
+PRIME AI text chat and action planning use the OpenRouter free route (`openrouter/free`) by default. Configure `OPENROUTER_API_KEY` as a secret in Discloud environment variables to enable it. An optional `OPENROUTER_FREE_MODEL` override is accepted only when it is `openrouter/free` or the model ID ends in `:free`. Paid model IDs are rejected at both settings-validation and provider-request layers.
+
+The free route is single-shot with a 45-second maximum request timeout: PRIME does not retry automatically, does not fall back to Gemini or another paid provider, and stops with a clear error when the free provider is unavailable or its quota is exhausted. Existing saved Gemini/Pollinations text settings migrate to the free route. Locally extracted document text can be included as plain text; binary image/audio attachments are not sent through this text-only route.
+
+This change covers text chat and action planning only. The existing image-generation command remains on its separate Gemini image path and may incur provider charges; it is not made free by the text-route change. Keep provider keys in Discloud secrets and never paste them into Discord or source code.
