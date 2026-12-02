@@ -7,6 +7,7 @@ an SSRF-capable network proxy.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import unicodedata
 from datetime import datetime, timezone
@@ -50,13 +51,28 @@ def _dict(row) -> dict:
     return dict(row) if row is not None else {}
 
 
+def _schema_cache_key(database_key: str):
+    """Distinguish a recreated SQLite file from the previous DB at the same path."""
+    try:
+        stat = os.stat(database_key)
+    except (OSError, TypeError, ValueError):
+        return (database_key, None)
+    return (database_key, stat.st_dev, stat.st_ino)
+
+
 async def _ensure_schema() -> None:
     global _SCHEMA_DATABASE
     database_key = str(getattr(database, "DB_NAME", "default"))
-    if _SCHEMA_DATABASE == database_key:
+    cache_key = _schema_cache_key(database_key)
+    if _SCHEMA_DATABASE == cache_key:
         return
     async with _SCHEMA_LOCK:
-        if _SCHEMA_DATABASE == database_key:
+        # Test runners and recovery tooling may replace a SQLite file while
+        # keeping DB_NAME unchanged. A path-only cache would then skip DDL
+        # against the new, empty database and retrieval would fail with
+        # "no such table". Device/inode identity makes that replacement visible.
+        cache_key = _schema_cache_key(database_key)
+        if _SCHEMA_DATABASE == cache_key:
             return
         async with database.connect(aiosqlite.Row) as db:
             await db.execute(
@@ -79,7 +95,7 @@ async def _ensure_schema() -> None:
                 "ON prime_ai_knowledge_sources(guild_id, enabled, updated_at)"
             )
             await db.commit()
-        _SCHEMA_DATABASE = database_key
+        _SCHEMA_DATABASE = cache_key
 
 
 def _validated_url(value) -> str:

@@ -14,6 +14,7 @@ import database
 import prime_ai_control
 import prime_ai_runtime
 import prime_ai_intelligence
+import prime_ai_knowledge
 import prime_ai_persistence
 import prime_ai_service as ai
 import web_server as ws
@@ -1740,6 +1741,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         database.DB_NAME = "/tmp/test_prime_ai_service.db"
         # Reset schema memoization when recreating the test database file.
         prime_ai_intelligence._SCHEMA_READY_DB = None
+        prime_ai_knowledge._SCHEMA_DATABASE = None
         if os.path.exists(database.DB_NAME):
             os.remove(database.DB_NAME)
         await database.init_db()
@@ -2753,10 +2755,12 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
             "https://openrouter.ai/api/v1/chat/completions",
         )
         messages = provider_messages(session.payload)
-        self.assertEqual([item["role"] for item in messages], ["system", "user", "user"])
-        self.assertEqual(messages[1]["content"], "سياق سابق من [عضو مشار إليه]")
+        # OpenRouter adapter coalesces adjacent messages with the same role.
+        # Verify both turns survive in order and their mention IDs stay redacted.
+        self.assertEqual([item["role"] for item in messages], ["system", "user"])
         self.assertEqual(
-            messages[2]["content"],
+            messages[1]["content"],
+            "سياق سابق من [عضو مشار إليه]\n"
             "Do not persist this exact chat [عضو مشار إليه].",
         )
         for private_id in (
