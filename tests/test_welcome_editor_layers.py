@@ -215,11 +215,11 @@ class WelcomeStudioLayerTests(unittest.TestCase):
     def test_service_worker_cache_matches_welcome_editor_assets(self):
         server = (ROOT / "web_server.py").read_text(encoding="utf-8")
         index = (ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("prime-dashboard-shell-v67", server)
-        self.assertIn("welcome-editor.css?v=welcome-editor-10", server)
-        self.assertIn("welcome-editor.js?v=welcome-editor-13", server)
-        self.assertIn("welcome-editor.css?v=welcome-editor-10", index)
-        self.assertIn("welcome-editor.js?v=welcome-editor-13", index)
+        self.assertIn("prime-dashboard-shell-v69", server)
+        self.assertIn("welcome-editor.css?v=welcome-editor-14", server)
+        self.assertIn("welcome-editor.js?v=welcome-editor-14", server)
+        self.assertIn("welcome-editor.css?v=welcome-editor-14", index)
+        self.assertIn("welcome-editor.js?v=welcome-editor-14", index)
 
 
     def test_arabic_welcome_uses_single_shaping_pass_and_bundled_font(self):
