@@ -399,7 +399,7 @@ async def complete_with_retries(
 
 async def request_with_fallback(
     session, payload: dict, *, timeout_seconds: float, retry_count: int,
-    complete, logger,
+    complete, logger, on_model_used=None,
 ) -> tuple[str, int | None]:
     """Try the primary model and fallback within one caller-visible time budget."""
     request_payload = dict(payload)
@@ -441,6 +441,8 @@ async def request_with_fallback(
     try:
         async with asyncio.timeout(total_budget):
             try:
+                if callable(on_model_used):
+                    on_model_used(primary_model)
                 async with asyncio.timeout(primary_budget):
                     return await complete(
                         session, request_payload,
@@ -483,6 +485,8 @@ async def request_with_fallback(
             fallback_timeout = min(fallback_budget, remaining)
             fallback_payload = dict(request_payload)
             fallback_payload["model"] = FALLBACK_PROVIDER_MODEL
+            if callable(on_model_used):
+                on_model_used(FALLBACK_PROVIDER_MODEL)
             return await complete(
                 session, fallback_payload, timeout_seconds=fallback_timeout,
                 retry_count=0,
