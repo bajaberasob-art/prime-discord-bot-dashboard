@@ -808,7 +808,7 @@ def normalize_control_settings(
     value["role_overrides"] = clean_roles
     provider = value["provider"]
     legacy_provider_names = {"Pollinations", LEGACY_PROVIDER_NAME, FREE_PROVIDER_NAME}
-    if allow_legacy_values and provider.get("name") in {"Pollinations", LEGACY_PROVIDER_NAME}:
+    if provider.get("name") in {"Pollinations", LEGACY_PROVIDER_NAME}:
         # Migrate saved Gemini/Pollinations settings to the strict free route.
         provider["name"] = FREE_PROVIDER_NAME
         provider["model"] = FREE_PROVIDER_MODEL
