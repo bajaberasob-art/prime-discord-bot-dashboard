@@ -180,13 +180,13 @@ class PrimeAIDiscordFormattingTests(unittest.TestCase):
 
     def test_provider_errors_are_translated_to_accurate_guidance(self):
         cases = (
-            ("gemini_api_key_missing", None, "GEMINI_API_KEY"),
-            ("gemini_connection_failed", 503, "اتصال بخدمة Google Gemini"),
-            ("gemini_timeout", 504, "انتهت مهلة"),
-            ("gemini_status_429_resource_exhausted", 429, "حد الطلبات"),
-            ("gemini_status_403_permission_denied", 403, "صلاحيات الوصول"),
-            ("gemini_status_404_not_found", 404, "غير متاح"),
-            ("gemini_status_400_invalid_argument", 400, "رفض Gemini الطلب"),
+            ("openrouter_api_key_missing", None, "OPENROUTER_API_KEY"),
+            ("openrouter_connection_failed", None, "تعذر الاتصال"),
+            ("openrouter_timeout", 504, "انتهت مهلة"),
+            ("openrouter_status_429_rate_limit", 429, "حد الطلبات المجاني"),
+            ("openrouter_status_403_permission_denied", 403, "رفض المزوّد"),
+            ("openrouter_status_404_not_found", 404, "غير متاح"),
+            ("openrouter_status_400_invalid_argument", 400, "رفض المزوّد الطلب"),
             ("gemini_status_503_overloaded", 503, "مشغولة مؤقتاً"),
         )
         for reason, status, expected in cases:
@@ -1987,8 +1987,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.method, "POST")
         self.assertEqual(
             session.url,
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            "gemini-3.8-flash:generateContent",
+            "https://openrouter.ai/api/v1/chat/completions",
         )
         self.assertEqual(session.headers["x-goog-api-key"], "prime-ai-test-key")
         self.assertNotIn("prime-ai-test-key", session.url)
