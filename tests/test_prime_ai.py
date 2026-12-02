@@ -5743,6 +5743,37 @@ class PrimeAINaturalConversationAndRoutingTests(unittest.TestCase):
         self.assertGreaterEqual(personality["friendliness"], 85)
         self.assertLessEqual(personality["formality"], 30)
 
+    def test_untouched_legacy_personality_migrates_but_custom_personality_is_preserved(self):
+        legacy = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
+        legacy["personality"] = {
+            "preset": "Practical",
+            "tone": "clear",
+            "language": "auto",
+            "arabic_dialect": "",
+            "formality": 50,
+            "response_length": "medium",
+            "humor": 20,
+            "emoji_usage": 20,
+            "toughness": 20,
+            "directness": 50,
+            "friendliness": 65,
+            "seriousness": 50,
+            "emotional_style": "balanced",
+            "greeting_style": "brief",
+            "reply_style": "helpful",
+            "custom_instructions": "",
+        }
+        migrated = prime_ai_control.normalize_control_settings(legacy)
+        self.assertEqual(
+            migrated["personality"],
+            prime_ai_control.DEFAULT_CONTROL_SETTINGS["personality"],
+        )
+
+        legacy["personality"]["humor"] = 77
+        customized = prime_ai_control.normalize_control_settings(legacy)
+        self.assertEqual(customized["personality"]["preset"], "Practical")
+        self.assertEqual(customized["personality"]["humor"], 77)
+
     def test_behavior_contract_explicitly_avoids_stiff_repetitive_replies(self):
         contract = prime_ai_intelligence.behavior_contract()
         self.assertIn("لا كموظف دعم يقرأ قالباً", contract)
