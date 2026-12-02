@@ -38,7 +38,7 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(settings["name"], prime_ai_control.FREE_PROVIDER_NAME)
         self.assertEqual(settings["model"], prime_ai_control.FREE_PROVIDER_MODEL)
         self.assertEqual(settings["retry_count"], 0)
-        self.assertEqual(settings["timeout_seconds"], 45)
+        self.assertEqual(settings["timeout_seconds"], 30)
 
     def test_limiter_does_not_evict_an_active_daily_window(self):
         limiter = SlidingWindowLimiter()
