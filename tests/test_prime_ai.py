@@ -5814,3 +5814,16 @@ class PrimeAINaturalConversationAndRoutingTests(unittest.TestCase):
                 self.assertTrue(
                     prime_ai_runtime._action_pattern_matches(tool, phrase)
                 )
+
+    def test_questions_how_to_and_negated_commands_never_route_as_execution(self):
+        for phrase in (
+            "كيف احذف هذه القناة؟",
+            "هل اقدر احظر خالد؟",
+            "لا تحذف هذه القناة",
+            "don't ban Khalid",
+        ):
+            with self.subTest(phrase=phrase):
+                request = prime_ai_runtime.detect_skill_request(phrase)
+                self.assertFalse(
+                    request and request.get("intent") == "SERVER_ACTION"
+                )
