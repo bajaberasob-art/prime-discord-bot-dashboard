@@ -282,14 +282,14 @@ _QUESTION_INTENT = re.compile(
 )
 _INTENT_TEXT = re.compile(r"[A-Za-z\u0600-\u06ff]")
 _ACTION_REQUEST_PATTERNS = {
-    "send_message": re.compile(r"(?:\b(?:send|post)\b|ارسل|انشر|اكتب\s+رسالة)", re.I),
-    "reply_message": re.compile(r"(?:\breply\b|\brespond\s+to\b|رد\s+على)", re.I),
-    "add_reaction": re.compile(r"(?:\b(?:add|put)\s+(?:a\s+)?reaction\b|\breact\b|اضف\s+تفاعل|حط\s+تفاعل)", re.I),
-    "edit_message": re.compile(r"(?:\bedit\s+(?:(?:the|this|that)\s+)?message\b|عدل\s+الرسالة)", re.I),
-    "delete_message": re.compile(r"(?:\b(?:delete|remove)\s+(?:(?:the|this|that)\s+)?message\b|احذف\s+الرسالة|حذف\s+الرسالة)", re.I),
+    "send_message": re.compile(r"(?:\b(?:send|post)\b|ارسل|أرسل|ترسل|يرسل|رسل|ابعث|ابعت|انشر|نزل\s+(?:رسالة|اعلان)|حط\s+رسالة|اكتب\s+رسالة)", re.I),
+    "reply_message": re.compile(r"(?:\breply\b|\brespond\s+to\b|رد\s+على|جاوب|رد\s+عليه|رد\s+عليها)", re.I),
+    "add_reaction": re.compile(r"(?:\b(?:add|put)\s+(?:a\s+)?reaction\b|\breact\b|اضف\s+تفاعل|حط\s+تفاعل|رياكشن|حط\s+(?:له|عليه|عليها)\s+ايموجي)", re.I),
+    "edit_message": re.compile(r"(?:\bedit\s+(?:(?:the|this|that)\s+)?message\b|عدل\s+الرسالة|غير\s+الرسالة|بدل\s+الرسالة|صحح\s+الرسالة)", re.I),
+    "delete_message": re.compile(r"(?:\b(?:delete|remove)\s+(?:(?:the|this|that)\s+)?message\b|احذف\s+الرسالة|حذف\s+الرسالة|امسح\s+الرسالة|شيل\s+الرسالة)", re.I),
     "create_channel": re.compile(
         r"(?:\b(?:create|make)\s+(?:a\s+)?(?:text\s+)?channel\b|"
-        r"انشئ\s+(?:لي\s+)?(?:قناة|روم)|سوي\s+(?:لي\s+)?(?:روم|قناة))",
+        r"انشئ\s+(?:لي\s+)?(?:قناة|روم)|(?:سوي|جهز)\s+(?:لي\s+)?(?:روم|قناة))",
         re.I,
     ),
     "rename_channel": re.compile(
@@ -334,13 +334,13 @@ _ACTION_REQUEST_PATTERNS = {
         re.I,
     ),
     "create_role": re.compile(
-        r"(?:\bcreate\s+(?:a\s+)?role\b|انشئ\s+(?:لي\s+)?رتبة|سوي\s+(?:لي\s+)?رتبة)",
+        r"(?:\bcreate\s+(?:a\s+)?role\b|انشئ\s+(?:لي\s+)?رتبة|(?:سوي|جهز)\s+(?:لي\s+)?رتبة)",
         re.I,
     ),
-    "edit_role": re.compile(r"(?:\bedit\s+(?:the\s+)?role\b|عدل\s+الرتبة)", re.I),
+    "edit_role": re.compile(r"(?:\bedit\s+(?:the\s+)?role\b|عدل\s+الرتبة|غير\s+الرتبة|بدل\s+الرتبة)", re.I),
     "delete_role": re.compile(
         r"(?:\b(?:delete|remove)\s+(?:(?:the|this|that)\s+)?role\b|"
-        r"احذف\s+(?:(?:هذه|هذي)\s+)?الرتبة|حذف\s+(?:(?:هذه|هذي)\s+)?الرتبة)",
+        r"احذف\s+(?:(?:هذه|هذي)\s+)?الرتبة|حذف\s+(?:(?:هذه|هذي)\s+)?الرتبة|امسح\s+(?:ال)?رتبة)",
         re.I,
     ),
     "assign_role": re.compile(
@@ -353,15 +353,15 @@ _ACTION_REQUEST_PATTERNS = {
     "remove_role": re.compile(
         r"(?:\b(?:remove|revoke)\s+(?:the\s+)?role\b|"
         r"\b(?:remove|revoke)\s+[\w.-]+\s+(?:(?:the|a)\s+)?(?:[\w.-]+\s+)?role\b|"
-        r"اسحب\s+الرتبة|ازل\s+الرتبة|"
-        r"(?:اسحب|شيل|ازل)\s+(?:ال)?رتبة(?:\s+[\w\u0600-\u06ff.-]+)?"
+        r"اسحب\s+الرتبة|ازل\s+الرتبة|نزل\s+الرتبة|خفض\s+الرتبة|"
+        r"(?:اسحب|شيل|ازل|نزل|خفض)\s+(?:ال)?رتبة(?:\s+[\w\u0600-\u06ff.-]+)?"
         r"(?:\s+من\s+[\w\u0600-\u06ff.-]+)?)",
         re.I,
     ),
-    "timeout_member": re.compile(r"(?:\b(?:timeout|mute)\b|اسكت|اسكت\s+عضو|مهلة\s+للعضو)", re.I),
-    "kick_member": re.compile(r"(?:\bkick\b|اطرد|طرد\s+عضو)", re.I),
-    "ban_member": re.compile(r"(?:\bban\b|احظر|حظر\s+عضو)", re.I),
-    "unban_member": re.compile(r"(?:\bunban\b|فك\s+الحظر|الغاء\s+الحظر)", re.I),
+    "timeout_member": re.compile(r"(?:\b(?:timeout|mute)\b|اسكت|اكتم|ميوت|كتم|اسكت\s+عضو|مهلة\s+للعضو)", re.I),
+    "kick_member": re.compile(r"(?:\bkick\b|اطرد|طرد\s+عضو|شيل\s+[\w\u0600-\u06ff.-]+\s+من\s+(?:السيرفر|الخادم))", re.I),
+    "ban_member": re.compile(r"(?:\bban\b|احظر|بند|باند|حظر\s+عضو)", re.I),
+    "unban_member": re.compile(r"(?:\bunban\b|فك\s+الحظر|فك\s+الباند|الغاء\s+الحظر)", re.I),
 }
 _CURRENT_CHANNEL_RENAME_REFERENCE = re.compile(
     r"(?:خل|خلي|خله|خليها)\s+(?:(?:هذه|هذي)\s+)?"
