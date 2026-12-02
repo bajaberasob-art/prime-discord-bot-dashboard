@@ -184,7 +184,7 @@ class PrimeAIDiscordFormattingTests(unittest.TestCase):
             ("openrouter_connection_failed", None, "تعذر الاتصال"),
             ("openrouter_timeout", 504, "انتهت مهلة"),
             ("openrouter_status_429_rate_limit", 429, "حد الطلبات المجاني"),
-            ("openrouter_status_403_permission_denied", 403, "رفض المزوّد"),
+            ("openrouter_status_403_permission_denied", 403, "رفض OpenRouter"),
             ("openrouter_status_404_not_found", 404, "غير متاح"),
             ("openrouter_status_400_invalid_argument", 400, "رفض المزوّد الطلب"),
             ("gemini_status_503_overloaded", 503, "مشغولة مؤقتاً"),
