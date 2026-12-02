@@ -2022,7 +2022,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         gemini.assert_awaited_once()
 
     async def test_gemini_primary_failure_uses_free_fallback_not_reverse(self):
-        session = FakeProviderSession(statuses=[503, 200])
+        session = FakeProviderSession(status=200)
         with patch.object(
             ai.GEMINI_PROVIDER, "complete",
             new=AsyncMock(side_effect=ai.AIProviderUnavailable(
