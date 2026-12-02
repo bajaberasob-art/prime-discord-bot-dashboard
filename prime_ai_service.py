@@ -91,7 +91,7 @@ def _default_settings() -> dict:
         "enabled": True,
         "system_prompt": "",
         "allowed_channel_ids": [],
-        "provider": prime_ai_control.FREE_PROVIDER_NAME,
+        "provider": prime_ai_control.PRIMARY_PROVIDER_NAME,
         "revision": 0,
         "updated_by": None,
         "updated_at": None,
