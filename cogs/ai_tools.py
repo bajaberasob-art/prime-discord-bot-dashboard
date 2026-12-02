@@ -62,6 +62,11 @@ def _provider_failure_message(error: Exception) -> str:
             "وصل OpenRouter إلى حد الطلبات المجاني أو الحصة الحالية. انتظر تجدد الحصة "
             "أو راجع لوحة المزوّد؛ لن يتحول PRIME إلى نموذج مدفوع."
         )
+    if "openrouter_status_401" in reason or "openrouter_status_403" in reason or status in {401, 403}:
+        return (
+            "رفض OpenRouter مفتاح API أو صلاحية الوصول. تحقق من OPENROUTER_API_KEY "
+            "ومن صلاحيات الحساب؛ لن ينتقل PRIME إلى مزوّد مدفوع."
+        )
     if "openrouter_connection_failed" in reason:
         return "تعذر الاتصال بمسار OpenRouter المجاني من الخادم. تحقق من اتصال Discloud ثم أعد المحاولة."
     if "openrouter_timeout" in reason or status == 504:
