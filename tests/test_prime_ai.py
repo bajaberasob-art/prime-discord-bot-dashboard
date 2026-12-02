@@ -5733,3 +5733,34 @@ class PrimeAIModerationRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     message.guild.alert_channel.send.assert_awaited_once()
                     view = message.guild.alert_channel.send.await_args.kwargs["view"]
                     self.assertIsNone(view)
+
+
+class PrimeAINaturalConversationAndRoutingTests(unittest.TestCase):
+    def test_default_personality_prefers_natural_conversation(self):
+        personality = prime_ai_control.DEFAULT_CONTROL_SETTINGS["personality"]
+        self.assertEqual(personality["preset"], "Friendly")
+        self.assertEqual(personality["response_length"], "short")
+        self.assertGreaterEqual(personality["friendliness"], 85)
+        self.assertLessEqual(personality["formality"], 30)
+
+    def test_behavior_contract_explicitly_avoids_stiff_repetitive_replies(self):
+        contract = prime_ai_intelligence.behavior_contract()
+        self.assertIn("لا كموظف دعم يقرأ قالباً", contract)
+        self.assertIn("ابدأ بالإجابة أو الفعل مباشرة", contract)
+        self.assertIn("لا تكثر الإيموجي", contract)
+        self.assertIn("لا تقل (تم)", contract)
+
+    def test_colloquial_action_language_reaches_semantic_router(self):
+        for phrase in (
+            "أبيك ترسل رسالة في العام",
+            "جهز لي روم للدعم",
+            "نزّل رتبة المشرف من خالد",
+            "نفذها",
+            "اقفل الروم",
+            "شغّل الأمر",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(prime_ai_intelligence.looks_like_action(phrase))
+                self.assertTrue(
+                    prime_ai_intelligence.should_probe_semantic_action(phrase)
+                )
