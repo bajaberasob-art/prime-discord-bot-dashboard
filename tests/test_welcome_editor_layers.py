@@ -220,11 +220,11 @@ class WelcomeStudioLayerTests(unittest.TestCase):
 
         index_assets = {
             "css": re.search(
-                r'<link rel="stylesheet" href="static/(welcome-editor\\.css\\?v=[^"]+)"',
+                r'<link rel="stylesheet" href="static/(welcome-editor[.]css[?]v=[^"]+)"',
                 index,
             ),
             "js": re.search(
-                r'<script src="static/(welcome-editor\\.js\\?v=[^"]+)"></script>',
+                r'<script src="static/(welcome-editor[.]js[?]v=[^"]+)"></script>',
                 index,
             ),
         }
