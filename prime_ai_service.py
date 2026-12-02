@@ -30,7 +30,7 @@ from prime_ai.providers import (
     GeminiImageProvider, GeminiProvider, PollinationsProvider, PROVIDER_NAME, PROVIDER_MODEL,
     FALLBACK_PROVIDER_MODEL, RETRYABLE_PROVIDER_STATUSES,
     FALLBACK_PROVIDER_STATUSES, complete_with_retries, request_with_fallback,
-    request_with_openrouter_fallback,
+    request_with_gemini_openrouter_fallback,
 )
 from prime_ai.limits import SlidingWindowLimiter
 import runtime_diagnostics
@@ -91,7 +91,7 @@ def _default_settings() -> dict:
         "enabled": True,
         "system_prompt": "",
         "allowed_channel_ids": [],
-        "provider": prime_ai_control.FREE_PROVIDER_NAME,
+        "provider": prime_ai_control.PRIMARY_PROVIDER_NAME,
         "revision": 0,
         "updated_by": None,
         "updated_at": None,
@@ -111,7 +111,7 @@ def _settings_from_row(row) -> dict:
         "enabled": bool(row["enabled"]),
         "system_prompt": str(row["system_prompt"] or ""),
         "allowed_channel_ids": [str(item) for item in channels if str(item).isdigit()],
-        "provider": prime_ai_control.FREE_PROVIDER_NAME,
+        "provider": prime_ai_control.PRIMARY_PROVIDER_NAME,
         "revision": int(row["revision"]),
         "updated_by": str(row["updated_by"]) if row["updated_by"] is not None else None,
         "updated_at": row["updated_at"],
@@ -1678,13 +1678,12 @@ async def generate_response(
     if safe_media_parts:
         user_message["media_parts"] = safe_media_parts
     messages.append(user_message)
-    configured_model = str(provider.get("model") or "").strip()
-    if configured_model != prime_ai_control.FREE_PROVIDER_MODEL and not configured_model.endswith(":free"):
-        configured_model = prime_ai_control.FREE_PROVIDER_MODEL
-    free_model_override = os.getenv("OPENROUTER_FREE_MODEL", "").strip()
-    active_free_model = free_model_override or configured_model
+    configured_model = str(provider.get("model") or prime_ai_control.PRIMARY_PROVIDER_MODEL).strip()
+    if not configured_model.startswith("gemini-"):
+        configured_model = prime_ai_control.PRIMARY_PROVIDER_MODEL
+    active_primary_model = os.getenv("PRIME_GEMINI_MODEL", "").strip() or configured_model
     payload = {
-        "model": active_free_model,
+        "model": active_primary_model,
         "messages": messages,
         "temperature": provider.get("temperature", 0.7),
         "max_tokens": provider.get("max_tokens", 1200),
@@ -1741,8 +1740,8 @@ async def generate_response(
             raise AIProviderUnavailable("monthly_budget_exceeded", status_code=429)
 
     tokens_used = None
-    active_provider = prime_ai_control.FREE_PROVIDER_NAME
-    active_model = active_free_model
+    active_provider = prime_ai_control.PRIMARY_PROVIDER_NAME
+    active_model = active_primary_model
     try:
         timeout_seconds = max(3, min(int(provider.get("timeout_seconds", 30)), 45))
         gate_wait_started = time.perf_counter()
@@ -1753,9 +1752,10 @@ async def generate_response(
             )
             provider_started = time.perf_counter()
             try:
-                answer, tokens_used = await request_with_openrouter_fallback(
+                answer, tokens_used, active_provider, active_model = await request_with_gemini_openrouter_fallback(
                     session, payload, timeout_seconds=timeout_seconds,
-                    retry_count=0, logger=LOGGER,
+                    retry_count=int(provider.get("retry_count", 0)), logger=LOGGER,
+                    primary_provider=GEMINI_PROVIDER,
                     allow_fallback=(
                         bool(os.getenv("OPENROUTER_API_KEY", "").strip())
                         and str(mode or "CHAT").upper() in {"CHAT", "ASSISTANT", "ACTION"}
@@ -1769,7 +1769,7 @@ async def generate_response(
     except asyncio.TimeoutError as error:
         elapsed = time.monotonic() - started
         LOGGER.warning(
-            "[AI] Free text request timed out provider=%s model=%s timeout=%ss total_elapsed=%.1fs",
+            "[AI] Gemini/Free fallback request timed out provider=%s model=%s timeout=%ss total_elapsed=%.1fs",
             active_provider, active_model, timeout_seconds, elapsed,
         )
         await record_outcome(
@@ -1781,7 +1781,7 @@ async def generate_response(
         elapsed = time.monotonic() - started
         detail = getattr(getattr(error, "os_error", None), "strerror", None)
         LOGGER.warning(
-            "[AI] Free OpenRouter transport error type=%s detail=%s model=%s elapsed=%.1fs",
+            "[AI] AI provider transport error type=%s detail=%s model=%s elapsed=%.1fs",
             type(error).__name__, str(detail or "no_os_error_detail")[:120],
             active_model, elapsed,
         )
@@ -1792,7 +1792,7 @@ async def generate_response(
         raise AIProviderUnavailable("openrouter_connection_failed", status_code=503) from error
     except AIProviderUnavailable as error:
         LOGGER.warning(
-            "[AI] Free OpenRouter request failed status=%s reason=%s model=%s",
+            "[AI] AI provider request failed status=%s reason=%s model=%s",
             error.status_code if error.status_code is not None else "n/a",
             str(error)[:80] or "unknown", active_model[:80],
         )

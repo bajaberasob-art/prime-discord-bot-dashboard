@@ -11,10 +11,12 @@ from typing import Any
 import aiosqlite
 
 import database
-from prime_ai.providers import PROVIDER_NAME as LEGACY_PROVIDER_NAME
+from prime_ai.providers import PROVIDER_MODEL, PROVIDER_NAME as LEGACY_PROVIDER_NAME
 
 FREE_PROVIDER_NAME = "OpenRouter Free"
 FREE_PROVIDER_MODEL = "openrouter/free"
+PRIMARY_PROVIDER_NAME = LEGACY_PROVIDER_NAME
+PRIMARY_PROVIDER_MODEL = PROVIDER_MODEL
 
 
 def now_utc() -> datetime:
@@ -304,8 +306,8 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
     "channel_personas": {},
     "role_overrides": {},
     "provider": {
-        "name": FREE_PROVIDER_NAME,
-        "model": FREE_PROVIDER_MODEL,
+        "name": PRIMARY_PROVIDER_NAME,
+        "model": PRIMARY_PROVIDER_MODEL,
         "temperature": 0.7,
         "thinking_level": "medium",
         "max_tokens": 1200,
@@ -829,27 +831,29 @@ def normalize_control_settings(
         clean_roles[str(role_id)] = clean_entry
     value["role_overrides"] = clean_roles
     provider = value["provider"]
-    legacy_provider_names = {"Pollinations", LEGACY_PROVIDER_NAME, FREE_PROVIDER_NAME}
-    if provider.get("name") in {"Pollinations", LEGACY_PROVIDER_NAME}:
-        # Migrate saved Gemini/Pollinations settings to the strict free route.
-        provider["name"] = FREE_PROVIDER_NAME
-        provider["model"] = FREE_PROVIDER_MODEL
-    if provider.get("name") not in legacy_provider_names:
+    legacy_provider_names = {
+        "Pollinations", LEGACY_PROVIDER_NAME, FREE_PROVIDER_NAME, PRIMARY_PROVIDER_NAME,
+    }
+    original_provider_name = provider.get("name")
+    if original_provider_name not in legacy_provider_names:
         raise ValueError("unsupported_provider")
-    provider["name"] = FREE_PROVIDER_NAME
+    if original_provider_name != PRIMARY_PROVIDER_NAME:
+        # Existing guilds may still store OpenRouter Free or Pollinations;
+        # migrate those saved defaults to Gemini without admin intervention.
+        provider["model"] = PRIMARY_PROVIDER_MODEL
+    provider["name"] = PRIMARY_PROVIDER_NAME
     model = provider.get("model")
     if allow_legacy_values and (
-        not isinstance(model, str)
-        or (model != FREE_PROVIDER_MODEL and not model.endswith(":free"))
+        not isinstance(model, str) or not model.startswith("gemini-")
     ):
-        provider["model"] = FREE_PROVIDER_MODEL
+        provider["model"] = PRIMARY_PROVIDER_MODEL
     model = provider.get("model")
     if (
         not isinstance(model, str)
         or not _SAFE_MODEL_RE.fullmatch(model)
-        or (model != FREE_PROVIDER_MODEL and not model.endswith(":free"))
+        or not model.startswith("gemini-")
     ):
-        raise ValueError("openrouter_free_model_required")
+        raise ValueError("gemini_model_required")
     if allow_legacy_values:
         for key, ceiling in (("timeout_seconds", 45), ("max_tokens", 1600)):
             if isinstance(provider.get(key), int) and not isinstance(provider.get(key), bool):
@@ -858,11 +862,11 @@ def normalize_control_settings(
             provider["temperature"] = min(provider["temperature"], 1.5)
     if isinstance(provider["temperature"], bool) or not isinstance(provider["temperature"], (int, float)) or not 0 <= provider["temperature"] <= 1.5:
         raise ValueError("invalid_temperature")
-    for key, low, high in (("max_tokens", 64, 1600), ("timeout_seconds", 3, 45), ("retry_count", 0, 3)):
+    for key, low, high in (("max_tokens", 64, 1600), ("timeout_seconds", 3, 45), ("retry_count", 0, 2)):
         number = provider[key]
         if isinstance(number, bool) or not isinstance(number, int) or not low <= number <= high:
             raise ValueError(f"invalid_provider_{key}")
-    provider["retry_count"] = 0
+    provider["retry_count"] = min(provider["retry_count"], 2)
 
     response = value["response"]
     if (

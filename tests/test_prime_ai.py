@@ -17,6 +17,7 @@ import prime_ai_intelligence
 import prime_ai_knowledge
 import prime_ai_persistence
 import prime_ai_service as ai
+import prime_ai.providers as ai_providers
 import web_server as ws
 from cogs.ai_tools import (
     AITools,
@@ -1775,20 +1776,20 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
             recreated_identity = prime_ai_knowledge._schema_cache_key(database_path)
         self.assertNotEqual(first_identity, recreated_identity)
 
-    def test_legacy_pollinations_settings_migrate_to_openrouter_free_defaults(self):
+    def test_legacy_provider_settings_migrate_to_gemini_primary_defaults(self):
         legacy = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
         legacy["provider"]["name"] = "Pollinations"
         legacy["provider"]["model"] = "openai"
 
         normalized = prime_ai_control.normalize_control_settings(legacy)
 
-        self.assertEqual(normalized["provider"]["name"], "OpenRouter Free")
-        self.assertEqual(normalized["provider"]["model"], "openrouter/free")
+        self.assertEqual(normalized["provider"]["name"], "Google Gemini")
+        self.assertTrue(normalized["provider"]["model"].startswith("gemini-"))
 
-    def test_free_provider_settings_reject_paid_models(self):
+    def test_primary_provider_settings_reject_non_gemini_models(self):
         paid_config = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
         paid_config["provider"]["model"] = "google/gemini-pro"
-        with self.assertRaisesRegex(ValueError, "openrouter_free_model_required"):
+        with self.assertRaisesRegex(ValueError, "gemini_model_required"):
             prime_ai_control.normalize_control_settings(paid_config)
 
     def test_provider_default_retry_budget_is_bounded(self):
@@ -1800,7 +1801,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_provider_timeout_is_capped_at_45_seconds(self):
         config = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
         config["provider"]["timeout_seconds"] = 120
-        request = AsyncMock(return_value=("answer", 3))
+        request = AsyncMock(return_value=("answer", 3, "Google Gemini", "gemini-test-model"))
 
         with (
             patch.object(ai, "get_settings", new=AsyncMock(return_value=ai._default_settings())),
@@ -1809,7 +1810,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
                 new=AsyncMock(return_value={"config": config}),
             ),
             patch.object(ai, "list_context_memories", new=AsyncMock(return_value=[])),
-            patch.object(ai, "request_with_openrouter_fallback", request),
+            patch.object(ai, "request_with_gemini_openrouter_fallback", request),
             patch.object(ai, "record_audit", new=AsyncMock()),
             patch.object(prime_ai_control, "record_request", new=AsyncMock()),
         ):
@@ -1823,6 +1824,74 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(answer, "answer")
         self.assertEqual(request.await_args.kwargs["timeout_seconds"], 45)
+        self.assertEqual(request.await_args.kwargs["allow_fallback"], True)
+
+    async def test_gemini_primary_is_used_before_free_fallback(self):
+        primary = AsyncMock(return_value=("Gemini answer", 9))
+        fallback = AsyncMock(return_value=("Fallback answer", 4))
+        with (
+            patch.object(ai_providers, "complete_with_retries", primary),
+            patch.object(ai_providers.OpenRouterFreeProvider, "complete", fallback),
+            patch.dict(os.environ, {
+                "GEMINI_API_KEY": "test-gemini",
+                "OPENROUTER_API_KEY": "test-openrouter",
+                "OPENROUTER_FREE_MODEL": "openrouter/free",
+            }),
+        ):
+            result = await ai_providers.request_with_gemini_openrouter_fallback(
+                FakeProviderSession(),
+                {"model": "gemini-test-model", "messages": [{"role": "user", "content": "hello"}]},
+                timeout_seconds=30, retry_count=0, logger=ai.LOGGER, allow_fallback=True,
+            )
+        self.assertEqual(result, ("Gemini answer", 9, "Google Gemini", "gemini-test-model"))
+        fallback.assert_not_awaited()
+
+    async def test_gemini_failure_switches_only_to_openrouter_free(self):
+        primary = AsyncMock(side_effect=ai.AIProviderUnavailable(
+            "gemini_status_503", status_code=503,
+        ))
+        fallback = AsyncMock(return_value=("Free fallback answer", 6))
+        with (
+            patch.object(ai_providers, "complete_with_retries", primary),
+            patch.object(ai_providers.OpenRouterFreeProvider, "complete", fallback),
+            patch.dict(os.environ, {
+                "GEMINI_API_KEY": "test-gemini",
+                "OPENROUTER_API_KEY": "test-openrouter",
+                "OPENROUTER_FREE_MODEL": "openrouter/free",
+            }),
+        ):
+            result = await ai_providers.request_with_gemini_openrouter_fallback(
+                FakeProviderSession(),
+                {"model": "gemini-test-model", "messages": [{"role": "user", "content": "hello"}]},
+                timeout_seconds=30, retry_count=0, logger=ai.LOGGER, allow_fallback=True,
+            )
+        self.assertEqual(result, ("Free fallback answer", 6, "OpenRouter Free", "openrouter/free"))
+        self.assertEqual(fallback.await_args.args[1]["model"], "openrouter/free")
+
+    async def test_gemini_failure_does_not_fallback_for_binary_media(self):
+        primary = AsyncMock(side_effect=ai.AIProviderUnavailable(
+            "gemini_status_503", status_code=503,
+        ))
+        fallback = AsyncMock(return_value=("should not run", 1))
+        with (
+            patch.object(ai_providers, "complete_with_retries", primary),
+            patch.object(ai_providers.OpenRouterFreeProvider, "complete", fallback),
+            patch.dict(os.environ, {
+                "GEMINI_API_KEY": "test-gemini",
+                "OPENROUTER_API_KEY": "test-openrouter",
+            }),
+        ):
+            with self.assertRaises(ai.AIProviderUnavailable):
+                await ai_providers.request_with_gemini_openrouter_fallback(
+                    FakeProviderSession(),
+                    {"model": "gemini-test-model", "messages": [
+                        {"role": "user", "content": "describe", "media_parts": [
+                            {"type": "image", "mime_type": "image/png", "data": "aGVsbG8="}
+                        ]}
+                    ]},
+                    timeout_seconds=30, retry_count=0, logger=ai.LOGGER, allow_fallback=True,
+                )
+        fallback.assert_not_awaited()
 
     async def test_provider_gate_bounds_running_and_waiting_requests(self):
         gate = ai._BoundedProviderGate(
@@ -1918,64 +1987,78 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(profile["last_intent"], "CHAT")
         self.assertEqual(profile["last_topic"], "design")
 
-    async def test_missing_free_provider_key_fails_closed_without_gemini(self):
+    async def test_missing_openrouter_key_does_not_block_primary_gemini(self):
         session = FakeProviderSession()
-        with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}), patch.object(
-            ai.GEMINI_PROVIDER, "complete", new_callable=AsyncMock,
-        ) as paid_gemini:
-            with self.assertRaisesRegex(ai.AIProviderUnavailable, "no_free_text_provider_configured"):
-                await ai.generate_response(
-                    session, 100000000000000083, 100000000000000084,
-                    300000000000000085, "Hello PRIME AI.",
-                )
-        self.assertEqual(session.post_count, 0)
-        paid_gemini.assert_not_awaited()
+        with (
+            patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}),
+            patch.object(
+                ai.GEMINI_PROVIDER, "complete",
+                new=AsyncMock(return_value=("Gemini answer", 5)),
+            ) as gemini,
+        ):
+            answer = await ai.generate_response(
+                session, 100000000000000083, 100000000000000084,
+                300000000000000085, "Hello PRIME AI.",
+            )
+        self.assertEqual(answer, "Gemini answer")
+        gemini.assert_awaited_once()
 
-    async def test_free_provider_paid_model_override_is_blocked(self):
-        session = FakeProviderSession()
-        with patch.dict(os.environ, {"OPENROUTER_FREE_MODEL": "google/gemini-pro"}):
+    async def test_paid_openrouter_fallback_override_is_blocked(self):
+        session = FakeProviderSession(status=503)
+        with (
+            patch.dict(os.environ, {"OPENROUTER_FREE_MODEL": "google/gemini-pro"}),
+            patch.object(
+                ai.GEMINI_PROVIDER, "complete",
+                new=AsyncMock(side_effect=ai.AIProviderUnavailable(
+                    "gemini_status_503", status_code=503,
+                )),
+            ) as gemini,
+        ):
             with self.assertRaisesRegex(ai.AIProviderUnavailable, "openrouter_paid_model_blocked"):
                 await ai.generate_response(
                     session, 100000000000000086, 100000000000000087,
                     300000000000000088, "Hello PRIME AI.",
                 )
-        self.assertEqual(session.post_count, 0)
+        gemini.assert_awaited_once()
 
-    async def test_free_provider_failure_never_falls_back_to_paid_gemini(self):
-        session = FakeProviderSession(status=503)
+    async def test_gemini_primary_failure_uses_free_fallback_not_reverse(self):
+        session = FakeProviderSession(status=200)
         with patch.object(
-            ai.GEMINI_PROVIDER, "complete", new_callable=AsyncMock,
-        ) as paid_gemini:
-            with self.assertRaises(ai.AIProviderUnavailable):
-                await ai.generate_response(
-                    session, 100000000000000077, 100000000000000078,
-                    300000000000000079, "Hello PRIME AI.",
-                )
-        self.assertEqual(session.post_count, 1)
-        paid_gemini.assert_not_awaited()
-
-    async def test_free_provider_does_not_retry_after_rate_limit(self):
-        session = FakeProviderSession(status=429)
-        with self.assertRaises(ai.AIProviderUnavailable):
-            await ai.generate_response(
-                session, 100000000000000080, 100000000000000081,
-                300000000000000082, "Hello PRIME AI.",
+            ai.GEMINI_PROVIDER, "complete",
+            new=AsyncMock(side_effect=ai.AIProviderUnavailable(
+                "gemini_status_503", status_code=503,
+            )),
+        ) as gemini:
+            answer = await ai.generate_response(
+                session, 100000000000000077, 100000000000000078,
+                300000000000000079, "Hello PRIME AI.",
             )
+        self.assertEqual(answer, "PRIME AI answer")
+        gemini.assert_awaited_once()
         self.assertEqual(session.post_count, 1)
 
-    async def test_permanent_provider_error_is_not_retried(self):
-        session = FakeProviderSession(status=403)
+    async def test_gemini_rate_limit_uses_free_fallback_once(self):
+        session = FakeProviderSession(statuses=[429, 200])
+        answer = await ai.generate_response(
+            session, 100000000000000080, 100000000000000081,
+            300000000000000082, "Hello PRIME AI.",
+        )
+        self.assertEqual(answer, "PRIME AI answer")
+        self.assertEqual(session.post_count, 2)
+        self.assertIn("openrouter.ai/api/v1/chat/completions", session.url)
 
-        with self.assertRaises(ai.AIProviderUnavailable):
-            await ai.generate_response(
-                session,
-                100000000000000074,
-                100000000000000075,
-                300000000000000076,
-                "Hello PRIME AI.",
-            )
-
-        self.assertEqual(session.post_count, 1)
+    async def test_gemini_auth_failure_can_use_free_fallback(self):
+        session = FakeProviderSession(statuses=[403, 200])
+        answer = await ai.generate_response(
+            session,
+            100000000000000074,
+            100000000000000075,
+            300000000000000076,
+            "Hello PRIME AI.",
+        )
+        self.assertEqual(answer, "PRIME AI answer")
+        self.assertEqual(session.post_count, 2)
+        self.assertIn("openrouter.ai/api/v1/chat/completions", session.url)
 
     async def test_gemini_adapter_translates_context_and_keeps_key_out_of_url(self):
         session = FakeProviderSession()
@@ -2765,10 +2848,10 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.method, "POST")
         self.assertEqual(
             session.url,
-            "https://openrouter.ai/api/v1/chat/completions",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
         )
         messages = provider_messages(session.payload)
-        # OpenRouter adapter coalesces adjacent messages with the same role.
+        # Gemini adapter preserves the conversation and maps roles to contents.
         # Verify both turns survive in order and their mention IDs stay redacted.
         self.assertEqual([item["role"] for item in messages], ["system", "user"])
         self.assertEqual(

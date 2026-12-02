@@ -1240,13 +1240,13 @@
       const provider = cfg.provider || {};
       const providerSection = controlDisclosure(
         "المزوّد",
-        "يستخدم PRIME AI مسار OpenRouter Free للنص فقط؛ لا تحفظ اللوحة مفاتيح المزوّد.",
+        "يستخدم PRIME AI Gemini كمزوّد أساسي، وOpenRouter Free كاحتياطي عند تعطل Gemini؛ لا تحفظ اللوحة مفاتيح المزوّد.",
         false,
       );
       providerSection.content.append(el(
         "p",
         "prime-ai-help",
-        `المزوّد الفعلي: OpenRouter Free؛ الحالة: ${
+        `المزوّد الأساسي: Google Gemini؛ الاحتياطي: OpenRouter Free؛ الحالة: ${
           state.providerStatus === "configured"
             ? "مهيّأ"
             : state.providerStatus === "invalid_model"
@@ -1257,11 +1257,11 @@
       providerSection.content.append(el(
         "p",
         "prime-ai-help",
-        "استخدم openrouter/free أو معرّف نموذج ينتهي بـ :free فقط. هذا المسار لا يعيد المحاولة تلقائياً لتقليل استهلاك الحصة، ويدعم النص والنص المستخرج محلياً من المستندات فقط.",
+        "استخدم معرّف نموذج Gemini يبدأ بـ gemini-. عند تعطل Gemini ينتقل PRIME تلقائياً إلى OpenRouter Free للنص فقط؛ لا يتم استخدام أي نموذج مدفوع كاحتياطي.",
       ));
       const providerGrid = el("div", "prime-ai-control-grid");
       providerGrid.append(
-        controlInput("provider.model", "معرّف النموذج المجاني", provider.model, { maxLength: 80 }),
+        controlInput("provider.model", "معرّف نموذج Gemini الأساسي", provider.model, { maxLength: 100 }),
         controlInput("provider.max_tokens", "حد الرموز", provider.max_tokens, { type: "number", min: 64, max: 1600, step: 1 }),
         controlInput("provider.timeout_seconds", "المهلة القصوى للطلب (ثانية)", provider.timeout_seconds, { type: "number", min: 3, max: 45, step: 1 }),
       );
@@ -1582,7 +1582,7 @@
       const budgetCard = el("section", "prime-ai-budget-panel");
       budgetCard.append(
         el("h3", "", "حصة الاستخدام والميزانية الشهرية"),
-        el("p", "prime-ai-budget-note", "المسار الفعلي OpenRouter Free: النماذج الموسومة مجاناً لا تفرض رسوم نموذج وفق تصنيف المزوّد، لكن الحصة والتوفر يتغيران. لا ينتقل PRIME إلى نموذج مدفوع عند انتهاء الحصة."),
+        el("p", "prime-ai-budget-note", "المسار الأساسي Gemini API وقد يخضع لتسعير وحصص حساب Google؛ عند فشل Gemini ينتقل PRIME إلى OpenRouter Free فقط. لا ينتقل إلى نموذج مدفوع آخر."),
       );
       const budgetNumbers = el("div", "prime-ai-budget-summary");
       [
@@ -2150,7 +2150,7 @@
           id: "engine",
           label: "محرك الذكاء الاصطناعي",
           destinations: [
-            { id: "providers", label: "المزوّد", description: "حالة OpenRouter Free وإعدادات المسار النصي." },
+            { id: "providers", label: "المزوّد", description: "حالة Gemini الأساسي وOpenRouter Free الاحتياطي." },
             { id: "limits", label: "الحدود والاحتفاظ", description: "حدود الاستخدام ومدد الاحتفاظ." },
           ],
         },
@@ -3020,9 +3020,9 @@
         } else {
           const messages = {
             ai_provider_not_configured: "لم يُضبط OPENROUTER_API_KEY في بيئة Discloud. لن يستخدم PRIME نموذجاً مدفوعاً.",
-            ai_provider_misconfigured: "معرّف النموذج غير مجاني أو غير صالح. استخدم openrouter/free أو معرّفاً ينتهي بـ :free.",
+            ai_provider_misconfigured: "معرّف نموذج Gemini غير صالح. استخدم معرّفاً يبدأ بـ gemini-.",
             ai_provider_auth_failed: "رفض OpenRouter المفتاح أو صلاحياته. تحقق من المفتاح في Discloud ولوحة OpenRouter.",
-            ai_provider_model_unavailable: "النموذج المجاني المحدد غير متاح الآن. جرّب openrouter/free.",
+            ai_provider_model_unavailable: "نموذج Gemini المحدد غير متاح الآن. تحقق من اسم النموذج أو اترك القيمة الافتراضية.",
             ai_provider_rate_limited: "انتهت الحصة المجانية أو بلغ المزوّد حد الطلبات. انتظر تجدد الحصة.",
             ai_provider_timeout: "انتهت مهلة المزوّد المجاني. حاول لاحقاً.",
             ai_provider_busy: "المزوّد المجاني غير متاح مؤقتاً. لم يتم التحويل إلى نموذج مدفوع.",
