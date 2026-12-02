@@ -2848,10 +2848,10 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.method, "POST")
         self.assertEqual(
             session.url,
-            "https://openrouter.ai/api/v1/chat/completions",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
         )
         messages = provider_messages(session.payload)
-        # OpenRouter adapter coalesces adjacent messages with the same role.
+        # Gemini adapter preserves the conversation and maps roles to contents.
         # Verify both turns survive in order and their mention IDs stay redacted.
         self.assertEqual([item["role"] for item in messages], ["system", "user"])
         self.assertEqual(
