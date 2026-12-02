@@ -5780,6 +5780,7 @@ class PrimeAINaturalConversationAndRoutingTests(unittest.TestCase):
         self.assertIn("ابدأ بالإجابة أو الفعل مباشرة", contract)
         self.assertIn("لا تكثر الإيموجي", contract)
         self.assertIn("لا تقل (تم)", contract)
+        self.assertIn("اتبع صيغة الإخراج المطلوبة حرفياً", contract)
 
     def test_colloquial_action_language_reaches_semantic_router(self):
         for phrase in (
