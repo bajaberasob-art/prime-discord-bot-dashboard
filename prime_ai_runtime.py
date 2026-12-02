@@ -1798,7 +1798,8 @@ async def plan_action(
     normalized_prompt = _normalize_intent_text(prompt)
     refers_to_recent_context = bool(re.search(
         r"\b(?:it|that|same|there|previous)\b|"
-        r"(?:هذا|هذه|هذي|هو|هي|هم|مثل\s+قبل|نفس(?:ه|ها|هذي)|رجعها|غيرها|عدلها)",
+        r"(?:هذا|هذه|هذي|هو|هي|هم|مثل\s+قبل|نفس(?:ه|ها|هذي)|"
+        r"رجعها|غيرها|عدلها|نفذها|كملها|سويها|سوها|اعتمدها|نفس\s+الطلب)",
         normalized_prompt,
         re.I,
     ))
