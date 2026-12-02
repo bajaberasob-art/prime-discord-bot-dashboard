@@ -310,7 +310,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "thinking_level": "medium",
         "max_tokens": 1200,
         "timeout_seconds": 30,
-        "retry_count": 1,
+        "retry_count": 0,
     },
     "response": {
         "maximum_length": 3500,
