@@ -19,10 +19,9 @@ class PrimeAIDashboardAssetContracts(unittest.TestCase):
         self.assertEqual(len(paths), 2)
         for path in paths:
             self.assertIn(f'"./{path}"', worker)
-        javascript = next(path for path in paths if ".js?" in path)
-        self.assertIn(
-            f'"./{javascript.replace("ai-control.js", "ai-magic-island.js")}"',
+        self.assertRegex(
             worker,
+            r'"\./static/ai-magic-island\.js\?v=[^"]+"',
         )
 
     def test_magic_ui_is_optional_and_is_disposed_with_its_dashboard(self):
