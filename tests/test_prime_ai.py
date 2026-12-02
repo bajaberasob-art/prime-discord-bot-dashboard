@@ -1776,7 +1776,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
             recreated_identity = prime_ai_knowledge._schema_cache_key(database_path)
         self.assertNotEqual(first_identity, recreated_identity)
 
-    def test_legacy_pollinations_settings_migrate_to_openrouter_free_defaults(self):
+    def test_legacy_provider_settings_migrate_to_gemini_primary_defaults(self):
         legacy = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
         legacy["provider"]["name"] = "Pollinations"
         legacy["provider"]["model"] = "openai"
@@ -1987,64 +1987,78 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(profile["last_intent"], "CHAT")
         self.assertEqual(profile["last_topic"], "design")
 
-    async def test_missing_free_provider_key_fails_closed_without_gemini(self):
+    async def test_missing_openrouter_key_does_not_block_primary_gemini(self):
         session = FakeProviderSession()
-        with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}), patch.object(
-            ai.GEMINI_PROVIDER, "complete", new_callable=AsyncMock,
-        ) as paid_gemini:
-            with self.assertRaisesRegex(ai.AIProviderUnavailable, "no_free_text_provider_configured"):
-                await ai.generate_response(
-                    session, 100000000000000083, 100000000000000084,
-                    300000000000000085, "Hello PRIME AI.",
-                )
-        self.assertEqual(session.post_count, 0)
-        paid_gemini.assert_not_awaited()
+        with (
+            patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}),
+            patch.object(
+                ai.GEMINI_PROVIDER, "complete",
+                new=AsyncMock(return_value=("Gemini answer", 5)),
+            ) as gemini,
+        ):
+            answer = await ai.generate_response(
+                session, 100000000000000083, 100000000000000084,
+                300000000000000085, "Hello PRIME AI.",
+            )
+        self.assertEqual(answer, "Gemini answer")
+        gemini.assert_awaited_once()
 
-    async def test_free_provider_paid_model_override_is_blocked(self):
-        session = FakeProviderSession()
-        with patch.dict(os.environ, {"OPENROUTER_FREE_MODEL": "google/gemini-pro"}):
+    async def test_paid_openrouter_fallback_override_is_blocked(self):
+        session = FakeProviderSession(status=503)
+        with (
+            patch.dict(os.environ, {"OPENROUTER_FREE_MODEL": "google/gemini-pro"}),
+            patch.object(
+                ai.GEMINI_PROVIDER, "complete",
+                new=AsyncMock(side_effect=ai.AIProviderUnavailable(
+                    "gemini_status_503", status_code=503,
+                )),
+            ) as gemini,
+        ):
             with self.assertRaisesRegex(ai.AIProviderUnavailable, "openrouter_paid_model_blocked"):
                 await ai.generate_response(
                     session, 100000000000000086, 100000000000000087,
                     300000000000000088, "Hello PRIME AI.",
                 )
-        self.assertEqual(session.post_count, 0)
+        gemini.assert_awaited_once()
 
-    async def test_free_provider_failure_never_falls_back_to_paid_gemini(self):
-        session = FakeProviderSession(status=503)
+    async def test_gemini_primary_failure_uses_free_fallback_not_reverse(self):
+        session = FakeProviderSession(statuses=[503, 200])
         with patch.object(
-            ai.GEMINI_PROVIDER, "complete", new_callable=AsyncMock,
-        ) as paid_gemini:
-            with self.assertRaises(ai.AIProviderUnavailable):
-                await ai.generate_response(
-                    session, 100000000000000077, 100000000000000078,
-                    300000000000000079, "Hello PRIME AI.",
-                )
-        self.assertEqual(session.post_count, 1)
-        paid_gemini.assert_not_awaited()
-
-    async def test_free_provider_does_not_retry_after_rate_limit(self):
-        session = FakeProviderSession(status=429)
-        with self.assertRaises(ai.AIProviderUnavailable):
-            await ai.generate_response(
-                session, 100000000000000080, 100000000000000081,
-                300000000000000082, "Hello PRIME AI.",
+            ai.GEMINI_PROVIDER, "complete",
+            new=AsyncMock(side_effect=ai.AIProviderUnavailable(
+                "gemini_status_503", status_code=503,
+            )),
+        ) as gemini:
+            answer = await ai.generate_response(
+                session, 100000000000000077, 100000000000000078,
+                300000000000000079, "Hello PRIME AI.",
             )
+        self.assertEqual(answer, "PRIME AI answer")
+        gemini.assert_awaited_once()
         self.assertEqual(session.post_count, 1)
 
-    async def test_permanent_provider_error_is_not_retried(self):
-        session = FakeProviderSession(status=403)
+    async def test_gemini_rate_limit_uses_free_fallback_once(self):
+        session = FakeProviderSession(statuses=[429, 200])
+        answer = await ai.generate_response(
+            session, 100000000000000080, 100000000000000081,
+            300000000000000082, "Hello PRIME AI.",
+        )
+        self.assertEqual(answer, "PRIME AI answer")
+        self.assertEqual(session.post_count, 2)
+        self.assertIn("openrouter.ai/api/v1/chat/completions", session.url)
 
-        with self.assertRaises(ai.AIProviderUnavailable):
-            await ai.generate_response(
-                session,
-                100000000000000074,
-                100000000000000075,
-                300000000000000076,
-                "Hello PRIME AI.",
-            )
-
-        self.assertEqual(session.post_count, 1)
+    async def test_gemini_auth_failure_can_use_free_fallback(self):
+        session = FakeProviderSession(statuses=[403, 200])
+        answer = await ai.generate_response(
+            session,
+            100000000000000074,
+            100000000000000075,
+            300000000000000076,
+            "Hello PRIME AI.",
+        )
+        self.assertEqual(answer, "PRIME AI answer")
+        self.assertEqual(session.post_count, 2)
+        self.assertIn("openrouter.ai/api/v1/chat/completions", session.url)
 
     async def test_gemini_adapter_translates_context_and_keeps_key_out_of_url(self):
         session = FakeProviderSession()
