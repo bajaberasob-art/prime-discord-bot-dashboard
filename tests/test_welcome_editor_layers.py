@@ -216,10 +216,21 @@ class WelcomeStudioLayerTests(unittest.TestCase):
         server = (ROOT / "web_server.py").read_text(encoding="utf-8")
         index = (ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
         self.assertIn("prime-dashboard-shell-v69", server)
-        self.assertIn("welcome-editor.css?v=welcome-editor-14", server)
-        self.assertIn("welcome-editor.js?v=welcome-editor-14", server)
-        self.assertIn("welcome-editor.css?v=welcome-editor-10", index)
-        self.assertIn("welcome-editor.js?v=welcome-editor-13", index)
+        import re
+
+        index_assets = {
+            "css": re.search(
+                r'<link rel="stylesheet" href="static/(welcome-editor\\.css\\?v=[^"]+)"',
+                index,
+            ),
+            "js": re.search(
+                r'<script src="static/(welcome-editor\\.js\\?v=[^"]+)"></script>',
+                index,
+            ),
+        }
+        self.assertTrue(all(index_assets.values()), "Welcome Editor assets must be versioned in index.html")
+        for asset in index_assets.values():
+            self.assertIn(f"./static/{asset.group(1)}", server)
 
 
     def test_arabic_welcome_uses_single_shaping_pass_and_bundled_font(self):
