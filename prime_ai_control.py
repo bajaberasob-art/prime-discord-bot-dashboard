@@ -284,21 +284,21 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "include_reply_context": True,
     },
     "personality": {
-        "preset": "Practical",
-        "tone": "clear",
+        "preset": "Friendly",
+        "tone": "natural and conversational",
         "language": "auto",
         "arabic_dialect": "",
-        "formality": 50,
-        "response_length": "medium",
-        "humor": 20,
-        "emoji_usage": 20,
-        "toughness": 20,
-        "directness": 50,
-        "friendliness": 65,
-        "seriousness": 50,
-        "emotional_style": "balanced",
-        "greeting_style": "brief",
-        "reply_style": "helpful",
+        "formality": 25,
+        "response_length": "short",
+        "humor": 35,
+        "emoji_usage": 15,
+        "toughness": 15,
+        "directness": 75,
+        "friendliness": 90,
+        "seriousness": 30,
+        "emotional_style": "warm",
+        "greeting_style": "natural",
+        "reply_style": "conversational",
         "custom_instructions": "",
     },
     "channel_personas": {},
@@ -585,6 +585,28 @@ def normalize_control_settings(
     except (TypeError, ValueError):
         incoming_policy_version = 1
     value = _merge_known(fixed_defaults, fixed_incoming)
+    # Upgrade untouched legacy defaults to the new conversational baseline.
+    # Preserve any server that explicitly customized even one personality field.
+    legacy_default_personality = {
+        "preset": "Practical",
+        "tone": "clear",
+        "language": "auto",
+        "arabic_dialect": "",
+        "formality": 50,
+        "response_length": "medium",
+        "humor": 20,
+        "emoji_usage": 20,
+        "toughness": 20,
+        "directness": 50,
+        "friendliness": 65,
+        "seriousness": 50,
+        "emotional_style": "balanced",
+        "greeting_style": "brief",
+        "reply_style": "helpful",
+        "custom_instructions": "",
+    }
+    if incoming.get("personality") == legacy_default_personality:
+        value["personality"] = dict(DEFAULT_CONTROL_SETTINGS["personality"])
     if legacy_provider_context is not None:
         if (
             isinstance(legacy_provider_context, bool)

@@ -5733,3 +5733,98 @@ class PrimeAIModerationRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     message.guild.alert_channel.send.assert_awaited_once()
                     view = message.guild.alert_channel.send.await_args.kwargs["view"]
                     self.assertIsNone(view)
+
+
+class PrimeAINaturalConversationAndRoutingTests(unittest.TestCase):
+    def test_default_personality_prefers_natural_conversation(self):
+        personality = prime_ai_control.DEFAULT_CONTROL_SETTINGS["personality"]
+        self.assertEqual(personality["preset"], "Friendly")
+        self.assertEqual(personality["response_length"], "short")
+        self.assertGreaterEqual(personality["friendliness"], 85)
+        self.assertLessEqual(personality["formality"], 30)
+
+    def test_untouched_legacy_personality_migrates_but_custom_personality_is_preserved(self):
+        legacy = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
+        legacy["personality"] = {
+            "preset": "Practical",
+            "tone": "clear",
+            "language": "auto",
+            "arabic_dialect": "",
+            "formality": 50,
+            "response_length": "medium",
+            "humor": 20,
+            "emoji_usage": 20,
+            "toughness": 20,
+            "directness": 50,
+            "friendliness": 65,
+            "seriousness": 50,
+            "emotional_style": "balanced",
+            "greeting_style": "brief",
+            "reply_style": "helpful",
+            "custom_instructions": "",
+        }
+        migrated = prime_ai_control.normalize_control_settings(legacy)
+        self.assertEqual(
+            migrated["personality"],
+            prime_ai_control.DEFAULT_CONTROL_SETTINGS["personality"],
+        )
+
+        legacy["personality"]["humor"] = 77
+        customized = prime_ai_control.normalize_control_settings(legacy)
+        self.assertEqual(customized["personality"]["preset"], "Practical")
+        self.assertEqual(customized["personality"]["humor"], 77)
+
+    def test_behavior_contract_explicitly_avoids_stiff_repetitive_replies(self):
+        contract = prime_ai_intelligence.behavior_contract()
+        self.assertIn("لا كموظف دعم يقرأ قالباً", contract)
+        self.assertIn("ابدأ بالإجابة أو الفعل مباشرة", contract)
+        self.assertIn("لا تكثر الإيموجي", contract)
+        self.assertIn("لا تقل (تم)", contract)
+        self.assertIn("اتبع صيغة الإخراج المطلوبة حرفياً", contract)
+
+    def test_colloquial_action_language_reaches_semantic_router(self):
+        for phrase in (
+            "أبيك ترسل رسالة في العام",
+            "جهز لي روم للدعم",
+            "نزّل رتبة المشرف من خالد",
+            "نفذها",
+            "اقفل الروم",
+            "شغّل الأمر",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(prime_ai_intelligence.looks_like_action(phrase))
+                self.assertTrue(
+                    prime_ai_intelligence.should_probe_semantic_action(phrase)
+                )
+
+    def test_common_colloquial_admin_verbs_match_registered_tools(self):
+        cases = (
+            ("أرسل رسالة في العام", "send_message"),
+            ("جهز لي روم للدعم", "create_channel"),
+            ("نزّل رتبة المشرف من خالد", "remove_role"),
+            ("امسح الرسالة", "delete_message"),
+            ("ميوت خالد", "timeout_member"),
+            ("فك الباند عن خالد", "unban_member"),
+        )
+        for phrase, tool in cases:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(
+                    prime_ai_runtime.detect_skill_request(phrase)["intent"],
+                    "SERVER_ACTION",
+                )
+                self.assertTrue(
+                    prime_ai_runtime._action_pattern_matches(tool, phrase)
+                )
+
+    def test_questions_how_to_and_negated_commands_never_route_as_execution(self):
+        for phrase in (
+            "كيف احذف هذه القناة؟",
+            "هل اقدر احظر خالد؟",
+            "لا تحذف هذه القناة",
+            "don't ban Khalid",
+        ):
+            with self.subTest(phrase=phrase):
+                request = prime_ai_runtime.detect_skill_request(phrase)
+                self.assertFalse(
+                    request and request.get("intent") == "SERVER_ACTION"
+                )
