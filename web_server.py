@@ -1004,7 +1004,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v68";
+    return """const CACHE = "prime-dashboard-shell-v69";
 const STATIC = [
   "./",
   "./static/app.css?v=level-card-media-upload-1",
@@ -1020,7 +1020,7 @@ const STATIC = [
   "./static/welcome-editor.css?v=welcome-editor-14",
   "./static/welcome-editor.js?v=welcome-editor-14",
   "./static/leveling-card-assets.css?v=phase7",
-  "./static/ai-control.js?v=prime-ai-usage-1",
+  "./static/ai-control.js?v=prime-ai-free-provider-1",
   "./static/ai-magic-island.js?v=prime-ai-usage-1",
   "./static/app.js?v=prime-card-anime-cinematic-2",
   "./manifest.json",
@@ -5601,7 +5601,21 @@ async def api_get_prime_ai_control(req):
             "roles": roles,
             "is_bot_owner": is_bot_owner,
             "provider_status": (
-                "configured" if os.getenv("GEMINI_API_KEY", "").strip() else "missing"
+                "configured"
+                if (
+                    os.getenv("OPENROUTER_API_KEY", "").strip()
+                    and (
+                        (os.getenv("OPENROUTER_FREE_MODEL", "").strip() or str(
+                            snapshot["config"].get("provider", {}).get("model", "openrouter/free")
+                        ).strip()) == "openrouter/free"
+                        or (os.getenv("OPENROUTER_FREE_MODEL", "").strip() or str(
+                            snapshot["config"].get("provider", {}).get("model", "openrouter/free")
+                        ).strip()).endswith(":free")
+                    )
+                )
+                else "invalid_model"
+                if os.getenv("OPENROUTER_API_KEY", "").strip()
+                else "missing"
             ),
         })
     except Exception:
@@ -5966,14 +5980,51 @@ async def api_prime_ai_sandbox(req):
             config=snapshot["config"],
         )
     except prime_ai_service.AIProviderUnavailable as error:
-        if error.status_code in {429, 503}:
-            error_key = (
-                "ai_provider_rate_limited"
-                if error.status_code == 429
-                else "ai_provider_busy"
+        reason = str(error or "")
+        if reason in {"no_free_text_provider_configured", "openrouter_api_key_missing"}:
+            return json_error(
+                503, "ai_provider_not_configured",
+                message="لم يُضبط مفتاح OpenRouter المجاني. أضف OPENROUTER_API_KEY في متغيرات بيئة Discloud. لن يستخدم PRIME نموذجاً مدفوعاً.",
             )
-            return json_error(error.status_code, error_key)
-        return json_error(502, "ai_provider_unavailable")
+        if reason == "openrouter_paid_model_blocked":
+            return json_error(
+                503, "ai_provider_misconfigured",
+                message="إعداد النموذج ليس مجانياً بشكل مؤكد. استخدم openrouter/free أو معرّفاً ينتهي بـ :free.",
+            )
+        if reason == "openrouter_text_only":
+            return json_error(
+                400, "ai_text_only",
+                message="المزوّد المجاني الحالي يدعم النص فقط ولا يعالج الصور أو المرفقات الثنائية.",
+            )
+        if error.status_code in {401, 403}:
+            return json_error(
+                503, "ai_provider_auth_failed",
+                message="رفض OpenRouter المفتاح أو صلاحياته. تحقق من OPENROUTER_API_KEY في Discloud.",
+            )
+        if error.status_code == 404:
+            return json_error(
+                503, "ai_provider_model_unavailable",
+                message="النموذج المجاني المحدد غير متاح حالياً. استخدم openrouter/free أو نموذجاً مجانياً صالحاً.",
+            )
+        if error.status_code == 429:
+            return json_error(
+                429, "ai_provider_rate_limited",
+                message="انتهت الحصة المجانية أو بلغ المزوّد حد الطلبات. لن يتحول PRIME إلى نموذج مدفوع.",
+            )
+        if error.status_code == 504 or reason == "openrouter_timeout":
+            return json_error(
+                504, "ai_provider_timeout",
+                message="انتهت مهلة المزوّد المجاني. حاول لاحقاً؛ لم يتم التحويل إلى نموذج مدفوع.",
+            )
+        if error.status_code == 503:
+            return json_error(
+                503, "ai_provider_busy",
+                message="المزوّد المجاني غير متاح مؤقتاً. لم يتم التحويل إلى نموذج مدفوع.",
+            )
+        return json_error(
+            502, "ai_provider_unavailable",
+            message="تعذر إكمال الطلب عبر المزوّد المجاني. لم يتم استخدام نموذج مدفوع.",
+        )
     except prime_ai_runtime.InvalidToolPlan:
         return json_error(502, "ai_plan_unavailable")
     except Exception:
@@ -6291,14 +6342,24 @@ async def api_test_prime_ai(req):
             audit_action="اختبار PRIME AI",
         )
     except prime_ai_service.AIProviderUnavailable as error:
-        if error.status_code in {429, 503}:
-            error_key = (
-                "ai_provider_rate_limited"
-                if error.status_code == 429
-                else "ai_provider_busy"
-            )
-            return json_error(error.status_code, error_key)
-        return json_error(502, "ai_provider_unavailable")
+        reason = str(error or "")
+        if reason in {"no_free_text_provider_configured", "openrouter_api_key_missing"}:
+            return json_error(503, "ai_provider_not_configured", message="لم يُضبط OPENROUTER_API_KEY في متغيرات بيئة Discloud. لن يستخدم PRIME نموذجاً مدفوعاً.")
+        if reason == "openrouter_paid_model_blocked":
+            return json_error(503, "ai_provider_misconfigured", message="النموذج المحدد ليس مجانياً بشكل مؤكد. استخدم openrouter/free أو معرّفاً ينتهي بـ :free.")
+        if reason == "openrouter_text_only":
+            return json_error(400, "ai_text_only", message="المسار المجاني الحالي يدعم النص فقط ولا يعالج الصور أو الصوت.")
+        if error.status_code in {401, 403}:
+            return json_error(503, "ai_provider_auth_failed", message="رفض OpenRouter المفتاح أو صلاحياته. تحقق من المفتاح في Discloud ولوحة OpenRouter.")
+        if error.status_code == 404:
+            return json_error(503, "ai_provider_model_unavailable", message="النموذج المجاني غير متاح حالياً. جرّب openrouter/free.")
+        if error.status_code == 429:
+            return json_error(429, "ai_provider_rate_limited", message="انتهت الحصة المجانية أو بلغ المزوّد حد الطلبات. لن يتحول PRIME إلى نموذج مدفوع.")
+        if error.status_code == 504 or reason == "openrouter_timeout":
+            return json_error(504, "ai_provider_timeout", message="انتهت مهلة المزوّد المجاني. حاول لاحقاً؛ لم يتم التحويل إلى نموذج مدفوع.")
+        if error.status_code == 503:
+            return json_error(503, "ai_provider_busy", message="المزوّد المجاني غير متاح مؤقتاً. لم يتم التحويل إلى نموذج مدفوع.")
+        return json_error(502, "ai_provider_unavailable", message="تعذر إكمال الطلب عبر المزوّد المجاني. لم يتم استخدام نموذج مدفوع.")
     except ValueError:
         return json_error(
             400,

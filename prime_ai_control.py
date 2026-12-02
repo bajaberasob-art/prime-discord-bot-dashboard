@@ -11,7 +11,10 @@ from typing import Any
 import aiosqlite
 
 import database
-from prime_ai.providers import PROVIDER_NAME, PROVIDER_MODEL
+from prime_ai.providers import PROVIDER_NAME as LEGACY_PROVIDER_NAME
+
+FREE_PROVIDER_NAME = "OpenRouter Free"
+FREE_PROVIDER_MODEL = "openrouter/free"
 
 
 def now_utc() -> datetime:
@@ -301,13 +304,13 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
     "channel_personas": {},
     "role_overrides": {},
     "provider": {
-        "name": PROVIDER_NAME,
-        "model": PROVIDER_MODEL,
+        "name": FREE_PROVIDER_NAME,
+        "model": FREE_PROVIDER_MODEL,
         "temperature": 0.7,
         "thinking_level": "medium",
         "max_tokens": 1200,
         "timeout_seconds": 30,
-        "retry_count": 1,
+        "retry_count": 0,
     },
     "response": {
         "maximum_length": 3500,
@@ -382,7 +385,7 @@ PERSONALITIES = {
     "Practical", "Formal", "Friendly", "Romantic", "Sarcastic", "Firm",
     "Mysterious", "Funny", "Smart", "Gaming", "Aggressive", "Custom",
 }
-_SAFE_MODEL_RE = re.compile(r"^[A-Za-z0-9._:-]{1,80}$")
+_SAFE_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,80}$")
 
 
 SKILL_CATALOG: tuple[dict[str, Any], ...] = (
@@ -803,22 +806,41 @@ def normalize_control_settings(
             clean_entry["tone"] = entry["tone"]
         clean_roles[str(role_id)] = clean_entry
     value["role_overrides"] = clean_roles
-    if value["provider"]["name"] == "Pollinations":
-        # Existing guild rows use Pollinations-specific model IDs. Convert
-        # those settings in memory so the provider switch does not break them.
-        value["provider"]["name"] = PROVIDER_NAME
-        value["provider"]["model"] = PROVIDER_MODEL
-    if value["provider"]["name"] != PROVIDER_NAME:
-        raise ValueError("unsupported_provider")
-    if not isinstance(value["provider"]["model"], str) or not _SAFE_MODEL_RE.fullmatch(value["provider"]["model"]):
-        raise ValueError("invalid_model")
     provider = value["provider"]
-    if isinstance(provider["temperature"], bool) or not isinstance(provider["temperature"], (int, float)) or not 0 <= provider["temperature"] <= 2:
+    legacy_provider_names = {"Pollinations", LEGACY_PROVIDER_NAME, FREE_PROVIDER_NAME}
+    if provider.get("name") in {"Pollinations", LEGACY_PROVIDER_NAME}:
+        # Migrate saved Gemini/Pollinations settings to the strict free route.
+        provider["name"] = FREE_PROVIDER_NAME
+        provider["model"] = FREE_PROVIDER_MODEL
+    if provider.get("name") not in legacy_provider_names:
+        raise ValueError("unsupported_provider")
+    provider["name"] = FREE_PROVIDER_NAME
+    model = provider.get("model")
+    if allow_legacy_values and (
+        not isinstance(model, str)
+        or (model != FREE_PROVIDER_MODEL and not model.endswith(":free"))
+    ):
+        provider["model"] = FREE_PROVIDER_MODEL
+    model = provider.get("model")
+    if (
+        not isinstance(model, str)
+        or not _SAFE_MODEL_RE.fullmatch(model)
+        or (model != FREE_PROVIDER_MODEL and not model.endswith(":free"))
+    ):
+        raise ValueError("openrouter_free_model_required")
+    if allow_legacy_values:
+        for key, ceiling in (("timeout_seconds", 45), ("max_tokens", 1600)):
+            if isinstance(provider.get(key), int) and not isinstance(provider.get(key), bool):
+                provider[key] = min(provider[key], ceiling)
+        if isinstance(provider.get("temperature"), (int, float)) and not isinstance(provider.get("temperature"), bool):
+            provider["temperature"] = min(provider["temperature"], 1.5)
+    if isinstance(provider["temperature"], bool) or not isinstance(provider["temperature"], (int, float)) or not 0 <= provider["temperature"] <= 1.5:
         raise ValueError("invalid_temperature")
-    for key, low, high in (("max_tokens", 64, 8192), ("timeout_seconds", 3, 120), ("retry_count", 0, 3)):
+    for key, low, high in (("max_tokens", 64, 1600), ("timeout_seconds", 3, 45), ("retry_count", 0, 3)):
         number = provider[key]
         if isinstance(number, bool) or not isinstance(number, int) or not low <= number <= high:
             raise ValueError(f"invalid_provider_{key}")
+    provider["retry_count"] = 0
 
     response = value["response"]
     if (
