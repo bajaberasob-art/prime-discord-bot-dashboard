@@ -1755,6 +1755,7 @@ async def generate_response(
                 answer, tokens_used, active_provider, active_model = await request_with_gemini_openrouter_fallback(
                     session, payload, timeout_seconds=timeout_seconds,
                     retry_count=int(provider.get("retry_count", 0)), logger=LOGGER,
+                    primary_provider=GEMINI_PROVIDER,
                     allow_fallback=(
                         bool(os.getenv("OPENROUTER_API_KEY", "").strip())
                         and str(mode or "CHAT").upper() in {"CHAT", "ASSISTANT", "ACTION"}
