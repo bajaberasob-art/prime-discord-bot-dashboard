@@ -32,55 +32,74 @@ LOGGER = logging.getLogger("AITools")
 
 
 def _provider_failure_message(error: Exception) -> str:
-    """Translate safe provider error codes into actionable user-facing guidance."""
-    reason = str(error or "")[:120].lower()
+    """Map provider failure codes to truthful, actionable Arabic messages."""
+    reason = str(error or "")[:160].lower()
     status = getattr(error, "status_code", None)
 
-    if "gemini_api_key_missing" in reason:
+    if "no_free_text_provider_configured" in reason:
         return (
-            "مفتاح Gemini غير مضبوط على الخادم. أضف GEMINI_API_KEY في متغيرات "
-            "بيئة Discloud ثم أعد تشغيل التطبيق؛ لا ترسل المفتاح في المحادثة."
+            "الذكاء النصي غير متاح حالياً: لم يُضبط مزوّد مجاني. أضف "
+            "OPENROUTER_API_KEY في متغيرات بيئة Discloud، أو انتظر عودة مسار مجاني؛ "
+            "لن ينتقل PRIME إلى نموذج مدفوع."
         )
-    if "gemini_connection_failed" in reason:
+    if "openrouter_api_key_missing" in reason:
         return (
-            "تعذر إنشاء اتصال بخدمة Google Gemini من الخادم. تحقق من اتصال "
-            "Discloud ثم جرّب اختبار المزوّد من لوحة التحكم."
+            "مفتاح OpenRouter غير مضبوط. أضف OPENROUTER_API_KEY إلى متغيرات بيئة "
+            "Discloud فقط، ثم أعد المحاولة. لا ترسل المفتاح في Discord."
         )
-    if "gemini_timeout" in reason or status == 504:
+    if "openrouter_paid_model_blocked" in reason:
         return (
-            "انتهت مهلة رد Gemini قبل اكتمال الإجابة. أعد المحاولة، أو خفّض "
-            "مستوى التفكير أو طول الإجابة من لوحة التحكم."
+            "تم إيقاف الطلب لأن النموذج المضبوط لا يحمل علامة مجانية مؤكدة. "
+            "استخدم openrouter/free أو معرّف نموذج ينتهي بـ :free."
         )
-    if status == 429 or "gemini_status_429" in reason:
+    if "openrouter_text_only" in reason:
         return (
-            "وصل Gemini إلى حد الطلبات أو الحصة المتاحة حالياً. انتظر قليلاً "
-            "ثم أعد المحاولة، أو راجع الحصة والفوترة في إعدادات Google."
+            "مسار الذكاء المجاني الحالي يدعم النص فقط؛ لم تُرسل المرفقات إلى نموذج "
+            "آخر ولم يُدّعِ PRIME تحليلها. أعد الطلب كنص أو انتظر دعم مسار وسائط مجاني."
         )
-    if status in {401, 403}:
+    if "openrouter_status_429" in reason or status == 429:
+        return (
+            "وصل OpenRouter إلى حد الطلبات المجاني أو الحصة الحالية. انتظر تجدد الحصة "
+            "أو راجع لوحة المزوّد؛ لن يتحول PRIME إلى نموذج مدفوع."
+        )
+    if "openrouter_connection_failed" in reason:
+        return "تعذر الاتصال بمسار OpenRouter المجاني من الخادم. تحقق من اتصال Discloud ثم أعد المحاولة."
+    if "openrouter_timeout" in reason or status == 504:
+        return "انتهت مهلة مسار OpenRouter المجاني قبل اكتمال الإجابة. أعد المحاولة لاحقاً."
+    # Keep clear diagnostics for legacy provider adapters that are tested in
+    # isolation; the live request path below still never selects Gemini.
+    if reason.startswith("gemini_") and status in {401, 403}:
         return (
             "رفضت Google مفتاح Gemini أو صلاحيات الوصول. تحقق من GEMINI_API_KEY "
             "وتفعيل Gemini API للمشروع في Google AI Studio."
         )
-    if status == 404 or "gemini_status_404" in reason:
+    if reason.startswith("gemini_") and status == 400:
+        return "رفض Gemini الطلب أو أحد إعداداته. راجع اسم النموذج وإعداداته، ثم افحص سجل المزوّد."
+    if reason.startswith("gemini_") and status == 503:
+        return "خدمة Gemini مشغولة مؤقتاً. لم ينفّذ PRIME أي إجراء إداري؛ انتظر قليلاً ثم أعد المحاولة."
+    if "gemini_api_key_missing" in reason:
         return (
-            "اسم نموذج Gemini المحدد غير متاح لهذا الطلب. راجع اسم النموذج في "
-            "لوحة التحكم واختر نموذجاً مدعوماً."
+            "مفتاح Gemini غير مضبوط. هذا المسار ليس مفعلاً في وضع المجانية الصارمة؛ "
+            "اضبط OpenRouter المجاني بدلاً من تفعيل Gemini المدفوع."
         )
+    if "gemini_connection_failed" in reason:
+        return "تعذر إنشاء اتصال بخدمة Google Gemini من الخادم."
+    if "gemini_timeout" in reason:
+        return "انتهت مهلة رد Gemini قبل اكتمال الإجابة."
+    if status == 404 or "openrouter_status_404" in reason:
+        return "النموذج المجاني المطلوب غير متاح حالياً. تحقق من معرّف النموذج المجاني أو جرّب لاحقاً."
     if status == 400 or "invalid_argument" in reason:
-        return (
-            "رفض Gemini الطلب أو أحد إعداداته. راجع اسم النموذج وإعداداته، ثم "
-            "افحص سجل المزوّد لمعرفة رمز الرفض."
-        )
-    if status == 503 and "gemini_status_503" in reason:
-        return (
-            "خدمة Gemini مشغولة مؤقتاً. لم ينفّذ PRIME أي إجراء إداري؛ انتظر قليلاً "
-            "ثم أعد المحاولة."
-        )
+        return "رفض المزوّد الطلب أو أحد إعداداته. اختصر الطلب ثم أعد المحاولة."
+    if "pollinations_api_key_missing" in reason:
+        return "مفتاح Pollinations غير مضبوط، لكن توليد الصور متوقف حالياً في وضع عدم التكلفة."
+    if "pollinations_image_status_429" in reason:
+        return "وصل مزوّد الصور إلى حد الطلبات؛ توليد الصور متوقف حالياً في وضع عدم التكلفة."
+    if status == 503:
+        return "المزوّد المجاني غير متاح مؤقتاً. لم ينتقل PRIME إلى مزوّد مدفوع؛ حاول لاحقاً."
     return (
-        "تعذر إكمال طلب PRIME AI. لم يتم تأكيد أي إجراء؛ أعد المحاولة أو شغّل "
-        "اختبار المزوّد من لوحة التحكم."
+        "تعذر إكمال طلب PRIME AI. لم يتم تأكيد أي إجراء؛ أعد المحاولة لاحقاً، "
+        "ولن يستخدم PRIME نموذجاً مدفوعاً كبديل."
     )
-
 
 def _split_discord_answer(answer: str, limit: int = 1900) -> list[str]:
     """Split a reply at readable boundaries without dropping any source text."""
