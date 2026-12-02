@@ -1762,6 +1762,19 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         else:
             os.environ["OPENROUTER_FREE_MODEL"] = self.original_openrouter_model
 
+    def test_knowledge_schema_cache_key_tracks_recreated_database_file(self):
+        database_path = "/tmp/test_prime_ai_service.db"
+        with patch(
+            "prime_ai_knowledge.os.stat",
+            side_effect=[
+                SimpleNamespace(st_dev=1, st_ino=100),
+                SimpleNamespace(st_dev=1, st_ino=200),
+            ],
+        ):
+            first_identity = prime_ai_knowledge._schema_cache_key(database_path)
+            recreated_identity = prime_ai_knowledge._schema_cache_key(database_path)
+        self.assertNotEqual(first_identity, recreated_identity)
+
     def test_legacy_pollinations_settings_migrate_to_openrouter_free_defaults(self):
         legacy = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
         legacy["provider"]["name"] = "Pollinations"
