@@ -1707,7 +1707,7 @@ async def generate_response(
             raise AIProviderUnavailable("monthly_budget_exceeded", status_code=429)
 
     tokens_used = None
-    model_used = str(model_used)
+    model_used = str(payload.get("model") or PROVIDER_MODEL)
 
     def note_model_used(model: str) -> None:
         nonlocal model_used
@@ -1746,7 +1746,7 @@ async def generate_response(
         )
         await record_outcome(
             "failed",
-            f"provider={PROVIDER_NAME} · model={payload.get('model', PROVIDER_MODEL)} · reason=timeout",
+            f"provider={PROVIDER_NAME} · model={model_used} · reason=timeout",
         )
         raise AIProviderUnavailable("gemini_timeout", status_code=504) from error
     except aiohttp.ClientError as error:
@@ -1761,7 +1761,7 @@ async def generate_response(
         )
         await record_outcome(
             "failed",
-            f"provider={PROVIDER_NAME} · model={payload.get('model', PROVIDER_MODEL)} · "
+            f"provider={PROVIDER_NAME} · model={model_used} · "
             f"reason=transport_{type(error).__name__}",
         )
         raise AIProviderUnavailable("gemini_connection_failed", status_code=503) from error
@@ -1774,7 +1774,7 @@ async def generate_response(
         )
         await record_outcome(
             "failed",
-            f"provider={PROVIDER_NAME} · model={payload.get('model', PROVIDER_MODEL)} · "
+            f"provider={PROVIDER_NAME} · model={model_used} · "
             f"status={error.status_code if error.status_code is not None else 'n/a'} · "
             f"reason={str(error)[:80]}",
         )
