@@ -5764,3 +5764,22 @@ class PrimeAINaturalConversationAndRoutingTests(unittest.TestCase):
                 self.assertTrue(
                     prime_ai_intelligence.should_probe_semantic_action(phrase)
                 )
+
+    def test_common_colloquial_admin_verbs_match_registered_tools(self):
+        cases = (
+            ("أرسل رسالة في العام", "send_message"),
+            ("جهز لي روم للدعم", "create_channel"),
+            ("نزّل رتبة المشرف من خالد", "remove_role"),
+            ("امسح الرسالة", "delete_message"),
+            ("ميوت خالد", "timeout_member"),
+            ("فك الباند عن خالد", "unban_member"),
+        )
+        for phrase, tool in cases:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(
+                    prime_ai_runtime.detect_skill_request(phrase)["intent"],
+                    "SERVER_ACTION",
+                )
+                self.assertTrue(
+                    prime_ai_runtime._action_pattern_matches(tool, phrase)
+                )
