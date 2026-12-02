@@ -834,8 +834,13 @@ def normalize_control_settings(
     legacy_provider_names = {
         "Pollinations", LEGACY_PROVIDER_NAME, FREE_PROVIDER_NAME, PRIMARY_PROVIDER_NAME,
     }
-    if provider.get("name") not in legacy_provider_names:
+    original_provider_name = provider.get("name")
+    if original_provider_name not in legacy_provider_names:
         raise ValueError("unsupported_provider")
+    if original_provider_name != PRIMARY_PROVIDER_NAME:
+        # Existing guilds may still store OpenRouter Free or Pollinations;
+        # migrate those saved defaults to Gemini without admin intervention.
+        provider["model"] = PRIMARY_PROVIDER_MODEL
     provider["name"] = PRIMARY_PROVIDER_NAME
     model = provider.get("model")
     if allow_legacy_values and (
