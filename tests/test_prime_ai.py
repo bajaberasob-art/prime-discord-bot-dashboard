@@ -1987,7 +1987,8 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.method, "POST")
         self.assertEqual(
             session.url,
-            "https://openrouter.ai/api/v1/chat/completions",
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            "gemini-3.8-flash:generateContent",
         )
         self.assertEqual(session.headers["x-goog-api-key"], "prime-ai-test-key")
         self.assertNotIn("prime-ai-test-key", session.url)
@@ -2749,20 +2750,14 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.method, "POST")
         self.assertEqual(
             session.url,
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            "gemini-3.8-flash:generateContent",
+            "https://openrouter.ai/api/v1/chat/completions",
         )
-        system_message, user_message = provider_messages(session.payload)
-        self.assertEqual(system_message["role"], "system")
+        messages = provider_messages(session.payload)
+        self.assertEqual([item["role"] for item in messages], ["system", "user", "user"])
+        self.assertEqual(messages[1]["content"], "سياق سابق من [عضو مشار إليه]")
         self.assertEqual(
-            user_message,
-            {
-                "role": "user",
-                "content": (
-                    "سياق سابق من [عضو مشار إليه]\n"
-                    "Do not persist this exact chat [عضو مشار إليه]."
-                ),
-            },
+            messages[2]["content"],
+            "Do not persist this exact chat [عضو مشار إليه].",
         )
         for private_id in (
             "1516185800146944000",
