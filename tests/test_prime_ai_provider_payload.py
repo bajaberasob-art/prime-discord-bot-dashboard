@@ -13,6 +13,7 @@ class ProviderFallbackPayloadTests(unittest.IsolatedAsyncioTestCase):
     async def test_fallback_does_not_mutate_callers_payload(self):
         original_payload = {"model": PROVIDER_MODEL, "contents": [{"parts": [{"text": "hello"}]}]}
         seen_payloads = []
+        selected_models = []
 
         async def complete(_session, payload, *, timeout_seconds, retry_count):
             seen_payloads.append(dict(payload))
@@ -27,6 +28,7 @@ class ProviderFallbackPayloadTests(unittest.IsolatedAsyncioTestCase):
             retry_count=0,
             complete=complete,
             logger=Mock(),
+            on_model_used=selected_models.append,
         )
 
         self.assertEqual(answer, ("fallback answer", 12))
@@ -34,6 +36,7 @@ class ProviderFallbackPayloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen_payloads[0]["model"], PROVIDER_MODEL)
         self.assertEqual(seen_payloads[1]["model"], FALLBACK_PROVIDER_MODEL)
         self.assertIsNot(seen_payloads[0], seen_payloads[1])
+        self.assertEqual(selected_models, [PROVIDER_MODEL, FALLBACK_PROVIDER_MODEL])
 
 
 if __name__ == "__main__":
