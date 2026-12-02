@@ -522,7 +522,7 @@ async def complete_with_retries(
 
 async def request_with_gemini_openrouter_fallback(
     session, payload: dict, *, timeout_seconds: float, retry_count: int,
-    logger, allow_fallback: bool = False,
+    logger, allow_fallback: bool = False, primary_provider=None,
 ) -> tuple[str, int | None, str, str]:
     """Use Gemini first; fall back only to the strictly free OpenRouter route."""
     primary_payload = dict(payload)
@@ -537,7 +537,7 @@ async def request_with_gemini_openrouter_fallback(
 
     try:
         answer, tokens = await complete_with_retries(
-            session, primary_payload, provider=GeminiProvider(),
+            session, primary_payload, provider=primary_provider or GeminiProvider(),
             timeout_seconds=max(3, min(int(timeout_seconds), 45)),
             retry_count=max(0, min(int(retry_count), 2)),
         )
