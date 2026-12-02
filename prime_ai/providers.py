@@ -520,6 +520,67 @@ async def complete_with_retries(
     raise AIProviderUnavailable("provider_request_failed")
 
 
+async def request_with_gemini_openrouter_fallback(
+    session, payload: dict, *, timeout_seconds: float, retry_count: int,
+    logger, allow_fallback: bool = False,
+) -> tuple[str, int | None, str, str]:
+    """Use Gemini first; fall back only to the strictly free OpenRouter route."""
+    primary_payload = dict(payload)
+    primary_model = str(
+        os.getenv("PRIME_GEMINI_MODEL", "").strip()
+        or primary_payload.get("model")
+        or PROVIDER_MODEL
+    ).strip()
+    if not primary_model.startswith("gemini-") or len(primary_model) > 100:
+        raise AIProviderUnavailable("gemini_model_invalid")
+    primary_payload["model"] = primary_model
+
+    try:
+        answer, tokens = await complete_with_retries(
+            session, primary_payload, provider=GeminiProvider(),
+            timeout_seconds=max(3, min(int(timeout_seconds), 45)),
+            retry_count=max(0, min(int(retry_count), 2)),
+        )
+        if not answer:
+            raise AIProviderUnavailable("gemini_empty_response")
+        return answer, tokens, PROVIDER_NAME, primary_model
+    except (AIProviderUnavailable, aiohttp.ClientError, asyncio.TimeoutError) as primary_error:
+        if not allow_fallback or not os.getenv("OPENROUTER_API_KEY", "").strip():
+            raise
+        if any(
+            isinstance(item, dict) and item.get("media_parts")
+            for item in primary_payload.get("messages", [])
+        ):
+            # OpenRouter's free adapter is text-only; never silently drop media.
+            raise primary_error
+
+        if isinstance(primary_error, AIProviderUnavailable):
+            status = primary_error.status_code
+            reason = str(primary_error)
+            fallback_worthy = (
+                status in {401, 403, 404, 408, 425, 429, 500, 502, 503, 504}
+                or reason in {"gemini_api_key_missing", "gemini_no_text_candidate", "gemini_empty_response"}
+            )
+            if not fallback_worthy:
+                raise
+        fallback_model = (
+            os.getenv("OPENROUTER_FREE_MODEL", "").strip() or "openrouter/free"
+        )
+        fallback_payload = dict(payload)
+        fallback_payload["model"] = fallback_model
+        logger.warning(
+            "[AI] Gemini primary unavailable (%s); switching to free-only OpenRouter fallback.",
+            str(primary_error)[:100],
+        )
+        answer, tokens = await OpenRouterFreeProvider().complete(
+            session, fallback_payload,
+            timeout_seconds=max(3, min(int(timeout_seconds), 45)),
+        )
+        if not answer:
+            raise AIProviderUnavailable("openrouter_no_text_candidate")
+        return answer, tokens, "OpenRouter Free", fallback_model
+
+
 async def request_with_fallback(
     session, payload: dict, *, timeout_seconds: float, retry_count: int,
     complete, logger,
