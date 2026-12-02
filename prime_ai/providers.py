@@ -399,9 +399,11 @@ async def complete_with_retries(
 
 async def request_with_fallback(
     session, payload: dict, *, timeout_seconds: float, retry_count: int,
-    complete, logger,
+    complete, logger, on_model_used=None,
 ) -> tuple[str, int | None]:
     """Try the primary model and fallback within one caller-visible time budget."""
+    request_payload = dict(payload)
+    primary_model = str(request_payload.get("model") or PROVIDER_MODEL)
     total_budget = max(0.01, float(timeout_seconds))
     requested_retries = max(0, min(int(retry_count), 3))
     primary_share = 0.70
@@ -439,38 +441,40 @@ async def request_with_fallback(
     try:
         async with asyncio.timeout(total_budget):
             try:
+                if callable(on_model_used):
+                    on_model_used(primary_model)
                 async with asyncio.timeout(primary_budget):
                     return await complete(
-                        session, payload,
+                        session, request_payload,
                         timeout_seconds=per_attempt_timeout,
                         retry_count=effective_retries,
                     )
             except AIProviderUnavailable as primary_error:
                 if (
                     primary_error.status_code not in FALLBACK_PROVIDER_STATUSES
-                    or payload["model"] == FALLBACK_PROVIDER_MODEL
+                    or primary_model == FALLBACK_PROVIDER_MODEL
                 ):
                     raise
                 logger.warning(
                     "[AI] Gemini model %s returned a retryable API status; "
                     "trying fallback model %s.",
-                    payload["model"], FALLBACK_PROVIDER_MODEL,
+                    primary_model, FALLBACK_PROVIDER_MODEL,
                 )
             except asyncio.TimeoutError:
-                if payload["model"] == FALLBACK_PROVIDER_MODEL:
+                if primary_model == FALLBACK_PROVIDER_MODEL:
                     raise
                 logger.warning(
                     "[AI] Gemini primary model %s timed out within its budget; "
                     "trying fallback model %s.",
-                    payload["model"], FALLBACK_PROVIDER_MODEL,
+                    primary_model, FALLBACK_PROVIDER_MODEL,
                 )
             except aiohttp.ClientError as primary_transport_error:
-                if payload["model"] == FALLBACK_PROVIDER_MODEL:
+                if primary_model == FALLBACK_PROVIDER_MODEL:
                     raise
                 logger.warning(
                     "[AI] Gemini primary model %s had a transport error (%s); "
                     "trying fallback model %s.",
-                    payload["model"],
+                    primary_model,
                     type(primary_transport_error).__name__,
                     FALLBACK_PROVIDER_MODEL,
                 )
@@ -479,9 +483,12 @@ async def request_with_fallback(
             # The reserved share is an upper bound, not extra time past the
             # request deadline. This also keeps short custom test budgets valid.
             fallback_timeout = min(fallback_budget, remaining)
-            payload["model"] = FALLBACK_PROVIDER_MODEL
+            fallback_payload = dict(request_payload)
+            fallback_payload["model"] = FALLBACK_PROVIDER_MODEL
+            if callable(on_model_used):
+                on_model_used(FALLBACK_PROVIDER_MODEL)
             return await complete(
-                session, payload, timeout_seconds=fallback_timeout,
+                session, fallback_payload, timeout_seconds=fallback_timeout,
                 retry_count=0,
             )
     except asyncio.TimeoutError:
