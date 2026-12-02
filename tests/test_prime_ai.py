@@ -17,6 +17,7 @@ import prime_ai_intelligence
 import prime_ai_knowledge
 import prime_ai_persistence
 import prime_ai_service as ai
+import prime_ai.providers as ai_providers
 import web_server as ws
 from cogs.ai_tools import (
     AITools,
@@ -1782,13 +1783,13 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
 
         normalized = prime_ai_control.normalize_control_settings(legacy)
 
-        self.assertEqual(normalized["provider"]["name"], "OpenRouter Free")
-        self.assertEqual(normalized["provider"]["model"], "openrouter/free")
+        self.assertEqual(normalized["provider"]["name"], "Google Gemini")
+        self.assertTrue(normalized["provider"]["model"].startswith("gemini-"))
 
-    def test_free_provider_settings_reject_paid_models(self):
+    def test_primary_provider_settings_reject_non_gemini_models(self):
         paid_config = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
         paid_config["provider"]["model"] = "google/gemini-pro"
-        with self.assertRaisesRegex(ValueError, "openrouter_free_model_required"):
+        with self.assertRaisesRegex(ValueError, "gemini_model_required"):
             prime_ai_control.normalize_control_settings(paid_config)
 
     def test_provider_default_retry_budget_is_bounded(self):
@@ -1800,7 +1801,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_provider_timeout_is_capped_at_45_seconds(self):
         config = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
         config["provider"]["timeout_seconds"] = 120
-        request = AsyncMock(return_value=("answer", 3))
+        request = AsyncMock(return_value=("answer", 3, "Google Gemini", "gemini-test-model"))
 
         with (
             patch.object(ai, "get_settings", new=AsyncMock(return_value=ai._default_settings())),
@@ -1809,7 +1810,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
                 new=AsyncMock(return_value={"config": config}),
             ),
             patch.object(ai, "list_context_memories", new=AsyncMock(return_value=[])),
-            patch.object(ai, "request_with_openrouter_fallback", request),
+            patch.object(ai, "request_with_gemini_openrouter_fallback", request),
             patch.object(ai, "record_audit", new=AsyncMock()),
             patch.object(prime_ai_control, "record_request", new=AsyncMock()),
         ):
@@ -1823,6 +1824,74 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(answer, "answer")
         self.assertEqual(request.await_args.kwargs["timeout_seconds"], 45)
+        self.assertEqual(request.await_args.kwargs["allow_fallback"], True)
+
+    async def test_gemini_primary_is_used_before_free_fallback(self):
+        primary = AsyncMock(return_value=("Gemini answer", 9))
+        fallback = AsyncMock(return_value=("Fallback answer", 4))
+        with (
+            patch.object(ai_providers, "complete_with_retries", primary),
+            patch.object(ai_providers.OpenRouterFreeProvider, "complete", fallback),
+            patch.dict(os.environ, {
+                "GEMINI_API_KEY": "test-gemini",
+                "OPENROUTER_API_KEY": "test-openrouter",
+                "OPENROUTER_FREE_MODEL": "openrouter/free",
+            }),
+        ):
+            result = await ai_providers.request_with_gemini_openrouter_fallback(
+                FakeProviderSession(),
+                {"model": "gemini-test-model", "messages": [{"role": "user", "content": "hello"}]},
+                timeout_seconds=30, retry_count=0, logger=ai.LOGGER, allow_fallback=True,
+            )
+        self.assertEqual(result, ("Gemini answer", 9, "Google Gemini", "gemini-test-model"))
+        fallback.assert_not_awaited()
+
+    async def test_gemini_failure_switches_only_to_openrouter_free(self):
+        primary = AsyncMock(side_effect=ai.AIProviderUnavailable(
+            "gemini_status_503", status_code=503,
+        ))
+        fallback = AsyncMock(return_value=("Free fallback answer", 6))
+        with (
+            patch.object(ai_providers, "complete_with_retries", primary),
+            patch.object(ai_providers.OpenRouterFreeProvider, "complete", fallback),
+            patch.dict(os.environ, {
+                "GEMINI_API_KEY": "test-gemini",
+                "OPENROUTER_API_KEY": "test-openrouter",
+                "OPENROUTER_FREE_MODEL": "openrouter/free",
+            }),
+        ):
+            result = await ai_providers.request_with_gemini_openrouter_fallback(
+                FakeProviderSession(),
+                {"model": "gemini-test-model", "messages": [{"role": "user", "content": "hello"}]},
+                timeout_seconds=30, retry_count=0, logger=ai.LOGGER, allow_fallback=True,
+            )
+        self.assertEqual(result, ("Free fallback answer", 6, "OpenRouter Free", "openrouter/free"))
+        self.assertEqual(fallback.await_args.args[1]["model"], "openrouter/free")
+
+    async def test_gemini_failure_does_not_fallback_for_binary_media(self):
+        primary = AsyncMock(side_effect=ai.AIProviderUnavailable(
+            "gemini_status_503", status_code=503,
+        ))
+        fallback = AsyncMock(return_value=("should not run", 1))
+        with (
+            patch.object(ai_providers, "complete_with_retries", primary),
+            patch.object(ai_providers.OpenRouterFreeProvider, "complete", fallback),
+            patch.dict(os.environ, {
+                "GEMINI_API_KEY": "test-gemini",
+                "OPENROUTER_API_KEY": "test-openrouter",
+            }),
+        ):
+            with self.assertRaises(ai.AIProviderUnavailable):
+                await ai_providers.request_with_gemini_openrouter_fallback(
+                    FakeProviderSession(),
+                    {"model": "gemini-test-model", "messages": [
+                        {"role": "user", "content": "describe", "media_parts": [
+                            {"type": "image", "mime_type": "image/png", "data": "aGVsbG8="}
+                        ]}
+                    ]},
+                    timeout_seconds=30, retry_count=0, logger=ai.LOGGER, allow_fallback=True,
+                )
+        fallback.assert_not_awaited()
 
     async def test_provider_gate_bounds_running_and_waiting_requests(self):
         gate = ai._BoundedProviderGate(
