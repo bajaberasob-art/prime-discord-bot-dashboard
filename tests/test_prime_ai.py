@@ -1903,6 +1903,29 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(profile["last_intent"], "CHAT")
         self.assertEqual(profile["last_topic"], "design")
 
+    async def test_missing_free_provider_key_fails_closed_without_gemini(self):
+        session = FakeProviderSession()
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}), patch.object(
+            ai.GEMINI_PROVIDER, "complete", new_callable=AsyncMock,
+        ) as paid_gemini:
+            with self.assertRaisesRegex(ai.AIProviderUnavailable, "no_free_text_provider_configured"):
+                await ai.generate_response(
+                    session, 100000000000000083, 100000000000000084,
+                    300000000000000085, "Hello PRIME AI.",
+                )
+        self.assertEqual(session.post_count, 0)
+        paid_gemini.assert_not_awaited()
+
+    async def test_free_provider_paid_model_override_is_blocked(self):
+        session = FakeProviderSession()
+        with patch.dict(os.environ, {"OPENROUTER_FREE_MODEL": "google/gemini-pro"}):
+            with self.assertRaisesRegex(ai.AIProviderUnavailable, "openrouter_paid_model_blocked"):
+                await ai.generate_response(
+                    session, 100000000000000086, 100000000000000087,
+                    300000000000000088, "Hello PRIME AI.",
+                )
+        self.assertEqual(session.post_count, 0)
+
     async def test_free_provider_failure_never_falls_back_to_paid_gemini(self):
         session = FakeProviderSession(status=503)
         with patch.object(
