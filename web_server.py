@@ -241,14 +241,20 @@ def current_session(req):
     return SESSIONS.get(req.cookies.get("bot_session"))
 
 
-def bot_invite_url() -> str | None:
-    """Build the public Discord install link without exposing any secret."""
+def bot_invite_url(guild_id: str | int | None = None) -> str | None:
+    """Build a public install link, optionally targeting one authorized guild."""
     if not C_ID:
         return None
-    return (
-        f"{DISCORD_AUTHORIZE}?"
-        f"{urlencode({'client_id': C_ID, 'scope': 'bot applications.commands', 'permissions': BOT_INVITE_PERMISSIONS})}"
-    )
+    params = {
+        "client_id": C_ID,
+        "scope": "bot applications.commands",
+        "permissions": BOT_INVITE_PERMISSIONS,
+    }
+    if guild_id is not None:
+        raw_guild_id = str(guild_id)
+        if raw_guild_id.isdigit() and 15 <= len(raw_guild_id) <= 22:
+            params.update({"guild_id": raw_guild_id, "disable_guild_select": "true"})
+    return f"{DISCORD_AUTHORIZE}?{urlencode(params)}"
 
 
 def request_bot(request) -> discord.Client | None:
@@ -411,8 +417,24 @@ async def resolve_dashboard_member(guild, user_id: int):
         return None
 
 
-def dashboard_guild_payload(guild, member=None, oauth_data=None) -> dict:
+def dashboard_guild_payload(
+    guild=None,
+    member=None,
+    oauth_data=None,
+    *,
+    bot_present: bool = True,
+) -> dict:
+    """Build a safe guild entry from OAuth data, with bot membership as metadata."""
+    oauth_data = oauth_data if isinstance(oauth_data, dict) else {}
+    guild_id = str(getattr(guild, "id", oauth_data.get("id", "")))
     icon = getattr(guild, "icon", None)
+    icon_url = icon.url if icon else None
+    if not icon_url and oauth_data.get("icon"):
+        extension = "gif" if str(oauth_data["icon"]).startswith("a_") else "png"
+        icon_url = (
+            f"https://cdn.discordapp.com/icons/{guild_id}/"
+            f"{oauth_data['icon']}.{extension}?size=128"
+        )
     try:
         is_owner = bool(
             member
@@ -420,13 +442,16 @@ def dashboard_guild_payload(guild, member=None, oauth_data=None) -> dict:
             == int(getattr(guild, "owner_id", 0) or 0)
         )
     except (TypeError, ValueError):
-        is_owner = bool(oauth_data and oauth_data.get("owner") is True)
+        is_owner = False
+    is_owner = is_owner or oauth_data.get("owner") is True
     return {
-        "id": str(guild.id),
-        "name": str(getattr(guild, "name", guild.id)),
+        "id": guild_id,
+        "name": str(getattr(guild, "name", None) or oauth_data.get("name") or guild_id),
         "members": getattr(guild, "member_count", None),
-        "icon": icon.url if icon else None,
-        "is_owner": is_owner or bool(oauth_data and oauth_data.get("owner") is True),
+        "icon": icon_url,
+        "is_owner": is_owner,
+        "bot_present": bool(bot_present),
+        "invite_url": bot_invite_url(guild_id) if not bot_present else None,
     }
 
 
@@ -437,65 +462,58 @@ async def verified_dashboard_guilds(
     *,
     guild_snapshot: tuple[list, bool] | None = None,
 ) -> list[dict]:
-    """Return mutual guilds authorized by live Discord membership data."""
-    oauth_by_id: dict[str, dict] = {}
-    for item in oauth_guilds or ():
-        try:
-            oauth_by_id[str(int(item["id"]))] = item
-        except (KeyError, TypeError, ValueError):
-            continue
-
+    """Return every OAuth-authorized guild and mark whether PRIME is installed."""
     if guild_snapshot is None:
         bot_guilds, snapshot_checked = await bot_guild_snapshot(bot)
     else:
         bot_guilds, snapshot_checked = guild_snapshot
-    if bot_guilds:
-        verified = []
-        get_guild = getattr(bot, "get_guild", None)
+
+    # OAuth's guild scope is the authoritative list of servers the signed-in
+    # user owns or can manage. Do not intersect it with the bot's guild list:
+    # doing so hid every manageable server where PRIME had not been invited yet.
+    if oauth_guilds is not None:
+        bot_by_id = {}
         for guild in bot_guilds:
             try:
-                guild_id = int(guild.id)
+                bot_by_id[str(int(guild.id))] = guild
             except (AttributeError, TypeError, ValueError):
                 continue
-            oauth_data = oauth_by_id.get(str(guild_id))
-            # OAuth guilds establish mutual membership. If a later session has
-            # no cached OAuth list, live bot membership remains authoritative.
-            if oauth_by_id and oauth_data is None:
+        get_guild = getattr(bot, "get_guild", None) if bot else None
+        verified = []
+        for oauth_data in oauth_guilds:
+            if not isinstance(oauth_data, dict) or not oauth_guild_allows_dashboard(oauth_data):
                 continue
-            # A REST-discovered guild may not yet exist in the gateway cache.
-            # Keep the verified REST object as a fallback instead of dropping it.
-            bot_guild = (get_guild(guild_id) if callable(get_guild) else None) or guild
-            member = await resolve_dashboard_member(bot_guild, user_id)
-            direct_access = bool(
-                member and member_allows_dashboard(member, bot_guild)
-            )
-            oauth_access = bool(oauth_data and oauth_guild_allows_dashboard(oauth_data))
-            if not direct_access and not oauth_access:
+            try:
+                guild_id = str(int(oauth_data["id"]))
+            except (KeyError, TypeError, ValueError):
                 continue
+            guild = bot_by_id.get(guild_id)
+            if guild is None and callable(get_guild):
+                guild = get_guild(int(guild_id))
             verified.append(
-                dashboard_guild_payload(bot_guild, member, oauth_data)
+                dashboard_guild_payload(
+                    guild,
+                    None,
+                    oauth_data,
+                    bot_present=guild is not None,
+                )
             )
         return verified
 
-    # If Discord REST or a ready gateway confirmed an empty list, do not fall
-    # back to OAuth guilds: that would expose guilds the bot may not belong to.
-    if snapshot_checked:
-        return []
-
-    # Compatibility fallback for older sessions/startup adapters without a
-    # discoverable bot guild snapshot.
+    # Older/local sessions without OAuth data can only use live bot membership.
     verified = []
     get_guild = getattr(bot, "get_guild", None) if bot else None
-    for oauth_data in oauth_guilds or ():
-        if not oauth_guild_allows_dashboard(oauth_data):
-            continue
+    for guild in bot_guilds:
         try:
-            guild_id = int(oauth_data["id"])
-        except (KeyError, TypeError, ValueError):
+            guild_id = int(guild.id)
+        except (AttributeError, TypeError, ValueError):
             continue
-        guild = get_guild(guild_id) if callable(get_guild) else None
-        if guild is not None:
-            verified.append(dashboard_guild_payload(guild, None, oauth_data))
+        bot_guild = (get_guild(guild_id) if callable(get_guild) else None) or guild
+        member = await resolve_dashboard_member(bot_guild, user_id)
+        if member and member_allows_dashboard(member, bot_guild):
+            verified.append(dashboard_guild_payload(bot_guild, member, bot_present=True))
+    if not bot_guilds and snapshot_checked:
+        return []
     return verified
 
 
