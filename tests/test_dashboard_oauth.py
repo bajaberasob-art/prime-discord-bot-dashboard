@@ -131,6 +131,9 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(query["client_id"], ["test-id"])
         self.assertEqual(query["scope"], ["bot applications.commands"])
         self.assertEqual(query["permissions"], [dashboard.BOT_INVITE_PERMISSIONS])
+        targeted = parse_qs(urlparse(dashboard.bot_invite_url("123456789012345678")).query)
+        self.assertEqual(targeted["guild_id"], ["123456789012345678"])
+        self.assertEqual(targeted["disable_guild_select"], ["true"])
 
     async def test_state_expiry_and_browser_binding(self):
         dashboard.STATES["old"] = time.time() - 301
@@ -358,19 +361,58 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(payload["session"]["bot_guilds_checked"])
         self.assertEqual(payload["session"]["connected_guilds_count"], 1)
 
-    async def test_confirmed_empty_bot_snapshot_does_not_trust_oauth_alone(self):
-        guild = SimpleNamespace(id=777, name="not-mutual", owner_id=42, member_count=4)
+    async def test_oauth_managed_guild_is_visible_even_when_bot_is_not_installed(self):
         live_bot = SimpleNamespace(
             guilds=[],
             is_ready=lambda: True,
-            get_guild=lambda guild_id: guild if guild_id == guild.id else None,
+            get_guild=lambda guild_id: None,
         )
         visible = await dashboard.verified_dashboard_guilds(
             live_bot,
             42,
-            [{"id": "777", "permissions": "8", "owner": False}],
+            [
+                {
+                    "id": "777",
+                    "name": "My managed server",
+                    "icon": None,
+                    "permissions": "8",
+                    "owner": False,
+                },
+                {
+                    "id": "778",
+                    "name": "No permission",
+                    "permissions": "0",
+                    "owner": False,
+                },
+            ],
         )
-        self.assertEqual(visible, [])
+        self.assertEqual([item["id"] for item in visible], ["777"])
+        self.assertEqual(visible[0]["name"], "My managed server")
+        self.assertFalse(visible[0]["bot_present"])
+        self.assertIn("guild_id=777", visible[0]["invite_url"])
+
+    async def test_oauth_guilds_include_installed_and_not_installed_servers(self):
+        installed = SimpleNamespace(
+            id=777, name="Installed server", owner_id=42, member_count=4, icon=None,
+        )
+        live_bot = SimpleNamespace(
+            guilds=[installed],
+            is_ready=lambda: True,
+            get_guild=lambda guild_id: installed if guild_id == installed.id else None,
+        )
+        visible = await dashboard.verified_dashboard_guilds(
+            live_bot,
+            42,
+            [
+                {"id": "777", "name": "Installed server", "permissions": "8", "owner": False},
+                {"id": "779", "name": "Not installed", "permissions": "32", "owner": False},
+            ],
+        )
+        self.assertEqual([item["id"] for item in visible], ["777", "779"])
+        self.assertTrue(visible[0]["bot_present"])
+        self.assertFalse(visible[1]["bot_present"])
+        self.assertIsNone(visible[0]["invite_url"])
+        self.assertIn("guild_id=779", visible[1]["invite_url"])
 
     async def test_unknown_bot_snapshot_is_not_treated_as_confirmed_empty(self):
         live_bot = SimpleNamespace(guilds=[], is_ready=lambda: False)
