@@ -662,6 +662,25 @@
     setBtn();
     const menu = el("div", { class: "popover", hidden: true });
     state.session.guilds.forEach((g) => {
+      if (g.bot_present === false) {
+        if (g.invite_url && state.session.bot_identity_matches_client === true) {
+          menu.append(
+            el(
+              "a",
+              {
+                class: "option",
+                href: g.invite_url,
+                target: "_blank",
+                rel: "noopener noreferrer",
+              },
+              guildIcon(g),
+              el("span", { class: "ell", text: g.name }),
+              el("small", { text: "إضافة PRIME" }),
+            ),
+          );
+        }
+        return;
+      }
       const o = el(
         "button",
         { class: "option", type: "button", onClick: () => chooseGuild(g.id) },
@@ -11795,7 +11814,64 @@
         if (error.message === "unauth") throw error;
         state.themeError = "theme_load_failed";
       }
-      if (!state.session.guilds?.length) {
+      const connectedGuilds = (state.session.guilds || []).filter(
+        (guild) => guild.bot_present !== false,
+      );
+      const pendingGuilds = (state.session.guilds || []).filter(
+        (guild) => guild.bot_present === false,
+      );
+      if (!connectedGuilds.length && pendingGuilds.length) {
+        const canInvite = state.session.bot_identity_matches_client === true;
+        app.replaceChildren(
+          el(
+            "main",
+            { class: "page" },
+            el(
+              "div",
+              { class: "empty access-empty" },
+              el("strong", { text: "سيرفراتك جاهزة لإضافة PRIME" }),
+              el("span", {
+                text: "وجدنا السيرفرات التي تملك فيها صلاحية الإدارة. أضف PRIME إلى السيرفر الذي تريد إدارة إعداداته.",
+              }),
+              el(
+                "div",
+                { class: "empty-actions" },
+                ...pendingGuilds.map((guild) =>
+                  canInvite && guild.invite_url
+                    ? el(
+                        "a",
+                        {
+                          class: "invite-button",
+                          href: guild.invite_url,
+                          target: "_blank",
+                          rel: "noopener noreferrer",
+                        },
+                        `إضافة PRIME إلى ${guild.name}`,
+                      )
+                    : el("span", {
+                        class: "empty-hint",
+                        text: guild.name,
+                      }),
+                ),
+                el("button", {
+                  class: "btn secondary",
+                  type: "button",
+                  text: "إعادة فحص السيرفرات",
+                  onClick: () => window.location.reload(),
+                }),
+              ),
+              !canInvite
+                ? el("small", {
+                    class: "empty-hint",
+                    text: "تعذر تأكيد هوية البوت الحالية. تحقق من CLIENT_ID قبل إرسال دعوات التثبيت.",
+                  })
+                : null,
+            ),
+          ),
+        );
+        return;
+      }
+      if (!connectedGuilds.length) {
         const inviteUrl = state.session.invite_url;
         const botReady = state.session.bot_ready === true;
         const guildsChecked = state.session.bot_guilds_checked === true;
@@ -11859,9 +11935,9 @@
       }
       const id = sessionStorage.getItem("dashboard-guild");
       loadGuild(
-        state.session.guilds.some((g) => g.id === id)
+        connectedGuilds.some((g) => g.id === id)
           ? id
-          : state.session.guilds[0].id,
+          : connectedGuilds[0].id,
       );
     } catch (e) {
       if (e.message !== "unauth")
