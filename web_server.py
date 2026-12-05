@@ -546,7 +546,7 @@ async def sync_session_guilds(request, session: dict) -> list[dict]:
     verified = await verified_dashboard_guilds(
         bot,
         user_id,
-        session.get("_oauth_guilds", []),
+        session.get("_oauth_guilds"),
         guild_snapshot=(bot_guilds, snapshot_checked),
     )
     session["guilds"] = verified
