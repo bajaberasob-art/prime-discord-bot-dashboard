@@ -131,8 +131,9 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(query["client_id"], ["test-id"])
         self.assertEqual(query["scope"], ["bot applications.commands"])
         self.assertEqual(query["permissions"], [dashboard.BOT_INVITE_PERMISSIONS])
-        targeted = parse_qs(urlsplit(dashboard.bot_invite_url("123456789012345678")).query)
-        self.assertEqual(targeted["guild_id"], ["123456789012345678"])
+        target_guild_id = "123456789012345678"
+        targeted = parse_qs(urlsplit(dashboard.bot_invite_url(target_guild_id)).query)
+        self.assertEqual(targeted["guild_id"], [target_guild_id])
         self.assertEqual(targeted["disable_guild_select"], ["true"])
 
     async def test_state_expiry_and_browser_binding(self):
@@ -166,7 +167,7 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
             int(response.cookies["bot_session"]["max-age"]),
             2_592_000,
         )
-        self.assertEqual([g["id"] for g in dashboard.SESSIONS[sid]["guilds"]], ["1", "3"])
+        self.assertEqual([g["id"] for g in dashboard.SESSIONS[sid]["guilds"]], ["1", "3", "4"])
         self.assertEqual((await dashboard.callback(callback_request)).status, 403)
         authenticated = request(cookies=f"bot_session={sid}")
         page = await dashboard.index(authenticated)
@@ -372,24 +373,24 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
             42,
             [
                 {
-                    "id": "777",
+                    "id": "777777777777777777",
                     "name": "My managed server",
                     "icon": None,
                     "permissions": "8",
                     "owner": False,
                 },
                 {
-                    "id": "778",
+                    "id": "778777777777777777",
                     "name": "No permission",
                     "permissions": "0",
                     "owner": False,
                 },
             ],
         )
-        self.assertEqual([item["id"] for item in visible], ["777"])
+        self.assertEqual([item["id"] for item in visible], ["777777777777777777"])
         self.assertEqual(visible[0]["name"], "My managed server")
         self.assertFalse(visible[0]["bot_present"])
-        self.assertIn("guild_id=777", visible[0]["invite_url"])
+        self.assertIn("guild_id=777777777777777777", visible[0]["invite_url"])
 
     async def test_oauth_guilds_include_installed_and_not_installed_servers(self):
         installed = SimpleNamespace(
@@ -405,14 +406,14 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
             42,
             [
                 {"id": "777", "name": "Installed server", "permissions": "8", "owner": False},
-                {"id": "779", "name": "Not installed", "permissions": "32", "owner": False},
+                {"id": "779777777777777777", "name": "Not installed", "permissions": "32", "owner": False},
             ],
         )
-        self.assertEqual([item["id"] for item in visible], ["777", "779"])
+        self.assertEqual([item["id"] for item in visible], ["777", "779777777777777777"])
         self.assertTrue(visible[0]["bot_present"])
         self.assertFalse(visible[1]["bot_present"])
         self.assertIsNone(visible[0]["invite_url"])
-        self.assertIn("guild_id=779", visible[1]["invite_url"])
+        self.assertIn("guild_id=779777777777777777", visible[1]["invite_url"])
 
     async def test_unknown_bot_snapshot_is_not_treated_as_confirmed_empty(self):
         live_bot = SimpleNamespace(guilds=[], is_ready=lambda: False)
