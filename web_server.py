@@ -799,6 +799,8 @@ async def callback(request):
                     "id": str(item.get("id")),
                     "permissions": str(item.get("permissions", 0)),
                     "owner": item.get("owner") is True,
+                    "name": str(item.get("name") or ""),
+                    "icon": item.get("icon"),
                 }
                 for item in guild_data
                 if isinstance(item, dict) and item.get("id") is not None
