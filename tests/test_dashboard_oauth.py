@@ -131,7 +131,7 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(query["client_id"], ["test-id"])
         self.assertEqual(query["scope"], ["bot applications.commands"])
         self.assertEqual(query["permissions"], [dashboard.BOT_INVITE_PERMISSIONS])
-        targeted = parse_qs(urlparse(dashboard.bot_invite_url("123456789012345678")).query)
+        targeted = parse_qs(urlsplit(dashboard.bot_invite_url("123456789012345678")).query)
         self.assertEqual(targeted["guild_id"], ["123456789012345678"])
         self.assertEqual(targeted["disable_guild_select"], ["true"])
 
