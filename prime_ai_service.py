@@ -1711,6 +1711,9 @@ async def generate_response(
         ),
     }
 
+    active_provider = prime_ai_control.PRIMARY_PROVIDER_NAME
+    active_model = active_primary_model
+
     async def record_outcome(result: str, details: str, tokens_used=None):
         if guild_id is None:
             return
@@ -1729,6 +1732,7 @@ async def generate_response(
                 guild_id, actor_id, channel_id, skill=skill, mode=mode,
                 result=result, latency_ms=int((time.monotonic() - started) * 1000),
                 tokens_used=tokens_used, error_reason=error_reason,
+                provider=active_provider, model=active_model,
             )
         except Exception:
             LOGGER.debug("Failed to record PRIME AI request metrics.", exc_info=True)
@@ -1756,8 +1760,6 @@ async def generate_response(
             raise AIProviderUnavailable("monthly_budget_exceeded", status_code=429)
 
     tokens_used = None
-    active_provider = prime_ai_control.PRIMARY_PROVIDER_NAME
-    active_model = active_primary_model
     try:
         timeout_seconds = max(3, min(int(provider.get("timeout_seconds", 30)), 45))
         gate_wait_started = time.perf_counter()
@@ -1810,6 +1812,8 @@ async def generate_response(
         )
         raise AIProviderUnavailable("provider_stack_connection_failed", status_code=503) from error
     except AIProviderUnavailable as error:
+        active_provider = str(getattr(error, "provider_name", active_provider) or active_provider)
+        active_model = str(getattr(error, "provider_model", active_model) or active_model)
         LOGGER.warning(
             "[AI] AI provider request failed status=%s reason=%s model=%s",
             error.status_code if error.status_code is not None else "n/a",
