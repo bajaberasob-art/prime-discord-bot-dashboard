@@ -215,7 +215,7 @@ class WelcomeStudioLayerTests(unittest.TestCase):
     def test_service_worker_cache_matches_welcome_editor_assets(self):
         server = (ROOT / "web_server.py").read_text(encoding="utf-8")
         index = (ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("prime-dashboard-shell-v69", server)
+        self.assertIn("prime-dashboard-shell-v70", server)
         import re
 
         index_assets = {
@@ -279,6 +279,48 @@ class WelcomeStudioLayerTests(unittest.TestCase):
                     count for count, rgb in colors if rgb != rendered.getpixel((0, 0))
                 )
                 self.assertGreater(non_background, 100)
+
+
+    def test_animated_gif_background_is_preserved_with_editor_layers(self):
+        first = Image.new("RGBA", (48, 32), (220, 30, 40, 255))
+        second = Image.new("RGBA", (48, 32), (20, 80, 220, 255))
+        source = BytesIO()
+        first.save(source, format="GIF", save_all=True, append_images=[second], duration=[80, 120], loop=0, disposal=2)
+        gif_data = source.getvalue()
+
+        output = Engagement._render_welcome_image(
+            self._avatar_bytes(), "Test Member", "Test Server", 42, "#7c3aed",
+            canvas_config={
+                "canvas_format": "auto",
+                "use_custom_background": True,
+                "_background_image_data": gif_data,
+                "elements": [{
+                    "id": "gif-overlay", "type": "shape", "x": 2, "y": 2,
+                    "width": 10, "height": 10, "fontSize": 24,
+                    "color": "#ffffff", "visible": True, "opacity": 100,
+                    "rotation": 0, "align": "left", "text": "",
+                }],
+            },
+            guild_id=123,
+        )
+        output.seek(0)
+        rendered = Image.open(output)
+        self.assertEqual(rendered.format, "GIF")
+        self.assertGreaterEqual(rendered.n_frames, 2)
+        rendered.seek(0)
+        first_frame = rendered.convert("RGB").getpixel((rendered.width - 5, rendered.height - 5))
+        rendered.seek(1)
+        second_frame = rendered.convert("RGB").getpixel((rendered.width - 5, rendered.height - 5))
+        self.assertNotEqual(first_frame, second_frame)
+
+    def test_welcome_editor_and_upload_api_advertise_gif_support(self):
+        editor = (ROOT / "dashboard" / "welcome-editor.js").read_text(encoding="utf-8")
+        server = (ROOT / "web_server.py").read_text(encoding="utf-8")
+        self.assertIn("image/gif", editor)
+        self.assertIn("image/gif", server)
+        self.assertIn("too_many_frames", server)
+        self.assertIn("gif_too_large_to_process", server)
+        self.assertIn('filename="prime-welcome.gif"', (ROOT / "cogs" / "engagement.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
