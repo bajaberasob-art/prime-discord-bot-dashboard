@@ -1738,9 +1738,11 @@ class PrimeAIUnderstandingTests(unittest.IsolatedAsyncioTestCase):
 class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.original_db_name = database.DB_NAME
+        self.original_groq_api_key = os.environ.get("GROQ_API_KEY")
         self.original_gemini_api_key = os.environ.get("GEMINI_API_KEY")
         self.original_openrouter_api_key = os.environ.get("OPENROUTER_API_KEY")
         self.original_openrouter_model = os.environ.get("OPENROUTER_FREE_MODEL")
+        os.environ["GROQ_API_KEY"] = "prime-ai-test-groq-key"
         os.environ["GEMINI_API_KEY"] = "prime-ai-test-key"
         os.environ["OPENROUTER_API_KEY"] = "prime-ai-test-key"
         os.environ["OPENROUTER_FREE_MODEL"] = "openrouter/free"
@@ -1755,6 +1757,10 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         database.DB_NAME = self.original_db_name
+        if self.original_groq_api_key is None:
+            os.environ.pop("GROQ_API_KEY", None)
+        else:
+            os.environ["GROQ_API_KEY"] = self.original_groq_api_key
         if self.original_gemini_api_key is None:
             os.environ.pop("GEMINI_API_KEY", None)
         else:
