@@ -1024,7 +1024,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v69";
+    return """const CACHE = "prime-dashboard-shell-v70";
 const STATIC = [
   "./",
   "./static/app.css?v=level-card-media-upload-1",
@@ -1037,8 +1037,8 @@ const STATIC = [
   "./static/temp-voice.js?v=temp-voice-5",
   "./static/interactive-info-panel.css?v=iip-3",
   "./static/interactive-info-panel.js?v=iip-4",
-  "./static/welcome-editor.css?v=welcome-editor-14",
-  "./static/welcome-editor.js?v=welcome-editor-14",
+  "./static/welcome-editor.css?v=welcome-editor-15",
+  "./static/welcome-editor.js?v=welcome-editor-15",
   "./static/leveling-card-assets.css?v=phase7",
   "./static/ai-control.js?v=prime-ai-free-provider-1",
   "./static/ai-magic-island.js?v=prime-ai-usage-1",
@@ -5049,9 +5049,10 @@ WELCOME_BACKGROUND_MAX_PIXELS = 6_000_000
 # This keeps the dashboard and bot renderer reading the same file after restarts.
 WELCOME_BACKGROUND_ROOT = Path(__file__).resolve().parent / "data" / "welcome-backgrounds"
 
-def _welcome_background_path(guild_id: int, slot: int = 1) -> Path:
+def _welcome_background_path(guild_id: int, slot: int = 1, extension: str = "png") -> Path:
     slot = max(1, min(4, int(slot)))
-    filename = f"{int(guild_id)}.png" if slot == 1 else f"{int(guild_id)}-{slot}.png"
+    extension = "gif" if str(extension).lower() == "gif" else "png"
+    filename = f"{int(guild_id)}.{extension}" if slot == 1 else f"{int(guild_id)}-{slot}.{extension}"
     return (WELCOME_BACKGROUND_ROOT / filename).resolve()
 
 
@@ -5074,17 +5075,22 @@ async def api_get_welcome_background(req):
         return json_error(400, "invalid_background_slot", fields={"slot": "اختر خانة من 1 إلى 4."})
     image_data = await get_welcome_background_asset(guild.id, slot=slot)
     if image_data:
-        return web.Response(body=image_data, content_type="image/png", headers={"Cache-Control": "private, no-cache, must-revalidate"})
+        content_type = "image/gif" if image_data.startswith((b"GIF87a", b"GIF89a")) else "image/png"
+        return web.Response(body=image_data, content_type=content_type, headers={"Cache-Control": "private, no-cache, must-revalidate"})
     # Migrate older file-only images to durable storage without clobbering other slots.
-    path = _welcome_background_path(guild.id, slot)
-    if path.is_file():
+    path = next((candidate for candidate in (
+        _welcome_background_path(guild.id, slot, "gif"),
+        _welcome_background_path(guild.id, slot, "png"),
+    ) if candidate.is_file()), None)
+    if path is not None:
         try:
             image_data = path.read_bytes()
             await save_welcome_background_asset(guild.id, image_data, slot=slot)
         except (OSError, ValueError):
             logger.exception("Could not migrate Welcome Studio background slot %s for guild %s", slot, guild.id)
             raise web.HTTPInternalServerError(text="background_migration_failed")
-        return web.Response(body=image_data, content_type="image/png", headers={"Cache-Control": "private, no-cache, must-revalidate"})
+        content_type = "image/gif" if path.suffix.lower() == ".gif" else "image/png"
+        return web.Response(body=image_data, content_type=content_type, headers={"Cache-Control": "private, no-cache, must-revalidate"})
     raise web.HTTPNotFound()
 
 @routes.post("/api/guild/{guild_id}/onboarding/welcome-background")
@@ -5102,8 +5108,8 @@ async def api_upload_welcome_background(req):
         if part is None or part.name != "file" or not part.filename:
             return json_error(400, "missing_image", fields={"file": "اختر صورة أولاً."})
         declared_mime = (part.headers.get("Content-Type") or "").lower().split(";", 1)[0].strip()
-        if declared_mime not in {"image/png", "image/jpeg", "image/webp"}:
-            return json_error(415, "unsupported_image_type", fields={"file": "الصيغ المدعومة PNG وJPG وWEBP فقط."})
+        if declared_mime not in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
+            return json_error(415, "unsupported_image_type", fields={"file": "الصيغ المدعومة PNG وJPG وWEBP وGIF فقط."})
         data = bytearray()
         while True:
             chunk = await part.read_chunk(size=64 * 1024)
@@ -5113,7 +5119,6 @@ async def api_upload_welcome_background(req):
             if len(data) > WELCOME_BACKGROUND_MAX_BYTES:
                 return json_error(413, "image_too_large", fields={"file": "الحد الأقصى لحجم الخلفية 15 ميجابايت."})
     except (ConnectionResetError, asyncio.IncompleteReadError, aiohttp.ClientPayloadError):
-        # The browser or proxy closed the upload stream. The old background remains untouched.
         logger.info("Welcome background upload disconnected before completion for guild %s", guild.id)
         return web.Response(status=499, text="upload_disconnected")
     if not data:
@@ -5121,35 +5126,46 @@ async def api_upload_welcome_background(req):
     from PIL import Image, ImageOps
     import io
     try:
-        image = Image.open(io.BytesIO(bytes(data)))
-        if image.format not in {"PNG", "JPEG", "WEBP"}:
-            return json_error(415, "unsupported_image_type", fields={"file": "الصيغ المدعومة PNG وJPG وWEBP فقط."})
-        if (
-            image.width < 1 or image.height < 1
-            or image.width > 12000 or image.height > 12000
-            or image.width * image.height > 60_000_000
-        ):
-            return json_error(400, "invalid_image_dimensions", fields={"file": "أبعاد الصورة غير مناسبة للمعالجة (الحد الأقصى 12000 بكسل لكل ضلع و60 مليون بكسل إجمالاً)."})
-        image.verify()
-        image = Image.open(io.BytesIO(bytes(data)))
-        image = ImageOps.exif_transpose(image)
-        # The final Discord card is at most 1200px wide. Normalize very large
-        # source images once, preserving their ratio, so four saved slots do not
-        # inflate the persistent SQLite database with unnecessary full-resolution PNGs.
-        if image.width * image.height > WELCOME_BACKGROUND_MAX_PIXELS:
-            scale = (WELCOME_BACKGROUND_MAX_PIXELS / (image.width * image.height)) ** 0.5
-            resized = (
-                max(1, int(round(image.width * scale))),
-                max(1, int(round(image.height * scale))),
-            )
-            image = image.resize(resized, Image.Resampling.LANCZOS)
-        if image.mode not in {"RGB", "RGBA"}:
-            image = image.convert("RGBA" if ("A" in image.getbands() or "transparency" in image.info) else "RGB")
-        output = io.BytesIO()
-        image.save(output, format="PNG", optimize=True)
+        raw_bytes = bytes(data)
+        image = Image.open(io.BytesIO(raw_bytes))
+        if image.format not in {"PNG", "JPEG", "WEBP", "GIF"}:
+            return json_error(415, "unsupported_image_type", fields={"file": "الصيغ المدعومة PNG وJPG وWEBP وGIF فقط."})
+        if declared_mime == "image/gif" and image.format != "GIF":
+            return json_error(400, "mime_mismatch", fields={"file": "محتوى الملف لا يطابق صيغة GIF."})
+        if image.width < 1 or image.height < 1 or image.width > 12000 or image.height > 12000 or image.width * image.height > 60000000:
+            return json_error(400, "invalid_image_dimensions", fields={"file": "أبعاد الصورة غير مناسبة للمعالجة."})
+        if image.format == "GIF":
+            frame_count = int(getattr(image, "n_frames", 1) or 1)
+            if frame_count > 50:
+                return json_error(400, "too_many_frames", fields={"file": "ملف GIF يتجاوز الحد المسموح وهو 50 إطاراً."})
+            total_pixels = 0
+            for frame_index in range(frame_count):
+                image.seek(frame_index)
+                frame_width, frame_height = image.size
+                total_pixels += frame_width * frame_height
+                if frame_width < 1 or frame_height < 1 or frame_width > 12000 or frame_height > 12000 or frame_width * frame_height > WELCOME_BACKGROUND_MAX_PIXELS or total_pixels > 36000000:
+                    return json_error(400, "gif_too_large_to_process", fields={"file": "أبعاد أو عدد إطارات GIF أكبر من الحد الآمن."})
+                image.load()
+            normalized_image = raw_bytes
+            output_width, output_height = image.size
+            output_extension, output_type = "gif", "image/gif"
+        else:
+            image.verify()
+            image = Image.open(io.BytesIO(raw_bytes))
+            image = ImageOps.exif_transpose(image)
+            if image.width * image.height > WELCOME_BACKGROUND_MAX_PIXELS:
+                scale = (WELCOME_BACKGROUND_MAX_PIXELS / (image.width * image.height)) ** 0.5
+                resized = (max(1, int(round(image.width * scale))), max(1, int(round(image.height * scale))))
+                image = image.resize(resized, Image.Resampling.LANCZOS)
+            if image.mode not in {"RGB", "RGBA"}:
+                image = image.convert("RGBA" if ("A" in image.getbands() or "transparency" in image.info) else "RGB")
+            output = io.BytesIO()
+            image.save(output, format="PNG", optimize=True)
+            normalized_image = output.getvalue()
+            output_width, output_height = image.size
+            output_extension, output_type = "png", "image/png"
     except (OSError, ValueError, Image.DecompressionBombError):
         return json_error(400, "invalid_image", fields={"file": "الملف ليس صورة سليمة أو تعذر قراءته."})
-    normalized_image = output.getvalue()
     try:
         await save_welcome_background_asset(guild.id, normalized_image, slot=slot)
     except Exception:
@@ -5158,14 +5174,16 @@ async def api_upload_welcome_background(req):
     # Mirror the durable asset for compatibility with older bot versions during rollout.
     # The DB commit is authoritative; a non-writable file cache is not an upload failure.
     try:
-        path = _welcome_background_path(guild.id, slot)
+        path = _welcome_background_path(guild.id, slot, output_extension)
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".png.tmp")
+        temporary = path.with_suffix(path.suffix + ".tmp")
         temporary.write_bytes(normalized_image)
         temporary.replace(path)
+        stale_extension = "gif" if output_extension == "png" else "png"
+        _welcome_background_path(guild.id, slot, stale_extension).unlink(missing_ok=True)
     except OSError:
         logger.warning("Welcome background saved in SQLite but file cache could not be refreshed for guild %s", guild.id, exc_info=True)
-    return web.json_response({"ok": True, "url": f"/api/guild/{guild.id}/onboarding/welcome-background?slot={slot}", "slot": slot, "size": len(normalized_image), "width": image.width, "height": image.height, "persisted": True})
+    return web.json_response({"ok": True, "url": f"/api/guild/{guild.id}/onboarding/welcome-background?slot={slot}", "slot": slot, "size": len(normalized_image), "width": output_width, "height": output_height, "format": output_extension, "content_type": output_type, "persisted": True})
 
 @routes.delete("/api/guild/{guild_id}/onboarding/welcome-background")
 async def api_delete_welcome_background(req):
@@ -5176,7 +5194,8 @@ async def api_delete_welcome_background(req):
         return json_error(400, "invalid_background_slot", fields={"slot": "اختر خانة من 1 إلى 4."})
     try:
         await delete_welcome_background_asset(guild.id, slot=slot)
-        _welcome_background_path(guild.id, slot).unlink(missing_ok=True)
+        _welcome_background_path(guild.id, slot, "png").unlink(missing_ok=True)
+        _welcome_background_path(guild.id, slot, "gif").unlink(missing_ok=True)
     except Exception:
         logger.exception("Could not delete Welcome Studio background slot %s for guild %s", slot, guild.id)
         return json_error(500, "background_delete_failed")
