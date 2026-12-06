@@ -5622,21 +5622,17 @@ async def api_get_prime_ai_control(req):
             "is_bot_owner": is_bot_owner,
             "provider_status": (
                 "configured"
-                if (
-                    os.getenv("OPENROUTER_API_KEY", "").strip()
-                    and (
-                        (os.getenv("OPENROUTER_FREE_MODEL", "").strip() or str(
-                            snapshot["config"].get("provider", {}).get("model", "openrouter/free")
-                        ).strip()) == "openrouter/free"
-                        or (os.getenv("OPENROUTER_FREE_MODEL", "").strip() or str(
-                            snapshot["config"].get("provider", {}).get("model", "openrouter/free")
-                        ).strip()).endswith(":free")
-                    )
-                )
-                else "invalid_model"
-                if os.getenv("OPENROUTER_API_KEY", "").strip()
+                if os.getenv("GROQ_API_KEY", "").strip() or os.getenv("OPENROUTER_API_KEY", "").strip()
                 else "missing"
             ),
+            "provider_fallbacks": {
+                "groq_primary": bool(os.getenv("GROQ_API_KEY", "").strip()),
+                "openrouter_free": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
+                "gemini_enabled": (
+                    os.getenv("PRIME_AI_ALLOW_GEMINI_FALLBACK", "").strip() == "1"
+                    and bool(os.getenv("GEMINI_API_KEY", "").strip())
+                ),
+            },
         })
     except Exception:
         logger.exception("Failed to read PRIME AI control center for guild %s", guild.id)
@@ -6001,10 +5997,20 @@ async def api_prime_ai_sandbox(req):
         )
     except prime_ai_service.AIProviderUnavailable as error:
         reason = str(error or "")
-        if reason in {"no_free_text_provider_configured", "openrouter_api_key_missing"}:
+        if reason in {"no_free_provider_configured", "no_free_text_provider_configured", "groq_api_key_missing", "openrouter_api_key_missing"}:
             return json_error(
                 503, "ai_provider_not_configured",
-                message="لم يُضبط مفتاح OpenRouter المجاني. أضف OPENROUTER_API_KEY في متغيرات بيئة Discloud. لن يستخدم PRIME نموذجاً مدفوعاً.",
+                message="لم يُضبط أي مزوّد مجاني. أضف GROQ_API_KEY للمسار الأساسي وOPENROUTER_API_KEY للاحتياطي في متغيرات Discloud.",
+            )
+        if reason == "groq_model_not_allowed":
+            return json_error(
+                503, "ai_provider_misconfigured",
+                message="تم رفض نموذج Groq غير المعتمد. يستخدم PRIME النموذج المجاني المثبّت فقط.",
+            )
+        if reason == "gemini_fallback_disabled":
+            return json_error(
+                503, "ai_provider_not_configured",
+                message="Gemini هو الاحتياطي الثالث الاختياري ولا يعمل تلقائياً لتجنب أي تكلفة غير مقصودة. فعّله يدوياً فقط إذا كنت تقبل شروط الاستخدام والرسوم المحتملة.",
             )
         if reason == "openrouter_paid_model_blocked":
             return json_error(
@@ -6019,7 +6025,7 @@ async def api_prime_ai_sandbox(req):
         if error.status_code in {401, 403}:
             return json_error(
                 503, "ai_provider_auth_failed",
-                message="رفض OpenRouter المفتاح أو صلاحياته. تحقق من OPENROUTER_API_KEY في Discloud.",
+                message="رفض مزوّد الذكاء المفتاح أو صلاحياته. تحقق من GROQ_API_KEY وOPENROUTER_API_KEY في Discloud.",
             )
         if error.status_code == 404:
             return json_error(
@@ -6031,7 +6037,7 @@ async def api_prime_ai_sandbox(req):
                 429, "ai_provider_rate_limited",
                 message="انتهت الحصة المجانية أو بلغ المزوّد حد الطلبات. لن يتحول PRIME إلى نموذج مدفوع.",
             )
-        if error.status_code == 504 or reason == "openrouter_timeout":
+        if error.status_code == 504 or reason in {"openrouter_timeout", "provider_stack_timeout"}:
             return json_error(
                 504, "ai_provider_timeout",
                 message="انتهت مهلة المزوّد المجاني. حاول لاحقاً؛ لم يتم التحويل إلى نموذج مدفوع.",
@@ -6363,8 +6369,12 @@ async def api_test_prime_ai(req):
         )
     except prime_ai_service.AIProviderUnavailable as error:
         reason = str(error or "")
-        if reason in {"no_free_text_provider_configured", "openrouter_api_key_missing"}:
-            return json_error(503, "ai_provider_not_configured", message="لم يُضبط OPENROUTER_API_KEY في متغيرات بيئة Discloud. لن يستخدم PRIME نموذجاً مدفوعاً.")
+        if reason in {"no_free_provider_configured", "no_free_text_provider_configured", "groq_api_key_missing", "openrouter_api_key_missing"}:
+            return json_error(503, "ai_provider_not_configured", message="لم يُضبط أي مزوّد مجاني. أضف GROQ_API_KEY للمسار الأساسي وOPENROUTER_API_KEY للاحتياطي في متغيرات Discloud.")
+        if reason == "groq_model_not_allowed":
+            return json_error(503, "ai_provider_misconfigured", message="تم رفض نموذج Groq غير المعتمد. يستخدم PRIME النموذج المجاني المثبّت فقط.")
+        if reason == "gemini_fallback_disabled":
+            return json_error(503, "ai_provider_not_configured", message="Gemini هو الاحتياطي الثالث الاختياري ولا يعمل تلقائياً لتجنب أي تكلفة غير مقصودة.")
         if reason == "openrouter_paid_model_blocked":
             return json_error(503, "ai_provider_misconfigured", message="النموذج المحدد ليس مجانياً بشكل مؤكد. استخدم openrouter/free أو معرّفاً ينتهي بـ :free.")
         if reason == "openrouter_text_only":
@@ -6375,7 +6385,7 @@ async def api_test_prime_ai(req):
             return json_error(503, "ai_provider_model_unavailable", message="النموذج المجاني غير متاح حالياً. جرّب openrouter/free.")
         if error.status_code == 429:
             return json_error(429, "ai_provider_rate_limited", message="انتهت الحصة المجانية أو بلغ المزوّد حد الطلبات. لن يتحول PRIME إلى نموذج مدفوع.")
-        if error.status_code == 504 or reason == "openrouter_timeout":
+        if error.status_code == 504 or reason in {"openrouter_timeout", "provider_stack_timeout"}:
             return json_error(504, "ai_provider_timeout", message="انتهت مهلة المزوّد المجاني. حاول لاحقاً؛ لم يتم التحويل إلى نموذج مدفوع.")
         if error.status_code == 503:
             return json_error(503, "ai_provider_busy", message="المزوّد المجاني غير متاح مؤقتاً. لم يتم التحويل إلى نموذج مدفوع.")

@@ -11,11 +11,14 @@ from typing import Any
 import aiosqlite
 
 import database
-from prime_ai.providers import PROVIDER_MODEL, PROVIDER_NAME as LEGACY_PROVIDER_NAME
+from prime_ai.providers import (
+    PROVIDER_MODEL, PROVIDER_NAME,
+    PROVIDER_NAME as PRIMARY_PROVIDER_NAME,
+)
 
+LEGACY_PROVIDER_NAME = "Google Gemini"
 FREE_PROVIDER_NAME = "OpenRouter Free"
 FREE_PROVIDER_MODEL = "openrouter/free"
-PRIMARY_PROVIDER_NAME = LEGACY_PROVIDER_NAME
 PRIMARY_PROVIDER_MODEL = PROVIDER_MODEL
 
 
@@ -832,28 +835,24 @@ def normalize_control_settings(
     value["role_overrides"] = clean_roles
     provider = value["provider"]
     legacy_provider_names = {
-        "Pollinations", LEGACY_PROVIDER_NAME, FREE_PROVIDER_NAME, PRIMARY_PROVIDER_NAME,
+        "Pollinations", LEGACY_PROVIDER_NAME, FREE_PROVIDER_NAME,
+        PRIMARY_PROVIDER_NAME, "Groq",
     }
     original_provider_name = provider.get("name")
     if original_provider_name not in legacy_provider_names:
         raise ValueError("unsupported_provider")
+    # Migrate every previously saved Gemini/OpenRouter/Pollinations setting
+    # to the single pinned Groq free-tier model. The runtime independently
+    # enforces this model at the provider boundary.
     if original_provider_name != PRIMARY_PROVIDER_NAME:
-        # Existing guilds may still store OpenRouter Free or Pollinations;
-        # migrate those saved defaults to Gemini without admin intervention.
         provider["model"] = PRIMARY_PROVIDER_MODEL
     provider["name"] = PRIMARY_PROVIDER_NAME
     model = provider.get("model")
-    if allow_legacy_values and (
-        not isinstance(model, str) or not model.startswith("gemini-")
-    ):
+    if allow_legacy_values and model != PRIMARY_PROVIDER_MODEL:
         provider["model"] = PRIMARY_PROVIDER_MODEL
     model = provider.get("model")
-    if (
-        not isinstance(model, str)
-        or not _SAFE_MODEL_RE.fullmatch(model)
-        or not model.startswith("gemini-")
-    ):
-        raise ValueError("gemini_model_required")
+    if not isinstance(model, str) or model != PRIMARY_PROVIDER_MODEL:
+        raise ValueError("groq_model_required")
     if allow_legacy_values:
         for key, ceiling in (("timeout_seconds", 45), ("max_tokens", 1600)):
             if isinstance(provider.get(key), int) and not isinstance(provider.get(key), bool):
@@ -2108,6 +2107,14 @@ async def _ensure_usage_schema(db) -> None:
         await db.execute(
             "ALTER TABLE prime_ai_request_events ADD COLUMN error_reason TEXT NOT NULL DEFAULT ''"
         )
+    if "provider" not in columns:
+        await db.execute(
+            "ALTER TABLE prime_ai_request_events ADD COLUMN provider TEXT NOT NULL DEFAULT ''"
+        )
+    if "model" not in columns:
+        await db.execute(
+            "ALTER TABLE prime_ai_request_events ADD COLUMN model TEXT NOT NULL DEFAULT ''"
+        )
     await db.execute(
         "CREATE INDEX IF NOT EXISTS idx_prime_ai_usage_alerts_guild "
         "ON prime_ai_usage_alerts(guild_id, created_at DESC)"
@@ -2115,6 +2122,10 @@ async def _ensure_usage_schema(db) -> None:
     await db.execute(
         "CREATE INDEX IF NOT EXISTS idx_prime_ai_requests_result_time "
         "ON prime_ai_request_events(guild_id, result, created_at DESC)"
+    )
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_prime_ai_requests_provider_model "
+        "ON prime_ai_request_events(guild_id, provider, model, created_at DESC)"
     )
 
 
@@ -2174,6 +2185,7 @@ async def _evaluate_usage_alerts(db, guild_id: int, settings: dict) -> None:
         "SELECT COUNT(*) FROM prime_ai_request_events WHERE guild_id=? "
         "AND result!='success' AND (error_reason LIKE '%timeout%' "
         "OR error_reason LIKE '%transport_%' OR error_reason LIKE '%gemini_%' "
+        "OR error_reason LIKE '%groq_%' OR error_reason LIKE '%openrouter_%' "
         "OR error_reason LIKE '%provider_%') "
         "AND julianday(created_at) >= julianday('now', ?)",
         (int(guild_id), f"-{fail_window} minutes"),
@@ -2300,20 +2312,23 @@ async def record_request(
     latency_ms: int,
     tokens_used: int | None = None,
     error_reason: str = "",
+    provider: str = "",
+    model: str = "",
 ) -> None:
     async with database.connect(aiosqlite.Row) as db:
         await _ensure_usage_schema(db)
         await db.execute(
             "INSERT INTO prime_ai_request_events "
-            "(guild_id,user_id,channel_id,skill,mode,result,latency_ms,tokens_used,error_reason,created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "(guild_id,user_id,channel_id,skill,mode,result,latency_ms,tokens_used,error_reason,provider,model,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 int(guild_id), int(user_id) if user_id is not None else None,
                 int(channel_id) if channel_id is not None else None,
                 str(skill)[:80], str(mode)[:20], str(result)[:30],
                 max(0, min(int(latency_ms), 3_600_000)),
                 max(0, int(tokens_used)) if tokens_used is not None else None,
-                str(error_reason or "")[:120], timestamp(),
+                str(error_reason or "")[:120], str(provider or "")[:80],
+                str(model or "")[:120], timestamp(),
             ),
         )
         settings = await _usage_settings(db, guild_id)
@@ -2422,6 +2437,33 @@ async def get_analytics(guild_id: int) -> dict:
         ) as cur:
             totals = dict(await cur.fetchone())
         async with db.execute(
+            "SELECT COALESCE(NULLIF(provider,''),'غير محدد') AS provider, "
+            "COUNT(*) AS requests, "
+            "SUM(CASE WHEN result='success' THEN 1 ELSE 0 END) AS successful, "
+            "SUM(CASE WHEN result!='success' THEN 1 ELSE 0 END) AS failed, "
+            "AVG(latency_ms) AS avg_latency_ms, SUM(COALESCE(tokens_used,0)) AS tokens "
+            "FROM prime_ai_request_events WHERE guild_id=? "
+            "AND created_at >= datetime('now','-30 days') "
+            "GROUP BY provider ORDER BY requests DESC LIMIT 10",
+            (int(guild_id),),
+        ) as cur:
+            providers = [dict(row) for row in await cur.fetchall()]
+        async with db.execute(
+            "SELECT COALESCE(NULLIF(model,''),'غير محدد') AS model, "
+            "COALESCE(NULLIF(provider,''),'غير محدد') AS provider, "
+            "COALESCE(NULLIF(provider,''),'غير محدد') || ' / ' || "
+            "COALESCE(NULLIF(model,''),'غير محدد') AS model_label, "
+            "COUNT(*) AS requests, "
+            "SUM(CASE WHEN result='success' THEN 1 ELSE 0 END) AS successful, "
+            "SUM(CASE WHEN result!='success' THEN 1 ELSE 0 END) AS failed, "
+            "AVG(latency_ms) AS avg_latency_ms, SUM(COALESCE(tokens_used,0)) AS tokens "
+            "FROM prime_ai_request_events WHERE guild_id=? "
+            "AND created_at >= datetime('now','-30 days') "
+            "GROUP BY provider, model ORDER BY requests DESC LIMIT 12",
+            (int(guild_id),),
+        ) as cur:
+            models = [dict(row) for row in await cur.fetchall()]
+        async with db.execute(
             "SELECT skill, COUNT(*) AS requests FROM prime_ai_request_events "
             "WHERE guild_id=? AND created_at >= datetime('now','-30 days') "
             "GROUP BY skill ORDER BY requests DESC LIMIT 10",
@@ -2494,6 +2536,8 @@ async def get_analytics(guild_id: int) -> dict:
         "actions": actions,
         "moderation_events": moderation,
         "skills": skills,
+        "providers": providers,
+        "models": models,
         "channels": channels,
         "users": users,
         "budget": {

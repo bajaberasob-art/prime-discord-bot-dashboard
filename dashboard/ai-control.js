@@ -63,6 +63,7 @@
       isBotOwner: false,
       roles: [],
       providerStatus: "unknown",
+      providerFallbacks: {},
       memoryScope: "SERVER",
       memoryScopeId: "",
       memoryExpiresInDays: null,
@@ -1240,31 +1241,37 @@
       const provider = cfg.provider || {};
       const providerSection = controlDisclosure(
         "المزوّد",
-        "يستخدم PRIME AI Gemini كمزوّد أساسي، وOpenRouter Free كاحتياطي عند تعطل Gemini؛ لا تحفظ اللوحة مفاتيح المزوّد.",
+        "يستخدم PRIME Groq مع Qwen كمزوّد أساسي، ثم OpenRouter Free، ثم Gemini كاحتياطي ثالث اختياري. لا تحفظ اللوحة مفاتيح المزوّد.",
         false,
       );
       providerSection.content.append(el(
         "p",
         "prime-ai-help",
-        `المزوّد الأساسي: Google Gemini؛ الاحتياطي: OpenRouter Free؛ الحالة: ${
+        `المزوّد الأساسي: Groq / Qwen؛ الاحتياطي الأول: OpenRouter Free؛ Gemini احتياطي ثالث بعد تفعيله؛ الحالة: ${
           state.providerStatus === "configured"
             ? "مهيّأ"
             : state.providerStatus === "invalid_model"
               ? "معرّف النموذج غير مجاني أو غير صالح"
               : "غير مهيّأ"
-        }. أضف OPENROUTER_API_KEY في متغيرات بيئة Discloud. لن يتحول PRIME تلقائياً إلى نموذج مدفوع عند تعطل المسار المجاني.`,
+        }. أضف GROQ_API_KEY للمسار الأساسي وOPENROUTER_API_KEY للاحتياطي في متغيرات Discloud. Gemini لا يعمل تلقائياً لتجنب أي تكلفة غير مقصودة.`,
       ));
       providerSection.content.append(el(
         "p",
         "prime-ai-help",
-        "استخدم معرّف نموذج Gemini يبدأ بـ gemini-. عند تعطل Gemini ينتقل PRIME تلقائياً إلى OpenRouter Free للنص فقط؛ لا يتم استخدام أي نموذج مدفوع كاحتياطي.",
+        "يستخدم PRIME النموذج المجاني المثبّت qwen/qwen3.8-27b عبر Groq. OpenRouter Free يدعم النص فقط؛ الصور يمكن أن تمر عبر Groq، والملفات الصوتية/المتعددة الوسائط تحتاج تفعيل Gemini يدوياً عبر PRIME_AI_ALLOW_GEMINI_FALLBACK=1 وقد تخضع لرسوم.",
       ));
       const providerGrid = el("div", "prime-ai-control-grid");
       providerGrid.append(
-        controlInput("provider.model", "معرّف نموذج Gemini الأساسي", provider.model, { maxLength: 100 }),
+        el("p", "prime-ai-help", `النموذج الأساسي المثبّت: ${provider.model || "qwen/qwen3.8-27b"}؛ لا يمكن تغييره من اللوحة حتى لا يتم اختيار نموذج غير معتمد أو مدفوع.`),
         controlInput("provider.max_tokens", "حد الرموز", provider.max_tokens, { type: "number", min: 64, max: 1600, step: 1 }),
         controlInput("provider.timeout_seconds", "المهلة القصوى للطلب (ثانية)", provider.timeout_seconds, { type: "number", min: 3, max: 45, step: 1 }),
       );
+      const fallbackStatus = state.providerFallbacks || {};
+      providerSection.content.append(el(
+        "p",
+        "prime-ai-help",
+        `حالة المسارات: Groq ${fallbackStatus.groq_primary ? "مهيّأ" : "غير مهيّأ"}؛ OpenRouter Free ${fallbackStatus.openrouter_free ? "مهيّأ" : "غير مهيّأ"}؛ Gemini ${fallbackStatus.gemini_enabled ? "مفعّل" : "معطّل لحماية الميزانية"}.`,
+      ));
       providerSection.content.append(providerGrid);
       addControlSection("providers", providerSection);
 
@@ -1582,7 +1589,7 @@
       const budgetCard = el("section", "prime-ai-budget-panel");
       budgetCard.append(
         el("h3", "", "حصة الاستخدام والميزانية الشهرية"),
-        el("p", "prime-ai-budget-note", "المسار الأساسي Gemini API وقد يخضع لتسعير وحصص حساب Google؛ عند فشل Gemini ينتقل PRIME إلى OpenRouter Free فقط. لا ينتقل إلى نموذج مدفوع آخر."),
+        el("p", "prime-ai-budget-note", "المسار الأساسي Groq مع حصص الخطة المتاحة، ثم OpenRouter Free. Gemini احتياطي ثالث اختياري فقط بعد ضبط PRIME_AI_ALLOW_GEMINI_FALLBACK=1 وقد يخضع لرسوم؛ لا يتم تفعيله تلقائياً."),
       );
       const budgetNumbers = el("div", "prime-ai-budget-summary");
       [
@@ -1693,6 +1700,8 @@
         stats.append(idle);
       }
       const breakdowns = [
+        ["الطلبات حسب المزوّد", state.analytics && state.analytics.providers, "provider"],
+        ["الطلبات حسب النموذج", state.analytics && state.analytics.models, "model_label"],
         ["الطلبات حسب المهارة", state.analytics && state.analytics.skills, "skill"],
         ["الطلبات حسب القناة", state.analytics && state.analytics.channels, "channel_id"],
         ["الطلبات حسب العضو", state.analytics && state.analytics.users, "user_id"],
@@ -2421,6 +2430,7 @@
         state.roles = data.roles;
         state.isBotOwner = Boolean(data.is_bot_owner);
         state.providerStatus = String(data.provider_status || "unknown");
+        state.providerFallbacks = data.provider_fallbacks && typeof data.provider_fallbacks === "object" ? data.provider_fallbacks : {};
         state.controlLoaded = true;
         if (Array.isArray(data.operations)) {
           state.operations = data.operations;
@@ -3019,15 +3029,15 @@
           loadAudit();
         } else {
           const messages = {
-            ai_provider_not_configured: "لم يُضبط OPENROUTER_API_KEY في بيئة Discloud. لن يستخدم PRIME نموذجاً مدفوعاً.",
-            ai_provider_misconfigured: "معرّف نموذج Gemini غير صالح. استخدم معرّفاً يبدأ بـ gemini-.",
-            ai_provider_auth_failed: "رفض OpenRouter المفتاح أو صلاحياته. تحقق من المفتاح في Discloud ولوحة OpenRouter.",
-            ai_provider_model_unavailable: "نموذج Gemini المحدد غير متاح الآن. تحقق من اسم النموذج أو اترك القيمة الافتراضية.",
+            ai_provider_not_configured: "لم يُضبط مزوّد مجاني. أضف GROQ_API_KEY وOPENROUTER_API_KEY في بيئة Discloud.",
+            ai_provider_misconfigured: "إعداد نموذج Groq غير صالح. يستخدم PRIME النموذج المجاني المثبّت فقط.",
+            ai_provider_auth_failed: "رفض أحد مزوّدي الذكاء المفتاح أو الصلاحيات. تحقق من مفاتيح Groq وOpenRouter في Discloud.",
+            ai_provider_model_unavailable: "نموذج Groq أو OpenRouter غير متاح حالياً؛ سيحاول PRIME الانتقال للمزوّد التالي.",
             ai_provider_rate_limited: "انتهت الحصة المجانية أو بلغ المزوّد حد الطلبات. انتظر تجدد الحصة.",
             ai_provider_timeout: "انتهت مهلة المزوّد المجاني. حاول لاحقاً.",
             ai_provider_busy: "المزوّد المجاني غير متاح مؤقتاً. لم يتم التحويل إلى نموذج مدفوع.",
             ai_provider_unavailable: "تعذر إكمال الطلب عبر المزوّد المجاني. لم يتم استخدام نموذج مدفوع.",
-            ai_text_only: "المسار المجاني الحالي يدعم النص فقط ولا يعالج المرفقات الثنائية.",
+            ai_text_only: "تعذر تحليل هذا النوع من المرفقات عبر المسارات المجانية الحالية؛ فعّل Gemini اختيارياً للمهام متعددة الوسائط.",
           };
           state.testResult = {
             ok: false,

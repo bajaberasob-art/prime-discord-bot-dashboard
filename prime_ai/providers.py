@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import binascii
 import json
 import os
@@ -14,9 +15,11 @@ import aiohttp
 
 from .errors import AIProviderUnavailable
 
-PROVIDER_NAME = "Google Gemini"
-PROVIDER_MODEL = "gemini-3.8-flash"
+PROVIDER_NAME = "Groq"
+PROVIDER_MODEL = "qwen/qwen3.8-27b"
+GEMINI_FALLBACK_MODEL = "gemini-3.8-flash"
 FALLBACK_PROVIDER_MODEL = "gemini-3.5-flash-lite"
+GROQ_API_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 RETRYABLE_PROVIDER_STATUSES = frozenset({408, 425, 500, 502, 503, 504})
 FALLBACK_PROVIDER_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
 
@@ -293,7 +296,7 @@ class GeminiProvider:
         api_key = os.getenv("GEMINI_API_KEY", "").strip()
         if not api_key:
             raise AIProviderUnavailable("gemini_api_key_missing")
-        model = str(payload.get("model") or PROVIDER_MODEL).strip()
+        model = str(payload.get("model") or GEMINI_FALLBACK_MODEL).strip()
         if not model or len(model) > 100:
             raise AIProviderUnavailable("gemini_model_invalid")
         streaming = bool(payload.get("stream"))
@@ -375,6 +378,114 @@ class GeminiProvider:
             except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
                 raise AIProviderUnavailable("gemini_invalid_response") from error
         return answer.strip(), tokens_used
+
+
+class GroqProvider:
+    """Groq OpenAI-compatible adapter for PRIME text and image requests.
+
+    The default Qwen model is pinned to avoid silently selecting a paid or
+    unsupported model. Groq account quotas still apply and are not guaranteed.
+    """
+
+    api_endpoint = GROQ_API_ENDPOINT
+    default_model = PROVIDER_MODEL
+
+    async def complete(self, session, payload: dict, *, timeout_seconds: int):
+        api_key = os.getenv("GROQ_API_KEY", "").strip()
+        if not api_key:
+            raise AIProviderUnavailable("groq_api_key_missing")
+        model = str(os.getenv("PRIME_GROQ_MODEL", "").strip() or self.default_model)
+        if model != self.default_model:
+            raise AIProviderUnavailable("groq_model_not_allowed")
+        messages = []
+        for item in payload.get("messages", []):
+            if not isinstance(item, dict) or item.get("role") not in {"system", "user", "assistant"}:
+                continue
+            text = item.get("content", "")
+            if not isinstance(text, str):
+                raise AIProviderUnavailable("groq_invalid_message")
+            media_parts = item.get("media_parts") or []
+            if not isinstance(media_parts, list):
+                raise AIProviderUnavailable("groq_invalid_media")
+            content_parts = []
+            if text.strip():
+                content_parts.append({"type": "text", "text": text})
+            for media in media_parts:
+                if not isinstance(media, dict):
+                    raise AIProviderUnavailable("groq_invalid_media")
+                media_type = media.get("type")
+                if media_type == "text":
+                    extra = media.get("text")
+                    if isinstance(extra, str) and extra.strip():
+                        content_parts.append({"type": "text", "text": extra})
+                    continue
+                if media_type != "image":
+                    raise AIProviderUnavailable("groq_media_unsupported")
+                mime = str(media.get("mime_type") or "").lower()
+                encoded = media.get("data")
+                if mime not in {"image/png", "image/jpeg", "image/webp"} or not isinstance(encoded, str) or not encoded:
+                    raise AIProviderUnavailable("groq_invalid_media")
+                content_parts.append({
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime};base64,{encoded}"},
+                })
+            if not content_parts:
+                continue
+            content = content_parts[0]["text"] if len(content_parts) == 1 and content_parts[0]["type"] == "text" else content_parts
+            messages.append({"role": item["role"], "content": content})
+        if not messages:
+            raise AIProviderUnavailable("groq_empty_messages")
+        body = {
+            "model": model,
+            "messages": messages,
+            "max_tokens": max(1, min(int(payload.get("max_tokens", 1200)), 4096)),
+            "temperature": max(0.0, min(float(payload.get("temperature", 0.4)), 1.5)),
+            "stream": False,
+        }
+        if payload.get("response_format") == "json_object":
+            body["response_format"] = {"type": "json_object"}
+        effort = str(payload.get("thinking_level") or "medium").lower()
+        if effort in {"low", "medium", "high"}:
+            body["reasoning_effort"] = effort
+        async with session.post(
+            self.api_endpoint,
+            json=body,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            timeout=aiohttp.ClientTimeout(
+                total=max(3, min(int(timeout_seconds), 45)), connect=8,
+            ),
+        ) as response:
+            if response.status != 200:
+                raise AIProviderUnavailable(
+                    f"groq_status_{response.status}",
+                    retryable=response.status in FALLBACK_PROVIDER_STATUSES,
+                    status_code=response.status,
+                )
+            try:
+                data = await response.json(content_type=None)
+            except (aiohttp.ClientError, ValueError, TypeError) as error:
+                raise AIProviderUnavailable("groq_invalid_response") from error
+        try:
+            choices = data.get("choices", []) if isinstance(data, dict) else []
+            message = choices[0].get("message", {}) if choices else {}
+            answer = message.get("content", "") if isinstance(message, dict) else ""
+            if isinstance(answer, list):
+                answer = "\\n".join(
+                    str(part.get("text", "")) for part in answer
+                    if isinstance(part, dict) and isinstance(part.get("text"), str)
+                )
+            usage = data.get("usage", {}) if isinstance(data, dict) else {}
+            tokens = usage.get("total_tokens") if isinstance(usage, dict) else None
+            if not isinstance(answer, str) or not answer.strip():
+                raise AIProviderUnavailable("groq_no_text_candidate")
+            if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0:
+                tokens = None
+            return answer.strip(), tokens
+        except (IndexError, KeyError, TypeError, AttributeError) as error:
+            raise AIProviderUnavailable("groq_invalid_response") from error
 
 
 class OpenRouterFreeProvider:
@@ -523,62 +634,99 @@ async def complete_with_retries(
 async def request_with_gemini_openrouter_fallback(
     session, payload: dict, *, timeout_seconds: float, retry_count: int,
     logger, allow_fallback: bool = False, primary_provider=None,
+    allow_gemini_fallback: bool = False,
 ) -> tuple[str, int | None, str, str]:
-    """Use Gemini first; fall back only to the strictly free OpenRouter route."""
-    primary_payload = dict(payload)
-    primary_model = str(
-        os.getenv("PRIME_GEMINI_MODEL", "").strip()
-        or primary_payload.get("model")
-        or PROVIDER_MODEL
-    ).strip()
-    if not primary_model.startswith("gemini-") or len(primary_model) > 100:
-        raise AIProviderUnavailable("gemini_model_invalid")
-    primary_payload["model"] = primary_model
+    """Try Groq, then OpenRouter Free, then explicitly enabled Gemini.
 
-    try:
-        answer, tokens = await complete_with_retries(
-            session, primary_payload, provider=primary_provider or GeminiProvider(),
-            timeout_seconds=max(3, min(int(timeout_seconds), 45)),
-            retry_count=max(0, min(int(retry_count), 2)),
+    Each provider receives an isolated payload and a bounded share of one
+    caller-visible deadline. Binary media is never silently dropped: Groq
+    accepts supported images, OpenRouter is text-only, and Gemini handles the
+    remaining multimodal types when explicitly enabled.
+    """
+    request_payload = copy.deepcopy(payload)
+    messages = request_payload.get("messages", [])
+    binary_media = [
+        part
+        for message in messages if isinstance(message, dict)
+        for part in (message.get("media_parts") or [])
+        if isinstance(part, dict) and part.get("type") not in {"text"}
+    ]
+    groq_media_supported = all(
+        part.get("type") == "image"
+        and str(part.get("mime_type") or "").lower() in {"image/png", "image/jpeg", "image/webp"}
+        for part in binary_media
+    )
+    attempts = []
+    if os.getenv("GROQ_API_KEY", "").strip() and groq_media_supported:
+        attempts.append(("Groq", PROVIDER_MODEL, primary_provider or GroqProvider()))
+    if (
+        allow_fallback
+        and os.getenv("OPENROUTER_API_KEY", "").strip()
+        and not binary_media
+    ):
+        attempts.append((
+            "OpenRouter Free",
+            os.getenv("OPENROUTER_FREE_MODEL", "").strip() or "openrouter/free",
+            OpenRouterFreeProvider(),
+        ))
+    if allow_gemini_fallback and os.getenv("GEMINI_API_KEY", "").strip():
+        gemini_model = (
+            os.getenv("PRIME_GEMINI_FALLBACK_MODEL", "").strip()
+            or GEMINI_FALLBACK_MODEL
         )
-        if not answer:
-            raise AIProviderUnavailable("gemini_empty_response")
-        return answer, tokens, PROVIDER_NAME, primary_model
-    except (AIProviderUnavailable, aiohttp.ClientError, asyncio.TimeoutError) as primary_error:
-        if not allow_fallback or not os.getenv("OPENROUTER_API_KEY", "").strip():
-            raise
-        if any(
-            isinstance(item, dict) and item.get("media_parts")
-            for item in primary_payload.get("messages", [])
-        ):
-            # OpenRouter's free adapter is text-only; never silently drop media.
-            raise primary_error
+        if not gemini_model.startswith("gemini-") or len(gemini_model) > 100:
+            raise AIProviderUnavailable("gemini_fallback_model_invalid")
+        attempts.append(("Google Gemini", gemini_model, GeminiProvider()))
 
-        if isinstance(primary_error, AIProviderUnavailable):
-            status = primary_error.status_code
-            reason = str(primary_error)
-            fallback_worthy = (
-                status in {401, 403, 404, 408, 425, 429, 500, 502, 503, 504}
-                or reason in {"gemini_api_key_missing", "gemini_no_text_candidate", "gemini_empty_response"}
-            )
-            if not fallback_worthy:
-                raise
-        fallback_model = (
-            os.getenv("OPENROUTER_FREE_MODEL", "").strip() or "openrouter/free"
-        )
-        fallback_payload = dict(payload)
-        fallback_payload["model"] = fallback_model
-        logger.warning(
-            "[AI] Gemini primary unavailable (%s); switching to free-only OpenRouter fallback.",
-            str(primary_error)[:100],
-        )
-        answer, tokens = await OpenRouterFreeProvider().complete(
-            session, fallback_payload,
-            timeout_seconds=max(3, min(int(timeout_seconds), 45)),
-        )
-        if not answer:
-            raise AIProviderUnavailable("openrouter_no_text_candidate")
-        return answer, tokens, "OpenRouter Free", fallback_model
+    if not attempts:
+        if os.getenv("GEMINI_API_KEY", "").strip() and not allow_gemini_fallback:
+            raise AIProviderUnavailable("gemini_fallback_disabled")
+        raise AIProviderUnavailable("no_free_provider_configured")
+
+    total_budget = max(3.0, min(float(timeout_seconds), 90.0))
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + total_budget
+    last_error = None
+    async with asyncio.timeout(total_budget):
+        for index, (name, model, adapter) in enumerate(attempts):
+            remaining = deadline - loop.time()
+            if remaining <= 0.05:
+                break
+            slots_left = len(attempts) - index
+            provider_budget = max(0.25, remaining / slots_left)
+            provider_payload = copy.deepcopy(request_payload)
+            provider_payload["model"] = model
+            try:
+                async with asyncio.timeout(provider_budget):
+                    if name == "OpenRouter Free":
+                        answer, tokens = await adapter.complete(
+                            session, provider_payload,
+                            timeout_seconds=max(3, int(provider_budget)),
+                        )
+                    else:
+                        answer, tokens = await complete_with_retries(
+                            session, provider_payload, provider=adapter,
+                            timeout_seconds=max(3, int(provider_budget)),
+                            retry_count=(max(0, min(int(retry_count), 1)) if name == "Groq" else 0),
+                        )
+                if not isinstance(answer, str) or not answer.strip():
+                    raise AIProviderUnavailable(f"{name.lower().replace(' ', '_')}_empty_response")
+                return answer.strip(), tokens, name, model
+            except (AIProviderUnavailable, aiohttp.ClientError, asyncio.TimeoutError) as error:
+                last_error = error
+                try:
+                    error.provider_name = name
+                    error.provider_model = model
+                except Exception:
+                    pass
+                logger.warning(
+                    "[AI] Provider %s/%s unavailable (%s); checking next configured route.",
+                    name, model, str(error)[:100],
+                )
+                continue
+    if last_error is not None:
+        raise last_error
+    raise AIProviderUnavailable("provider_stack_timeout")
 
 
 async def request_with_fallback(
