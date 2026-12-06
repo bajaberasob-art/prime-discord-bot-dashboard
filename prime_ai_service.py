@@ -27,9 +27,10 @@ from prime_ai.errors import (
 )
 from prime_ai.text import sanitize_discord_text
 from prime_ai.providers import (
-    GeminiImageProvider, GeminiProvider, PollinationsProvider, PROVIDER_NAME, PROVIDER_MODEL,
-    FALLBACK_PROVIDER_MODEL, RETRYABLE_PROVIDER_STATUSES,
-    FALLBACK_PROVIDER_STATUSES, complete_with_retries, request_with_fallback,
+    GeminiImageProvider, GeminiProvider, GroqProvider, PollinationsProvider,
+    PROVIDER_NAME, PROVIDER_MODEL, FALLBACK_PROVIDER_MODEL,
+    RETRYABLE_PROVIDER_STATUSES, FALLBACK_PROVIDER_STATUSES,
+    complete_with_retries, request_with_fallback,
     request_with_gemini_openrouter_fallback,
 )
 from prime_ai.limits import SlidingWindowLimiter
@@ -59,6 +60,7 @@ _PROVIDER_GATE = _BoundedProviderGate()
 
 
 POLLINATIONS_PROVIDER = PollinationsProvider()
+GROQ_PROVIDER = GroqProvider()
 GEMINI_PROVIDER = GeminiProvider()
 GEMINI_IMAGE_PROVIDER = GeminiImageProvider()
 
@@ -71,7 +73,7 @@ async def _complete_with_retries(
     retry_count: int,
 ) -> tuple[str, int | None]:
     return await complete_with_retries(
-        session, payload, provider=GEMINI_PROVIDER,
+        session, payload, provider=GROQ_PROVIDER,
         timeout_seconds=timeout_seconds, retry_count=retry_count,
     )
 
@@ -1679,9 +1681,12 @@ async def generate_response(
         user_message["media_parts"] = safe_media_parts
     messages.append(user_message)
     configured_model = str(provider.get("model") or prime_ai_control.PRIMARY_PROVIDER_MODEL).strip()
-    if not configured_model.startswith("gemini-"):
+    if configured_model != prime_ai_control.PRIMARY_PROVIDER_MODEL:
         configured_model = prime_ai_control.PRIMARY_PROVIDER_MODEL
-    active_primary_model = os.getenv("PRIME_GEMINI_MODEL", "").strip() or configured_model
+    active_primary_model = (
+        os.getenv("PRIME_GROQ_MODEL", "").strip()
+        or configured_model
+    )
     payload = {
         "model": active_primary_model,
         "messages": messages,
@@ -1693,6 +1698,11 @@ async def generate_response(
             else str(provider.get("thinking_level", "medium")).lower()
         ),
         "stream": bool(config.get("response", {}).get("streaming", False)),
+        "response_format": (
+            "json_object"
+            if internal and str(mode or "").upper() == "ACTION"
+            else None
+        ),
     }
 
     async def record_outcome(result: str, details: str, tokens_used=None):
@@ -1755,10 +1765,13 @@ async def generate_response(
                 answer, tokens_used, active_provider, active_model = await request_with_gemini_openrouter_fallback(
                     session, payload, timeout_seconds=timeout_seconds,
                     retry_count=int(provider.get("retry_count", 0)), logger=LOGGER,
-                    primary_provider=GEMINI_PROVIDER,
+                    primary_provider=GROQ_PROVIDER,
                     allow_fallback=(
                         bool(os.getenv("OPENROUTER_API_KEY", "").strip())
                         and str(mode or "CHAT").upper() in {"CHAT", "ASSISTANT", "ACTION"}
+                    ),
+                    allow_gemini_fallback=(
+                        os.getenv("PRIME_AI_ALLOW_GEMINI_FALLBACK", "").strip() == "1"
                     ),
                 )
             finally:
@@ -1769,14 +1782,14 @@ async def generate_response(
     except asyncio.TimeoutError as error:
         elapsed = time.monotonic() - started
         LOGGER.warning(
-            "[AI] Gemini/Free fallback request timed out provider=%s model=%s timeout=%ss total_elapsed=%.1fs",
+            "[AI] Groq/OpenRouter/Gemini fallback request timed out provider=%s model=%s timeout=%ss total_elapsed=%.1fs",
             active_provider, active_model, timeout_seconds, elapsed,
         )
         await record_outcome(
             "failed",
-            f"provider={active_provider} · model={active_model} · reason=openrouter_timeout",
+            f"provider={active_provider} · model={active_model} · reason=provider_stack_timeout",
         )
-        raise AIProviderUnavailable("openrouter_timeout", status_code=504) from error
+        raise AIProviderUnavailable("provider_stack_timeout", status_code=504) from error
     except aiohttp.ClientError as error:
         elapsed = time.monotonic() - started
         detail = getattr(getattr(error, "os_error", None), "strerror", None)
@@ -1789,7 +1802,7 @@ async def generate_response(
             "failed",
             f"provider={active_provider} · model={active_model} · reason=transport_{type(error).__name__}",
         )
-        raise AIProviderUnavailable("openrouter_connection_failed", status_code=503) from error
+        raise AIProviderUnavailable("provider_stack_connection_failed", status_code=503) from error
     except AIProviderUnavailable as error:
         LOGGER.warning(
             "[AI] AI provider request failed status=%s reason=%s model=%s",
