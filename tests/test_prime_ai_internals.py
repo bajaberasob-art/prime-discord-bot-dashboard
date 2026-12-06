@@ -33,11 +33,11 @@ class CompatibilityTests(unittest.TestCase):
         self.assertIs(service.GeminiProvider, GeminiProvider)
         self.assertIs(runtime.ConversationStateStore, ConversationStateStore)
 
-    def test_text_service_defaults_to_gemini_primary_provider(self):
+    def test_text_service_defaults_to_groq_primary_provider(self):
         settings = prime_ai_control.DEFAULT_CONTROL_SETTINGS["provider"]
         self.assertEqual(settings["name"], prime_ai_control.PRIMARY_PROVIDER_NAME)
         self.assertEqual(settings["model"], prime_ai_control.PRIMARY_PROVIDER_MODEL)
-        self.assertTrue(settings["model"].startswith("gemini-"))
+        self.assertEqual(settings["model"], "qwen/qwen3.8-27b")
         self.assertEqual(settings["retry_count"], 0)
         # The configured default is 30s; generate_response separately caps
         # operator-supplied values at 45s (covered by the service timeout test).
