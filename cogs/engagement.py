@@ -1120,7 +1120,7 @@ class Engagement(commands.Cog):
                         frame_layout["_background_image_data"] = frame_png.getvalue()
                         rendered = cls._render_welcome_image(
                             avatar_data, member_name, guild_name, member_count, accent,
-                            frame_layout, None, inviter, invite_code, template_data,
+                            frame_layout, guild_id, inviter, invite_code, template_data,
                         )
                         rendered.seek(0)
                         frames.append(Image.open(rendered).convert("RGBA"))
