@@ -2011,7 +2011,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("الطول المفضل: مختصر", system_text)
         self.assertIn("استخدام الإيموجي: تجنبه", system_text)
 
-    async def test_memory_retrieval_failure_does_not_block_gemini_response(self):
+    async def test_memory_retrieval_failure_does_not_block_groq_response(self):
         session = FakeProviderSession()
 
         with patch.object(
@@ -2077,22 +2077,13 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         groq.assert_awaited_once()
 
     async def test_groq_primary_failure_uses_free_fallback_not_reverse(self):
-        session = FakeProviderSession(status=200)
-        with (
-            patch.dict(os.environ, {"GROQ_API_KEY": "test-groq", "OPENROUTER_API_KEY": "test-openrouter"}),
-            patch.object(
-                ai.GROQ_PROVIDER, "complete",
-                new=AsyncMock(side_effect=ai.AIProviderUnavailable(
-                    "groq_status_503", status_code=503,
-                )),
-            ) as groq,
-        ):
+        session = FakeProviderSession(statuses=[503, 200])
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-groq", "OPENROUTER_API_KEY": "test-openrouter"}):
             answer = await ai.generate_response(
                 session, 100000000000000077, 100000000000000078,
                 300000000000000079, "Hello PRIME AI.",
             )
         self.assertEqual(answer, "PRIME AI answer")
-        groq.assert_awaited_once()
         self.assertEqual(session.post_count, 2)
         self.assertIn("openrouter.ai/api/v1/chat/completions", session.url)
 
@@ -2909,10 +2900,10 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.method, "POST")
         self.assertEqual(
             session.url,
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+            "https://api.groq.com/openai/v1/chat/completions",
         )
         messages = provider_messages(session.payload)
-        # Gemini adapter preserves the conversation and maps roles to contents.
+        # Groq adapter preserves the conversation and maps roles to chat messages.
         # Verify both turns survive in order and their mention IDs stay redacted.
         self.assertEqual([item["role"] for item in messages], ["system", "user"])
         self.assertEqual(
