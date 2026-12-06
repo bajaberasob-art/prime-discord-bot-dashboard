@@ -17,7 +17,7 @@ from .errors import AIProviderUnavailable
 
 PROVIDER_NAME = "Groq"
 PROVIDER_MODEL = "qwen/qwen3.8-27b"
-GEMINI_FALLBACK_MODEL = "gemini-2.5-flash"
+GEMINI_FALLBACK_MODEL = "gemini-3.8-flash"
 FALLBACK_PROVIDER_MODEL = "gemini-3.5-flash-lite"
 GROQ_API_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 RETRYABLE_PROVIDER_STATUSES = frozenset({408, 425, 500, 502, 503, 504})
