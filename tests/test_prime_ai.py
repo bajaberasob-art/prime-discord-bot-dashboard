@@ -1837,6 +1837,50 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.await_args.kwargs["timeout_seconds"], 45)
         self.assertEqual(request.await_args.kwargs["allow_fallback"], True)
 
+    async def test_action_mode_requests_json_from_groq_for_validated_action_plans(self):
+        config = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
+        request = AsyncMock(return_value=(
+            '{"steps":[],"clarification":""}', 7, "Groq", "qwen/qwen3.8-27b"
+        ))
+        with (
+            patch.object(ai, "get_settings", new=AsyncMock(return_value=ai._default_settings())),
+            patch.object(
+                prime_ai_control, "get_control_settings",
+                new=AsyncMock(return_value={"config": config}),
+            ),
+            patch.object(ai, "list_context_memories", new=AsyncMock(return_value=[])),
+            patch.object(ai, "request_with_gemini_openrouter_fallback", request),
+            patch.object(ai, "record_audit", new=AsyncMock()),
+            patch.object(prime_ai_control, "record_request", new=AsyncMock()),
+        ):
+            await ai.generate_response(
+                FakeProviderSession(),
+                100000000000000071,
+                100000000000000072,
+                300000000000000073,
+                "جهز خطة الإجراء بصيغة JSON",
+                mode="ACTION",
+                internal=True,
+                include_memories=False,
+                skill="actions",
+            )
+        self.assertEqual(request.await_args.args[1]["response_format"], "json_object")
+        self.assertEqual(request.await_args.args[1]["model"], "qwen/qwen3.8-27b")
+
+    async def test_default_prompt_understands_arabic_dialects_and_avoids_irrelevant_chat(self):
+        session = FakeProviderSession()
+        await ai.generate_response(
+            session,
+            100000000000000071,
+            100000000000000072,
+            300000000000000073,
+            "وش تقدر تسوي؟",
+        )
+        system_message = session.payload["messages"][0]["content"]
+        self.assertIn("اللهجات اليمنية والخليجية", system_message)
+        self.assertIn("دون فتح موضوع جانبي", system_message)
+        self.assertIn("سؤال توضيح واحداً", system_message)
+
     async def test_groq_primary_is_used_before_free_fallback(self):
         primary = AsyncMock(return_value=("Groq answer", 9))
         fallback = AsyncMock(return_value=("Fallback answer", 4))
