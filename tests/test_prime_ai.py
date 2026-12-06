@@ -32,12 +32,16 @@ from cogs.ai_tools import (
 from tests.dashboard_harness import FakeBot, FakeGuild, CHANNELS, Chan, ROLES
 from tests.test_settings_api import call, request
 
+# Test-only credentials keep the fake Groq transport deterministic.
+os.environ.setdefault("GROQ_API_KEY", "test-groq-key")
+
 
 class FakeProviderResponse:
-    def __init__(self, status=200, answer="PRIME AI answer", *, openrouter=False):
+    def __init__(self, status=200, answer="PRIME AI answer", *, openrouter=False, groq=False):
         self.status = status
         self.answer = answer
         self.openrouter = openrouter
+        self.groq = groq
         candidate_event = {
             "candidates": [{
                 "content": {"parts": [{"text": answer}]},
@@ -59,7 +63,7 @@ class FakeProviderResponse:
         return self.answer
 
     async def json(self, **_kwargs):
-        if self.openrouter:
+        if self.openrouter or self.groq:
             return {"choices": [{"message": {"content": self.answer}}], "usage": {"total_tokens": 17}}
         return {
             "candidates": [{
@@ -102,7 +106,8 @@ class FakeProviderSession:
             status = self.statuses[min(self.post_count, len(self.statuses) - 1)]
         self.post_count += 1
         openrouter = "openrouter.ai/api/v1/chat/completions" in str(url)
-        return FakeProviderResponse(status, self.answer, openrouter=openrouter)
+        groq = "api.groq.com/openai/v1/chat/completions" in str(url)
+        return FakeProviderResponse(status, self.answer, openrouter=openrouter, groq=groq)
 
 
 def provider_messages(payload):
@@ -182,14 +187,14 @@ class PrimeAIDiscordFormattingTests(unittest.TestCase):
 
     def test_provider_errors_are_translated_to_accurate_guidance(self):
         cases = (
-            ("openrouter_api_key_missing", None, "OPENROUTER_API_KEY"),
+            ("groq_api_key_missing", None, "GROQ_API_KEY"),
             ("openrouter_connection_failed", None, "تعذر الاتصال"),
-            ("openrouter_timeout", 504, "انتهت مهلة"),
-            ("openrouter_status_429_rate_limit", 429, "حد الطلبات المجاني"),
-            ("openrouter_status_403_permission_denied", 403, "رفض OpenRouter"),
-            ("openrouter_status_404_not_found", 404, "غير متاح"),
+            ("provider_stack_timeout", 504, "انتهت المهلة"),
+            ("groq_status_429_rate_limit", 429, "حد الطلبات"),
+            ("groq_status_403_permission_denied", 403, "رفض مزوّد الذكاء"),
+            ("groq_status_404_not_found", 404, "غير متاح"),
             ("openrouter_status_400_invalid_argument", 400, "رفض المزوّد الطلب"),
-            ("gemini_status_503_overloaded", 503, "مشغولة مؤقتاً"),
+            ("gemini_status_503_overloaded", 503, "غير متاحة مؤقتاً"),
         )
         for reason, status, expected in cases:
             with self.subTest(reason=reason):
@@ -1776,20 +1781,20 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
             recreated_identity = prime_ai_knowledge._schema_cache_key(database_path)
         self.assertNotEqual(first_identity, recreated_identity)
 
-    def test_legacy_provider_settings_migrate_to_gemini_primary_defaults(self):
+    def test_legacy_provider_settings_migrate_to_groq_primary_defaults(self):
         legacy = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
         legacy["provider"]["name"] = "Pollinations"
         legacy["provider"]["model"] = "openai"
 
         normalized = prime_ai_control.normalize_control_settings(legacy)
 
-        self.assertEqual(normalized["provider"]["name"], "Google Gemini")
-        self.assertTrue(normalized["provider"]["model"].startswith("gemini-"))
+        self.assertEqual(normalized["provider"]["name"], "Groq")
+        self.assertEqual(normalized["provider"]["model"], "qwen/qwen3.8-27b")
 
-    def test_primary_provider_settings_reject_non_gemini_models(self):
+    def test_primary_provider_settings_reject_unapproved_models(self):
         paid_config = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
-        paid_config["provider"]["model"] = "google/gemini-pro"
-        with self.assertRaisesRegex(ValueError, "gemini_model_required"):
+        paid_config["provider"]["model"] = "groq/paid-model"
+        with self.assertRaisesRegex(ValueError, "groq_model_required"):
             prime_ai_control.normalize_control_settings(paid_config)
 
     def test_provider_default_retry_budget_is_bounded(self):
@@ -1801,7 +1806,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_provider_timeout_is_capped_at_45_seconds(self):
         config = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
         config["provider"]["timeout_seconds"] = 120
-        request = AsyncMock(return_value=("answer", 3, "Google Gemini", "gemini-test-model"))
+        request = AsyncMock(return_value=("answer", 3, "Groq", "qwen/qwen3.8-27b"))
 
         with (
             patch.object(ai, "get_settings", new=AsyncMock(return_value=ai._default_settings())),
@@ -1826,67 +1831,67 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.await_args.kwargs["timeout_seconds"], 45)
         self.assertEqual(request.await_args.kwargs["allow_fallback"], True)
 
-    async def test_gemini_primary_is_used_before_free_fallback(self):
-        primary = AsyncMock(return_value=("Gemini answer", 9))
+    async def test_groq_primary_is_used_before_free_fallback(self):
+        primary = AsyncMock(return_value=("Groq answer", 9))
         fallback = AsyncMock(return_value=("Fallback answer", 4))
         with (
             patch.object(ai_providers, "complete_with_retries", primary),
             patch.object(ai_providers.OpenRouterFreeProvider, "complete", fallback),
             patch.dict(os.environ, {
-                "GEMINI_API_KEY": "test-gemini",
+                "GROQ_API_KEY": "test-groq",
                 "OPENROUTER_API_KEY": "test-openrouter",
                 "OPENROUTER_FREE_MODEL": "openrouter/free",
             }),
         ):
             result = await ai_providers.request_with_gemini_openrouter_fallback(
                 FakeProviderSession(),
-                {"model": "gemini-test-model", "messages": [{"role": "user", "content": "hello"}]},
+                {"model": "qwen/qwen3.8-27b", "messages": [{"role": "user", "content": "hello"}]},
                 timeout_seconds=30, retry_count=0, logger=ai.LOGGER, allow_fallback=True,
             )
-        self.assertEqual(result, ("Gemini answer", 9, "Google Gemini", "gemini-test-model"))
+        self.assertEqual(result, ("Groq answer", 9, "Groq", "qwen/qwen3.8-27b"))
         fallback.assert_not_awaited()
 
-    async def test_gemini_failure_switches_only_to_openrouter_free(self):
+    async def test_groq_failure_switches_to_openrouter_free(self):
         primary = AsyncMock(side_effect=ai.AIProviderUnavailable(
-            "gemini_status_503", status_code=503,
+            "groq_status_503", status_code=503,
         ))
         fallback = AsyncMock(return_value=("Free fallback answer", 6))
         with (
             patch.object(ai_providers, "complete_with_retries", primary),
             patch.object(ai_providers.OpenRouterFreeProvider, "complete", fallback),
             patch.dict(os.environ, {
-                "GEMINI_API_KEY": "test-gemini",
+                "GROQ_API_KEY": "test-groq",
                 "OPENROUTER_API_KEY": "test-openrouter",
                 "OPENROUTER_FREE_MODEL": "openrouter/free",
             }),
         ):
             result = await ai_providers.request_with_gemini_openrouter_fallback(
                 FakeProviderSession(),
-                {"model": "gemini-test-model", "messages": [{"role": "user", "content": "hello"}]},
+                {"model": "qwen/qwen3.8-27b", "messages": [{"role": "user", "content": "hello"}]},
                 timeout_seconds=30, retry_count=0, logger=ai.LOGGER, allow_fallback=True,
             )
         self.assertEqual(result, ("Free fallback answer", 6, "OpenRouter Free", "openrouter/free"))
         self.assertEqual(fallback.await_args.args[1]["model"], "openrouter/free")
 
-    async def test_gemini_failure_does_not_fallback_for_binary_media(self):
+    async def test_audio_media_skips_text_providers_without_gemini_opt_in(self):
         primary = AsyncMock(side_effect=ai.AIProviderUnavailable(
-            "gemini_status_503", status_code=503,
+            "groq_status_503", status_code=503,
         ))
         fallback = AsyncMock(return_value=("should not run", 1))
         with (
             patch.object(ai_providers, "complete_with_retries", primary),
             patch.object(ai_providers.OpenRouterFreeProvider, "complete", fallback),
             patch.dict(os.environ, {
-                "GEMINI_API_KEY": "test-gemini",
+                "GROQ_API_KEY": "test-groq",
                 "OPENROUTER_API_KEY": "test-openrouter",
             }),
         ):
             with self.assertRaises(ai.AIProviderUnavailable):
                 await ai_providers.request_with_gemini_openrouter_fallback(
                     FakeProviderSession(),
-                    {"model": "gemini-test-model", "messages": [
-                        {"role": "user", "content": "describe", "media_parts": [
-                            {"type": "image", "mime_type": "image/png", "data": "aGVsbG8="}
+                    {"model": "qwen/qwen3.8-27b", "messages": [
+                        {"role": "user", "content": "transcribe", "media_parts": [
+                            {"type": "audio", "mime_type": "audio/wav", "data": "aGVsbG8="}
                         ]}
                     ]},
                     timeout_seconds=30, retry_count=0, logger=ai.LOGGER, allow_fallback=True,
@@ -1987,75 +1992,81 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(profile["last_intent"], "CHAT")
         self.assertEqual(profile["last_topic"], "design")
 
-    async def test_missing_openrouter_key_does_not_block_primary_gemini(self):
+    async def test_missing_openrouter_key_does_not_block_primary_groq(self):
         session = FakeProviderSession()
         with (
-            patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}),
+            patch.dict(os.environ, {"GROQ_API_KEY": "test-groq", "OPENROUTER_API_KEY": ""}),
             patch.object(
-                ai.GEMINI_PROVIDER, "complete",
-                new=AsyncMock(return_value=("Gemini answer", 5)),
-            ) as gemini,
+                ai.GROQ_PROVIDER, "complete",
+                new=AsyncMock(return_value=("Groq answer", 5)),
+            ) as groq,
         ):
             answer = await ai.generate_response(
                 session, 100000000000000083, 100000000000000084,
                 300000000000000085, "Hello PRIME AI.",
             )
-        self.assertEqual(answer, "Gemini answer")
-        gemini.assert_awaited_once()
+        self.assertEqual(answer, "Groq answer")
+        groq.assert_awaited_once()
 
-    async def test_paid_openrouter_fallback_override_is_blocked(self):
+    async def test_paid_openrouter_fallback_override_is_blocked_after_groq_failure(self):
         session = FakeProviderSession(status=503)
         with (
-            patch.dict(os.environ, {"OPENROUTER_FREE_MODEL": "google/gemini-pro"}),
+            patch.dict(os.environ, {"GROQ_API_KEY": "test-groq", "OPENROUTER_API_KEY": "test-openrouter", "OPENROUTER_FREE_MODEL": "google/gemini-pro"}),
             patch.object(
-                ai.GEMINI_PROVIDER, "complete",
+                ai.GROQ_PROVIDER, "complete",
                 new=AsyncMock(side_effect=ai.AIProviderUnavailable(
-                    "gemini_status_503", status_code=503,
+                    "groq_status_503", status_code=503,
                 )),
-            ) as gemini,
+            ) as groq,
         ):
             with self.assertRaisesRegex(ai.AIProviderUnavailable, "openrouter_paid_model_blocked"):
                 await ai.generate_response(
                     session, 100000000000000086, 100000000000000087,
                     300000000000000088, "Hello PRIME AI.",
                 )
-        gemini.assert_awaited_once()
+        groq.assert_awaited_once()
 
-    async def test_gemini_primary_failure_uses_free_fallback_not_reverse(self):
+    async def test_groq_primary_failure_uses_free_fallback_not_reverse(self):
         session = FakeProviderSession(status=200)
-        with patch.object(
-            ai.GEMINI_PROVIDER, "complete",
-            new=AsyncMock(side_effect=ai.AIProviderUnavailable(
-                "gemini_status_503", status_code=503,
-            )),
-        ) as gemini:
+        with (
+            patch.dict(os.environ, {"GROQ_API_KEY": "test-groq", "OPENROUTER_API_KEY": "test-openrouter"}),
+            patch.object(
+                ai.GROQ_PROVIDER, "complete",
+                new=AsyncMock(side_effect=ai.AIProviderUnavailable(
+                    "groq_status_503", status_code=503,
+                )),
+            ) as groq,
+        ):
             answer = await ai.generate_response(
                 session, 100000000000000077, 100000000000000078,
                 300000000000000079, "Hello PRIME AI.",
             )
         self.assertEqual(answer, "PRIME AI answer")
-        gemini.assert_awaited_once()
-        self.assertEqual(session.post_count, 1)
+        groq.assert_awaited_once()
+        self.assertEqual(session.post_count, 2)
+        self.assertIn("openrouter.ai/api/v1/chat/completions", session.url)
 
-    async def test_gemini_rate_limit_uses_free_fallback_once(self):
+    async def test_groq_rate_limit_uses_free_fallback_once(self):
         session = FakeProviderSession(statuses=[429, 200])
-        answer = await ai.generate_response(
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-groq", "OPENROUTER_API_KEY": "test-openrouter"}):
+            answer = await ai.generate_response(
             session, 100000000000000080, 100000000000000081,
             300000000000000082, "Hello PRIME AI.",
-        )
+            )
         self.assertEqual(answer, "PRIME AI answer")
         self.assertEqual(session.post_count, 2)
         self.assertIn("openrouter.ai/api/v1/chat/completions", session.url)
 
-    async def test_gemini_auth_failure_can_use_free_fallback(self):
+    async def test_groq_auth_failure_can_use_free_fallback(self):
         session = FakeProviderSession(statuses=[403, 200])
-        answer = await ai.generate_response(
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-groq", "OPENROUTER_API_KEY": "test-openrouter"}):
+            answer = await ai.generate_response(
             session,
             100000000000000074,
             100000000000000075,
             300000000000000076,
             "Hello PRIME AI.",
-        )
+            )
         self.assertEqual(answer, "PRIME AI answer")
         self.assertEqual(session.post_count, 2)
         self.assertIn("openrouter.ai/api/v1/chat/completions", session.url)
