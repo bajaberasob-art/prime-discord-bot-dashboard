@@ -1788,6 +1788,8 @@ async def generate_response(
                     (time.perf_counter() - provider_started) * 1000.0,
                 )
     except asyncio.TimeoutError as error:
+        active_provider = str(getattr(error, "provider_name", active_provider) or active_provider)
+        active_model = str(getattr(error, "provider_model", active_model) or active_model)
         elapsed = time.monotonic() - started
         LOGGER.warning(
             "[AI] Groq/OpenRouter/Gemini fallback request timed out provider=%s model=%s timeout=%ss total_elapsed=%.1fs",
@@ -1799,6 +1801,8 @@ async def generate_response(
         )
         raise AIProviderUnavailable("provider_stack_timeout", status_code=504) from error
     except aiohttp.ClientError as error:
+        active_provider = str(getattr(error, "provider_name", active_provider) or active_provider)
+        active_model = str(getattr(error, "provider_model", active_model) or active_model)
         elapsed = time.monotonic() - started
         detail = getattr(getattr(error, "os_error", None), "strerror", None)
         LOGGER.warning(
