@@ -5621,7 +5621,9 @@ async def api_get_prime_ai_control(req):
             "roles": roles,
             "is_bot_owner": is_bot_owner,
             "provider_status": (
-                "configured" if os.getenv("GROQ_API_KEY", "").strip() else "missing"
+                "configured"
+                if os.getenv("GROQ_API_KEY", "").strip() or os.getenv("OPENROUTER_API_KEY", "").strip()
+                else "missing"
             ),
             "provider_fallbacks": {
                 "openrouter_free": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
