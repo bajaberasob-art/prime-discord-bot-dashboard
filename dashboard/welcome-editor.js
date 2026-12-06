@@ -98,9 +98,9 @@
             <p class="welcome-editor-note">المعاينة تتبع مواضع العناصر وخصائصها. الصورة النهائية تُنشأ بواسطة البوت عند وصول العضو.</p>
             <div class="welcome-editor-upload">
               <label class="welcome-editor-file-label">خلفية التصميم
-                <input type="file" accept="image/png,image/jpeg,image/webp" id="welcome-editor-background-file">
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" id="welcome-editor-background-file">
               </label>
-              <span class="welcome-editor-upload-hint">PNG / JPG / WEBP — حتى 15MB، بأي أبعاد. صور الخانات تُحفظ بشكل مستقل.</span>
+              <span class="welcome-editor-upload-hint">PNG / JPG / WEBP / GIF متحرك — حتى 15MB. تُحفظ حركة GIF كما هي.</span>
               <div class="welcome-editor-bg-slots" role="group" aria-label="الخلفيات المحفوظة">
                 <span>الخانة الحالية</span>
                 <button type="button" class="btn welcome-editor-bg-slot" data-background-slot="1" aria-pressed="false"><span class="welcome-editor-bg-thumb" data-slot-thumb="1" aria-hidden="true"><span class="welcome-editor-bg-placeholder">1</span></span><span class="welcome-editor-bg-label">صورة 1</span><span class="welcome-editor-bg-state" data-slot-state="1">جارٍ الفحص</span></button>
@@ -186,7 +186,7 @@
     modal.querySelector('[data-action="upload-background"]').addEventListener("click", async () => {
       const file = fileInput.files && fileInput.files[0];
       if (!file) return setStatus("اختر صورة أولاً.");
-      if (!["image/png","image/jpeg","image/webp"].includes(file.type)) return setStatus("الصيغ المدعومة PNG وJPG وWEBP فقط.");
+      if (!["image/png","image/jpeg","image/webp","image/gif"].includes(file.type)) return setStatus("الصيغ المدعومة PNG وJPG وWEBP وGIF فقط.");
       if (file.size > 15 * 1024 * 1024) return setStatus("الحد الأقصى لحجم الخلفية 15 ميجابايت.");
       const button = modal.querySelector('[data-action="upload-background"]');
       const slot = Number(current.background_slot || 1);
