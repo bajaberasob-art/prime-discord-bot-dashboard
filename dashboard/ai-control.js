@@ -1700,6 +1700,8 @@
         stats.append(idle);
       }
       const breakdowns = [
+        ["الطلبات حسب المزوّد", state.analytics && state.analytics.providers, "provider"],
+        ["الطلبات حسب النموذج", state.analytics && state.analytics.models, "model_label"],
         ["الطلبات حسب المهارة", state.analytics && state.analytics.skills, "skill"],
         ["الطلبات حسب القناة", state.analytics && state.analytics.channels, "channel_id"],
         ["الطلبات حسب العضو", state.analytics && state.analytics.users, "user_id"],
