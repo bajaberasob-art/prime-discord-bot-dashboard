@@ -2926,10 +2926,16 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         messages = provider_messages(session.payload)
         # Groq adapter preserves the conversation and maps roles to chat messages.
         # Verify both turns survive in order and their mention IDs stay redacted.
-        self.assertEqual([item["role"] for item in messages], ["system", "user"])
+        self.assertEqual(
+            [item["role"] for item in messages],
+            ["system", "user", "user"],
+        )
         self.assertEqual(
             messages[1]["content"],
-            "سياق سابق من [عضو مشار إليه]\n"
+            "سياق سابق من [عضو مشار إليه]",
+        )
+        self.assertEqual(
+            messages[2]["content"],
             "Do not persist this exact chat [عضو مشار إليه].",
         )
         for private_id in (
