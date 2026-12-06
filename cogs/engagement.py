@@ -1095,6 +1095,49 @@ class Engagement(commands.Cog):
         background_data = layout.get("_background_image_data")
         if not isinstance(background_data, (bytes, bytearray)):
             background_data = None
+        # Render every GIF frame through the existing Welcome Studio layer engine.
+        if layout.get("use_custom_background") and background_data and bytes(background_data).startswith((b"GIF87a", b"GIF89a")):
+            try:
+                with Image.open(io.BytesIO(bytes(background_data))) as animation:
+                    frame_count = int(getattr(animation, "n_frames", 1) or 1)
+                    if frame_count < 1 or frame_count > 50:
+                        raise ValueError("welcome GIF frame count is outside the safe limit")
+                    frames = []
+                    durations = []
+                    total_pixels = 0
+                    loop_count = int(animation.info.get("loop", 0) or 0)
+                    for frame_index in range(frame_count):
+                        animation.seek(frame_index)
+                        frame = animation.convert("RGBA")
+                        total_pixels += frame.width * frame.height
+                        if frame.width * frame.height > 6_000_000 or total_pixels > 36_000_000:
+                            raise ValueError("welcome GIF exceeds the decoded pixel budget")
+                        durations.append(max(40, min(2000, int(animation.info.get("duration", 100) or 100))))
+                        frame_png = io.BytesIO()
+                        frame.save(frame_png, format="PNG", optimize=True)
+                        frame_layout = dict(layout)
+                        frame_layout["use_custom_background"] = True
+                        frame_layout["_background_image_data"] = frame_png.getvalue()
+                        rendered = cls._render_welcome_image(
+                            avatar_data, member_name, guild_name, member_count, accent,
+                            frame_layout, guild_id, inviter, invite_code, template_data,
+                        )
+                        rendered.seek(0)
+                        frames.append(Image.open(rendered).convert("RGBA"))
+                    if not frames:
+                        raise ValueError("welcome GIF has no frames")
+                    output = io.BytesIO()
+                    frames[0].save(
+                        output, format="GIF", save_all=True, append_images=frames[1:],
+                        duration=durations, loop=loop_count, disposal=2, optimize=True,
+                    )
+                    for frame in frames:
+                        frame.close()
+                    output.seek(0)
+                    return output
+            except (OSError, ValueError, Image.DecompressionBombError):
+                logger.warning("Could not render animated welcome background", exc_info=True)
+                raise
         if layout.get("use_custom_background") and guild_id and not background_data:
             try:
                 legacy_slot = max(1, min(4, int(layout.get("background_slot", 1))))
@@ -1400,7 +1443,11 @@ class Engagement(commands.Cog):
                 invite_code,
                 template_data,
             )
-            return discord.File(buffer, filename="prime-welcome.png")
+            is_animated_gif = bool(
+                canvas_config.get("_background_image_data")
+                and bytes(canvas_config["_background_image_data"]).startswith((b"GIF87a", b"GIF89a"))
+            )
+            return discord.File(buffer, filename="prime-welcome.gif" if is_animated_gif else "prime-welcome.png")
         except (asyncio.TimeoutError, discord.HTTPException, OSError, ValueError):
             logger.info("[WELCOME_IMAGE] تعذر توليد صورة الترحيب في السيرفر %s", guild.id)
         except Exception:
@@ -1478,7 +1525,7 @@ class Engagement(commands.Cog):
             if file is None:
                 warning_reason = "avatar_image_unavailable"
             elif embed is not None:
-                embed.set_image(url="attachment://prime-welcome.png")
+                embed.set_image(url=f"attachment://{file.filename}")
 
         allowed_mentions = (
             discord.AllowedMentions(users=True, roles=False, everyone=False)
