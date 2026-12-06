@@ -1261,7 +1261,7 @@
       ));
       const providerGrid = el("div", "prime-ai-control-grid");
       providerGrid.append(
-        controlInput("provider.model", "نموذج Groq المجاني المثبّت", provider.model, { maxLength: 80 }),
+        el("p", "prime-ai-help", `النموذج الأساسي المثبّت: ${provider.model || "qwen/qwen3.8-27b"}؛ لا يمكن تغييره من اللوحة حتى لا يتم اختيار نموذج غير معتمد أو مدفوع.`),
         controlInput("provider.max_tokens", "حد الرموز", provider.max_tokens, { type: "number", min: 64, max: 1600, step: 1 }),
         controlInput("provider.timeout_seconds", "المهلة القصوى للطلب (ثانية)", provider.timeout_seconds, { type: "number", min: 3, max: 45, step: 1 }),
       );
