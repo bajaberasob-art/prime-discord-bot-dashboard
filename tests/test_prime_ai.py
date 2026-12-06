@@ -5922,3 +5922,195 @@ class PrimeAINaturalConversationAndRoutingTests(unittest.TestCase):
                 self.assertFalse(
                     request and request.get("intent") == "SERVER_ACTION"
                 )
+
+class PrimeAIProviderStackRegressionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_groq_adapter_pins_model_and_requests_json_for_action_plans(self):
+        session = FakeProviderSession()
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-groq", "PRIME_GROQ_MODEL": ""}):
+            answer, tokens = await ai_providers.GroqProvider().complete(
+                session,
+                {
+                    "model": "qwen/qwen3.8-27b",
+                    "messages": [{"role": "user", "content": "Return a JSON action plan."}],
+                    "response_format": "json_object",
+                    "thinking_level": "high",
+                },
+                timeout_seconds=12,
+            )
+        self.assertEqual(answer, "PRIME AI answer")
+        self.assertEqual(tokens, 17)
+        self.assertEqual(session.url, ai_providers.GROQ_API_ENDPOINT)
+        self.assertEqual(session.headers["Authorization"], "Bearer test-groq")
+        self.assertEqual(session.payload["model"], "qwen/qwen3.8-27b")
+        self.assertEqual(session.payload["response_format"], {"type": "json_object"})
+        self.assertEqual(session.payload["reasoning_effort"], "high")
+
+    async def test_groq_adapter_maps_supported_images_to_openai_image_parts(self):
+        session = FakeProviderSession()
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-groq", "PRIME_GROQ_MODEL": ""}):
+            await ai_providers.GroqProvider().complete(
+                session,
+                {
+                    "model": "qwen/qwen3.8-27b",
+                    "messages": [{
+                        "role": "user",
+                        "content": "Describe this image.",
+                        "media_parts": [{
+                            "type": "image",
+                            "mime_type": "image/png",
+                            "data": "aGVsbG8=",
+                        }],
+                    }],
+                },
+                timeout_seconds=12,
+            )
+        image_part = session.payload["messages"][0]["content"][1]
+        self.assertEqual(image_part["type"], "image_url")
+        self.assertEqual(
+            image_part["image_url"]["url"],
+            "data:image/png;base64,aGVsbG8=",
+        )
+
+    async def test_groq_adapter_rejects_unapproved_model_override(self):
+        with patch.dict(os.environ, {
+            "GROQ_API_KEY": "test-groq",
+            "PRIME_GROQ_MODEL": "some-paid-model",
+        }):
+            with self.assertRaisesRegex(ai.AIProviderUnavailable, "groq_model_not_allowed"):
+                await ai_providers.GroqProvider().complete(
+                    FakeProviderSession(),
+                    {"messages": [{"role": "user", "content": "hello"}]},
+                    timeout_seconds=10,
+                )
+
+    async def test_fallback_order_is_groq_then_openrouter_then_opt_in_gemini(self):
+        primary = AsyncMock(side_effect=[
+            ai.AIProviderUnavailable("groq_status_503", status_code=503),
+            ("Gemini answer", 12),
+        ])
+        openrouter = AsyncMock(side_effect=ai.AIProviderUnavailable(
+            "openrouter_status_503", status_code=503,
+        ))
+        payload = {
+            "model": "qwen/qwen3.8-27b",
+            "messages": [{"role": "user", "content": "hello"}],
+        }
+        original = deepcopy(payload)
+        with (
+            patch.object(ai_providers, "complete_with_retries", primary),
+            patch.object(ai_providers.OpenRouterFreeProvider, "complete", openrouter),
+            patch.dict(os.environ, {
+                "GROQ_API_KEY": "test-groq",
+                "OPENROUTER_API_KEY": "test-openrouter",
+                "OPENROUTER_FREE_MODEL": "openrouter/free",
+                "GEMINI_API_KEY": "test-gemini",
+            }),
+        ):
+            result = await ai_providers.request_with_gemini_openrouter_fallback(
+                FakeProviderSession(),
+                payload,
+                timeout_seconds=30,
+                retry_count=0,
+                logger=ai.LOGGER,
+                allow_fallback=True,
+                allow_gemini_fallback=True,
+            )
+        self.assertEqual(
+            result,
+            ("Gemini answer", 12, "Google Gemini", ai_providers.GEMINI_FALLBACK_MODEL),
+        )
+        self.assertEqual(payload, original)
+        self.assertIsInstance(primary.await_args_list[0].kwargs["provider"], ai_providers.GroqProvider)
+        self.assertIsInstance(primary.await_args_list[1].kwargs["provider"], ai_providers.GeminiProvider)
+        openrouter.assert_awaited_once()
+
+    async def test_payload_is_unchanged_when_groq_fails_and_openrouter_succeeds(self):
+        primary = AsyncMock(side_effect=ai.AIProviderUnavailable(
+            "groq_status_429", status_code=429,
+        ))
+        fallback = AsyncMock(return_value=("Free answer", 5))
+        payload = {
+            "model": "qwen/qwen3.8-27b",
+            "messages": [{"role": "user", "content": "hello"}],
+        }
+        original = deepcopy(payload)
+        with (
+            patch.object(ai_providers, "complete_with_retries", primary),
+            patch.object(ai_providers.OpenRouterFreeProvider, "complete", fallback),
+            patch.dict(os.environ, {
+                "GROQ_API_KEY": "test-groq",
+                "OPENROUTER_API_KEY": "test-openrouter",
+                "OPENROUTER_FREE_MODEL": "openrouter/free",
+            }),
+        ):
+            result = await ai_providers.request_with_gemini_openrouter_fallback(
+                FakeProviderSession(),
+                payload,
+                timeout_seconds=30,
+                retry_count=0,
+                logger=ai.LOGGER,
+                allow_fallback=True,
+            )
+        self.assertEqual(result, ("Free answer", 5, "OpenRouter Free", "openrouter/free"))
+        self.assertEqual(payload, original)
+
+    async def test_gemini_third_route_requires_explicit_opt_in(self):
+        primary = AsyncMock(side_effect=ai.AIProviderUnavailable(
+            "groq_status_503", status_code=503,
+        ))
+        with (
+            patch.object(ai_providers, "complete_with_retries", primary),
+            patch.dict(os.environ, {
+                "GROQ_API_KEY": "test-groq",
+                "OPENROUTER_API_KEY": "",
+                "GEMINI_API_KEY": "test-gemini",
+                "PRIME_AI_ALLOW_GEMINI_FALLBACK": "",
+            }),
+        ):
+            with self.assertRaisesRegex(ai.AIProviderUnavailable, "groq_status_503"):
+                await ai_providers.request_with_gemini_openrouter_fallback(
+                    FakeProviderSession(),
+                    {"model": "qwen/qwen3.8-27b", "messages": [{"role": "user", "content": "hello"}]},
+                    timeout_seconds=20,
+                    retry_count=0,
+                    logger=ai.LOGGER,
+                    allow_fallback=False,
+                    allow_gemini_fallback=False,
+                )
+        primary.assert_awaited_once()
+
+    async def test_audio_skips_text_routes_and_uses_gemini_only_when_enabled(self):
+        complete = AsyncMock(return_value=("Audio summary", 8))
+        with (
+            patch.object(ai_providers, "complete_with_retries", complete),
+            patch.object(ai_providers.OpenRouterFreeProvider, "complete", new=AsyncMock()) as openrouter,
+            patch.dict(os.environ, {
+                "GROQ_API_KEY": "test-groq",
+                "OPENROUTER_API_KEY": "test-openrouter",
+                "GEMINI_API_KEY": "test-gemini",
+            }),
+        ):
+            result = await ai_providers.request_with_gemini_openrouter_fallback(
+                FakeProviderSession(),
+                {
+                    "model": "qwen/qwen3.8-27b",
+                    "messages": [{
+                        "role": "user",
+                        "content": "Summarize this audio.",
+                        "media_parts": [{
+                            "type": "audio",
+                            "mime_type": "audio/wav",
+                            "data": "aGVsbG8=",
+                        }],
+                    }],
+                },
+                timeout_seconds=20,
+                retry_count=0,
+                logger=ai.LOGGER,
+                allow_fallback=True,
+                allow_gemini_fallback=True,
+            )
+        self.assertEqual(result[0:3], ("Audio summary", 8, "Google Gemini"))
+        self.assertIsInstance(complete.await_args.kwargs["provider"], ai_providers.GeminiProvider)
+        openrouter.assert_not_awaited()
+
