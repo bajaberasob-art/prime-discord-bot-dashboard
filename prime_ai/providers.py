@@ -714,6 +714,11 @@ async def request_with_gemini_openrouter_fallback(
                 return answer.strip(), tokens, name, model
             except (AIProviderUnavailable, aiohttp.ClientError, asyncio.TimeoutError) as error:
                 last_error = error
+                try:
+                    error.provider_name = name
+                    error.provider_model = model
+                except Exception:
+                    pass
                 logger.warning(
                     "[AI] Provider %s/%s unavailable (%s); checking next configured route.",
                     name, model, str(error)[:100],
