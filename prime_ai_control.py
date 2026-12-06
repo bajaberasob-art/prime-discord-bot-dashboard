@@ -2451,6 +2451,8 @@ async def get_analytics(guild_id: int) -> dict:
         async with db.execute(
             "SELECT COALESCE(NULLIF(model,''),'غير محدد') AS model, "
             "COALESCE(NULLIF(provider,''),'غير محدد') AS provider, "
+            "COALESCE(NULLIF(provider,''),'غير محدد') || ' / ' || "
+            "COALESCE(NULLIF(model,''),'غير محدد') AS model_label, "
             "COUNT(*) AS requests, "
             "SUM(CASE WHEN result='success' THEN 1 ELSE 0 END) AS successful, "
             "SUM(CASE WHEN result!='success' THEN 1 ELSE 0 END) AS failed, "
