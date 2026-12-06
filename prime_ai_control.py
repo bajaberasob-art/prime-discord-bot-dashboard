@@ -11,11 +11,14 @@ from typing import Any
 import aiosqlite
 
 import database
-from prime_ai.providers import PROVIDER_MODEL, PROVIDER_NAME as LEGACY_PROVIDER_NAME
+from prime_ai.providers import (
+    PROVIDER_MODEL, PROVIDER_NAME,
+    PROVIDER_NAME as PRIMARY_PROVIDER_NAME,
+)
 
+LEGACY_PROVIDER_NAME = "Google Gemini"
 FREE_PROVIDER_NAME = "OpenRouter Free"
 FREE_PROVIDER_MODEL = "openrouter/free"
-PRIMARY_PROVIDER_NAME = LEGACY_PROVIDER_NAME
 PRIMARY_PROVIDER_MODEL = PROVIDER_MODEL
 
 
@@ -832,28 +835,24 @@ def normalize_control_settings(
     value["role_overrides"] = clean_roles
     provider = value["provider"]
     legacy_provider_names = {
-        "Pollinations", LEGACY_PROVIDER_NAME, FREE_PROVIDER_NAME, PRIMARY_PROVIDER_NAME,
+        "Pollinations", LEGACY_PROVIDER_NAME, FREE_PROVIDER_NAME,
+        PRIMARY_PROVIDER_NAME, "Groq",
     }
     original_provider_name = provider.get("name")
     if original_provider_name not in legacy_provider_names:
         raise ValueError("unsupported_provider")
+    # Migrate every previously saved Gemini/OpenRouter/Pollinations setting
+    # to the single pinned Groq free-tier model. The runtime independently
+    # enforces this model at the provider boundary.
     if original_provider_name != PRIMARY_PROVIDER_NAME:
-        # Existing guilds may still store OpenRouter Free or Pollinations;
-        # migrate those saved defaults to Gemini without admin intervention.
         provider["model"] = PRIMARY_PROVIDER_MODEL
     provider["name"] = PRIMARY_PROVIDER_NAME
     model = provider.get("model")
-    if allow_legacy_values and (
-        not isinstance(model, str) or not model.startswith("gemini-")
-    ):
+    if allow_legacy_values and model != PRIMARY_PROVIDER_MODEL:
         provider["model"] = PRIMARY_PROVIDER_MODEL
     model = provider.get("model")
-    if (
-        not isinstance(model, str)
-        or not _SAFE_MODEL_RE.fullmatch(model)
-        or not model.startswith("gemini-")
-    ):
-        raise ValueError("gemini_model_required")
+    if not isinstance(model, str) or model != PRIMARY_PROVIDER_MODEL:
+        raise ValueError("groq_model_required")
     if allow_legacy_values:
         for key, ceiling in (("timeout_seconds", 45), ("max_tokens", 1600)):
             if isinstance(provider.get(key), int) and not isinstance(provider.get(key), bool):
