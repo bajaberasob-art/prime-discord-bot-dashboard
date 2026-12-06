@@ -6011,10 +6011,6 @@ async def api_prime_ai_sandbox(req):
                 503, "ai_provider_not_configured",
                 message="Gemini هو الاحتياطي الثالث الاختياري ولا يعمل تلقائياً لتجنب أي تكلفة غير مقصودة. فعّله يدوياً فقط إذا كنت تقبل شروط الاستخدام والرسوم المحتملة.",
             )
-        if reason == "groq_model_not_allowed":
-            return json_error(503, "ai_provider_misconfigured", message="تم رفض نموذج Groq غير المعتمد. يستخدم PRIME النموذج المجاني المثبّت فقط.")
-        if reason == "gemini_fallback_disabled":
-            return json_error(503, "ai_provider_not_configured", message="Gemini هو الاحتياطي الثالث الاختياري ولا يعمل تلقائياً لتجنب أي تكلفة غير مقصودة.")
         if reason == "openrouter_paid_model_blocked":
             return json_error(
                 503, "ai_provider_misconfigured",
@@ -6374,6 +6370,10 @@ async def api_test_prime_ai(req):
         reason = str(error or "")
         if reason in {"no_free_provider_configured", "no_free_text_provider_configured", "groq_api_key_missing", "openrouter_api_key_missing"}:
             return json_error(503, "ai_provider_not_configured", message="لم يُضبط أي مزوّد مجاني. أضف GROQ_API_KEY للمسار الأساسي وOPENROUTER_API_KEY للاحتياطي في متغيرات Discloud.")
+        if reason == "groq_model_not_allowed":
+            return json_error(503, "ai_provider_misconfigured", message="تم رفض نموذج Groq غير المعتمد. يستخدم PRIME النموذج المجاني المثبّت فقط.")
+        if reason == "gemini_fallback_disabled":
+            return json_error(503, "ai_provider_not_configured", message="Gemini هو الاحتياطي الثالث الاختياري ولا يعمل تلقائياً لتجنب أي تكلفة غير مقصودة.")
         if reason == "openrouter_paid_model_blocked":
             return json_error(503, "ai_provider_misconfigured", message="النموذج المحدد ليس مجانياً بشكل مؤكد. استخدم openrouter/free أو معرّفاً ينتهي بـ :free.")
         if reason == "openrouter_text_only":
