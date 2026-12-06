@@ -2856,24 +2856,58 @@ class AITools(commands.Cog):
                     config=config,
                 )
             except prime_ai_service.AIProviderUnavailable as error:
-                # Semantic routing is an optional classifier, not the chat
-                # response itself. If it is unavailable, do not execute a
-                # natural-language action; safely continue through normal chat
-                # generation so ordinary questions can still receive an answer.
                 LOGGER.warning(
-                    "[AI] Semantic intent routing unavailable (%s); "
-                    "falling back to safe chat response without executing actions.",
+                    "[AI] Semantic intent routing unavailable (%s).",
                     str(error)[:80] or "unknown",
                 )
-                semantic_route = None
+                # Likely action follow-ups must not silently fall through to
+                # free-form chat when the semantic router is unavailable.
+                semantic_route = (
+                    {
+                        "route": "CLARIFY",
+                        "tool": None,
+                        "normalized_request": "",
+                        "clarification": (
+                            "وصلني أنك تتابع طلب تنفيذ سابق، لكن تعذر عليّ التحقق "
+                            "من تفاصيله الآن. وضّح لي الأمر أو أعد إرسال الطلب كاملاً؛ "
+                            "لم يتم تنفيذ أي إجراء."
+                        ),
+                    }
+                    if prime_ai_intelligence.should_probe_semantic_action(prompt, conversation)
+                    else None
+                )
             except (
                 prime_ai_service.AIChannelDenied,
                 prime_ai_service.AISettingsDisabled,
             ):
-                semantic_route = None
+                semantic_route = (
+                    {
+                        "route": "CLARIFY",
+                        "tool": None,
+                        "normalized_request": "",
+                        "clarification": (
+                            "طلبك يبدو متعلقاً بتنفيذ إجراء، لكن إعدادات PRIME AI "
+                            "أو القناة لا تسمح بالتحقق منه حالياً. لم يتم تنفيذ أي إجراء."
+                        ),
+                    }
+                    if prime_ai_intelligence.should_probe_semantic_action(prompt, conversation)
+                    else None
+                )
             except Exception:
                 LOGGER.exception("[AI] Semantic PRIME intent routing failed.")
-                semantic_route = None
+                semantic_route = (
+                    {
+                        "route": "CLARIFY",
+                        "tool": None,
+                        "normalized_request": "",
+                        "clarification": (
+                            "تعذر تحديد طلب التنفيذ بأمان حالياً. أعد إرسال الأمر "
+                            "بوضوح؛ لم يتم تنفيذ أي إجراء."
+                        ),
+                    }
+                    if prime_ai_intelligence.should_probe_semantic_action(prompt, conversation)
+                    else None
+                )
 
             if semantic_route:
                 if semantic_route.get("route") == "ACTION":
