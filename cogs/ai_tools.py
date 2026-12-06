@@ -56,6 +56,10 @@ def _provider_failure_message(error: Exception) -> str:
         return "مفتاح OpenRouter غير مضبوط. أضف OPENROUTER_API_KEY إلى متغيرات بيئة Discloud فقط."
     if "openrouter_status_429" in reason:
         return "بلغ OpenRouter حد الطلبات المجاني أو الحصة الحالية. انتظر تجدد الحصة أو راجع لوحة المزوّد."
+    if "openrouter_connection_failed" in reason:
+        return "تعذر الاتصال بمسار OpenRouter المجاني من الخادم. تحقق من اتصال Discloud ثم أعد المحاولة."
+    if "openrouter_timeout" in reason:
+        return "انتهت مهلة مسار OpenRouter المجاني قبل اكتمال الإجابة. أعد المحاولة لاحقاً."
     if "openrouter_status_401" in reason or "openrouter_status_403" in reason:
         return "رفض OpenRouter مفتاح API أو صلاحية الوصول. تحقق من OPENROUTER_API_KEY في Discloud."
     if "provider_stack_timeout" in reason or status == 504:
