@@ -33,9 +33,11 @@ _FOLLOW_UP_PATTERN = re.compile(
     r"(?i)(?:\b(?:it|that|this|they|those|same|previous|there|and|also|"
     r"what about|how about|which one|the second)\b|"
     r"(?<![\u0600-\u06ff])(?:هذا|هذه|هذي|ذلك|ذالك|هو|هي|هم|نفس(?:ه|ها)|"
-    r"هناك|طيب|تمام|بعدها|نكمل|كمل(?:ها)?|كيف ذلك|وش|ايش|كم|وين)"
+    r"هناك|طيب|تمام|بعدها|نكمل|كمل(?:ها)?|كيف ذلك|وش|ايش|كم|وين|"
+    r"دقيق(?:ة|تين)|ثواني|ثانية|ساعة|ساعات|يوم|أيام|ايام|لمدة|المدة)"
     r"(?![\u0600-\u06ff]))"
 )
+
 _SAFE_TOPIC_KEYS = {
     "general",
     "design",
