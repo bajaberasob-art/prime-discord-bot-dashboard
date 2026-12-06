@@ -63,6 +63,7 @@
       isBotOwner: false,
       roles: [],
       providerStatus: "unknown",
+      providerFallbacks: {},
       memoryScope: "SERVER",
       memoryScopeId: "",
       memoryExpiresInDays: null,
@@ -1265,6 +1266,12 @@
         controlInput("provider.max_tokens", "حد الرموز", provider.max_tokens, { type: "number", min: 64, max: 1600, step: 1 }),
         controlInput("provider.timeout_seconds", "المهلة القصوى للطلب (ثانية)", provider.timeout_seconds, { type: "number", min: 3, max: 45, step: 1 }),
       );
+      const fallbackStatus = state.providerFallbacks || {};
+      providerSection.content.append(el(
+        "p",
+        "prime-ai-help",
+        `حالة المسارات: Groq ${fallbackStatus.groq_primary ? "مهيّأ" : "غير مهيّأ"}؛ OpenRouter Free ${fallbackStatus.openrouter_free ? "مهيّأ" : "غير مهيّأ"}؛ Gemini ${fallbackStatus.gemini_enabled ? "مفعّل" : "معطّل لحماية الميزانية"}.`,
+      ));
       providerSection.content.append(providerGrid);
       addControlSection("providers", providerSection);
 
@@ -2421,6 +2428,7 @@
         state.roles = data.roles;
         state.isBotOwner = Boolean(data.is_bot_owner);
         state.providerStatus = String(data.provider_status || "unknown");
+        state.providerFallbacks = data.provider_fallbacks && typeof data.provider_fallbacks === "object" ? data.provider_fallbacks : {};
         state.controlLoaded = true;
         if (Array.isArray(data.operations)) {
           state.operations = data.operations;
