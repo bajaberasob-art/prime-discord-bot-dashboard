@@ -24,6 +24,24 @@ class TestPrimeAIIntelligence(unittest.TestCase):
                 [{"role": "user", "content": "غير اسم القناة إلى الأخبار"}],
             )
         )
+        self.assertTrue(
+            prime_ai_intelligence.should_probe_semantic_action(
+                "دقيقة وحدة؟",
+                [{"role": "user", "content": "اعط f7lgoat تايم اوت"}],
+            )
+        )
+        self.assertTrue(
+            prime_ai_intelligence.should_probe_semantic_action(
+                "خله ساعة",
+                [{"role": "user", "content": "ميوت f7lgoat"}],
+            )
+        )
+        self.assertFalse(
+            prime_ai_intelligence.should_probe_semantic_action(
+                "دقيقة وحدة؟",
+                [{"role": "user", "content": "وش رأيك في التصميم؟"}],
+            )
+        )
 
     def test_semantic_probe_ignores_common_arabic_substrings(self):
         self.assertFalse(
