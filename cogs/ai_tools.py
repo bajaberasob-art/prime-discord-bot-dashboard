@@ -32,79 +32,53 @@ LOGGER = logging.getLogger("AITools")
 
 
 def _provider_failure_message(error: Exception) -> str:
-    """Map provider failure codes to truthful, actionable Arabic messages."""
+    """Map the ordered free-provider stack failures to actionable Arabic guidance."""
     reason = str(error or "")[:160].lower()
     status = getattr(error, "status_code", None)
 
-    if "no_free_text_provider_configured" in reason:
+    if "no_free_provider_configured" in reason or "groq_api_key_missing" in reason:
         return (
-            "الذكاء النصي غير متاح حالياً: لم يُضبط مزوّد مجاني. أضف "
-            "OPENROUTER_API_KEY في متغيرات بيئة Discloud، أو انتظر عودة مسار مجاني؛ "
-            "لن ينتقل PRIME إلى نموذج مدفوع."
+            "لم يتوفر مزوّد مجاني للطلب. أضف GROQ_API_KEY للمسار الأساسي و"
+            "OPENROUTER_API_KEY للاحتياطي في متغيرات بيئة Discloud. "
+            "Gemini لا يعمل تلقائياً لتجنب أي تكلفة غير مقصودة."
         )
-    if "openrouter_api_key_missing" in reason:
-        return (
-            "مفتاح OpenRouter غير مضبوط. أضف OPENROUTER_API_KEY إلى متغيرات بيئة "
-            "Discloud فقط، ثم أعد المحاولة. لا ترسل المفتاح في Discord."
-        )
+    if "groq_model_not_allowed" in reason:
+        return "تم رفض نموذج Groq غير المعتمد. يستخدم PRIME النموذج المجاني المثبّت qwen/qwen3.8-27b فقط."
+    if reason.startswith("groq_status_429") or status == 429:
+        return "بلغ Groq أو المزوّد الحالي حد الطلبات أو الحصة. ينتقل PRIME للمسار المجاني التالي إن كان مضبوطاً."
+    if reason.startswith(("groq_status_401", "groq_status_403")) or status in {401, 403}:
+        return "رفض مزوّد الذكاء المفتاح أو صلاحية الوصول. تحقق من GROQ_API_KEY وOPENROUTER_API_KEY في Discloud."
+    if "groq_media_unsupported" in reason:
+        return "نوع المرفق غير مدعوم في Groq أو OpenRouter. يمكن تفعيل Gemini اختيارياً للوسائط عبر PRIME_AI_ALLOW_GEMINI_FALLBACK=1؛ وقد يخضع لاستهلاك مدفوع."
     if "openrouter_paid_model_blocked" in reason:
-        return (
-            "تم إيقاف الطلب لأن النموذج المضبوط لا يحمل علامة مجانية مؤكدة. "
-            "استخدم openrouter/free أو معرّف نموذج ينتهي بـ :free."
-        )
-    if "openrouter_text_only" in reason:
-        return (
-            "مسار الذكاء المجاني الحالي يدعم النص فقط؛ لم تُرسل المرفقات إلى نموذج "
-            "آخر ولم يُدّعِ PRIME تحليلها. أعد الطلب كنص أو انتظر دعم مسار وسائط مجاني."
-        )
-    if "openrouter_status_429" in reason or status == 429:
-        return (
-            "وصل OpenRouter إلى حد الطلبات المجاني أو الحصة الحالية. انتظر تجدد الحصة "
-            "أو راجع لوحة المزوّد؛ لن يتحول PRIME إلى نموذج مدفوع."
-        )
-    if "openrouter_status_401" in reason or "openrouter_status_403" in reason or status in {401, 403}:
-        return (
-            "رفض OpenRouter مفتاح API أو صلاحية الوصول. تحقق من OPENROUTER_API_KEY "
-            "ومن صلاحيات الحساب؛ لن ينتقل PRIME إلى مزوّد مدفوع."
-        )
-    if "openrouter_connection_failed" in reason:
-        return "تعذر الاتصال بمسار OpenRouter المجاني من الخادم. تحقق من اتصال Discloud ثم أعد المحاولة."
-    if "openrouter_timeout" in reason or status == 504:
-        return "انتهت مهلة مسار OpenRouter المجاني قبل اكتمال الإجابة. أعد المحاولة لاحقاً."
-    # Keep clear diagnostics for legacy provider adapters that are tested in
-    # isolation; the live request path below still never selects Gemini.
+        return "أوقف PRIME نموذج OpenRouter لأن مجانيته غير مؤكدة. استخدم openrouter/free أو معرّفاً ينتهي بـ :free."
+    if "openrouter_api_key_missing" in reason:
+        return "مفتاح OpenRouter غير مضبوط. أضف OPENROUTER_API_KEY إلى متغيرات بيئة Discloud فقط."
+    if "openrouter_status_429" in reason:
+        return "بلغ OpenRouter حد الطلبات المجاني أو الحصة الحالية. انتظر تجدد الحصة أو راجع لوحة المزوّد."
+    if "openrouter_status_401" in reason or "openrouter_status_403" in reason:
+        return "رفض OpenRouter مفتاح API أو صلاحية الوصول. تحقق من OPENROUTER_API_KEY في Discloud."
+    if "provider_stack_timeout" in reason or status == 504:
+        return "انتهت المهلة الإجمالية لمسارات PRIME AI. حاول لاحقاً؛ لم يتم تنفيذ أي إجراء غير مؤكد."
+    if "gemini_fallback_disabled" in reason:
+        return "لم يتم استدعاء Gemini لأن مسار الاحتياطي الثالث معطّل لتجنب أي تكلفة تلقائية. فعّله يدوياً فقط إذا رغبت."
     if reason.startswith("gemini_") and status in {401, 403}:
-        return (
-            "رفضت Google مفتاح Gemini أو صلاحيات الوصول. تحقق من GEMINI_API_KEY "
-            "وتفعيل Gemini API للمشروع في Google AI Studio."
-        )
-    if reason.startswith("gemini_") and status == 400:
-        return "رفض Gemini الطلب أو أحد إعداداته. راجع اسم النموذج وإعداداته، ثم افحص سجل المزوّد."
+        return "رفضت Google مفتاح Gemini أو صلاحيات الوصول. تحقق من GEMINI_API_KEY وتفعيل Gemini API."
     if reason.startswith("gemini_") and status == 503:
-        return "خدمة Gemini مشغولة مؤقتاً. لم ينفّذ PRIME أي إجراء إداري؛ انتظر قليلاً ثم أعد المحاولة."
+        return "خدمة Gemini غير متاحة مؤقتاً. لم يتم تنفيذ أي إجراء إداري؛ حاول لاحقاً."
     if "gemini_api_key_missing" in reason:
-        return (
-            "مفتاح Gemini غير مضبوط. هذا المسار ليس مفعلاً في وضع المجانية الصارمة؛ "
-            "اضبط OpenRouter المجاني بدلاً من تفعيل Gemini المدفوع."
-        )
-    if "gemini_connection_failed" in reason:
-        return "تعذر إنشاء اتصال بخدمة Google Gemini من الخادم."
-    if "gemini_timeout" in reason:
-        return "انتهت مهلة رد Gemini قبل اكتمال الإجابة."
-    if status == 404 or "openrouter_status_404" in reason:
-        return "النموذج المجاني المطلوب غير متاح حالياً. تحقق من معرّف النموذج المجاني أو جرّب لاحقاً."
+        return "مفتاح Gemini غير مضبوط. Gemini احتياطي اختياري ولا يعمل إلا بعد تفعيله صراحة."
+    if status == 404:
+        return "النموذج الحالي غير متاح. سيحاول PRIME المسار المجاني التالي إن كان مضبوطاً."
     if status == 400 or "invalid_argument" in reason:
         return "رفض المزوّد الطلب أو أحد إعداداته. اختصر الطلب ثم أعد المحاولة."
-    if "pollinations_api_key_missing" in reason:
-        return "مفتاح Pollinations غير مضبوط، لكن توليد الصور متوقف حالياً في وضع عدم التكلفة."
-    if "pollinations_image_status_429" in reason:
-        return "وصل مزوّد الصور إلى حد الطلبات؛ توليد الصور متوقف حالياً في وضع عدم التكلفة."
     if status == 503:
-        return "المزوّد المجاني غير متاح مؤقتاً. لم ينتقل PRIME إلى مزوّد مدفوع؛ حاول لاحقاً."
+        return "المزوّد الحالي غير متاح مؤقتاً. سيحاول PRIME المسار التالي إن كان متاحاً."
     return (
         "تعذر إكمال طلب PRIME AI. لم يتم تأكيد أي إجراء؛ أعد المحاولة لاحقاً، "
-        "ولن يستخدم PRIME نموذجاً مدفوعاً كبديل."
+        "ولن يستخدم PRIME نموذجاً مدفوعاً تلقائياً."
     )
+
 
 def _split_discord_answer(answer: str, limit: int = 1900) -> list[str]:
     """Split a reply at readable boundaries without dropping any source text."""
