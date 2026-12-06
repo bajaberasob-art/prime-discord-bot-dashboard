@@ -5626,6 +5626,7 @@ async def api_get_prime_ai_control(req):
                 else "missing"
             ),
             "provider_fallbacks": {
+                "groq_primary": bool(os.getenv("GROQ_API_KEY", "").strip()),
                 "openrouter_free": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
                 "gemini_enabled": (
                     os.getenv("PRIME_AI_ALLOW_GEMINI_FALLBACK", "").strip() == "1"
