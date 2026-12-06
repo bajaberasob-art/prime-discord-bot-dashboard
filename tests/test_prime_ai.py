@@ -1881,6 +1881,27 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("دون فتح موضوع جانبي", system_message)
         self.assertIn("سؤال توضيح واحداً", system_message)
 
+    async def test_analytics_records_the_actual_provider_and_model(self):
+        guild_id = 100000000000000099
+        await prime_ai_control.record_request(
+            guild_id,
+            100000000000000098,
+            300000000000000097,
+            skill="chat",
+            mode="CHAT",
+            result="success",
+            latency_ms=245,
+            tokens_used=73,
+            provider="OpenRouter Free",
+            model="openrouter/free",
+        )
+        analytics = await prime_ai_control.get_analytics(guild_id)
+        self.assertEqual(analytics["providers"][0]["provider"], "OpenRouter Free")
+        self.assertEqual(analytics["providers"][0]["requests"], 1)
+        self.assertEqual(analytics["providers"][0]["successful"], 1)
+        self.assertEqual(analytics["models"][0]["model_label"], "OpenRouter Free / openrouter/free")
+        self.assertEqual(analytics["models"][0]["tokens"], 73)
+
     async def test_groq_primary_is_used_before_free_fallback(self):
         primary = AsyncMock(return_value=("Groq answer", 9))
         fallback = AsyncMock(return_value=("Fallback answer", 4))
