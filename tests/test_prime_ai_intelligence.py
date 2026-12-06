@@ -1,6 +1,7 @@
 import unittest
 
 import prime_ai_intelligence
+import prime_ai_persistence
 
 
 class TestPrimeAIIntelligence(unittest.TestCase):
@@ -42,6 +43,8 @@ class TestPrimeAIIntelligence(unittest.TestCase):
                 [{"role": "user", "content": "وش رأيك في التصميم؟"}],
             )
         )
+        self.assertTrue(prime_ai_persistence.is_follow_up("دقيقة وحدة؟"))
+        self.assertTrue(prime_ai_persistence.is_follow_up("خله ساعة"))
 
     def test_semantic_probe_ignores_common_arabic_substrings(self):
         self.assertFalse(
