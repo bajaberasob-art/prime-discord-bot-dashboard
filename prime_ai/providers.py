@@ -296,7 +296,7 @@ class GeminiProvider:
         api_key = os.getenv("GEMINI_API_KEY", "").strip()
         if not api_key:
             raise AIProviderUnavailable("gemini_api_key_missing")
-        model = str(payload.get("model") or PROVIDER_MODEL).strip()
+        model = str(payload.get("model") or GEMINI_FALLBACK_MODEL).strip()
         if not model or len(model) > 100:
             raise AIProviderUnavailable("gemini_model_invalid")
         streaming = bool(payload.get("stream"))
