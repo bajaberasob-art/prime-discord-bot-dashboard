@@ -574,6 +574,7 @@
       const offerEnd = el("input", {type:"datetime-local",class:"prime-app-input"});
       const eventDefaults = {
         customer_rating: ["رضا العملاء", "★ تقييم تجربة الخدمة", "الخدمة: {service} · {score}/5", "#E6B84E"],
+        dm_rating: ["طلب تقييم الخدمة بالخاص", "كيف كانت تجربتك؟", "نشكرك على استخدام {service}.\nاختر من 1 إلى 5 نجوم لتقييم الطلب #{request_id}.", "#E6B84E"],
         dm_approved: ["رسالة قبول خاصة", "✦ تم قبول طلبك", "تهانينا! تم قبول طلبك في {service}.", "#2ECC71"],
         dm_rejected: ["رسالة رفض خاصة", "نتيجة طلبك", "لم يتم قبول طلبك في {service}.", "#E74C3C"],
         score: ["التقييم", "⭐ تقييم جديد", "تم تقييم الطلب #{request_id} · {service}\nالتقييم: {score}/5", "#F5B942"],
@@ -584,7 +585,7 @@
       const eventEditors = {};
       const eventPanel = el("div", { class: "prime-app-panel" },
         el("h3", { text: "قنوات الإشعارات وتصميم Embed" }),
-        el("p", { text: "حدد قناة مستقلة لكل حدث. لا تظهر إلا القنوات الصالحة للبوت؛ التقييم والرفض والعمليات خاصة. المتغيرات: {member} {service} {request_id} {event} {score}" }),
+        el("p", { text: "حدد قناة مستقلة لكل حدث. لا تظهر إلا القنوات الصالحة للبوت؛ التقييم والرفض والعمليات خاصة. صورة السيرفر تظهر تلقائياً عند عدم اختيار صورة مصغرة. طلب التقييم يُرسل بعد إجراءات القبول إذا كان إرسال الخاص مفعّلاً. المتغيرات: {member} {service} {request_id} {event} {score}" }),
       );
       Object.entries(eventDefaults).forEach(([key, defaults]) => {
         const channel = el("select", { class: "prime-app-select" },
@@ -624,7 +625,7 @@
         eventEditors[key] = { controls, update, readFields, fieldRows };
         eventPanel.append(el("details", { class: "prime-app-workflow" }, el("summary", { text: defaults[0] }),
           key.startsWith("dm_") ? null : field("قناة الإرسال", channel), field("العنوان", title), field("الوصف", description),
-          field("اللون", color), field("التذييل", footer), field("الصورة المصغرة", thumbnail), uploadControl(thumbnail), field("البانر", image), uploadControl(image), field("حقول إضافية (حتى 8)", fieldRows), preview,
+          field("اللون", color), field("التذييل", footer), field("الصورة المصغرة (فارغ = صورة السيرفر)", thumbnail), uploadControl(thumbnail), field("البانر", image), uploadControl(image), field("حقول إضافية (حتى 8)", fieldRows), preview,
           actionButton("إرسال تجربة إلى الخاص", "secondary", async () => {
             try {
               const config = {...Object.fromEntries(Object.entries(controls).map(([field, control]) => [field, control.value])), fields: readFields()};
