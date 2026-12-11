@@ -1,5 +1,6 @@
 """Blind Vaults Auction game."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
 from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 import asyncio,logging,random,math
@@ -159,8 +160,20 @@ class BlindVaultsGame:
             seconds=rule_setting(self,'bid_seconds',10)
             hard_deadline=clock()+3*seconds
             deadline=min(clock()+seconds,hard_deadline)
+            bot_next={p.user_id:clock()+response_delay(p.member) for p in self.players if is_ai(p.member)}
             while clock()<deadline and not self.round.resolved:
-                self.event.clear();await self.refresh(max(0,deadline-clock()))
+                self.event.clear()
+                for p in self.players:
+                    if p.user_id not in bot_next or clock()<bot_next[p.user_id] or p.user_id==self.round.leader_id or p.user_id in self.round.withdrawn or p.status!="active":continue
+                    bot_next[p.user_id]=clock()+response_delay(p.member)+1.5
+                    cap=p.cash*(.55 if p.member.style=="aggressive" else .25 if p.member.style=="cautious" else .4)
+                    if self.round.current_bid+100>cap:continue
+                    try:
+                        await self.place_bid(p.user_id,100,expected_round=self.round_number)
+                        await self.choose_vault(p.user_id,self.rng.choice(VAULTS),expected_round=self.round_number)
+                        deadline=min(clock()+seconds,hard_deadline)
+                    except ValueError:pass
+                await self.refresh(max(0,deadline-clock()))
                 try:await asyncio.wait_for(self.event.wait(),timeout=max(.01,min(1,deadline-clock())))
                 except asyncio.TimeoutError:pass
                 else:deadline=min(clock()+seconds,hard_deadline)
