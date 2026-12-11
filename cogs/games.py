@@ -340,7 +340,14 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
     return embed
 
 
-async def _game_presentation(
+async def _game_presentation(session,interaction,**kwargs):
+    from prime_games.studio import KEYS,profile,render_profile
+    settings=await profile(session["guild_id"],session["game_key"]) if session["game_key"] in KEYS else None
+    with render_profile(settings):
+        return await _game_presentation_unscoped(session,interaction,**kwargs)
+
+
+async def _game_presentation_unscoped(
     session: dict,
     interaction: discord.Interaction,
     *,
@@ -1259,8 +1266,9 @@ class Games(commands.Cog):
         app_commands.Choice(name="Neon Battle 3×3", value="tactical"),
         app_commands.Choice(name="Grand Arena 5×5", value="grand"),
         app_commands.Choice(name="Infinite Classic 3×3", value="classic"),
+        app_commands.Choice(name="Server default", value="server"),
     ])
-    async def xo(self, interaction: discord.Interaction, opponent: discord.Member, mode: str = "tactical") -> None:
+    async def xo(self, interaction: discord.Interaction, opponent: discord.Member, mode: str = "server") -> None:
         await self._start_duel(interaction, opponent, "xo", None if mode == "classic" else mode)
 
     @game.command(name="connect4", description="تحدّ لاعبًا في أربعة على التوالي")
