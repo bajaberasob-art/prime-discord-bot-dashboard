@@ -15,6 +15,7 @@ from community_applications_store import (
     abort_application_review,
     begin_application_review,
     create_application_form,
+    confirm_application_payment,
     get_application_form,
     get_application_forms,
     get_community_application,
@@ -284,12 +285,18 @@ def register_community_application_routes(
         if not isinstance(body, dict):
             return json_error(400, "validation")
         action = str(body.get("action") or "").strip().lower()
-        if action not in {"approve", "reject"}:
+        if action not in {"approve", "reject", "confirm_payment"}:
             return json_error(400, "validation", fields={"action": "الإجراء يجب أن يكون approve أو reject"})
         application = await get_community_application(guild.id, application_id)
         if not application:
             return json_error(404, "application_not_found")
+        if action == "confirm_payment":
+            if not await confirm_application_payment(guild.id, application_id, int(session["id"])):
+                return json_error(409, "payment_not_confirmable")
+            return web.json_response({"ok": True, "application": await get_community_application(guild.id, application_id)})
         decision = "approved" if action == "approve" else "rejected"
+        if decision == "approved" and application.get("payment_reference") and not application.get("payment_confirmed_by"):
+            return json_error(409, "payment_not_confirmed")
 
         role = None
         member = None

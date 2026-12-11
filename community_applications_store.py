@@ -5,6 +5,8 @@ import json
 import logging
 import re
 from datetime import datetime, timezone
+from decimal import Decimal
+from urllib.parse import urlsplit
 from typing import Any
 
 import aiosqlite
@@ -97,7 +99,54 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
     position = int(raw.get("position", 0))
     if len(category) > 50 or len(conditions) > 500 or not 0 <= position <= 10000:
         raise ApplicationStoreError("تحقق من التصنيف والشروط وترتيب الخدمة.")
-    return {"icon": icon, "category": category or "عام", "conditions": conditions, "position": position}
+    payment = raw.get("payment") or {}
+    if not isinstance(payment, dict):
+        raise ApplicationStoreError("إعدادات الدفع غير صالحة.")
+    method = str(payment.get("method") or "free")
+    if method not in {"free", "manual", "external_link"}:
+        raise ApplicationStoreError("طريقة الدفع غير صالحة.")
+    normalized_payment = {"method": method}
+    if method != "free":
+        amount = str(payment.get("amount") or "").strip()
+        currency = str(payment.get("currency") or "").strip().upper()
+        instructions = str(payment.get("instructions") or "").strip()
+        url = str(payment.get("url") or "").strip()
+        if not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,2})?", amount) or Decimal(amount) <= 0:
+            raise ApplicationStoreError("أدخل مبلغاً موجباً بمنزلتين عشريتين كحد أقصى.")
+        if not re.fullmatch(r"[A-Z]{3}", currency) or not 1 <= len(instructions) <= 500:
+            raise ApplicationStoreError("حدد رمز العملة وتعليمات الدفع.")
+        if method == "external_link":
+            parsed = urlsplit(url)
+            if len(url) > 500 or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                raise ApplicationStoreError("رابط الدفع يجب أن يكون HTTPS صالحاً.")
+        else:
+            url = ""
+        normalized_payment.update(amount=format(Decimal(amount).normalize(), "f"), currency=currency,
+                                  instructions=instructions, url=url)
+    return {"icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
+            "payment": normalized_payment}
+
+
+PAYMENT_REFERENCE_KEY = "prime_payment_reference"
+
+
+def submission_questions(form: dict[str, Any]) -> list[dict[str, Any]]:
+    questions = list(form["questions"])
+    if form.get("service", {}).get("payment", {}).get("method", "free") != "free":
+        questions.append({
+            "key": PAYMENT_REFERENCE_KEY, "label": "مرجع التحويل أو العملية",
+            "style": "short", "required": True, "max_length": 200,
+            "placeholder": "رقم العملية فقط؛ لا تدخل بيانات البطاقة أو كلمات المرور",
+            "options": [], "depends_on": None, "depends_value": "",
+        })
+    return questions
+
+
+def validate_service_questions(questions: list[dict[str, Any]], metadata: dict[str, Any]) -> None:
+    if any(q["key"] == PAYMENT_REFERENCE_KEY for q in questions):
+        raise ApplicationStoreError("معرّف السؤال محجوز للنظام.")
+    if metadata["payment"]["method"] != "free" and len(questions) > 24:
+        raise ApplicationStoreError("الخدمة المدفوعة تدعم 24 سؤالاً إضافة إلى مرجع الدفع.")
 
 
 def _decode_form(row: Any) -> dict[str, Any] | None:
@@ -182,6 +231,10 @@ async def ensure_community_application_schema() -> None:
             ("form_name_snapshot", "TEXT DEFAULT NULL"),
             ("accepted_role_id_snapshot", "INTEGER DEFAULT NULL"),
             ("form_snapshot_version", "INTEGER NOT NULL DEFAULT 0"),
+            ("payment_snapshot_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("payment_reference", "TEXT NOT NULL DEFAULT ''"),
+            ("payment_confirmed_by", "INTEGER DEFAULT NULL"),
+            ("payment_confirmed_at", "TEXT DEFAULT NULL"),
         ):
             if column not in application_columns:
                 await db.execute(
@@ -302,6 +355,7 @@ async def create_application_form(
         raise ApplicationStoreError("مدة منع إعادة التقديم يجب أن تكون بين 0 و720 ساعة.")
     normalized = normalize_questions(questions)
     metadata = normalize_service_metadata(service)
+    validate_service_questions(normalized, metadata)
     async with connect() as db:
         try:
             cursor = await db.execute(
@@ -354,6 +408,12 @@ async def update_application_form(
     metadata = normalize_service_metadata(service) if service is not None else None
     async with connect() as db:
         try:
+            await db.execute("BEGIN IMMEDIATE")
+            async with db.execute("SELECT service_json FROM community_application_forms WHERE guild_id = ? AND id = ?", (int(guild_id), int(form_id))) as cur:
+                existing = await cur.fetchone()
+            if existing is None:
+                raise ApplicationStoreError("نموذج التقديم غير موجود.")
+            validate_service_questions(normalized, metadata or normalize_service_metadata(json.loads(existing[0])))
             cursor = await db.execute(
                 """
                 UPDATE community_application_forms
@@ -484,6 +544,7 @@ async def submit_community_application(
     user_id: int,
     username: str,
     answers: dict[str, str],
+    *, expected_payment: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
@@ -499,6 +560,13 @@ async def submit_community_application(
             form = _decode_form(form_row)
             if not form:
                 raise ApplicationStoreError("نموذج التقديم غير متاح حالياً.")
+            payment = form["service"]["payment"]
+            if expected_payment is not None and expected_payment != payment:
+                raise ApplicationStoreError("تغيرت شروط الدفع. افتح الخدمة مجدداً وتواصل مع الإدارة إن كنت قد دفعت.")
+            paid = payment["method"] != "free"
+            reference = str(answers.get(PAYMENT_REFERENCE_KEY, "") or "").strip()
+            if paid and (expected_payment is None or not 1 <= len(reference) <= 200):
+                raise ApplicationStoreError("يجب مراجعة سعر الخدمة وإدخال مرجع الدفع.")
             clean_answers: dict[str, str] = {}
             for question in form["questions"]:
                 value = str(answers.get(question["key"], "") or "").strip()
@@ -552,8 +620,8 @@ async def submit_community_application(
                 INSERT INTO community_applications
                     (guild_id, form_id, user_id, username, answers_json,
                      questions_snapshot_json, form_name_snapshot, accepted_role_id_snapshot,
-                     form_snapshot_version, review_channel_id, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
                 """,
                 (
                     int(guild_id), int(form_id), int(user_id), str(username)[:100],
@@ -563,6 +631,7 @@ async def submit_community_application(
                     int(form["accepted_role_id"]) if form.get("accepted_role_id") else None,
                     1,
                     int(form["review_channel_id"]),
+                    json.dumps(payment, ensure_ascii=False), reference if paid else "",
                 ),
             )
             application_id = int(cursor.lastrowid)
@@ -609,6 +678,7 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
         )
     except (json.JSONDecodeError, ApplicationStoreError):
         item["answers"], item["questions"] = {}, []
+    item["payment"] = json.loads(item.pop("payment_snapshot_json", "{}") or "{}")
     item["accepted_role_id"] = int(item["accepted_role_id"]) if item.get("accepted_role_id") is not None else None
     return item
 
@@ -679,6 +749,22 @@ async def get_recoverable_application_reviews() -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+async def confirm_application_payment(guild_id: int, application_id: int, reviewer_id: int) -> bool:
+    """Manual verification only; no external funds are moved."""
+    async with connect() as db:
+        cursor = await db.execute(
+            """UPDATE community_applications
+               SET payment_confirmed_by = ?, payment_confirmed_at = CURRENT_TIMESTAMP
+               WHERE guild_id = ? AND id = ? AND status = 'pending'
+                 AND payment_reference != '' AND payment_confirmed_by IS NULL""",
+            (int(reviewer_id), int(guild_id), int(application_id)),
+        )
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed
+
+
 async def begin_application_review(
     guild_id: int, application_id: int, reviewer_id: int
 ) -> bool:
@@ -718,8 +804,9 @@ async def finish_application_review(
             SET status = ?, review_note = ?, reviewed_at = CURRENT_TIMESTAMP,
                 review_started_at = NULL
             WHERE guild_id = ? AND id = ? AND status = 'reviewing' AND reviewed_by = ?
+              AND (? = 'rejected' OR payment_reference = '' OR payment_confirmed_by IS NOT NULL)
             """,
-            (normalized, str(note or "")[:1000], int(guild_id), int(application_id), int(reviewer_id)),
+            (normalized, str(note or "")[:1000], int(guild_id), int(application_id), int(reviewer_id), normalized),
         )
         changed = cursor.rowcount == 1
         await cursor.close()

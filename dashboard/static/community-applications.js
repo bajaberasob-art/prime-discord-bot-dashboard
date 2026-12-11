@@ -210,6 +210,12 @@
       formEditor.category.value = form.service?.category || "عام";
       formEditor.conditions.value = form.service?.conditions || "";
       formEditor.position.value = String(form.service?.position ?? 0);
+      const payment = form.service?.payment || {};
+      formEditor.method.value = payment.method || "free";
+      formEditor.amount.value = payment.amount || "";
+      formEditor.currency.value = payment.currency || "";
+      formEditor.instructions.value = payment.instructions || "";
+      formEditor.paymentUrl.value = payment.url || "";
       renderQuestionRows();
       formEditor.submit.textContent = "حفظ تعديلات النموذج";
       formEditor.builder?.querySelector("h2")?.replaceChildren(document.createTextNode("تعديل نموذج التقديم"));
@@ -237,13 +243,20 @@
           el("span", { text: "تاريخ التقديم: " + (application.created_at || "—") }),
           application.reviewed_by ? el("span", { text: "المراجع: " + application.reviewed_by }) : null,
         ),
+        application.payment_reference ? el("div", { class: "prime-app-answer" }, el("strong", { text: "دفع خارجي: " + application.payment.amount + " " + application.payment.currency }), el("p", { text: "مرجع العملية: " + application.payment_reference }), el("p", { text: application.payment_confirmed_by ? "تم التحقق يدوياً" : "بانتظار التحقق" })) : null,
         el("div", { class: "prime-app-answers" }, ...answers),
       );
       if (application.status === "pending" || application.status === "reviewing") {
         const aiReview = el("div", { class: "prime-app-ai-review", role: "status" });
         card.append(el("div", { class: "prime-app-actions" },
           actionButton("مساعدة PRIME AI", "secondary", () => assistApplication(application, aiReview)),
-          actionButton("قبول الطلب", "success", () => reviewApplication(application, "approve")),
+          application.payment_reference && !application.payment_confirmed_by ? actionButton("تأكيد استلام الدفع", "secondary", async () => {
+            if (!confirm("هل تحققت فعلياً من استلام المبلغ خارج PRIME؟")) return;
+            const response = await writeApi(endpoint + "/" + application.id + "/action", { action: "confirm_payment" });
+            if (!response.ok) return toast("تعذر تأكيد الدفع", "warn");
+            await refresh(true);
+          }) : null,
+          actionButton("قبول الطلب", "success", () => reviewApplication(application, "approve"), { disabled: Boolean(application.payment_reference && !application.payment_confirmed_by) }),
           actionButton("رفض الطلب", "danger", () => reviewApplication(application, "reject")),
         ), aiReview);
       }
@@ -407,6 +420,11 @@
       const category = textInput("تصنيف الخدمة", { maxlength: "50", value: "عام" });
       const conditions = el("textarea", { class: "prime-app-input", maxlength: "500", placeholder: "شروط الخدمة" });
       const position = el("input", { class: "prime-app-input", type: "number", min: "0", max: "10000", value: "0" });
+      const method = el("select", { class: "prime-app-select" }, ...[["free", "مجانية"], ["manual", "تحويل خارجي يدوي"], ["external_link", "رابط دفع خارجي"]].map(([value, text]) => el("option", { value, text })));
+      const amount = textInput("مثال: 25.50", { inputmode: "decimal", maxlength: "12" });
+      const currency = textInput("SAR / USD / YER", { maxlength: "3" });
+      const instructions = el("textarea", { class: "prime-app-input", maxlength: "500" });
+      const paymentUrl = textInput("https://", { maxlength: "500", type: "url" });
       questionWrap = el("div", { id: "prime-app-questions", class: "prime-app-question-list" });
       questionCounter = el("span", { class: "prime-app-counter", text: questionDraft.length + "/25 سؤالاً" });
       const addQuestion = actionButton("إضافة سؤال", "secondary", () => {
@@ -446,7 +464,7 @@
           accepted_role_id: role.value || null,
           cooldown_hours: Number(cooldown.value),
           questions,
-          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value) },
+          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
         };
         try {
           const target = editingFormId
@@ -499,6 +517,11 @@
         field("تصنيف الخدمة", category),
         field("شروط الخدمة", conditions),
         field("ترتيب العرض (الأصغر أولاً)", position),
+        field("طريقة الدفع", method),
+        field("السعر (للمدفوعة)", amount),
+        field("رمز العملة", currency),
+        field("تعليمات الدفع الخارجي", instructions),
+        field("رابط الدفع الخارجي", paymentUrl),
         el("div", { class: "prime-app-form-grid" },
           field("قناة استقبال الطلبات", channel, "يجب أن تكون القناة خاصة بفريق المراجعة"),
           field("رتبة القبول التلقائي", role, "تُمنح بعد قبول الطلب فقط، مع احترام ترتيب رتب Discord"),
@@ -512,7 +535,7 @@
         createButton,
       );
 
-      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, submit: createButton, builder };
+      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),

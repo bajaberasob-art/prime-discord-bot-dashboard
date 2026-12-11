@@ -28,6 +28,8 @@ from community_applications_store import (
     list_community_applications,
     set_application_form_enabled,
     submit_community_application,
+    submission_questions,
+    confirm_application_payment,
 )
 
 logger = logging.getLogger(__name__)
@@ -306,6 +308,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
                 interaction.user.id,
                 interaction.user.display_name,
                 answers,
+                expected_payment=self.form.get("service", {}).get("payment", {"method": "free"}),
             )
         except ApplicationStoreError as error:
             return await interaction.edit_original_response(content=f"لم يتم إرسال الطلب: {error}")
@@ -343,6 +346,17 @@ class ApplicationServiceButton(discord.ui.Button):
                 "هذه الخدمة لم تعد متاحة.", ephemeral=True,
             )
         draft = await get_application_draft(interaction.guild_id, self.form_id, interaction.user.id)
+        payment = form.get("service", {}).get("payment", {"method": "free"})
+        if payment["method"] != "free":
+            form = {**form, "questions": submission_questions(form)}
+            details = f"السعر: {payment['amount']} {payment['currency']}\n{payment['instructions']}"
+            if payment.get("url"):
+                details += "\nرابط دفع خارجي يحدده مسؤول السيرفر: " + payment["url"]
+            details += "\nلا ترسل بيانات البطاقة أو كلمة المرور. يلزم تحقق الإدارة من رقم العملية."
+            return await interaction.response.send_message(
+                details, view=ApplicationSubmissionWizardView(form), ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none(), suppress_embeds=True,
+            )
         if draft:
             return await interaction.response.send_message(
                 "عندك مسودة محفوظة. أكملها من حيث توقفت.",
@@ -411,6 +425,8 @@ class ApplicationFormsView(discord.ui.View):
             details = f"**{category}**\n{description}"
             if conditions:
                 details += f"\nالشروط: {conditions}"
+            payment = service.get("payment", {"method": "free"})
+            details += "\nمجانية" if payment["method"] == "free" else f"\nالسعر: {payment['amount']} {payment['currency']}"
             embed.add_field(name=f"{service.get('icon', '📋')} {name[:240]}", value=details[:1000], inline=False)
         if self.page_count > 1:
             embed.set_footer(text=f"صفحة {self.page + 1} من {self.page_count}")
@@ -485,6 +501,15 @@ class ApplicationReviewView(discord.ui.View):
         reject.callback = self._reject
         self.add_item(approve)
         self.add_item(reject)
+        payment = discord.ui.Button(label="تأكيد الدفع", style=discord.ButtonStyle.secondary, custom_id=f"prime:application:{self.application_id}:payment")
+        payment.callback = self._confirm_payment
+        self.add_item(payment)
+
+    async def _confirm_payment(self, interaction: discord.Interaction) -> None:
+        if interaction.guild_id is None or not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.manage_guild:
+            return await interaction.response.send_message("تحتاج صلاحية إدارة السيرفر.", ephemeral=True)
+        changed = await confirm_application_payment(interaction.guild_id, self.application_id, interaction.user.id)
+        await interaction.response.send_message("تم تسجيل تحقق الدفع اليدوي." if changed else "لا يوجد دفع قابل للتأكيد لهذا الطلب.", ephemeral=True)
 
     async def _approve(self, interaction: discord.Interaction) -> None:
         cog = interaction.client.get_cog("Applications")
@@ -565,6 +590,9 @@ class Applications(commands.Cog):
             if len(value) > 1024:
                 value = value[:1021] + "..."
             embed.add_field(name=question["label"][:256], value=value or "—", inline=False)
+        if application.get("payment_reference") and len(embed.fields) < 25:
+            payment = application["payment"]
+            embed.add_field(name="دفع خارجي · يحتاج تحققاً", value=f"{payment['amount']} {payment['currency']}\nمرجع العملية: {discord.utils.escape_markdown(application['payment_reference'])}", inline=False)
         embed.set_footer(text=f"PRIME Applications • Pending • ID {application['id']}")
         return embed
 
@@ -587,6 +615,8 @@ class Applications(commands.Cog):
         application = await get_community_application(guild.id, application_id)
         if not application:
             return await interaction.edit_original_response(content="الطلب غير موجود.")
+        if decision == "approved" and application.get("payment_reference") and not application.get("payment_confirmed_by"):
+            return await interaction.edit_original_response(content="تحقق من استلام الدفع خارجياً واضغط تأكيد الدفع أولاً.")
         if application["status"] not in {"pending", "reviewing"}:
             return await interaction.edit_original_response(content="تمت مراجعة هذا الطلب مسبقاً.")
 
