@@ -1,5 +1,6 @@
 """Buckshot Roulette: a tactical, visual multiplayer survival game for PRIME."""
 from __future__ import annotations
+from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 
 import asyncio
@@ -105,7 +106,7 @@ def render_buckshot_board(players: list[BuckshotPlayer], *, shells_left: int,
 
 class BuckshotTurnView(discord.ui.View):
     def __init__(self, game: "BuckshotGame", current_id: int) -> None:
-        super().__init__(timeout=TURN_SECONDS)
+        super().__init__(timeout=rule_setting(game,'turn_seconds',TURN_SECONDS))
         self.game = game
         self.current_id = current_id
         self.choice: tuple[str, int | None] | None = None
@@ -275,9 +276,9 @@ class BuckshotGame:
                     continue
 
                 view = BuckshotTurnView(self, player.user_id)
-                await self._update(f"دور {player.name}: أمامك {TURN_SECONDS} ثانية.", player.user_id, view)
+                await self._update(f"دور {player.name}: أمامك {rule_setting(self,'turn_seconds',TURN_SECONDS)} ثانية.", player.user_id, view)
                 try:
-                    await asyncio.wait_for(view.wait(), timeout=TURN_SECONDS)
+                    await asyncio.wait_for(view.wait(), timeout=rule_setting(self,'turn_seconds',TURN_SECONDS))
                 except asyncio.TimeoutError:
                     await view.on_timeout()
                 view.stop()
