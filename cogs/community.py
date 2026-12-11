@@ -1183,17 +1183,29 @@ class Community(commands.Cog):
                         "</body></html>",
                         f"<hr><p><strong>سبب الإغلاق:</strong> {html.escape(reason)}</p></body></html>",
                     )
-                    await save_ticket_transcript(
-                        closed["id"], closed["guild_id"], closed["channel_id"],
-                        text, content_html,
-                    )
-                    await save_ticket_log(
-                        closed["id"],
-                        closed["guild_id"],
-                        "auto_closed",
-                        staff_id=int(bot_user_id),
-                        metadata={"reason": reason, "idle_minutes": idle_minutes},
-                    )
+                    try:
+                        await save_ticket_transcript(
+                            closed["id"], closed["guild_id"], closed["channel_id"],
+                            text, content_html,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "[TICKET_AUTO_CLOSE] Could not persist transcript for ticket %s",
+                            closed["id"],
+                        )
+                    try:
+                        await save_ticket_log(
+                            closed["id"],
+                            closed["guild_id"],
+                            "auto_closed",
+                            staff_id=int(bot_user_id),
+                            metadata={"reason": reason, "idle_minutes": idle_minutes},
+                        )
+                    except Exception:
+                        logger.exception(
+                            "[TICKET_AUTO_CLOSE] Could not write audit log for ticket %s",
+                            closed["id"],
+                        )
                     try:
                         await channel.edit(
                             name=f"archived-ticket-{closed['id']}"[:100],
