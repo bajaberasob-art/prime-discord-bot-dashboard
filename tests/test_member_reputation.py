@@ -82,10 +82,12 @@ class MemberReputationStoreTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_score_bounds_and_reason_validation(self):
-        await member_reputation.adjust_reputation(
-            700, 123456789012345, 987654321098765, 1000,
-            "مساهمة أولى", "rep-event-00003",
-        )
+        for i in range(member_reputation.MAX_SCORE // member_reputation.MAX_DELTA):
+            await member_reputation.adjust_reputation(
+                700, 123456789012345, 987654321098765, member_reputation.MAX_DELTA,
+                "مساهمة أولى", f"rep-bound-{i:05d}",
+            )
+        self.assertEqual((await member_reputation.get_reputation(700, 123456789012345))["score"], member_reputation.MAX_SCORE)
         with self.assertRaises(member_reputation.ReputationError):
             await member_reputation.adjust_reputation(
                 700, 123456789012345, 987654321098765, 1000,
