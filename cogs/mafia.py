@@ -853,6 +853,12 @@ class Mafia(commands.Cog):
     @app_commands.command(name="mafia", description="ابدأ المافيا الملكية")
     @app_commands.guild_only()
     async def mafia(self, interaction: discord.Interaction) -> None:
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        if not await allowed(interaction,"mafia"):
+            return
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
             await interaction.response.send_message("اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
             return
@@ -887,12 +893,7 @@ class Mafia(commands.Cog):
             game.message = message
 
         lobby = MafiaLobbyView(interaction.user, on_start=on_start, avatar_session=getattr(self.bot, "session", None))
-        f = await lobby.render_lobby_file()
-        try:
-            await interaction.response.send_message(embed=lobby.lobby_embed(), file=f, view=lobby)
-        finally:
-            f.close()
-        await lobby.bind_message(await interaction.original_response())
+        await publish_legacy_lobby(interaction,lobby,"mafia")
 
 
 async def setup(bot: commands.Bot) -> None:

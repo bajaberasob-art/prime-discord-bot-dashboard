@@ -375,6 +375,12 @@ class Buckshot(commands.Cog):
     @app_commands.command(name="buckshot", description="ابدأ الروليت الروسي التكتيكي")
     @app_commands.guild_only()
     async def buckshot(self, interaction: discord.Interaction) -> None:
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        if not await allowed(interaction,"buckshot"):
+            return
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
             await interaction.response.send_message("هذه اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
             return
@@ -411,9 +417,7 @@ class Buckshot(commands.Cog):
             on_start=on_start, min_players=MIN_PLAYERS, max_players=MAX_PLAYERS,
             timeout=300, avatar_session=getattr(self.bot, "session", None),
         )
-        await interaction.response.send_message(embed=lobby.lobby_embed(),
-                                                file=await lobby.render_lobby_file(), view=lobby)
-        await lobby.bind_message(await interaction.original_response())
+        await publish_legacy_lobby(interaction,lobby,"buckshot")
 
 
 async def setup(bot: commands.Bot) -> None:

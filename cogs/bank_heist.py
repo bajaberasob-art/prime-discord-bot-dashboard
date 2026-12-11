@@ -228,6 +228,12 @@ class BankHeist(commands.Cog):
     @app_commands.command(name="bank_heist",description="ابدأ عملية سرقة البنك: خيانة أو تقاسم")
     @app_commands.guild_only()
     async def bank_heist(self,interaction:discord.Interaction):
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        if not await allowed(interaction,"bank_heist"):
+            return
         if interaction.guild is None or not isinstance(interaction.user,discord.Member):
             await interaction.response.send_message("هذه اللعبة متاحة داخل السيرفر فقط.",ephemeral=True);return
         gid=int(interaction.guild.id)
@@ -247,9 +253,7 @@ class BankHeist(commands.Cog):
         lobby=UniversalLobbyView(interaction.user,game_name="The Heist • خيانة أو تقاسم",
             rules=("1) أربع مراحل: تجاوز الحراس، تفجير الخزنة، حزم الذهب، ثم الهروب.\n2) التعاون يزيد الغنيمة المحتملة لكنه يرفع الإنذار.\n3) الانسحاب يمنح حصة آمنة من الغنيمة الحالية.\n4) فشل مرحلة أو بلوغ الإنذار 100% يقبض على من بقي داخل البنك.\n5) الخيانة متاحة في المرحلة الأخيرة فقط."),
             on_start=on_start,min_players=MIN_PLAYERS,max_players=MAX_PLAYERS,timeout=300,avatar_session=getattr(self.bot,"session",None))
-        f=await lobby.render_lobby_file()
-        try:await interaction.response.send_message(embed=lobby.lobby_embed(),file=f,view=lobby)
-        finally:f.close()
-        await lobby.bind_message(await interaction.original_response())
+        await publish_legacy_lobby(interaction,lobby,"bank_heist")
+
 
 async def setup(bot:commands.Bot):await bot.add_cog(BankHeist(bot))

@@ -191,6 +191,12 @@ class BlindVaults(commands.Cog):
     @app_commands.command(name="blind_vaults",description="ابدأ مزاد الخزائن الغامضة")
     @app_commands.guild_only()
     async def blind_vaults(self,i:discord.Interaction):
+        await self.launch_arcade(i)
+
+    async def launch_arcade(self, i: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        if not await allowed(i,"blind_vaults"):
+            return
         if i.guild is None or not isinstance(i.user,discord.Member):await i.response.send_message("اللعبة داخل السيرفر فقط.",ephemeral=True);return
         gid=int(i.guild.id)
         async with self.lock:
@@ -205,9 +211,7 @@ class BlindVaults(commands.Cog):
             finally:f.close()
             await g.start(msg)
         lobby=UniversalLobbyView(i.user,game_name="Blind Vaults Auction",rules="3 جولات، 3 خزائن. الكنز الأسطوري 3×–4×، الخزنة العادية +20%، والفخ يخسرك المزايدة و3 نقاط. +100/+250/+500؛ المؤقت يتجدد لعشر ثوانٍ. لاعب واحد يحصل على تلميح مؤكد كل جولة.",on_start=on_start,min_players=2,max_players=8,timeout=300,avatar_session=getattr(self.bot,"session",None))
-        f=await lobby.render_lobby_file()
-        try:await i.response.send_message(embed=lobby.lobby_embed(),file=f,view=lobby)
-        finally:f.close()
-        await lobby.bind_message(await i.original_response())
+        await publish_legacy_lobby(i,lobby,"blind_vaults")
+
 
 async def setup(bot):await bot.add_cog(BlindVaults(bot))

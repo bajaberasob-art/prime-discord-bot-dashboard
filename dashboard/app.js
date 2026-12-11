@@ -6672,7 +6672,7 @@
       }});
       controls.append(el("article",{class:"overview-panel gaming-card"},
         el("h3",{text:game.name}),
-        el("p",{class:"muted",text:`${game.min_players}–${game.max_players} لاعب · ${game.reward_coins} عملة · ${game.enabled?"مفعلة":"معطلة"}`}),toggle));
+        el("p",{class:"muted",text:`${game.min_players}–${game.max_players} لاعب · ${game.runtime==="realtime"?"محرك لحظي":game.reward_coins+" عملة"} · ${game.enabled?"مفعلة":"معطلة"}`}),toggle));
     });
     const shop=el("div",{class:"gaming-list"});
     state.arcadeShop.forEach(item=>{
@@ -6692,7 +6692,7 @@
     const brackets=el("div",{class:"gaming-list"});
     if(!state.arcadeBrackets.length) brackets.append(el("p",{class:"muted",text:"لا توجد مواجهات مجدولة. افتح بطولة في Discord ثم ولّد جدول الإقصاء."}));
     state.arcadeBrackets.forEach(match=>{
-      const select=el("select",{},...state.arcadeSettings.filter(g=>g.enabled&&g.min_players<=2&&g.max_players>=2).map(g=>el("option",{value:g.key,text:g.name})));
+      const select=el("select",{},...state.arcadeSettings.filter(g=>g.enabled&&g.runtime!=="realtime"&&g.min_players<=2&&g.max_players>=2).map(g=>el("option",{value:g.key,text:g.name})));
       const launch=el("button",{class:"btn",type:"button",disabled:Boolean(match.active_session_id),text:match.active_session_id?"المباراة نشطة":"نشر المباراة",onClick:async()=>{
         try{
           const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/tournament`,{match_id:match.id,game_key:select.value});

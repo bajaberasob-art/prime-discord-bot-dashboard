@@ -1,0 +1,117 @@
+"""Shared, policy-checked launch adapter for pre-existing realtime games."""
+import asyncio
+import discord
+from PIL import ImageDraw
+from database import connect
+from command_policy_service import ensure_command_policy,CommandPolicyDenied
+from game_engine import create_luxury_canvas,draw_arabic_text,_font,image_to_file
+from prime_games.arcade_settings import is_enabled
+from prime_games.legacy_library import LEGACY_GAMES
+
+
+async def allowed(interaction,key):
+    if interaction.guild_id is None or not isinstance(interaction.user,discord.Member) or interaction.user.bot:
+        error="اللعبة متاحة داخل السيرفر فقط."
+    else:
+        async with connect() as db:
+            enabled=await is_enabled(db,interaction.guild_id,key)
+        error=None if enabled else "هذه اللعبة معطلة من الداشبورد."
+        if enabled:
+            try:
+                await ensure_command_policy(interaction.guild_id,key,interaction.user,interaction.channel_id)
+            except CommandPolicyDenied:
+                error="ليس لديك صلاحية تشغيل هذه اللعبة في القناة."
+    if error:
+        if interaction.response.is_done():
+            await interaction.followup.send(error,ephemeral=True)
+        else:
+            await interaction.response.send_message(error,ephemeral=True)
+        return False
+    return True
+
+
+async def publish_legacy_lobby(interaction,lobby,key):
+    """One rendering/ACK path for slash entry and the Arcade launcher."""
+    if not interaction.response.is_done():
+        await interaction.response.defer(thinking=True,ephemeral=False)
+    original=lobby.on_start_callback
+    async def guarded(start_interaction,players):
+        if not await allowed(start_interaction,key):
+            raise PermissionError("arcade_launch_denied")
+        await original(start_interaction,players)
+    lobby.on_start_callback=guarded
+    art=await lobby.render_lobby_file()
+    try:
+        message=await interaction.followup.send(embed=lobby.lobby_embed(),file=art,view=lobby,wait=True,ephemeral=False)
+    finally:
+        art.close()
+    await lobby.bind_message(message)
+
+
+def legacy_art(key):
+    name,_,minimum,maximum,accent,title=LEGACY_GAMES[key]
+    image=create_luxury_canvas(1200,520,title,"PRIME ARCADE / REALTIME MULTIPLAYER",accent=accent)
+    draw=ImageDraw.Draw(image)
+    draw.rounded_rectangle((70,155,1130,450),radius=36,fill="#131F34",outline=accent,width=3)
+    draw_arabic_text(draw,(600,205),name,font=_font(40,True),fill="#F5F7FF",anchor="mm")
+    for i in range(min(8,maximum)):
+        x=600-(min(8,maximum)*90)//2+i*90
+        draw.ellipse((x,260,x+68,328),fill="#263B56",outline=accent,width=4)
+        draw.text((x+34,294),str(i+1),font=_font(25,True),fill=accent,anchor="mm")
+    draw.text((600,390),f"{minimum}-{maximum} PLAYERS  /  LIVE ARENA",font=_font(26,True),fill=accent,anchor="mm")
+    return image_to_file(image,"prime-live-game.png")
+
+
+class LegacyLibraryView(discord.ui.View):
+    def __init__(self,bot,owner_id,guild_id):
+        super().__init__(timeout=180)
+        self.bot=bot;self.owner_id=owner_id;self.guild_id=guild_id
+        self.selected=next(iter(LEGACY_GAMES))
+        self.lock=asyncio.Lock()
+        self.select=discord.ui.Select(row=0,placeholder="اختر اللعبة الجماعية",options=self.options())
+        self.select.callback=self.change
+        self.add_item(self.select)
+        launch=discord.ui.Button(label="فتح غرفة اللعبة",row=1,style=discord.ButtonStyle.success)
+        launch.callback=self.launch;self.add_item(launch)
+
+    def options(self):
+        return [discord.SelectOption(label=item[0],value=key,description=f"{item[2]}–{item[3]} لاعبين",default=key==self.selected) for key,item in LEGACY_GAMES.items()]
+
+    async def interaction_check(self,interaction):
+        if interaction.user.id!=self.owner_id or interaction.guild_id!=self.guild_id:
+            await interaction.response.send_message("هذه الواجهة خاصة بصاحبها.",ephemeral=True)
+            return False
+        return True
+
+    def embed(self):
+        name,_,minimum,maximum,accent,_=LEGACY_GAMES[self.selected]
+        embed=discord.Embed(title=f"PRIME ARCADE | {name}",description=f"**{minimum}–{maximum} لاعبين**\nاختر اللعبة ثم افتح غرفة المحرك اللحظي. هذه الألعاب لا تدعم استعادة الجولة بعد إعادة تشغيل البوت.",color=int(accent[1:],16))
+        embed.set_image(url="attachment://prime-live-game.png")
+        return embed
+
+    async def change(self,interaction):
+        chosen=self.select.values[0]
+        await interaction.response.defer()
+        async with self.lock:
+            self.selected=chosen
+            self.select.options=self.options()
+            art=await asyncio.to_thread(legacy_art,chosen)
+            await interaction.edit_original_response(embed=self.embed(),attachments=[art],view=self)
+
+    async def launch(self,interaction):
+        if self.lock.locked():
+            return await interaction.response.send_message("هناك عملية قيد التنفيذ.",ephemeral=True)
+        async with self.lock:
+            cog=self.bot.get_cog(LEGACY_GAMES[self.selected][1])
+            if not cog or not hasattr(cog,"launch_arcade"):
+                return await interaction.response.send_message("هذه اللعبة غير محملة.",ephemeral=True)
+            await cog.launch_arcade(interaction)
+
+
+async def open_legacy_library(interaction):
+    if interaction.guild_id is None:
+        return await interaction.response.send_message("داخل السيرفر فقط.",ephemeral=True)
+    await interaction.response.defer(thinking=True,ephemeral=True)
+    view=LegacyLibraryView(interaction.client,interaction.user.id,interaction.guild_id)
+    art=await asyncio.to_thread(legacy_art,view.selected)
+    await interaction.followup.send(embed=view.embed(),file=art,view=view,ephemeral=True)

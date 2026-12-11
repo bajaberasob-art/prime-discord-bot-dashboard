@@ -806,6 +806,12 @@ class RouletteRoyale(commands.Cog):
                           description="ابدأ لعبة روليت الملوك البصرية متعددة اللاعبين")
     @app_commands.guild_only()
     async def roulette_royale(self, interaction: discord.Interaction) -> None:
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        if not await allowed(interaction,"roulette_royale"):
+            return
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
             await interaction.response.send_message("هذه اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
             return
@@ -859,10 +865,7 @@ class RouletteRoyale(commands.Cog):
             on_start=on_start, min_players=MIN_PLAYERS, max_players=MAX_PLAYERS,
             timeout=300, avatar_session=getattr(self.bot, "session", None),
         )
-        await interaction.response.send_message(embed=lobby.lobby_embed(),
-                                                file=await lobby.render_lobby_file(), view=lobby)
-        lobby_message = await interaction.original_response()
-        await lobby.bind_message(lobby_message)
+        await publish_legacy_lobby(interaction,lobby,"roulette_royale")
 
 
 async def setup(bot: commands.Bot) -> None:

@@ -173,7 +173,7 @@ def render_arcade_banner() -> discord.File:
 class ArcadePortalView(discord.ui.View):
     """Interactive game/category/opponent picker for the new arcade entry point."""
 
-    def __init__(self, on_start: StartGameCallback, *, on_room=None, on_stats=None, on_rank=None, on_practice=None, on_quick_join=None, on_private=None, on_shop=None, on_world=None):
+    def __init__(self, on_start: StartGameCallback, *, on_room=None, on_stats=None, on_rank=None, on_practice=None, on_quick_join=None, on_private=None, on_shop=None, on_world=None, on_legacy=None):
         super().__init__(timeout=300)
         self.on_start_game = on_start
         self.opponent_id = None
@@ -258,6 +258,10 @@ class ArcadePortalView(discord.ui.View):
                     await on_quick_join(interaction,self.selected_game)
             quick.callback=join
             self.add_item(quick)
+        if on_legacy is not None:
+            live=discord.ui.Button(label='الألعاب الجماعية',emoji='🎲',style=discord.ButtonStyle.secondary,row=3,custom_id='prime:arcade:live')
+            live.callback=on_legacy
+            self.add_item(live)
         for key,label,callback in (("stats","ملف اللاعب",on_stats),("rank","المتصدرون",on_rank),("practice","تدريب AI",on_practice),("shop","المتجر",on_shop),("world","العالمي",on_world)):
             if callback is not None:
                 button=discord.ui.Button(label=label,style=discord.ButtonStyle.secondary,row=4,custom_id=f"prime:arcade:{key}")

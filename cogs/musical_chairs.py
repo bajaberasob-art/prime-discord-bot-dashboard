@@ -671,6 +671,12 @@ class MusicalChairs(commands.Cog):
     )
     @app_commands.guild_only()
     async def musical_chairs(self, interaction: discord.Interaction) -> None:
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        if not await allowed(interaction,"musical_chairs"):
+            return
         if interaction.guild is None:
             return await interaction.response.send_message(
                 "هذه اللعبة متاحة داخل السيرفر فقط.", ephemeral=True
@@ -735,13 +741,7 @@ class MusicalChairs(commands.Cog):
             timeout=300,
             avatar_session=getattr(self.bot, "session", None),
         )
-        await interaction.response.send_message(
-            embed=lobby.lobby_embed(),
-            file=await lobby.render_lobby_file(),
-            view=lobby,
-        )
-        lobby_message = await interaction.original_response()
-        await lobby.bind_message(lobby_message)
+        await publish_legacy_lobby(interaction,lobby,"musical_chairs")
 
 
 async def setup(bot: commands.Bot) -> None:

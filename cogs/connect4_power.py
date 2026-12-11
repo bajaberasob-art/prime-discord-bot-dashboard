@@ -393,6 +393,12 @@ class Connect4Power(commands.Cog):
     @app_commands.command(name="connect4_power", description="ابدأ لعبة توصيل 4 بالقدرات الخارقة")
     @app_commands.guild_only()
     async def connect4_power(self, interaction: discord.Interaction) -> None:
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        if not await allowed(interaction,"connect4_power"):
+            return
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
             await interaction.response.send_message("اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
             return
@@ -430,12 +436,7 @@ class Connect4Power(commands.Cog):
             timeout=300,
             avatar_session=getattr(self.bot, "session", None),
         )
-        lobby_file = await lobby.render_lobby_file()
-        try:
-            await interaction.response.send_message(embed=lobby.lobby_embed(), file=lobby_file, view=lobby)
-        finally:
-            lobby_file.close()
-        await lobby.bind_message(await interaction.original_response())
+        await publish_legacy_lobby(interaction,lobby,"connect4_power")
 
 
 async def setup(bot: commands.Bot) -> None:

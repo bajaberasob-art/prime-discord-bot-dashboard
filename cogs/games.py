@@ -33,6 +33,7 @@ from prime_games.arcade_art import render_game_cover
 from prime_games.cosmetics import equipped_cosmetic
 from prime_games.shop_ui import open_shop
 from prime_games.world_ui import open_world
+from prime_games.legacy_ui import open_legacy_library
 from prime_games.tournament_bridge import create_bracket_session
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
@@ -855,7 +856,7 @@ class Games(commands.Cog):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop,on_world=open_world)
+            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop,on_world=open_world,on_legacy=open_legacy_library)
             banner=await asyncio.to_thread(render_game_cover,view.selected_game)
             await interaction.followup.send(
                 embed=build_portal_embed(game_key=view.selected_game),

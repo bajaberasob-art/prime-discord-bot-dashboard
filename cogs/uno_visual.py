@@ -552,6 +552,12 @@ class VisualUNO(commands.Cog):
     @app_commands.command(name="uno_visual", description="ابدأ لعبة أونو المرئية (2–8 لاعبين)")
     @app_commands.guild_only()
     async def uno_visual(self, interaction: discord.Interaction):
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        if not await allowed(interaction,"uno_visual"):
+            return
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
             await interaction.response.send_message("اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
             return
@@ -595,12 +601,7 @@ class VisualUNO(commands.Cog):
             on_start=on_start, min_players=MIN_PLAYERS, max_players=MAX_PLAYERS,
             timeout=300, avatar_session=getattr(self.bot, "session", None),
         )
-        lobby_file = await lobby.render_lobby_file()
-        try:
-            await interaction.response.send_message(embed=lobby.lobby_embed(), file=lobby_file, view=lobby)
-        finally:
-            lobby_file.close()
-        await lobby.bind_message(await interaction.original_response())
+        await publish_legacy_lobby(interaction,lobby,"uno_visual")
 
 
 async def setup(bot: commands.Bot) -> None:
