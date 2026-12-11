@@ -682,3 +682,21 @@ async def update_application_interview_status(
         await cursor.close()
         await db.commit()
     return changed
+
+
+
+async def get_application_statistics(guild_id: int) -> dict[str, int]:
+    """Return exact all-time application counts for one guild."""
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT status, COUNT(*) AS total
+               FROM community_applications WHERE guild_id = ?
+               GROUP BY status""",
+            (int(guild_id),),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    result = {"pending": 0, "reviewing": 0, "approved": 0, "rejected": 0}
+    for row in rows:
+        if row["status"] in result:
+            result[row["status"]] = int(row["total"])
+    return result
