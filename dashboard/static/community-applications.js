@@ -76,9 +76,22 @@
         const style = el("select", { class: "prime-app-select", "aria-label": "نوع الإجابة" },
           el("option", { value: "paragraph", text: "إجابة طويلة" }),
           el("option", { value: "short", text: "إجابة قصيرة" }),
+          el("option", { value: "choice", text: "اختيار من قائمة" }),
+          el("option", { value: "yes_no", text: "نعم / لا" }),
         );
         style.value = question.style;
-        style.addEventListener("change", () => { question.style = style.value; });
+        const optionsInput = textInput("الخيارات مفصولة بـ ; مثال: مبتدئ; متوسط; محترف", {
+          maxlength: "800", value: (question.options || []).join("; "),
+        });
+        optionsInput.hidden = question.style !== "choice";
+        optionsInput.addEventListener("input", () => {
+          question.options = optionsInput.value.split(";").map((item) => item.trim()).filter(Boolean).slice(0, 10);
+        });
+        style.addEventListener("change", () => {
+          question.style = style.value;
+          optionsInput.hidden = style.value !== "choice";
+          if (style.value !== "choice") question.options = [];
+        });
         const required = el("input", { type: "checkbox", checked: question.required });
         required.addEventListener("change", () => { question.required = required.checked; });
         const remove = actionButton("حذف", "quiet danger", () => {
@@ -90,6 +103,7 @@
           labelInput,
           el("div", { class: "prime-app-question-options" },
             style,
+            optionsInput,
             el("label", { class: "prime-app-check" }, required, "إجابة إلزامية"),
           ),
         ));
