@@ -1,5 +1,6 @@
 """The Heist: secret-choice visual multiplayer bank robbery."""
 from __future__ import annotations
+from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 import asyncio, logging, math, random
 from dataclasses import dataclass, field
@@ -117,7 +118,7 @@ def render_heist_board(players:Sequence[HeistPlayer],*,stage:int,loot:int,heat:i
 
 class HeistDecisionView(discord.ui.View):
     """Ephemeral choice buttons only visible to the player making the choice."""
-    def __init__(self,game:"BankHeistGame",user_id:int):super().__init__(timeout=50);self.game=game;self.user_id=int(user_id);self.stage=game.state.stage
+    def __init__(self,game:"BankHeistGame",user_id:int):super().__init__(timeout=rule_setting(game,'turn_seconds',35));self.game=game;self.user_id=int(user_id);self.stage=game.state.stage
     async def _choose(self,interaction:discord.Interaction,decision:str):
         if int(interaction.user.id)!=self.user_id:
             await interaction.response.send_message("هذه الأزرار ليست مخصصة لك.",ephemeral=True);return
@@ -191,7 +192,7 @@ class BankHeistGame:
                 self.state.phase="planning"
                 for p in self.state.active_players:p.decision=None
                 self._decision_event=asyncio.Event();await self.refresh()
-                try:await asyncio.wait_for(self._decision_event.wait(),timeout=35.0)
+                try:await asyncio.wait_for(self._decision_event.wait(),timeout=rule_setting(self,'turn_seconds',35))
                 except asyncio.TimeoutError:
                     for p in self.state.active_players:
                         if p.decision is None:p.decision="cooperate"
