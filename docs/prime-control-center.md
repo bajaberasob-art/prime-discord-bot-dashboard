@@ -4,7 +4,7 @@
 
 The Control Center is a unified read-only operational view over PRIME's existing services. It aggregates server metadata, ticket CRM metrics, application status counts, private report queue counts, AI knowledge-source counts, recent warnings, bot latency, and support-team ticket outcomes. It does not create replacement moderation, ticket, analytics, or knowledge databases.
 
-Staff performance indicators are descriptive only. A low average rating with a sufficient number of closed tickets is labelled for human review; it is not an automated finding of misconduct and never triggers discipline.
+Staff performance indicators are descriptive only. A low average rating with a sufficient number of closed tickets is labelled for human review; it is not an automated finding of misconduct and never triggers discipline. The first-response watch lists open tickets with no first response after a 60-minute baseline and sorts them by priority and age. It is read-only; it does not close tickets or silently change assignments.
 
 ## Member reputation
 
@@ -29,7 +29,7 @@ Shared templates are visible to other authorized staff, but only the creator can
 
 ## AI reviewer assistance
 
-Application reviewers can request an optional PRIME AI analysis for pending or in-review submissions. The prompt contains only question labels and answers, omits applicant identifiers, disables memory retrieval, and explicitly treats applicant content as untrusted data. The assistant can summarize evidence, highlight gaps, and suggest interview questions. It cannot accept/reject a request, assign a role, change status, or modify scores. The generated analysis is recorded in the application audit log. A human reviewer remains responsible for every decision.
+Application reviewers can request an optional PRIME AI analysis for pending or in-review submissions after an explicit confirmation that question text and answers will be sent to the configured PRIME AI provider. The prompt contains only question labels and answers, omits applicant identifiers, disables memory retrieval, and explicitly treats applicant content as untrusted data. The assistant can summarize evidence, highlight gaps, and suggest interview questions. It cannot accept/reject a request, assign a role, change status, or modify scores. The generated analysis is recorded in the application audit log. A human reviewer remains responsible for every decision.
 
 ## Existing workflow and knowledge systems
 
