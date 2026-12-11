@@ -1,5 +1,6 @@
 """Buckshot Roulette: a tactical, visual multiplayer survival game for PRIME."""
 from __future__ import annotations
+from prime_games.studio import studio_method
 
 import asyncio
 import logging
@@ -224,6 +225,7 @@ class BuckshotGame:
         self.saw_armed: set[int] = set()
         self.avatars: dict[int, Image.Image] = {}
 
+    @studio_method
     def _render(self, current_id: int | None = None):
         image = render_buckshot_board(self.players, shells_left=len(self.shells),
                                       live_left=sum(self.shells), round_number=self.round_number,
@@ -385,6 +387,8 @@ class Buckshot(commands.Cog):
                     await start_interaction.followup.send("هناك مباراة Buckshot نشطة في هذا السيرفر.", ephemeral=True)
                     return
                 game = BuckshotGame(self, members)
+                from prime_games.studio import profile as load_studio
+                game.studio_profile=await load_studio(guild_id,"buckshot")
                 game.guild_id = guild_id
                 self.active_games[guild_id] = game
             results = await asyncio.gather(*(get_circular_avatar(p.member,70,session=getattr(self.bot,"session",None),timeout=2.0) for p in game.players),return_exceptions=True)
