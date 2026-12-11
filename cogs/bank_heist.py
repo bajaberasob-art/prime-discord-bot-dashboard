@@ -1,5 +1,6 @@
 """The Heist: secret-choice visual multiplayer bank robbery."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
 from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 import asyncio, logging, math, random
@@ -192,6 +193,9 @@ class BankHeistGame:
                 self.state.phase="planning"
                 for p in self.state.active_players:p.decision=None
                 self._decision_event=asyncio.Event();await self.refresh()
+                from prime_games.computer_seats import heist_decision
+                for p in self.state.active_players:
+                    if is_ai(p.member):await self.submit_decision(p.user_id,heist_decision(p.member,self.state.stage,self.state.heat),expected_stage=self.state.stage)
                 try:await asyncio.wait_for(self._decision_event.wait(),timeout=rule_setting(self,'turn_seconds',35))
                 except asyncio.TimeoutError:
                     for p in self.state.active_players:
