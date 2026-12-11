@@ -1,0 +1,75 @@
+"""Unified read-only PRIME administration center built from existing subsystems."""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from aiohttp import web
+
+import prime_ai_knowledge
+from database import get_recent_warnings, get_ticket_overview_metrics
+
+logger = logging.getLogger(__name__)
+
+
+async def _safe(label, awaitable, fallback):
+    try:
+        return await awaitable
+    except Exception:
+        logger.exception("Admin center component %s is unavailable", label)
+        return fallback
+
+
+def register_routes(routes, *, authorize, json_error):
+    @routes.get("/api/guild/{guild_id}/control-center")
+    async def control_center(req: web.Request):
+        _, guild = await authorize(req, management_tier="staff")
+
+        async def applications():
+            from community_applications_store import get_application_statistics
+            return await get_application_statistics(guild.id)
+
+        async def reports():
+            from cogs.community_reports import list_open_reports
+            return await list_open_reports(guild.id, 10)
+
+        async def tickets():
+            return await get_ticket_overview_metrics(guild.id)
+
+        async def knowledge():
+            return await prime_ai_knowledge.list_sources(guild.id)
+
+        apps, open_reports, ticket_data, sources, warnings = await asyncio.gather(
+            _safe("applications", applications(), {}),
+            _safe("reports", reports(), []),
+            _safe("tickets", tickets(), {}),
+            _safe("knowledge", knowledge(), []),
+            _safe("warnings", get_recent_warnings(guild.id, 10), []),
+        )
+        latency = getattr(getattr(req.app, "bot", None), "latency", None)
+        return web.json_response({
+            "guild": {
+                "id": str(guild.id),
+                "name": guild.name,
+                "members": int(getattr(guild, "member_count", 0) or 0),
+                "channels": len(getattr(guild, "channels", ())),
+                "roles": max(0, len(getattr(guild, "roles", ())) - 1),
+            },
+            "tickets": {
+                "active": int(ticket_data.get("active_tickets", 0) or 0),
+                "total": int(ticket_data.get("total_tickets", 0) or 0),
+                "average_rating": ticket_data.get("average_rating"),
+                "staff": ticket_data.get("staff_leaderboard", [])[:5],
+            },
+            "applications": apps,
+            "reports": {"open": len(open_reports), "recent": open_reports[:5]},
+            "knowledge": {
+                "total": len(sources),
+                "enabled": sum(1 for item in sources if item.get("enabled")),
+            },
+            "warnings": {"recent": len(warnings), "items": warnings[:5]},
+            "runtime": {
+                "latency_ms": round(float(latency) * 1000) if latency is not None else None,
+                "status": "online",
+            },
+        })
