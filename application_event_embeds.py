@@ -128,8 +128,8 @@ async def publish_service_event(guild, application, kind, event, *, score=None):
         return False
 
 
-async def retry_due_service_events(bot):
-    for row in await list_service_deliveries(due=True):
+async def retry_due_service_events(bot, guild_id=None, application_id=None):
+    for row in await list_service_deliveries(guild_id, due=True, application_id=application_id):
         guild = bot.get_guild(row["guild_id"])
         if guild:
             try:
