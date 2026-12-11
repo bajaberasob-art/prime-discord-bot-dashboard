@@ -24,7 +24,8 @@
   };
 
   function mount(host, options) {
-    const { guildId, api, writeApi, readJson, toast, channels = [], roles = [] } = options;
+    const { guildId, api, writeApi, readJson, toast } = options;
+    let channels = [], roles = [], resourceError = false, canCreateRole = false;
     let disposed = false;
     let loading = false;
     let loaded = false;
@@ -47,6 +48,7 @@
 
     const roleNames = new Map(roles.map((role) => [String(role.id), role.name]));
     const channelNames = new Map(channels.map((channel) => [String(channel.id), channel.name]));
+    const channelOptions = (privateOnly = false) => channels.filter(item => item.usable && (!privateOnly || item.private)).map(item => el("option", {value:item.id, text:(item.category ? item.category + " / " : "") + "#" + item.name}));
     const endpoint = "api/guild/" + encodeURIComponent(guildId) + "/applications";
 
     const field = (label, control, hint = "") => el(
@@ -206,6 +208,8 @@
       formEditor.name.value = form.name || "";
       formEditor.description.value = form.description || "";
       formEditor.channel.value = String(form.review_channel_id || "");
+      formEditor.kind.value = form.service?.kind || "application";
+      formEditor.updateKind(false);
       formEditor.role.value = form.accepted_role_id ? String(form.accepted_role_id) : "";
       formEditor.cooldown.value = String(form.cooldown_hours ?? 72);
       formEditor.icon.value = form.service?.icon || "📋";
@@ -496,13 +500,14 @@
         maxlength: "1000",
         placeholder: "اشرح للمتقدم هدف هذا النموذج وشروطه…",
       });
+      const kind = el("select", { class: "prime-app-select" }, ...[["application","نموذج أو طلب خدمة"],["role_sale","بيع رتبة جاهزة"],["personal_role","طلب رتبة شخصية"]].map(([value,text])=>el("option",{value,text})));
       const channel = el("select", { class: "prime-app-select", required: true },
         el("option", { value: "", text: "اختر قناة المراجعة الخاصة" }),
-        ...channels.map((item) => el("option", { value: item.id, text: "#" + item.name })),
+        ...channelOptions(true),
       );
       const role = el("select", { class: "prime-app-select" },
         el("option", { value: "", text: "لا تمنح رتبة تلقائياً" }),
-        ...roles.map((item) => el("option", { value: item.id, text: item.name })),
+        ...roles.filter(item=>item.assignable).map((item) => el("option", { value: item.id, text: item.name })),
       );
       const cooldown = el("input", {
         class: "prime-app-input",
@@ -578,12 +583,12 @@
       const eventEditors = {};
       const eventPanel = el("div", { class: "prime-app-panel" },
         el("h3", { text: "قنوات الإشعارات وتصميم Embed" }),
-        el("p", { text: "التقييم والرفض والعمليات تتطلب قنوات خاصة. القبول قد يظهر اسم العضو في قناة عامة. المتغيرات: {member} {service} {request_id} {event} {score}" }),
+        el("p", { text: "حدد قناة مستقلة لكل حدث. لا تظهر إلا القنوات الصالحة للبوت؛ التقييم والرفض والعمليات خاصة. المتغيرات: {member} {service} {request_id} {event} {score}" }),
       );
       Object.entries(eventDefaults).forEach(([key, defaults]) => {
         const channel = el("select", { class: "prime-app-select" },
           el("option", { value: "", text: "لا ترسل إشعاراً" }),
-          ...channels.map(item => el("option", { value: item.id, text: "#" + item.name })),
+          ...channelOptions(["score","operations","rejected","customer_rating"].includes(key)),
         );
         const title = textInput("عنوان الرسالة", { maxlength: "200" });
         const description = el("textarea", { class: "prime-app-textarea", maxlength: "2000", rows: "4" });
@@ -663,6 +668,7 @@
         }));
         if (!name.value.trim()) { name.closest("details").open = true; name.focus(); return toast("اكتب اسم الخدمة"); }
         if (!channel.value) { channel.closest("details").open = true; channel.focus(); return toast("اختر قناة استقبال الطلبات"); }
+        if (kind.value === "role_sale" && !role.value) { role.closest("details").open = true; role.focus(); return toast("اختر رتبة للبيع أو أنشئ رتبة جديدة"); }
         if (questions.some((item) => !item.label)) return toast("أكمل نصوص الأسئلة أولاً");
         if (questions.some((item) => item.style === "choice" && (item.options.length < 2 || item.options.length > 10))) return toast("كل سؤال اختيار يحتاج خيارين إلى عشرة خيارات");
         if (questions.some((item) => item.depends_on && !item.depends_value)) return toast("أكمل إجابة شرط الظهور لكل سؤال مشروط");
@@ -677,7 +683,7 @@
           accepted_role_id: role.value || null,
           cooldown_hours: Number(cooldown.value),
           questions,
-          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), promotion: {percent:Number(discount.value),code:coupon.value,ends_at:offerEnd.value?new Date(offerEnd.value+"Z").toISOString():""}, approval_actions:automationOrder.slice(), auto_assign:autoAssign.checked, reviewer_roles:Array.from(reviewerRoles.selectedOptions).map(option=>option.value), notify_member:notifyMember.checked, duration_days: Number(durationDays.value), ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
+          service: { kind: kind.value, icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), promotion: {percent:Number(discount.value),code:coupon.value,ends_at:offerEnd.value?new Date(offerEnd.value+"Z").toISOString():""}, approval_actions:automationOrder.slice(), auto_assign:autoAssign.checked, reviewer_roles:Array.from(reviewerRoles.selectedOptions).map(option=>option.value), notify_member:notifyMember.checked, duration_days: Number(durationDays.value), ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
         };
         try {
           const target = editingFormId
@@ -751,6 +757,52 @@
       };
       method.addEventListener("change", updatePaymentVisibility);
       updatePaymentVisibility();
+      const roleName = textInput("اسم الرتبة الجديدة", {maxlength:"60"});
+      const roleColor = el("input", {type:"color",value:"#5865f2"});
+      const createRole = actionButton("إنشاء رتبة في ديسكورد", "secondary", async () => {
+        if (!roleName.value.trim()) return toast("اكتب اسم الرتبة", "warn");
+        if (!confirm("إنشاء رتبة تجميلية جديدة في السيرفر؟ لن تمنح لأي عضو الآن.")) return;
+        createRole.disabled = true;
+        try {
+          const response = await writeApi(endpoint + "/roles", {name:roleName.value.trim(), color:roleColor.value});
+          const data = await readJson(response,{});
+          if (!response.ok || !data.role) return toast(Object.values(data.fields||{})[0] || "تعذر إنشاء الرتبة؛ تحقق من صلاحيات البوت","warn");
+          roles.push(data.role); roleNames.set(data.role.id,data.role.name);
+          updateKind(false); role.value = data.role.id;
+          roleName.value = ""; toast("تم إنشاء الرتبة واختيارها للخدمة","success");
+        } catch (_) { toast("تعذر الاتصال أثناء إنشاء الرتبة","warn"); }
+        finally { createRole.disabled = false; }
+      }, {disabled:!canCreateRole});
+      const roleDelivery = el("div", {class:"prime-app-editor-body"},
+        field("الرتبة التي يحصل عليها العضو", role, "للبيع تظهر الرتب الآمنة التي يستطيع البوت منحها فقط."),
+        el("details",{class:"prime-app-editor-section"},el("summary",{text:"إنشاء رتبة جديدة (اختياري)"}),
+          el("div",{class:"prime-app-editor-body"},field("اسم الرتبة",roleName),field("اللون",roleColor),createRole)),
+      );
+      const personalHint = el("p",{class:"prime-app-description",text:"يختار العضو اسم رتبته ولونها. بعد موافقة المراجع والتحقق من الدفع إن كانت مدفوعة، ينشئ PRIME رتبة تجميلية خاصة به بلا صلاحيات إدارية."});
+      const updateKind = (addQuestions = false) => {
+        const previous = role.value;
+        role.replaceChildren(el("option",{value:"",text:kind.value==="role_sale"?"اختر رتبة للبيع":"بدون رتبة تلقائية"}),
+          ...roles.filter(item=>item.assignable && (kind.value!=="role_sale" || item.sale_safe)).map(item=>el("option",{value:item.id,text:item.name})));
+        role.value = kind.value==="personal_role" ? "" : previous;
+        roleDelivery.hidden = kind.value==="personal_role";
+        personalHint.hidden = kind.value!=="personal_role";
+        durationDays.closest("label").hidden = kind.value==="personal_role";
+        if (kind.value==="personal_role") {
+          durationDays.value="0";
+          if (addQuestions) {
+            const required = [
+              {key:"personal_role_name",label:"اسم الرتبة المطلوبة",style:"short",required:true,max_length:60,placeholder:"مثال: Abdullah"},
+              {key:"personal_role_color",label:"لون الرتبة (HEX)",style:"short",required:true,max_length:7,placeholder:"#5865F2"},
+            ];
+            questionDraft = [...required,...questionDraft.filter(q=>!required.some(item=>item.key===q.key))].slice(0,25);
+            renderQuestionRows();
+          }
+        } else if (addQuestions && kind.value==="role_sale" && !editingFormId) {
+          questionDraft = [{key:"q1",label:"ملاحظات إضافية (اختياري)",style:"paragraph",required:false,max_length:500}];
+          questionSequence=2; renderQuestionRows();
+        }
+      };
+      kind.addEventListener("change",()=>updateKind(true));
       const resetEditor = () => {
         if (saving || !confirm("بدء خدمة جديدة؟ ستُفقد التعديلات التي لم تحفظها.")) return;
         editingFormId = null;
@@ -766,6 +818,7 @@
         ),
         el("p", { class: "prime-app-description", text: "ابدأ بالمعلومات والأسئلة وقناة المراجعة. افتح الأقسام الاختيارية إذا احتجت إلى الدفع أو التخصيص." }),
         editorSection("١ · معلومات الخدمة", "ما الذي سيظهر للعضو؟", true,
+          field("نوع الخدمة", kind, "حدد نوع الخدمة أولاً حتى تظهر خياراتها المناسبة."), personalHint,
           field("اسم الخدمة", name), field("وصف الخدمة", description),
           el("div", { class: "prime-app-form-grid" }, field("أيقونة الخدمة", icon), field("تصنيف الخدمة", category)),
           field("الشروط (اختياري)", conditions),
@@ -788,7 +841,7 @@
           field("طريقة الدفع", method), paymentFields,
         ),
         editorSection("٥ · ما بعد القبول", "الرتب والتذاكر والإجراءات التلقائية", false,
-          field("رتبة القبول التلقائي", role, "تُمنح بعد القبول مع احترام ترتيب رتب ديسكورد."),
+          roleDelivery,
           field("مدة الاشتراك بالأيام (0 = دائم)", durationDays, "استخدم رتبة مخصصة للاشتراك. الرتب الموجودة مسبقاً لا تُسحب."),
           field("فتح تذكرة بعد القبول", ticketCategory), field("إرسال نتيجة الطلب إلى الخاص", notifyMember),
           automationPanel,
@@ -801,7 +854,8 @@
         el("div", { class: "prime-app-save-bar" }, el("small", { text: "تأكد من الاسم والأسئلة وقناة المراجعة قبل الحفظ." }), createButton),
       );
 
-      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, durationDays, reviewerRoles, notifyMember, autoAssign, setAutomation, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
+      updateKind(false);
+      formEditor = { kind, updateKind, name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, durationDays, reviewerRoles, notifyMember, autoAssign, setAutomation, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),
@@ -814,7 +868,7 @@
       });
       const publishChannel = el("select", { class: "prime-app-select", "aria-label": "قناة نشر مركز الخدمات" },
         el("option", { value: "", text: "اختر قناة النشر" }),
-        ...channels.map(item => el("option", { value: item.id, text: "#" + item.name })),
+        ...channelOptions(),
       );
       const publishPanel = actionButton("نشر لوحة الخدمات", "primary", async () => {
         if (!publishChannel.value) return toast("اختر قناة النشر");
@@ -951,7 +1005,9 @@
         buttons.set(id, button);
         nav.append(button);
       });
-      host.append(intro, nav, ...pages.map(([, , panel]) => panel));
+      host.append(intro);
+      if (resourceError) host.append( el("div",{class:"prime-app-empty",text:"تعذر جلب القنوات والرتب من ديسكورد. تأكد من صلاحياتك واتصال البوت."},actionButton("إعادة المحاولة","secondary",()=>refresh(true))));
+      host.append(nav, ...pages.map(([, , panel]) => panel));
       showPage(activePage);
     }
 
@@ -964,8 +1020,15 @@
           api(endpoint + "/forms", { cache: "no-store" }),
           api(endpoint + "?status=" + encodeURIComponent(status), { cache: "no-store" }),
           api(endpoint + "/insights", { cache: "no-store" }),
+          api(endpoint + "/resources", { cache: "no-store" }).catch(()=>null),
         ]);
-        const data = await Promise.all(responses.map((response) => readJson(response, {})));
+        const data = await Promise.all(responses.map((response) => response ? readJson(response, {}) : {}));
+        resourceError = !responses[3]?.ok;
+        channels = resourceError ? [] : (data[3].channels || []);
+        roles = resourceError ? [] : (data[3].roles || []);
+        canCreateRole = !resourceError && Boolean(data[3].can_create_role);
+        channelNames.clear(); roleNames.clear();
+        channels.forEach(item=>channelNames.set(item.id,item.name)); roles.forEach(item=>roleNames.set(item.id,item.name));
         if (!responses[0].ok || !responses[1].ok) throw new Error("applications_load_failed");
         forms = Array.isArray(data[0].forms) ? data[0].forms : [];
         applications = Array.isArray(data[1].applications) ? data[1].applications : [];
