@@ -36,9 +36,10 @@
     let questionWrap = null;
     let questionCounter = null;
     let questionDraft = [
-      { label: "لماذا ترغب بالانضمام؟", style: "paragraph", required: true },
-      { label: "ما خبرتك السابقة؟", style: "paragraph", required: true },
+      { key: "q1", label: "لماذا ترغب بالانضمام؟", style: "paragraph", required: true },
+      { key: "q2", label: "ما خبرتك السابقة؟", style: "paragraph", required: true },
     ];
+    let questionSequence = 3;
 
     const roleNames = new Map(roles.map((role) => [String(role.id), role.name]));
     const channelNames = new Map(channels.map((channel) => [String(channel.id), channel.name]));
@@ -70,6 +71,7 @@
       questionWrap.replaceChildren();
       if (questionCounter) questionCounter.textContent = questionDraft.length + "/5 أسئلة";
       questionDraft.forEach((question, index) => {
+        question.key = question.key || ("q" + questionSequence++);
         const title = el("strong", { class: "prime-app-question-index", text: "السؤال " + (index + 1) });
         const labelInput = textInput("اكتب السؤال هنا", { maxlength: "45", value: question.label });
         labelInput.addEventListener("input", () => { question.label = labelInput.value; });
@@ -92,10 +94,37 @@
           optionsInput.hidden = style.value !== "choice";
           if (style.value !== "choice") question.options = [];
         });
+        const dependency = el("select", { class: "prime-app-select", "aria-label": "شرط ظهور السؤال" },
+          el("option", { value: "", text: "يظهر دائماً" }),
+          ...questionDraft.slice(0, index).map((parent) =>
+            el("option", { value: parent.key, text: "إذا أجاب: " + parent.label.slice(0, 35) })
+          ),
+        );
+        dependency.value = question.depends_on || "";
+        const dependencyValue = textInput("الإجابة التي تُظهر هذا السؤال (مثال: نعم)", {
+          maxlength: "100", value: question.depends_value || "",
+        });
+        dependencyValue.hidden = !dependency.value;
+        dependency.addEventListener("change", () => {
+          question.depends_on = dependency.value || null;
+          dependencyValue.hidden = !dependency.value;
+          if (!dependency.value) {
+            question.depends_value = "";
+            dependencyValue.value = "";
+          }
+        });
+        dependencyValue.addEventListener("input", () => { question.depends_value = dependencyValue.value; });
         const required = el("input", { type: "checkbox", checked: question.required });
         required.addEventListener("change", () => { question.required = required.checked; });
         const remove = actionButton("حذف", "quiet danger", () => {
+          const removedKey = question.key;
           questionDraft.splice(index, 1);
+          questionDraft.forEach((item) => {
+            if (item.depends_on === removedKey) {
+              item.depends_on = null;
+              item.depends_value = "";
+            }
+          });
           renderQuestionRows();
         }, { disabled: questionDraft.length <= 1 });
         questionWrap.append(el("div", { class: "prime-app-question-row" },
@@ -104,6 +133,8 @@
           el("div", { class: "prime-app-question-options" },
             style,
             optionsInput,
+            field("شرط ظهور السؤال", dependency),
+            dependencyValue,
             el("label", { class: "prime-app-check" }, required, "إجابة إلزامية"),
           ),
         ));
@@ -305,16 +336,20 @@
       questionCounter = el("span", { class: "prime-app-counter", text: questionDraft.length + "/5 أسئلة" });
       const addQuestion = actionButton("إضافة سؤال", "secondary", () => {
         if (questionDraft.length >= 5) return toast("الحد الأقصى خمسة أسئلة لكل نموذج");
-        questionDraft.push({ label: "", style: "paragraph", required: true });
+        questionDraft.push({ key: "q" + questionSequence++, label: "", style: "paragraph", required: true });
         renderQuestionRows();
       });
       const createButton = actionButton(saving ? "جارٍ الإنشاء…" : "إنشاء نموذج التقديم", "primary", async () => {
         if (saving) return;
         const questions = questionDraft.map((item) => ({
+          key: item.key,
           label: item.label.trim(),
           style: item.style,
           required: Boolean(item.required),
-          max_length: item.style === "short" ? 200 : 1000,
+          max_length: item.style === "paragraph" ? 1000 : 200,
+          options: item.style === "choice" ? (item.options || []) : [],
+          depends_on: item.depends_on || null,
+          depends_value: item.depends_on ? String(item.depends_value || "").trim() : "",
         }));
         if (!name.value.trim()) return toast("اكتب اسم النموذج");
         if (!channel.value) return toast("اختر قناة المراجعة");
