@@ -42,6 +42,8 @@
     let questionSequence = 3;
     let editingFormId = null;
     let formEditor = {};
+    let activePage = "overview";
+    let showPage = () => {};
 
     const roleNames = new Map(roles.map((role) => [String(role.id), role.name]));
     const channelNames = new Map(channels.map((channel) => [String(channel.id), channel.name]));
@@ -164,7 +166,7 @@
       return el("article", { class: "prime-app-card" },
         el("div", { class: "prime-app-card-head" },
           el("div", {},
-            el("span", { class: "prime-app-kicker", text: "FORM #" + form.id }),
+            el("span", { class: "prime-app-kicker", text: "خدمة رقم " + form.id }),
             el("h3", { text: (form.service?.icon || "📋") + " " + form.name }),
           ),
           el("span", { class: "prime-app-status " + (form.enabled ? "enabled" : "disabled"), text: form.enabled ? "مفعّل" : "متوقف" }),
@@ -235,10 +237,12 @@
       formEditor.discount.value = String(promotion.percent || 0);
       formEditor.coupon.value = promotion.code || "";
       formEditor.offerEnd.value = promotion.ends_at ? new Date(promotion.ends_at).toISOString().slice(0,16) : "";
+      formEditor.method.dispatchEvent(new Event("change"));
       formEditor.updatePreview();
       renderQuestionRows();
       formEditor.submit.textContent = "حفظ تعديلات النموذج";
       formEditor.builder?.querySelector("h2")?.replaceChildren(document.createTextNode("تعديل نموذج التقديم"));
+      showPage("editor");
       formEditor.builder?.scrollIntoView({ behavior: "smooth", block: "start" });
       formEditor.name.focus();
     }
@@ -443,9 +447,9 @@
       host.replaceChildren();
       host.dir = "rtl";
       const intro = el("header", { class: "prime-app-intro" },
-        el("div", { class: "prime-app-kicker", text: "PRIME / COMMUNITY OPERATIONS" }),
+        el("div", { class: "prime-app-kicker", text: "PRIME • إدارة الخدمات" }),
         el("h1", { text: "مركز خدمات برايم" }),
-        el("p", { text: "أنشئ نماذج التقديم، راجع إجابات الأعضاء، واتخذ قرارات القبول والرفض من لوحة PRIME." }),
+        el("p", { text: "مكان واحد لإنشاء الخدمات ونشرها في ديسكورد ومتابعة طلبات الأعضاء. اختر القسم الذي تحتاجه." }),
       );
       if (loading && !loaded) {
         host.append(intro, el("div", { class: "prime-app-empty", text: "جارٍ تحميل نماذج وطلبات السيرفر…" }));
@@ -731,46 +735,60 @@
         control.addEventListener("change", updatePreview);
       });
       updatePreview();
+      const editorSection = (title, hint, open, ...children) => el("details", { class: "prime-app-editor-section", open },
+        el("summary", {}, el("strong", { text: title }), el("small", { text: hint })),
+        el("div", { class: "prime-app-editor-body" }, ...children),
+      );
+      const paymentFields = el("div", { class: "prime-app-form-grid" },
+        field("السعر", amount), field("العملة (مثل SAR)", currency),
+        field("تعليمات الدفع", instructions), field("رابط الدفع الخارجي", paymentUrl),
+        field("نسبة الخصم %", discount), field("رمز الكوبون", coupon), field("انتهاء العرض (UTC)", offerEnd),
+      );
+      const updatePaymentVisibility = () => {
+        paymentFields.hidden = method.value === "free";
+        paymentUrl.closest("label").hidden = method.value !== "external_link";
+      };
+      method.addEventListener("change", updatePaymentVisibility);
+      updatePaymentVisibility();
       const builder = el("section", { class: "prime-app-panel prime-app-form-editor" },
         el("div", { class: "prime-app-panel-head" },
-          el("div", {}, el("span", { class: "prime-app-kicker", text: "FORM BUILDER" }), el("h2", { text: editingFormId ? "تعديل نموذج التقديم" : "إنشاء نموذج جديد" })),
-          questionCounter,
+          el("div", {}, el("span", { class: "prime-app-kicker", text: "محرر الخدمة" }), el("h2", { text: editingFormId ? "تعديل نموذج التقديم" : "إنشاء خدمة جديدة" })),
         ),
-        field("اسم النموذج", name),
-        field("وصف النموذج", description),
-        field("أيقونة الخدمة", icon),
-        field("تصنيف الخدمة", category),
-        field("شروط الخدمة", conditions),
-        field("ترتيب العرض (الأصغر أولاً)", position),
-        field("خدمة مميزة", featured), field("حالة التوفر", availability), field("ساعات العمل", hours),
-        field("هدف المراجعة بالساعات (0 بلا حد)", sla), field("الكمية المتاحة (0 بلا حد)", capacity), field("بانر الخدمة", banner),
-        field("طريقة الدفع", method),
-        field("السعر (للمدفوعة)", amount),
-        field("رمز العملة", currency),
-        field("تعليمات الدفع الخارجي", instructions),
-        field("رابط الدفع الخارجي", paymentUrl),
-        field("نسبة الخصم %", discount), field("رمز الكوبون", coupon), field("انتهاء العرض (UTC)", offerEnd),
-        eventPanel,
-        automationPanel,
-        el("div", { class: "prime-app-form-grid" },
-          field("قناة استقبال الطلبات", channel, "يجب أن تكون القناة خاصة بفريق المراجعة"),
-          el("h3",{text:"فريق المراجعة والإجراءات التلقائية"}),
-          field("رتب فريق المراجعة (اختيارات متعددة)",reviewerRoles,"بدون اختيار: إدارة السيرفر. مالك السيرفر والإداريون يحتفظون بالوصول."),
-          field("التوزيع التلقائي حسب أقل عدد طلبات نشطة",autoAssign,"يستخدم رتب المراجعة المختارة ويترك الطلب دون تعيين إذا لم يتوفر مراجع مؤهل."),
-          field("إرسال نتيجة الطلب إلى الخاص",notifyMember),
-          field("عدد الموافقات المستقلة المطلوبة", approvalsRequired),
-          field("مدة الاشتراك بالأيام (0 = دائم)", durationDays, "استخدم رتبة اشتراك مخصصة لا تمنح يدوياً أو من أنظمة أخرى. الرتب الموجودة سابقاً لا تُسحب."),
-          field("فتح تذكرة بعد القبول", ticketCategory),
-          field("رتبة القبول التلقائي", role, "تُمنح بعد قبول الطلب فقط، مع احترام ترتيب رتب Discord"),
-          field("مدة منع إعادة التقديم (ساعة)", cooldown, "من 0 إلى 720 ساعة"),
+        el("p", { class: "prime-app-description", text: "ابدأ بالمعلومات والأسئلة وقناة المراجعة. افتح الأقسام الاختيارية إذا احتجت إلى الدفع أو التخصيص." }),
+        editorSection("١ · معلومات الخدمة", "ما الذي سيظهر للعضو؟", true,
+          field("اسم الخدمة", name), field("وصف الخدمة", description),
+          el("div", { class: "prime-app-form-grid" }, field("أيقونة الخدمة", icon), field("تصنيف الخدمة", category)),
+          field("الشروط (اختياري)", conditions),
+          el("div", { class: "prime-app-form-grid" }, field("ترتيب العرض (الأصغر أولاً)", position), field("خدمة مميزة", featured)),
+          field("رابط بانر الخدمة (اختياري)", banner), preview,
         ),
-        el("div", { class: "prime-app-section-line" },
-          el("div", {}, el("h3", { text: "أسئلة النموذج" }), el("p", { text: "أضف من سؤال واحد إلى 25 سؤالاً. ستظهر الأسئلة للأعضاء على خطوات من خمسة أسئلة." })),
-          addQuestion,
+        editorSection("٢ · أسئلة التقديم", "المعلومات التي تطلبها من العضو", true,
+          el("div", { class: "prime-app-section-line" },
+            el("div", {}, el("p", { text: "أضف من سؤال إلى 25 سؤالاً. تظهر للأعضاء على خطوات." }), questionCounter), addQuestion),
+          questionWrap,
         ),
-        questionWrap,
-        preview,
-        createButton,
+        editorSection("٣ · استقبال الطلبات والمراجعة", "حدد أين تصل الطلبات ومن يراجعها", true,
+          field("قناة استقبال الطلبات (مطلوبة)", channel, "اختر قناة خاصة بفريق المراجعة."),
+          field("رتب المراجعين (اختياري)", reviewerRoles, "يمكن اختيار عدة رتب. دون اختيار، يتولى الإدارة المراجعة."),
+          field("التوزيع التلقائي على المراجعين", autoAssign, "يختار المراجع المؤهل صاحب أقل عدد من الطلبات النشطة."),
+          field("عدد الموافقات المطلوبة", approvalsRequired),
+          field("مدة انتظار إعادة التقديم (ساعة)", cooldown, "من 0 إلى 720 ساعة"),
+        ),
+        editorSection("٤ · الدفع والعروض", "اختياري — الخدمة مجانية افتراضياً", false,
+          field("طريقة الدفع", method), paymentFields,
+        ),
+        editorSection("٥ · ما بعد القبول", "الرتب والتذاكر والإجراءات التلقائية", false,
+          field("رتبة القبول التلقائي", role, "تُمنح بعد القبول مع احترام ترتيب رتب ديسكورد."),
+          field("مدة الاشتراك بالأيام (0 = دائم)", durationDays, "استخدم رتبة مخصصة للاشتراك. الرتب الموجودة مسبقاً لا تُسحب."),
+          field("فتح تذكرة بعد القبول", ticketCategory), field("إرسال نتيجة الطلب إلى الخاص", notifyMember),
+          automationPanel,
+        ),
+        editorSection("٦ · قنوات الإشعارات وتصميم الرسائل", "خصص القبول والرفض والتقييم وسجل العمليات", false, eventPanel),
+        editorSection("٧ · التوفر والحدود", "اختياري — التحكم في أوقات الخدمة وسعتها", false,
+          field("حالة التوفر", availability), field("ساعات العمل", hours),
+          field("هدف المراجعة بالساعات (0 بلا حد)", sla), field("السعة (0 بلا حد)", capacity),
+        ),
+        el("div", { class: "prime-app-save-bar" }, el("small", { text: "تأكد من الاسم والأسئلة وقناة المراجعة قبل الحفظ." }), createButton),
       );
 
       formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, durationDays, reviewerRoles, notifyMember, autoAssign, setAutomation, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
@@ -825,7 +843,7 @@
       });
       const formPanel = el("section", { class: "prime-app-panel" },
         el("div", { class: "prime-app-panel-head" },
-          el("div", {}, el("span", { class: "prime-app-kicker", text: "YOUR FORMS" }), el("h2", { text: "نماذج السيرفر" })),
+          el("div", {}, el("span", { class: "prime-app-kicker", text: "كتالوج الخدمات" }), el("h2", { text: "الخدمات الحالية" })),
           actionButton("تحديث", "quiet", () => refresh(true)),
           actionButton("نسخة احتياطية JSON", "secondary", () => {
             const data = forms.map(({name, description, review_channel_id, accepted_role_id, cooldown_hours, questions, service, enabled}) => ({name, description, review_channel_id, accepted_role_id, cooldown_hours, questions, service, enabled}));
@@ -834,11 +852,10 @@
             document.body.append(link); link.click(); link.remove(); URL.revokeObjectURL(url);
           }),
         ),
-        field("نشر لوحة Discord", publishChannel),
-        publishPanel,
-        serviceSearch,
-        importFile, importButton, importResults,
-        formList,
+        el("div", { class: "prime-app-actions" }, actionButton("إنشاء خدمة", "primary", () => showPage("editor"))),
+        el("div", { class: "prime-app-editor-body" }, serviceSearch, formList),
+        editorSection("نشر لوحة الخدمات في ديسكورد", "اختر القناة التي سيصل الأعضاء من خلالها إلى المركز", false, field("قناة النشر", publishChannel), publishPanel),
+        editorSection("استيراد نسخة احتياطية", "الخدمات المستوردة تكون معطلة حتى تراجعها", false, importFile, importButton, importResults),
       );
 
       const filter = el("select", { class: "prime-app-select prime-app-filter", "aria-label": "فلترة الطلبات" },
@@ -859,7 +876,7 @@
       );
       const queuePanel = el("section", { class: "prime-app-panel prime-app-queue-panel" },
         el("div", { class: "prime-app-panel-head" },
-          el("div", {}, el("span", { class: "prime-app-kicker", text: "REVIEW QUEUE" }), el("h2", { text: "طلبات الأعضاء" })),
+          el("div", {}, el("span", { class: "prime-app-kicker", text: "المراجعة" }), el("h2", { text: "طلبات الأعضاء" })),
           el("div", { class: "prime-app-toolbar" }, filter, exportButton),
         ),
         queue,
@@ -891,7 +908,41 @@
       }
       settingsAudit.append(actionButton("تحديث السجل","secondary",loadSettingsAudit),auditList);
       settingsAudit.addEventListener("toggle",()=>{if(settingsAudit.open)loadSettingsAudit();});
-      host.append(intro, metrics, deliveryPanel, blacklist, settingsAudit, el("div", { class: "prime-app-workspace" }, builder, formPanel), queuePanel);
+      const overview = el("section", { class: "prime-app-overview" }, metrics,
+        el("div", { class: "prime-app-panel" },
+          el("h2", { text: "كيف تبدأ؟" }),
+          el("p", { class: "prime-app-description", text: "١. أنشئ خدمة وحدد الأسئلة وقناة المراجعة. ٢. احفظ الخدمة وانشر لوحة ديسكورد من قسم الخدمات. ٣. راجع الطلبات الواردة من قسم الطلبات." }),
+          el("div", { class: "prime-app-actions" },
+            actionButton("إنشاء خدمة", "primary", () => showPage("editor")),
+            actionButton("مراجعة الطلبات", "secondary", () => showPage("requests")),
+          ),
+        ),
+      );
+      const settings = el("section", { class: "prime-app-overview" }, deliveryPanel, blacklist, settingsAudit);
+      const pages = [
+        ["overview", "نظرة عامة", overview],
+        ["services", "الخدمات والنشر", formPanel],
+        ["editor", "محرر الخدمة", builder],
+        ["requests", "طلبات الأعضاء", queuePanel],
+        ["settings", "السجلات والرقابة", settings],
+      ];
+      const nav = el("nav", { class: "prime-app-page-nav", "aria-label": "أقسام مركز الخدمات" });
+      const buttons = new Map();
+      showPage = (key) => {
+        if (!pages.some(([id]) => id === key)) return;
+        activePage = key;
+        pages.forEach(([id, , panel]) => {
+          panel.hidden = id !== key;
+          buttons.get(id).setAttribute("aria-pressed", String(id === key));
+        });
+      };
+      pages.forEach(([id, title]) => {
+        const button = actionButton(title, "secondary", () => showPage(id));
+        buttons.set(id, button);
+        nav.append(button);
+      });
+      host.append(intro, nav, ...pages.map(([, , panel]) => panel));
+      showPage(activePage);
     }
 
     async function refresh(force = false) {
