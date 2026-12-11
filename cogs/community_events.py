@@ -149,20 +149,21 @@ async def toggle_event_rsvp(guild_id: int, event_id: int, user_id: int) -> tuple
                        WHERE guild_id = ? AND event_id = ? AND user_id = ?""",
                     (int(guild_id), int(event_id), int(user_id)),
                 )
-                async with db.execute(
-                    """SELECT user_id FROM prime_community_event_rsvps
-                       WHERE guild_id = ? AND event_id = ? AND status = 'waitlist'
-                       ORDER BY created_at ASC LIMIT 1""",
-                    (int(guild_id), int(event_id)),
-                ) as cursor:
-                    next_member = await cursor.fetchone()
-                if next_member:
-                    await db.execute(
-                        """UPDATE prime_community_event_rsvps
-                           SET status = 'going', updated_at = CURRENT_TIMESTAMP
-                           WHERE guild_id = ? AND event_id = ? AND user_id = ?""",
-                        (int(guild_id), int(event_id), int(next_member["user_id"])),
-                    )
+                if existing["status"] == "going":
+                    async with db.execute(
+                        """SELECT user_id FROM prime_community_event_rsvps
+                           WHERE guild_id = ? AND event_id = ? AND status = 'waitlist'
+                           ORDER BY created_at ASC LIMIT 1""",
+                        (int(guild_id), int(event_id)),
+                    ) as cursor:
+                        next_member = await cursor.fetchone()
+                    if next_member:
+                        await db.execute(
+                            """UPDATE prime_community_event_rsvps
+                               SET status = 'going', updated_at = CURRENT_TIMESTAMP
+                               WHERE guild_id = ? AND event_id = ? AND user_id = ?""",
+                            (int(guild_id), int(event_id), int(next_member["user_id"])),
+                        )
             else:
                 async with db.execute(
                     """SELECT COUNT(*) FROM prime_community_event_rsvps
