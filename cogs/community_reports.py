@@ -117,6 +117,19 @@ async def resolve_report(guild_id: int, report_id: int, reviewer_id: int, status
     return changed
 
 
+async def list_open_reports(guild_id: int, limit: int = 20) -> list[dict[str, Any]]:
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT id, reporter_id, target_id, reason, created_at
+               FROM prime_community_reports
+               WHERE guild_id = ? AND status = 'open'
+               ORDER BY created_at DESC, id DESC LIMIT ?""",
+            (int(guild_id), max(1, min(int(limit), 50))),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
 async def get_open_report_views() -> list[dict[str, int]]:
     async with connect(aiosqlite.Row) as db:
         async with db.execute(
@@ -166,6 +179,46 @@ class ReportReviewView(discord.ui.View):
 class CommunityReports(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+
+    @app_commands.command(name="reports_pending", description="عرض البلاغات المفتوحة التي تحتاج مراجعة")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_messages=True)
+    async def reports_pending(self, interaction: discord.Interaction):
+        reports = await list_open_reports(interaction.guild.id, 20)
+        if not reports:
+            return await interaction.response.send_message("لا توجد بلاغات مفتوحة.", ephemeral=True)
+        lines = [
+            f"**#{item['id']}** — <@{item['target_id']}> — المبلّغ <@{item['reporter_id']}> — {item['created_at']}"
+            for item in reports
+        ]
+        await interaction.response.send_message(
+            "البلاغات المفتوحة\n" + "\n".join(lines) +
+            "\nاستخدم /report_view لعرض بلاغ محفوظ وإعادة إظهار أزرار المراجعة.",
+            ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    @app_commands.command(name="report_view", description="استعادة عرض بلاغ محفوظ ومراجعته")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_messages=True)
+    async def report_view(self, interaction: discord.Interaction, report_id: int):
+        report = await get_report(interaction.guild.id, report_id)
+        if not report:
+            return await interaction.response.send_message("لم يتم العثور على البلاغ.", ephemeral=True)
+        embed = discord.Embed(
+            title=f"بلاغ عضو • #{report['id']}",
+            description=str(report["reason"])[:4096],
+            color=discord.Color.orange() if report["status"] == "open" else discord.Color.dark_grey(),
+        )
+        embed.add_field(name="المبلّغ", value=f"<@{report['reporter_id']}>", inline=True)
+        embed.add_field(name="العضو المبلّغ عنه", value=f"<@{report['target_id']}>", inline=True)
+        if report.get("evidence_url"):
+            embed.add_field(name="الدليل", value=report["evidence_url"][:1024], inline=False)
+        view = ReportReviewView(report_id) if report["status"] == "open" else None
+        await interaction.response.send_message(
+            embed=embed, view=view, ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     @app_commands.command(name="report_member", description="إرسال بلاغ خاص إلى فريق الإدارة")
     @app_commands.guild_only()
