@@ -225,6 +225,9 @@
       formEditor.banner.value = form.service?.banner || "";
       formEditor.approvalsRequired.value = String(form.service?.approvals_required || 1);
       formEditor.durationDays.value = String(form.service?.duration_days || 0);
+      const reviewRoles = new Set(form.service?.reviewer_roles || []);
+      for (const option of formEditor.reviewerRoles.options) option.selected=reviewRoles.has(option.value);
+      formEditor.notifyMember.checked=form.service?.notify_member!==false;
       formEditor.loadTicketCategories(form.service?.ticket_category || "");
       const promotion = form.service?.promotion || {};
       formEditor.discount.value = String(promotion.percent || 0);
@@ -515,6 +518,8 @@
       const sla = el("input", { type: "number", min: "0", max: "720", value: "0", class: "prime-app-input" });
       const capacity = el("input", { type: "number", min: "0", max: "100000", value: "0", class: "prime-app-input" });
       const banner = textInput("رابط بانر الخدمة HTTPS", { maxlength: "500" });
+      const reviewerRoles=el("select",{multiple:true,size:"5",class:"prime-app-select"},...roles.map(item=>el("option",{value:item.id,text:item.name})));
+      const notifyMember=el("input",{type:"checkbox",checked:true});
       const durationDays = el("input", {type:"number",min:"0",max:"3650",value:"0",class:"prime-app-input"});
       const approvalsRequired = el("input", { type: "number", min: "1", max: "5", value: "1", class: "prime-app-input" });
       const ticketCategory = el("select", { class: "prime-app-select" }, el("option", {value:"",text:"بدون تذكرة"}));
@@ -644,7 +649,7 @@
           accepted_role_id: role.value || null,
           cooldown_hours: Number(cooldown.value),
           questions,
-          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), promotion: {percent:Number(discount.value),code:coupon.value,ends_at:offerEnd.value?new Date(offerEnd.value+"Z").toISOString():""}, duration_days: Number(durationDays.value), ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
+          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), promotion: {percent:Number(discount.value),code:coupon.value,ends_at:offerEnd.value?new Date(offerEnd.value+"Z").toISOString():""}, reviewer_roles:Array.from(reviewerRoles.selectedOptions).map(option=>option.value), notify_member:notifyMember.checked, duration_days: Number(durationDays.value), ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
         };
         try {
           const target = editingFormId
@@ -724,6 +729,9 @@
         eventPanel,
         el("div", { class: "prime-app-form-grid" },
           field("قناة استقبال الطلبات", channel, "يجب أن تكون القناة خاصة بفريق المراجعة"),
+          el("h3",{text:"فريق المراجعة والإجراءات التلقائية"}),
+          field("رتب فريق المراجعة (اختيارات متعددة)",reviewerRoles,"بدون اختيار: إدارة السيرفر. مالك السيرفر والإداريون يحتفظون بالوصول."),
+          field("إرسال نتيجة الطلب إلى الخاص",notifyMember),
           field("عدد الموافقات المستقلة المطلوبة", approvalsRequired),
           field("مدة الاشتراك بالأيام (0 = دائم)", durationDays, "استخدم رتبة اشتراك مخصصة لا تمنح يدوياً أو من أنظمة أخرى. الرتب الموجودة سابقاً لا تُسحب."),
           field("فتح تذكرة بعد القبول", ticketCategory),
@@ -739,7 +747,7 @@
         createButton,
       );
 
-      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, durationDays, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
+      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, durationDays, reviewerRoles, notifyMember, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),

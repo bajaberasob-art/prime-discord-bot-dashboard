@@ -12,6 +12,7 @@ import discord
 from aiohttp import web
 
 from application_service_media import MAX_MEDIA_BYTES, validate_image, store_image, verify_asset_refs, attach_service_images
+from application_review_permissions import may_review_application
 from application_role_expiry import safe_subscription_role
 from application_ticket_actions import configured_ticket_categories
 from application_event_embeds import publish_service_event, send_service_decision_dm, build_service_event_embed
@@ -67,10 +68,15 @@ def _snowflake(value: Any, label: str, *, optional: bool = False) -> tuple[int |
     return int(raw), None
 
 
-def _validate_event_channels(guild, service, bot_member):
+def _validate_event_channels(guild, service, bot_member, review_channel=None):
     if service is None:
         return
-    for kind, config in normalize_service_metadata(service)["notifications"].items():
+    metadata=normalize_service_metadata(service)
+    for role_id in metadata["reviewer_roles"]:
+        role=guild.get_role(int(role_id))
+        if role is None or role.is_default() or role.managed or (review_channel and not review_channel.permissions_for(role).view_channel):
+            raise ApplicationStoreError("رتبة فريق المراجعة غير صالحة أو لا تستطيع رؤية قناة المراجعة.")
+    for kind, config in metadata["notifications"].items():
         if not config["channel_id"]:
             continue
         channel = guild.get_channel(int(config["channel_id"]))
@@ -81,6 +87,13 @@ def _validate_event_channels(guild, service, bot_member):
         permissions = channel.permissions_for(bot_member)
         if not (permissions.view_channel and permissions.send_messages and permissions.embed_links):
             raise ApplicationStoreError("تحقق من صلاحيات البوت في قناة الإشعار.")
+
+
+async def _review_actor(session,guild):
+    try:
+        return await guild.fetch_member(int(session["id"]))
+    except (discord.HTTPException,TimeoutError):
+        return None
 
 
 def _serialize_service_form(form):
@@ -136,7 +149,7 @@ def register_community_application_routes(
     @routes.post("/api/guild/{guild_id}/applications/media")
     @routes.post("/api/guilds/{guild_id}/applications/media")
     async def applications_media_upload(req):
-        _, guild = await authorize(req, write=True)
+        _, guild = await authorize(req, write=True, management_tier="admin")
         if req.content_type != "multipart/form-data":
             return json_error(415,"multipart_required")
         try:
@@ -170,7 +183,7 @@ def register_community_application_routes(
     @routes.post("/api/guild/{guild_id}/applications/embed-test")
     @routes.post("/api/guilds/{guild_id}/applications/embed-test")
     async def applications_embed_test(req):
-        session, guild = await authorize(req, write=True)
+        session, guild = await authorize(req, write=True, management_tier="admin")
         try:
             body = await read_json_body(req)
             kind = str(body["kind"])
@@ -206,7 +219,7 @@ def register_community_application_routes(
     @routes.post("/api/guild/{guild_id}/applications/panel")
     @routes.post("/api/guilds/{guild_id}/applications/panel")
     async def applications_panel_publish(req: web.Request) -> web.Response:
-        session, guild = await authorize(req, write=True)
+        session, guild = await authorize(req, write=True, management_tier="admin")
         try:
             body = await read_json_body(req)
         except (ValueError, web.HTTPBadRequest):
@@ -242,7 +255,7 @@ def register_community_application_routes(
     @routes.post("/api/guild/{guild_id}/applications/forms")
     @routes.post("/api/guilds/{guild_id}/applications/forms")
     async def applications_form_create(req: web.Request) -> web.Response:
-        session, guild = await authorize(req, write=True)
+        session, guild = await authorize(req, write=True, management_tier="admin")
         try:
             body = await read_json_body(req)
         except (ValueError, web.HTTPBadRequest):
@@ -290,7 +303,7 @@ def register_community_application_routes(
             )
 
         try:
-            _validate_event_channels(guild, body.get("service"), bot_member)
+            _validate_event_channels(guild, body.get("service"), bot_member, channel)
             await verify_asset_refs(guild.id,normalize_service_metadata(body.get("service"))["notifications"])
             if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
                 raise ApplicationStoreError("اختر رتبة اشتراك غير إدارية وقابلة للإدارة بواسطة PRIME.")
@@ -320,7 +333,7 @@ def register_community_application_routes(
     @routes.post("/api/guild/{guild_id}/applications/forms/{form_id}/update")
     @routes.post("/api/guilds/{guild_id}/applications/forms/{form_id}/update")
     async def applications_form_update(req: web.Request) -> web.Response:
-        _, guild = await authorize(req, write=True)
+        _, guild = await authorize(req, write=True, management_tier="admin")
         try:
             form_id = int(req.match_info["form_id"])
             body = await read_json_body(req)
@@ -368,7 +381,7 @@ def register_community_application_routes(
             )
 
         try:
-            _validate_event_channels(guild, body.get("service"), bot_member)
+            _validate_event_channels(guild, body.get("service"), bot_member, channel)
             await verify_asset_refs(guild.id,normalize_service_metadata(body.get("service"))["notifications"])
             if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
                 raise ApplicationStoreError("اختر رتبة اشتراك غير إدارية وقابلة للإدارة بواسطة PRIME.")
@@ -399,7 +412,7 @@ def register_community_application_routes(
     @routes.post("/api/guild/{guild_id}/applications/forms/{form_id}/toggle")
     @routes.post("/api/guilds/{guild_id}/applications/forms/{form_id}/toggle")
     async def applications_form_toggle(req: web.Request) -> web.Response:
-        _, guild = await authorize(req, write=True)
+        _, guild = await authorize(req, write=True, management_tier="admin")
         try:
             form_id = int(req.match_info["form_id"])
             body = await read_json_body(req)
@@ -416,7 +429,8 @@ def register_community_application_routes(
     @routes.get("/api/guild/{guild_id}/applications")
     @routes.get("/api/guilds/{guild_id}/applications")
     async def applications_list(req: web.Request) -> web.Response:
-        _, guild = await authorize(req)
+        session, guild = await authorize(req)
+        actor=await _review_actor(session,guild)
         status = str(req.query.get("status", "pending")).strip().lower()
         if status not in {"pending", "reviewing", "approved", "rejected", "all"}:
             return json_error(400, "validation", fields={"status": "حالة الطلب غير صالحة"})
@@ -425,7 +439,7 @@ def register_community_application_routes(
             applications = []
             for summary in summaries:
                 item = await get_community_application(guild.id, int(summary["id"]))
-                if item is not None:
+                if item is not None and await may_review_application(guild,item,actor):
                     applications.append(item)
             return web.json_response({"applications": applications, "status": status})
         except Exception:
@@ -449,15 +463,17 @@ def register_community_application_routes(
         application = await get_community_application(guild.id, application_id)
         if not application:
             return json_error(404, "application_not_found")
+        actor = await _review_actor(session,guild)
+        if not await may_review_application(guild,application,actor):
+            return json_error(403,"service_reviewer_denied")
+        if action in {"confirm_payment","record_refund","retry_expiry","retry_ticket"} and not (actor.guild_permissions.administrator or actor.guild_permissions.manage_guild):
+            return json_error(403,"service_finance_denied")
         if action in {"appeal_reopen", "appeal_deny"}:
             if not await resolve_service_appeal(guild.id, application_id, int(session["id"]), action == "appeal_reopen"):
                 return json_error(409, "appeal_unavailable")
             await publish_service_event(guild, application, "operations", "إعادة فتح الطلب بعد الاعتراض" if action == "appeal_reopen" else "رفض الاعتراض")
             return web.json_response({"ok": True})
         if action == "claim":
-            member = guild.get_member(int(session["id"])) or await guild.fetch_member(int(session["id"]))
-            if not (member.guild_permissions.administrator or member.guild_permissions.manage_guild):
-                return json_error(403, "reviewer_not_authorized")
             if not await claim_application_for_reviewer(guild.id, application_id, int(session["id"])):
                 return json_error(409, "already_claimed")
             return web.json_response({"ok": True})
@@ -610,11 +626,14 @@ def register_community_application_routes(
                 reviewer = await guild.fetch_member(reviewer_id)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 return json_error(404, "reviewer_not_found")
-        if not (reviewer.guild_permissions.administrator or reviewer.guild_permissions.manage_guild):
-            return json_error(400, "reviewer_not_authorized")
         application = await get_community_application(guild.id, application_id)
         if not application:
             return json_error(404, "application_not_found")
+        actor = await _review_actor(session,guild)
+        if not await may_review_application(guild,application,actor):
+            return json_error(403,"service_reviewer_denied")
+        if not await may_review_application(guild,application,reviewer):
+            return json_error(400,"reviewer_not_authorized")
         changed = await set_application_reviewer(guild.id, application_id, reviewer_id, int(session["id"]))
         if not changed:
             return json_error(409, "application_not_assignable")
@@ -631,6 +650,11 @@ def register_community_application_routes(
             return json_error(400, "validation")
         if not isinstance(body, dict):
             return json_error(400, "validation")
+        application=await get_community_application(guild.id,application_id)
+        if not application:
+            return json_error(404,"application_not_found")
+        if not await may_review_application(guild,application,await _review_actor(session,guild)):
+            return json_error(403,"service_reviewer_denied")
         try:
             score = int(body.get("score"))
             changed = await score_community_application(
@@ -660,6 +684,11 @@ def register_community_application_routes(
             return json_error(400, "validation")
         if not isinstance(body, dict):
             return json_error(400, "validation")
+        application=await get_community_application(guild.id,application_id)
+        if not application:
+            return json_error(404,"application_not_found")
+        if not await may_review_application(guild,application,await _review_actor(session,guild)):
+            return json_error(403,"service_reviewer_denied")
         try:
             interview_id = await schedule_application_interview(
                 guild.id, application_id, str(body.get("scheduled_at") or ""),
@@ -675,13 +704,16 @@ def register_community_application_routes(
     @routes.get("/api/guild/{guild_id}/applications/{application_id}/workflow")
     @routes.get("/api/guilds/{guild_id}/applications/{application_id}/workflow")
     async def applications_workflow_get(req: web.Request) -> web.Response:
-        _, guild = await authorize(req)
+        session, guild = await authorize(req)
         try:
             application_id = int(req.match_info["application_id"])
         except (KeyError, TypeError, ValueError):
             return json_error(400, "validation")
-        if not await get_community_application(guild.id, application_id):
-            return json_error(404, "application_not_found")
+        application=await get_community_application(guild.id,application_id)
+        if not application:
+            return json_error(404,"application_not_found")
+        if not await may_review_application(guild,application,await _review_actor(session,guild)):
+            return json_error(403,"service_reviewer_denied")
         return web.json_response({
             "scores": await list_application_scores(guild.id, application_id),
             "assigned_reviewer_id": await get_application_reviewer(guild.id, application_id),
@@ -704,6 +736,10 @@ def register_community_application_routes(
         status = str(body.get("status") or "").lower()
         if status not in {"completed", "cancelled"}:
             return json_error(400, "validation", fields={"status": "الحالة يجب أن تكون completed أو cancelled"})
+        # Interview status changes remain restricted to administrators until a scoped interview lookup is available.
+        actor=await _review_actor(session,guild)
+        if actor is None or not actor.guild_permissions.administrator:
+            return json_error(403,"service_reviewer_denied")
         try:
             changed = await update_application_interview_status(
                 guild.id, interview_id, status, int(session["id"]),
@@ -727,7 +763,7 @@ def register_community_application_routes(
     @routes.post("/api/guild/{guild_id}/applications/blacklist")
     @routes.post("/api/guilds/{guild_id}/applications/blacklist")
     async def applications_blacklist_update(req):
-        session, guild = await authorize(req, write=True)
+        session, guild = await authorize(req, write=True, management_tier="admin")
         try:
             body = await read_json_body(req)
             user_id, error = _snowflake(body["user_id"], "العضو")
@@ -754,7 +790,7 @@ def register_community_application_routes(
     @routes.post("/api/guild/{guild_id}/applications/deliveries/{delivery_id}/retry")
     @routes.post("/api/guilds/{guild_id}/applications/deliveries/{delivery_id}/retry")
     async def applications_delivery_retry(req):
-        _, guild = await authorize(req, write=True)
+        _, guild = await authorize(req, write=True, management_tier="admin")
         if not await reset_service_delivery(guild.id, int(req.match_info["delivery_id"])):
             return json_error(409, "delivery_not_retryable")
         return web.json_response({"ok": True})
@@ -780,7 +816,8 @@ def register_community_application_routes(
     @routes.get("/api/guild/{guild_id}/applications/export")
     @routes.get("/api/guilds/{guild_id}/applications/export")
     async def applications_export(req: web.Request) -> web.Response:
-        _, guild = await authorize(req)
+        session, guild = await authorize(req)
+        actor=await _review_actor(session,guild)
         status = str(req.query.get("status", "all")).strip().lower()
         if status not in {"pending", "reviewing", "approved", "rejected", "all"}:
             return json_error(400, "validation", fields={"status": "حالة الطلب غير صالحة"})
@@ -789,7 +826,7 @@ def register_community_application_routes(
             details = []
             for summary in summaries:
                 item = await get_community_application(guild.id, int(summary["id"]))
-                if item is not None:
+                if item is not None and await may_review_application(guild,item,actor):
                     details.append(item)
             columns: list[str] = []
             for item in details:
@@ -838,6 +875,9 @@ def register_community_application_routes(
         application = await get_community_application(guild.id, application_id)
         if not application:
             return json_error(404, "application_not_found")
+        actor = await _review_actor(session_user,guild)
+        if not await may_review_application(guild,application,actor):
+            return json_error(403,"service_reviewer_denied")
         if application.get("status") not in {"pending", "reviewing"}:
             return json_error(409, "application_already_decided")
         if ai_session_getter is None or ai_session_getter() is None:

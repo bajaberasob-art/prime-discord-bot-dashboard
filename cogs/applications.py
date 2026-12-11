@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from application_review_permissions import may_review_application
 from application_role_expiry import safe_subscription_role, process_role_expiries
 from application_ticket_actions import process_ticket_actions
 from application_event_embeds import publish_service_event, retry_due_service_events, send_service_decision_dm
@@ -581,6 +582,9 @@ class ApplicationReviewView(discord.ui.View):
     async def _confirm_payment(self, interaction: discord.Interaction) -> None:
         if interaction.guild_id is None or not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.manage_guild:
             return await interaction.response.send_message("تحتاج صلاحية إدارة السيرفر.", ephemeral=True)
+        application=await get_community_application(interaction.guild_id,self.application_id)
+        if not await may_review_application(interaction.guild,application,interaction.user):
+            return await interaction.response.send_message("أنت لست ضمن فريق مراجعة هذه الخدمة.",ephemeral=True)
         changed = await confirm_application_payment(interaction.guild_id, self.application_id, interaction.user.id)
         await interaction.response.send_message("تم تسجيل تحقق الدفع اليدوي." if changed else "لا يوجد دفع قابل للتأكيد لهذا الطلب.", ephemeral=True)
         if changed:
@@ -703,15 +707,12 @@ class Applications(commands.Cog):
         member = interaction.user
         if guild is None or not isinstance(member, discord.Member):
             return await interaction.response.send_message("لا يمكن تنفيذ المراجعة خارج السيرفر.", ephemeral=True)
-        permissions = member.guild_permissions
-        if not (permissions.administrator or permissions.manage_guild):
-            return await interaction.response.send_message(
-                "تحتاج صلاحية إدارة السيرفر لمراجعة طلبات التقديم.", ephemeral=True
-            )
         await interaction.response.defer(ephemeral=True, thinking=True)
         application = await get_community_application(guild.id, application_id)
         if not application:
             return await interaction.edit_original_response(content="الطلب غير موجود.")
+        if not await may_review_application(guild,application,member):
+            return await interaction.edit_original_response(content="أنت لست ضمن فريق مراجعة هذه الخدمة.")
         if decision == "approved" and application.get("latest_message_kind") == "request":
             return await interaction.edit_original_response(content="انتظر رد العضو على طلب المعلومات الإضافية.")
         if decision == "approved" and application.get("payment_reference") and not application.get("payment_confirmed_by"):
@@ -1008,11 +1009,12 @@ class Applications(commands.Cog):
 
     @app_commands.command(name="application_view", description="عرض طلب محفوظ وإعادة إظهار أزرار مراجعته")
     @app_commands.guild_only()
-    @app_commands.checks.has_permissions(manage_guild=True)
     async def application_view(self, interaction: discord.Interaction, application_id: int) -> None:
         application = await get_community_application(interaction.guild.id, application_id)
         if not application:
             return await interaction.response.send_message("لم يتم العثور على هذا الطلب.", ephemeral=True)
+        if not await may_review_application(interaction.guild,application,interaction.user):
+            return await interaction.response.send_message("أنت لست ضمن فريق مراجعة هذه الخدمة.",ephemeral=True)
         form = {"name": application["form_name"], "questions": application["questions"]}
         embed = self.build_application_embed(form, application)
         if application["status"] == "pending":
@@ -1051,7 +1053,7 @@ class Applications(commands.Cog):
         details = []
         for item in summaries:
             detail = await get_community_application(interaction.guild.id, int(item["id"]))
-            if detail is not None:
+            if detail is not None and await may_review_application(interaction.guild,detail,interaction.user):
                 details.append(detail)
         question_columns: list[str] = []
         for item in details:
@@ -1107,6 +1109,7 @@ class Applications(commands.Cog):
     @app_commands.checks.has_permissions(manage_guild=True)
     async def applications_pending(self, interaction: discord.Interaction) -> None:
         items = await list_community_applications(interaction.guild.id, "pending", 15)
+        items = [item for item in items if await may_review_application(interaction.guild,await get_community_application(interaction.guild.id,item["id"]),interaction.user)]
         if not items:
             return await interaction.response.send_message("لا توجد طلبات معلقة.", ephemeral=True)
         lines = [

@@ -84,6 +84,16 @@ class ServiceEventEmbedTests(unittest.TestCase):
         self.assertEqual(embed.fields[0].value, "#7")
         self.assertEqual(config["channel_id"], "")
 
+    def test_review_team_roles_are_scoped(self):
+        from application_review_permissions import reviewer_allowed
+        guild=SimpleNamespace(owner_id=1)
+        member=SimpleNamespace(id=2,guild_permissions=SimpleNamespace(administrator=False,manage_guild=False),roles=[SimpleNamespace(id=3)])
+        self.assertTrue(reviewer_allowed(member,guild,["3"]))
+        self.assertFalse(reviewer_allowed(member,guild,["4"]))
+        self.assertFalse(reviewer_allowed(member,guild,[]))
+        member.guild_permissions.administrator=True
+        self.assertTrue(reviewer_allowed(member,guild,["4"]))
+
     def test_invalid_color_channel_and_image_are_rejected(self):
         from community_applications_store import normalize_event_notifications
         for config in ({"color": "red"}, {"channel_id": "bad"}, {"image": "http://example.com/a.png"}):

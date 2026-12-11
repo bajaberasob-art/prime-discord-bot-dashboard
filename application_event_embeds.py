@@ -122,6 +122,8 @@ async def retry_due_service_events(bot):
 async def send_service_decision_dm(guild, application, member, decision):
     from community_applications_store import normalize_event_notifications
     form = await get_application_form(guild.id, application["form_id"])
+    if form and not form["service"].get("notify_member", True):
+        return
     settings = form.get("service", {}).get("notifications", {}) if form else {}
     kind = "dm_approved" if decision == "approved" else "dm_rejected"
     config = settings.get(kind) or normalize_event_notifications()[kind]

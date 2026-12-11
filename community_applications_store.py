@@ -221,7 +221,14 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
     duration_days = int(raw.get("duration_days") or 0)
     if not 0 <= duration_days <= 3650 or (duration_days and method == "free"):
         raise ApplicationStoreError("مدة الاشتراك من 1 إلى 3650 يوماً لخدمة مدفوعة، أو صفر لخدمة دائمة.")
-    return {"duration_days": duration_days, "promotion": promotion, "ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
+    reviewer_roles = raw.get("reviewer_roles") or []
+    if not isinstance(reviewer_roles, list) or len(reviewer_roles)>10 or any(not re.fullmatch(r"[0-9]{15,20}", str(role)) for role in reviewer_roles):
+        raise ApplicationStoreError("حدد حتى عشرة أدوار مراجعة صالحة.")
+    reviewer_roles = list(dict.fromkeys(str(role) for role in reviewer_roles))
+    notify_member = raw.get("notify_member", True)
+    if not isinstance(notify_member, bool):
+        raise ApplicationStoreError("إعداد إرسال رسالة العضو غير صالح.")
+    return {"reviewer_roles": reviewer_roles, "notify_member": notify_member, "duration_days": duration_days, "promotion": promotion, "ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
             "capacity": capacity, "banner": banner, "icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
             "payment": normalized_payment, "notifications": normalize_event_notifications(raw.get("notifications"))}
 
