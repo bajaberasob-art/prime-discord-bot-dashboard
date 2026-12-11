@@ -7315,6 +7315,22 @@ async def start_web_server(bot):
         json_error=json_error,
         logger=logger,
     )
+    import member_reputation
+    from member_reputation_api import register_routes as register_member_reputation_routes
+    from prime_admin_center import register_routes as register_admin_center_routes
+
+    await member_reputation.ensure_schema()
+    register_member_reputation_routes(
+        routes,
+        authorize=authorize,
+        read_json_body=read_json_body,
+        json_error=json_error,
+    )
+    register_admin_center_routes(
+        routes,
+        authorize=authorize,
+        json_error=json_error,
+    )
     from profile_store_admin import register_profile_store_admin_routes
     register_profile_store_admin_routes(routes, authorize, read_json_body)
     from profile_store_public import register_profile_store_public_routes
