@@ -10965,8 +10965,8 @@
           writeApi,
           readJson,
           toast,
-          channels: Object.values(window.guildChannels),
-          roles: Object.values(window.guildRoles),
+          channels: Array.isArray(state.meta?.channels) ? state.meta.channels : [],
+          roles: Array.isArray(state.meta?.roles) ? state.meta.roles : [],
         });
       }
     }
