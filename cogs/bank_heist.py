@@ -111,40 +111,8 @@ def resolve_heist_stage(state:HeistState,decisions:Mapping[int,str],*,rng:random
     state.history.append(result.copy());return result
 
 def render_heist_board(players:Sequence[HeistPlayer],*,stage:int,loot:int,heat:int,phase:str="planning",last_event:str="",avatars:Mapping[int,Image.Image]|None=None)->Image.Image:
-    """Render vault art, a red heat meter, loot and each player's status."""
-    ix=min(max(stage,0),3)
-    image=create_luxury_canvas(1200,820,"THE HEIST • خيانة أو تقاسم","المرحلة {}/4 • {}".format(ix+1,STAGE_NAMES[ix]),accent=RED if heat>=65 else PURPLE)
-    draw=ImageDraw.Draw(image);draw_glow_panel(image,(48,150,570,480),outline="#663344",glow=RED if heat>=65 else PURPLE);draw=ImageDraw.Draw(image)
-    cx,cy=309,315
-    for radius,fill,outline,width in [(145,"#202a3b","#8290a8",8),(112,"#111827","#4b5563",5),(72,"#263348","#9ca3af",5)]:
-        draw.ellipse((cx-radius,cy-radius,cx+radius,cy+radius),fill=fill,outline=outline,width=width)
-    draw.rounded_rectangle((cx-18,cy-48,cx+18,cy+48),radius=10,fill="#f7c76a",outline="#fff1b8",width=3)
-    for angle in range(0,360,45):
-        x,y=int(cx+124*math.cos(math.radians(angle))),int(cy+124*math.sin(math.radians(angle)))
-        draw.ellipse((x-7,y-7,x+7,y+7),fill="#d1d5db",outline="#475569")
-    draw_arabic_text(draw,(309,470),"خزنة البنك المركزية",font=_font(18,True),fill=WHITE,anchor="mm")
-    draw_glow_panel(image,(610,150,1150,310),outline=PANEL_EDGE,glow=RED if heat>=65 else CYAN);draw=ImageDraw.Draw(image)
-    draw_arabic_text(draw,(880,184),"🚨 مستوى إنذار الشرطة",font=_font(23,True),fill=RED,anchor="mm")
-    draw_progress_bar(draw,(660,215,1100,251),heat,maximum=100,track="#391a27",fill=RED,radius=14)
-    draw_arabic_text(draw,(880,279),"{}% • {}".format(heat,"خطر حرج" if heat>=80 else "مراقبة متصاعدة" if heat>=50 else "الوضع تحت السيطرة"),font=_font(18,True),fill=RED if heat>=50 else CYAN,anchor="mm")
-    draw_glow_panel(image,(610,335,1150,480),outline="#6b542b",glow="#f7c76a");draw=ImageDraw.Draw(image)
-    draw_arabic_text(draw,(880,370),"💰 الغنيمة المشتركة",font=_font(23,True),fill="#f7c76a",anchor="mm")
-    draw_arabic_text(draw,(880,424),"$"+format(loot,","),font=_font(38,True),fill=WHITE,anchor="mm")
-    draw_arabic_text(draw,(880,458),"المرحلة {} من 4".format(ix+1),font=_font(15),fill=MUTED,anchor="mm")
-    draw_glow_panel(image,(48,510,1150,770),outline=PANEL_EDGE);draw=ImageDraw.Draw(image);draw_arabic_text(draw,(1100,540),"الفريق وحالة كل لاعب",font=_font(21,True),fill=CYAN,anchor="ra")
-    avatars=avatars or {}
-    for i,p in enumerate(players):
-        x,y=76+(i%4)*270,570+(i//4)*88
-        labels={"active":("داخل البنك",GREEN),"withdrawn":("انسحب • $"+format(p.payout,","),CYAN),"arrested":("مقبوض عليه",RED),"winner":("ناجٍ • $"+format(p.payout,","),GREEN),"betrayed":("استولى • $"+format(p.payout,","),"#f7c76a")}
-        label,color=labels.get(p.status,(p.status,MUTED));draw.rounded_rectangle((x,y,x+246,y+72),radius=14,fill="#111827",outline=color,width=2)
-        avatar=avatars.get(p.user_id)
-        if avatar is not None:
-            draw_status_avatar(image,avatar,(x+10,y+13),46,status="eliminated" if p.status=="arrested" else "winner" if p.status in {"winner","betrayed"} else "alive");draw=ImageDraw.Draw(image)
-        else:
-            draw.ellipse((x+10,y+13,x+56,y+59),fill="#29233f",outline=color,width=2);draw_arabic_text(draw,(x+33,y+36),p.name[:1],font=_font(16,True),fill=WHITE,anchor="mm")
-        draw_arabic_text(draw,(x+68,y+18),p.name[:17],font=_font(14,True),fill=WHITE);draw_arabic_text(draw,(x+68,y+43),label,font=_font(12,True),fill=color)
-    draw_arabic_text(draw,(600,795),last_event[:120] or "كل قرار يغير مصير الفريق",font=_font(15,True),fill=MUTED,anchor="mm")
-    return image
+    from prime_games.eclipse_phase4 import heist
+    return heist(players,stage=stage,loot=loot,heat=heat,phase=phase,last_event=last_event,avatars=avatars)
 
 class HeistDecisionView(discord.ui.View):
     """Ephemeral choice buttons only visible to the player making the choice."""
@@ -193,7 +161,10 @@ class BankHeistGame:
             if p.decision is not None:raise ValueError("سجلت قرارك لهذه المرحلة بالفعل.")
             p.decision=normalize_decision(decision,final_stage=self.state.stage==3)
             if all(p.decision is not None for p in self.state.active_players):self._decision_event.set()
-    def render_file(self):return image_to_file(render_heist_board(self.state.players,stage=self.state.stage,loot=self.state.loot,heat=self.state.heat,phase=self.state.phase,last_event=self.state.last_event,avatars=self.avatars),"prime-bank-heist.png")
+    def render_file(self):
+        from prime_games.eclipse_multiplayer import frame_file
+        image=render_heist_board(self.state.players,stage=self.state.stage,loot=self.state.loot,heat=self.state.heat,phase=self.state.phase,last_event=self.state.last_event,avatars=self.avatars)
+        return frame_file(image,"prime-bank-heist.png",victory=self.state.finished and any(p.status in {"winner","betrayed"} for p in self.state.players))
     def embed(self):
         desc=("المرحلة: {}/4 — {}\nالغنيمة: $\nإنذار الشرطة: **{}%**\n\nاضغط «قراري السري» ثم اختر من الرسالة الخاصة بك.".format(min(self.state.stage+1,4),STAGE_NAMES[min(self.state.stage,3)],self.state.heat))
         desc=desc.replace("الغنيمة: $","الغنيمة: $"+format(self.state.loot,","))
@@ -201,8 +172,9 @@ class BankHeistGame:
         e=discord.Embed(title="🏦 The Heist • خيانة أو تقاسم",description=desc,color=discord.Color.from_rgb(255,85,119) if self.state.heat>=65 else discord.Color.from_rgb(168,85,247));e.set_footer(text="PRIME • THE HEIST • القرار السري يصنع النهاية");return e
     async def refresh(self):
         if self.message is None:return
-        f=self.render_file()
-        try:await self.message.edit(embed=self.embed(),attachments=[f],view=None if self.state.finished else self.control_view)
+        f=await asyncio.to_thread(self.render_file)
+        embed=self.embed();embed.set_image(url=f"attachment://{f.filename}")
+        try:await self.message.edit(embed=embed,attachments=[f],view=None if self.state.finished else self.control_view)
         except discord.HTTPException:logger.warning("Could not update bank heist board",exc_info=True)
         finally:f.close()
     async def start(self,message:discord.Message):
