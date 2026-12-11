@@ -7314,6 +7314,7 @@ async def start_web_server(bot):
         read_json_body=read_json_body,
         json_error=json_error,
         logger=logger,
+        ai_session_getter=lambda: getattr(bot_ref, "session", None) if bot_ref else None,
     )
     import member_reputation
     from member_reputation_api import register_routes as register_member_reputation_routes
