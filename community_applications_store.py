@@ -157,6 +157,27 @@ async def ensure_community_application_schema() -> None:
                 await db.execute(
                     f"ALTER TABLE community_applications ADD COLUMN {column} {definition}"
                 )
+        # Backfill snapshots for submissions created before the snapshot columns
+        # existed, before administrators can edit their forms.
+        await db.execute(
+            """
+            UPDATE community_applications
+            SET questions_snapshot_json = COALESCE(
+                    questions_snapshot_json,
+                    (SELECT questions_json FROM community_application_forms f WHERE f.id = community_applications.form_id)
+                ),
+                form_name_snapshot = COALESCE(
+                    form_name_snapshot,
+                    (SELECT name FROM community_application_forms f WHERE f.id = community_applications.form_id)
+                ),
+                accepted_role_id_snapshot = COALESCE(
+                    accepted_role_id_snapshot,
+                    (SELECT accepted_role_id FROM community_application_forms f WHERE f.id = community_applications.form_id)
+                )
+            WHERE questions_snapshot_json IS NULL OR form_name_snapshot IS NULL
+               OR accepted_role_id_snapshot IS NULL
+            """
+        )
         # Additive reviewer workflow tables. Existing application rows remain intact.
         await db.execute("""
             CREATE TABLE IF NOT EXISTS community_application_scores (
