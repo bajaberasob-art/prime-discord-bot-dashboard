@@ -30,7 +30,7 @@ def xo(session,names,avatars):
     pieces=s.get("pieces") or {m:[i for i,v in enumerate(board) if v==m] for m in ("X","O")}
     for i,mark in enumerate(("X","O")):
         player_card(image,t,session,names,avatars,i,symbol=mark,
-                    metric=f"{board.count(mark)}/{target} PIECES",detail=("FREEZE USED" if mark in used else "FREEZE READY") if tactical else "CLASSIC RULES",
+                    metric=f"{board.count(mark)}/{target} PIECES",detail=("FREEZE OFF" if not s.get("studio_rules",{}).get("freeze",True) else "FREEZE USED" if mark in used else "FREEZE READY") if tactical else "CLASSIC RULES",
                     charge=(board.count(mark),target))
     d=ImageDraw.Draw(image)
     panel(d,(286,156,914,628),t,edge="#53667F")
@@ -65,7 +65,7 @@ def connect4(session,names,avatars):
     players=session.get("players",[])
     for i,mark in enumerate(("R","Y")):
         uid=str(players[i]) if i<len(players) else ""
-        available="flip" not in s.get("arena_used",{}).get(uid,[])
+        available="flip" not in s.get("arena_used",{}).get(uid,[]) and s.get("studio_rules",{}).get("flip",True)
         player_card(image,t,session,names,avatars,i,symbol="RED" if i==0 else "GOLD",
                     metric=f"{board.count(mark)} DISCS",detail=("FLIP READY" if available else "FLIP USED") if s.get("arena_v2") else "CLASSIC RULES")
     d=ImageDraw.Draw(image)
@@ -145,7 +145,7 @@ def memory(session,names,avatars):
     for i in range(2):
         uid=str(players[i]) if i<len(players) else ""
         score=s.get("scores",{}).get(uid,0);combo=s.get("combo",{}).get(uid,0)
-        ready="boost" not in s.get("arena_used",{}).get(uid,[])
+        ready="boost" not in s.get("arena_used",{}).get(uid,[]) and s.get("studio_rules",{}).get("boost",True)
         detail="BOOST ACTIVE" if s.get("boost_for")==uid else ("BOOST READY" if ready else "BOOST USED") if s.get("arena_v2") else "RELIC HUNTER"
         player_card(image,t,session,names,avatars,i,symbol=f"x{min(3,combo)}",metric=f"{score} PTS",detail=detail,charge=(min(3,combo),3))
     d=ImageDraw.Draw(image)
