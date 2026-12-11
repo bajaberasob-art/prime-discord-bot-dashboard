@@ -121,8 +121,8 @@ class RoutedCommandTree(app_commands.CommandTree):
         command,
         /,
         *,
-        guild=None,
-        guilds=None,
+        guild=discord.utils.MISSING,
+        guilds=discord.utils.MISSING,
         override=False,
     ) -> None:
         cog_name = getattr(getattr(self, "client", None), "_active_cog_name", None)
@@ -135,11 +135,15 @@ class RoutedCommandTree(app_commands.CommandTree):
             ),
             None,
         )
-        global_registration = (
-            guild is None or guild is discord.utils.MISSING
-        ) and (guilds is None or guilds is discord.utils.MISSING)
+        missing = discord.utils.MISSING
+        if guild is not missing and guilds is not missing:
+            raise TypeError("cannot mix guild and guilds keyword arguments")
+        global_registration = guild is None or (
+            guild is missing and guilds is missing
+            and getattr(command, "_guild_ids", None) is None
+        )
 
-        if group_name and global_registration:
+        if group_name and global_registration and isinstance(command, app_commands.Command):
             groups = self._ensure_group_registry()
             group = groups.get(group_name)
             if group is None:
@@ -147,8 +151,8 @@ class RoutedCommandTree(app_commands.CommandTree):
                     name=group_name,
                     description=SLASH_GROUP_DESCRIPTIONS[group_name],
                 )
-                groups[group_name] = group
                 super().add_command(group, override=override)
+                groups[group_name] = group
             group.add_command(command, override=override)
             return
 
