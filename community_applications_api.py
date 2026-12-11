@@ -30,6 +30,7 @@ from community_applications_store import (
     set_application_reviewer,
     update_application_interview_status,
     get_application_statistics,
+    update_application_form,
 )
 
 
@@ -136,6 +137,77 @@ def register_community_application_routes(
         except Exception:
             logger.exception("Application form creation failed in guild %s", guild.id)
             return json_error(500, "application_form_create_failed")
+
+    @routes.post("/api/guild/{guild_id}/applications/forms/{form_id}/update")
+    @routes.post("/api/guilds/{guild_id}/applications/forms/{form_id}/update")
+    async def applications_form_update(req: web.Request) -> web.Response:
+        _, guild = await authorize(req, write=True)
+        try:
+            form_id = int(req.match_info["form_id"])
+            body = await read_json_body(req)
+        except (KeyError, TypeError, ValueError, web.HTTPBadRequest):
+            return json_error(400, "validation")
+        if not isinstance(body, dict):
+            return json_error(400, "validation", fields={"_": "صيغة النموذج غير صالحة"})
+
+        channel_id, error = _snowflake(body.get("review_channel_id"), "قناة المراجعة")
+        if error or channel_id is None:
+            return json_error(400, "validation", fields={"review_channel_id": error or "اختر قناة المراجعة"})
+        channel = guild.get_channel(channel_id)
+        if not isinstance(channel, discord.TextChannel):
+            return json_error(400, "validation", fields={"review_channel_id": "قناة المراجعة غير موجودة أو ليست قناة نصية"})
+        if channel.permissions_for(guild.default_role).view_channel:
+            return json_error(
+                400,
+                "validation",
+                fields={"review_channel_id": "قناة المراجعة ظاهرة للجميع؛ اجعلها خاصة بفريق الإدارة لحماية إجابات المتقدمين"},
+            )
+        bot_member = getattr(guild, "me", None)
+        if bot_member is None:
+            return json_error(503, "bot_member_unavailable")
+        permissions = channel.permissions_for(bot_member)
+        if not (permissions.view_channel and permissions.send_messages and permissions.embed_links):
+            return json_error(
+                400,
+                "validation",
+                fields={"review_channel_id": "يحتاج PRIME إلى View Channel وSend Messages وEmbed Links"},
+            )
+
+        role_id, error = _snowflake(body.get("accepted_role_id"), "رتبة القبول", optional=True)
+        if error:
+            return json_error(400, "validation", fields={"accepted_role_id": error})
+        role = guild.get_role(role_id) if role_id is not None else None
+        if role_id is not None and (
+            role is None or role.is_default() or role.managed
+            or not bot_member.guild_permissions.manage_roles
+            or role >= bot_member.top_role
+        ):
+            return json_error(
+                400,
+                "validation",
+                fields={"accepted_role_id": "رتبة القبول غير قابلة للإدارة بواسطة PRIME؛ تحقق من Manage Roles وترتيب الرتب"},
+            )
+
+        try:
+            form = await update_application_form(
+                guild_id=guild.id,
+                form_id=form_id,
+                name=str(body.get("name") or ""),
+                description=str(body.get("description") or ""),
+                review_channel_id=channel_id,
+                accepted_role_id=role_id,
+                cooldown_hours=int(body.get("cooldown_hours", 72)),
+                questions=body.get("questions"),
+            )
+            return web.json_response({"ok": True, "form": form})
+        except (TypeError, ValueError, ApplicationStoreError) as error:
+            return json_error(400, "validation", fields={"form": str(error)})
+        except Exception:
+            logger.exception(
+                "Application form update failed in guild %s for form %s",
+                guild.id, form_id,
+            )
+            return json_error(500, "application_form_update_failed")
 
     @routes.post("/api/guild/{guild_id}/applications/forms/{form_id}/toggle")
     @routes.post("/api/guilds/{guild_id}/applications/forms/{form_id}/toggle")
