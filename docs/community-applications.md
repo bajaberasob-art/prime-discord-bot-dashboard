@@ -53,8 +53,8 @@ The module uses additive community_application_forms and community_applications
 tables through PRIME's existing shared SQLite connection manager. Existing
 clan_applications rows are not migrated, renamed, or modified. A failed review-channel
 delivery does not delete a submission; administrators can recover it from the pending
-queue with /application_view. The initial release is operated through Discord slash
-commands; a visual form-builder section in the web dashboard is a follow-up integration.
+queue with /application_view. The workflow is available through Discord slash commands
+and the PRIME dashboard's visual form builder and review queue.
 Existing tickets,
 welcome settings, CAPTCHA settings, roles, Profile, and Rank remain on their
 current implementations.
