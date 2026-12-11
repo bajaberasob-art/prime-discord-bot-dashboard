@@ -14,6 +14,7 @@ module adds reusable, server-scoped application forms without replacing those sy
   Choice questions add a fourth token with 2–10 semicolon-separated options, e.g.
   `Preferred role | choice | required | Moderator; Helper; Event Host`. Conditional questions add a fifth token such as `depends_on=q1:نعم`; the referenced question must appear earlier in the form. A conditional required answer is enforced only when the parent answer matches.
 - /application_forms: list the server's forms.
+- The dashboard form builder can edit an existing form's questions, review channel, acceptance role, and cooldown without deleting previous submissions. Existing requests keep snapshots of their original form name, questions, review channel, and acceptance role.
 - /application_form_toggle: enable or disable a form without deleting its history.
 - /apply: members choose an active form and answer it inside Discord.
 - /applications_pending: administrators list pending submissions.
@@ -52,7 +53,7 @@ or assigned. CSV is generated server-side and spreadsheet formula cells are esca
 ## Data and compatibility
 
 The module uses additive community_application_forms and community_applications
-tables through PRIME's existing shared SQLite connection manager. Existing
+tables through PRIME's existing shared SQLite connection manager. Form edits preserve historical submission snapshots; a one-time additive migration backfills snapshots for older requests before edits are applied. Existing
 clan_applications rows are not migrated, renamed, or modified. A failed review-channel
 delivery does not delete a submission; administrators can recover it from the pending
 queue with /application_view. The workflow is available through Discord slash commands
