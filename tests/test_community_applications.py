@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import os
+import unittest
+
+import database
+from community_applications_store import (
+    ApplicationStoreError,
+    abort_application_review,
+    begin_application_review,
+    create_application_form,
+    ensure_community_application_schema,
+    finish_application_review,
+    get_application_form,
+    get_application_forms,
+    get_community_application,
+    list_community_applications,
+    set_application_form_enabled,
+    submit_community_application,
+)
+
+
+class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.original_db_name = database.DB_NAME
+        self.db_path = "/tmp/test_prime_community_applications.db"
+        for suffix in ("", "-wal", "-shm"):
+            path = self.db_path + suffix
+            if os.path.exists(path):
+                os.remove(path)
+        database.DB_NAME = self.db_path
+        await database.init_db()
+        await ensure_community_application_schema()
+
+    async def asyncTearDown(self) -> None:
+        database.DB_NAME = self.original_db_name
+        for suffix in ("", "-wal", "-shm"):
+            path = self.db_path + suffix
+            if os.path.exists(path):
+                os.remove(path)
+
+    async def create_form(self, *, cooldown_hours: int = 0) -> dict:
+        return await create_application_form(
+            guild_id=700,
+            name="الإدارة",
+            description="نموذج الانضمام إلى فريق الإدارة",
+            review_channel_id=800,
+            accepted_role_id=900,
+            cooldown_hours=cooldown_hours,
+            questions=[
+                {"key": "experience", "label": "ما خبرتك؟", "style": "paragraph", "required": True},
+                {"key": "availability", "label": "متى تتواجد؟", "style": "short", "required": False},
+            ],
+            created_by=100,
+        )
+
+    async def test_form_creation_is_scoped_to_guild_and_persists_questions(self) -> None:
+        form = await self.create_form()
+        self.assertEqual(form["name"], "الإدارة")
+        self.assertEqual(len(form["questions"]), 2)
+        self.assertEqual((await get_application_form(700, form["id"]))["review_channel_id"], 800)
+        self.assertEqual(await get_application_forms(701), [])
+
+    async def test_duplicate_form_name_is_rejected_case_insensitively(self) -> None:
+        await self.create_form()
+        with self.assertRaises(ApplicationStoreError):
+            await create_application_form(
+                700, "الإدارة", "", 801, None, 0,
+                [{"label": "لماذا؟", "style": "short"}], 100,
+            )
+
+    async def test_duplicate_pending_submission_is_rejected(self) -> None:
+        form = await self.create_form()
+        await submit_community_application(
+            700, form["id"], 55, "Applicant",
+            {"experience": "خبرة سابقة", "availability": ""},
+        )
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(
+                700, form["id"], 55, "Applicant",
+                {"experience": "طلب مكرر", "availability": ""},
+            )
+
+    async def test_review_is_atomic_and_only_one_reviewer_can_claim(self) -> None:
+        form = await self.create_form()
+        created = await submit_community_application(
+            700, form["id"], 56, "Applicant",
+            {"experience": "خبرة", "availability": "مساءً"},
+        )
+        self.assertTrue(await begin_application_review(700, created["id"], 101))
+        self.assertFalse(await begin_application_review(700, created["id"], 102))
+        self.assertTrue(await finish_application_review(700, created["id"], 101, "approved"))
+        saved = await get_community_application(700, created["id"])
+        self.assertEqual(saved["status"], "approved")
+        self.assertEqual(saved["reviewed_by"], 101)
+        self.assertEqual((await list_community_applications(700, "approved"))[0]["id"], created["id"])
+
+    async def test_failed_review_can_be_released_back_to_pending(self) -> None:
+        form = await self.create_form()
+        created = await submit_community_application(
+            700, form["id"], 57, "Applicant", {"experience": "خبرة", "availability": ""},
+        )
+        self.assertTrue(await begin_application_review(700, created["id"], 103))
+        self.assertTrue(await abort_application_review(700, created["id"], 103))
+        self.assertEqual((await get_community_application(700, created["id"]))["status"], "pending")
+
+    async def test_cooldown_and_required_answer_validation(self) -> None:
+        form = await self.create_form(cooldown_hours=72)
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(
+                700, form["id"], 58, "Applicant", {"experience": " ", "availability": ""},
+            )
+        created = await submit_community_application(
+            700, form["id"], 58, "Applicant", {"experience": "خبرة", "availability": ""},
+        )
+        self.assertTrue(await begin_application_review(700, created["id"], 104))
+        self.assertTrue(await finish_application_review(700, created["id"], 104, "rejected"))
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(
+                700, form["id"], 58, "Applicant", {"experience": "طلب جديد", "availability": ""},
+            )
+
+    async def test_form_can_be_disabled_without_deleting_history(self) -> None:
+        form = await self.create_form()
+        self.assertTrue(await set_application_form_enabled(700, form["id"], False))
+        self.assertFalse((await get_application_form(700, form["id"]))["enabled"])
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(
+                700, form["id"], 59, "Applicant", {"experience": "خبرة", "availability": ""},
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

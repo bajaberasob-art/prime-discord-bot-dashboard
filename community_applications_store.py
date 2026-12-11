@@ -1,0 +1,438 @@
+"""Persistent multi-guild application forms and submissions for PRIME."""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+import aiosqlite
+
+from database import connect
+
+
+class ApplicationStoreError(ValueError):
+    """A safe, user-facing application validation or state error."""
+
+
+def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_questions, list) or not 1 <= len(raw_questions) <= 5:
+        raise ApplicationStoreError("يجب أن يحتوي النموذج على سؤال واحد إلى خمسة أسئلة.")
+    questions: list[dict[str, Any]] = []
+    used_keys: set[str] = set()
+    for index, raw in enumerate(raw_questions, start=1):
+        if not isinstance(raw, dict):
+            raise ApplicationStoreError("صيغة أحد الأسئلة غير صحيحة.")
+        label = str(raw.get("label") or "").strip()
+        if not label or len(label) > 45:
+            raise ApplicationStoreError("يجب أن يكون نص كل سؤال بين حرف واحد و45 حرفاً.")
+        style = str(raw.get("style") or "paragraph").strip().lower()
+        if style not in {"short", "paragraph"}:
+            raise ApplicationStoreError("نوع السؤال يجب أن يكون short أو paragraph.")
+        key = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(raw.get("key") or f"q{index}")).strip("_")
+        key = key[:40] or f"q{index}"
+        base_key, suffix = key, 2
+        while key in used_keys:
+            key = f"{base_key[:34]}_{suffix}"
+            suffix += 1
+        used_keys.add(key)
+        try:
+            max_length = int(raw.get("max_length", 1000 if style == "paragraph" else 200))
+        except (TypeError, ValueError):
+            raise ApplicationStoreError("الحد الأقصى لطول الإجابة غير صالح.") from None
+        if not 1 <= max_length <= 4000:
+            raise ApplicationStoreError("طول الإجابة يجب أن يكون بين 1 و4000 حرف.")
+        questions.append({
+            "key": key,
+            "label": label,
+            "placeholder": str(raw.get("placeholder") or "")[:100],
+            "style": style,
+            "required": bool(raw.get("required", True)),
+            "max_length": max_length,
+        })
+    return questions
+
+
+def _decode_form(row: Any) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    item = dict(row)
+    try:
+        item["questions"] = normalize_questions(json.loads(item.pop("questions_json") or "[]"))
+    except (json.JSONDecodeError, ApplicationStoreError):
+        item["questions"] = []
+    item["enabled"] = bool(item.get("enabled"))
+    return item
+
+
+async def ensure_community_application_schema() -> None:
+    """Create only additive PRIME application tables and indexes."""
+    async with connect() as db:
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_application_forms (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                review_channel_id INTEGER NOT NULL,
+                accepted_role_id INTEGER,
+                cooldown_hours INTEGER NOT NULL DEFAULT 72,
+                max_pending_per_user INTEGER NOT NULL DEFAULT 1,
+                questions_json TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_by INTEGER NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await db.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_community_application_form_name
+            ON community_application_forms(guild_id, lower(name))
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_applications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id INTEGER NOT NULL,
+                form_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                username TEXT NOT NULL,
+                answers_json TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending', 'reviewing', 'approved', 'rejected')),
+                reviewed_by INTEGER,
+                review_note TEXT NOT NULL DEFAULT '',
+                review_started_at TIMESTAMP,
+                reviewed_at TIMESTAMP,
+                review_channel_id INTEGER,
+                review_message_id INTEGER,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(form_id) REFERENCES community_application_forms(id)
+                    ON DELETE RESTRICT
+            )
+        """)
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_community_applications_queue
+            ON community_applications(guild_id, status, created_at DESC)
+        """)
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_community_applications_member
+            ON community_applications(guild_id, form_id, user_id, created_at DESC)
+        """)
+        await db.commit()
+
+
+async def create_application_form(
+    guild_id: int,
+    name: str,
+    description: str,
+    review_channel_id: int,
+    accepted_role_id: int | None,
+    cooldown_hours: int,
+    questions: list[dict[str, Any]],
+    created_by: int,
+) -> dict[str, Any]:
+    clean_name = str(name or "").strip()
+    clean_description = str(description or "").strip()
+    if not 2 <= len(clean_name) <= 80:
+        raise ApplicationStoreError("اسم النموذج يجب أن يكون بين حرفين و80 حرفاً.")
+    if len(clean_description) > 1000:
+        raise ApplicationStoreError("وصف النموذج يتجاوز 1000 حرف.")
+    if not 0 <= int(cooldown_hours) <= 720:
+        raise ApplicationStoreError("مدة منع إعادة التقديم يجب أن تكون بين 0 و720 ساعة.")
+    normalized = normalize_questions(questions)
+    async with connect() as db:
+        try:
+            cursor = await db.execute(
+                """
+                INSERT INTO community_application_forms
+                    (guild_id, name, description, review_channel_id, accepted_role_id,
+                     cooldown_hours, questions_json, created_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    int(guild_id), clean_name, clean_description, int(review_channel_id),
+                    int(accepted_role_id) if accepted_role_id else None,
+                    int(cooldown_hours), json.dumps(normalized, ensure_ascii=False),
+                    int(created_by),
+                ),
+            )
+            form_id = int(cursor.lastrowid)
+            await cursor.close()
+            await db.commit()
+        except aiosqlite.IntegrityError as error:
+            await db.rollback()
+            raise ApplicationStoreError("يوجد نموذج آخر بالاسم نفسه في هذا السيرفر.") from error
+    result = await get_application_form(int(guild_id), form_id)
+    if result is None:
+        raise RuntimeError("Application form was inserted but could not be loaded")
+    return result
+
+
+async def get_application_form(guild_id: int, form_id: int) -> dict[str, Any] | None:
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            "SELECT * FROM community_application_forms WHERE guild_id = ? AND id = ?",
+            (int(guild_id), int(form_id)),
+        ) as cursor:
+            row = await cursor.fetchone()
+    return _decode_form(row)
+
+
+async def get_application_forms(guild_id: int, enabled_only: bool = False) -> list[dict[str, Any]]:
+    query = "SELECT * FROM community_application_forms WHERE guild_id = ?"
+    params: list[Any] = [int(guild_id)]
+    if enabled_only:
+        query += " AND enabled = 1"
+    query += " ORDER BY created_at DESC, id DESC LIMIT 100"
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(query, tuple(params)) as cursor:
+            rows = await cursor.fetchall()
+    return [item for row in rows if (item := _decode_form(row)) is not None]
+
+
+async def set_application_form_enabled(guild_id: int, form_id: int, enabled: bool) -> bool:
+    async with connect() as db:
+        cursor = await db.execute(
+            """
+            UPDATE community_application_forms
+            SET enabled = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE guild_id = ? AND id = ?
+            """,
+            (int(bool(enabled)), int(guild_id), int(form_id)),
+        )
+        changed = cursor.rowcount > 0
+        await cursor.close()
+        await db.commit()
+    return changed
+
+
+async def submit_community_application(
+    guild_id: int,
+    form_id: int,
+    user_id: int,
+    username: str,
+    answers: dict[str, str],
+) -> dict[str, Any]:
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            async with db.execute(
+                """
+                SELECT * FROM community_application_forms
+                WHERE guild_id = ? AND id = ? AND enabled = 1
+                """,
+                (int(guild_id), int(form_id)),
+            ) as cursor:
+                form_row = await cursor.fetchone()
+            form = _decode_form(form_row)
+            if not form:
+                raise ApplicationStoreError("نموذج التقديم غير متاح حالياً.")
+            clean_answers: dict[str, str] = {}
+            for question in form["questions"]:
+                value = str(answers.get(question["key"], "") or "").strip()
+                if question["required"] and not value:
+                    raise ApplicationStoreError(f"الإجابة عن «{question['label']}» مطلوبة.")
+                if len(value) > question["max_length"]:
+                    raise ApplicationStoreError(f"الإجابة عن «{question['label']}» أطول من الحد المسموح.")
+                clean_answers[question["key"]] = value
+            async with db.execute(
+                """
+                SELECT COUNT(*) FROM community_applications
+                WHERE guild_id = ? AND form_id = ? AND user_id = ?
+                  AND status IN ('pending', 'reviewing')
+                """,
+                (int(guild_id), int(form_id), int(user_id)),
+            ) as cursor:
+                pending_count = int((await cursor.fetchone())[0] or 0)
+            if pending_count >= int(form["max_pending_per_user"]):
+                raise ApplicationStoreError("لديك طلب قائم لهذا النموذج؛ انتظر قرار الإدارة أولاً.")
+            cooldown = int(form["cooldown_hours"])
+            if cooldown:
+                async with db.execute(
+                    """
+                    SELECT 1 FROM community_applications
+                    WHERE guild_id = ? AND form_id = ? AND user_id = ?
+                      AND created_at >= datetime('now', ?)
+                    LIMIT 1
+                    """,
+                    (int(guild_id), int(form_id), int(user_id), f"-{cooldown} hours"),
+                ) as cursor:
+                    recent = await cursor.fetchone()
+                if recent:
+                    raise ApplicationStoreError(
+                        f"لا يمكنك إعادة التقديم الآن. مدة الانتظار {cooldown} ساعة."
+                    )
+            cursor = await db.execute(
+                """
+                INSERT INTO community_applications
+                    (guild_id, form_id, user_id, username, answers_json,
+                     review_channel_id, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending')
+                """,
+                (
+                    int(guild_id), int(form_id), int(user_id), str(username)[:100],
+                    json.dumps(clean_answers, ensure_ascii=False),
+                    int(form["review_channel_id"]),
+                ),
+            )
+            application_id = int(cursor.lastrowid)
+            await cursor.close()
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+    result = await get_community_application(int(guild_id), application_id)
+    if result is None:
+        raise RuntimeError("Application was inserted but could not be loaded")
+    return result
+
+
+async def get_community_application(guild_id: int, application_id: int) -> dict[str, Any] | None:
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """
+            SELECT a.*, f.name AS form_name, f.questions_json, f.accepted_role_id,
+                   f.review_channel_id AS form_review_channel_id
+            FROM community_applications a
+            JOIN community_application_forms f ON f.id = a.form_id
+            WHERE a.guild_id = ? AND a.id = ?
+            """,
+            (int(guild_id), int(application_id)),
+        ) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return None
+    item = dict(row)
+    try:
+        item["answers"] = json.loads(item.pop("answers_json") or "{}")
+        item["questions"] = normalize_questions(json.loads(item.pop("questions_json") or "[]"))
+    except (json.JSONDecodeError, ApplicationStoreError):
+        item["answers"], item["questions"] = {}, []
+    item["accepted_role_id"] = int(item["accepted_role_id"]) if item.get("accepted_role_id") is not None else None
+    return item
+
+
+async def list_community_applications(
+    guild_id: int,
+    status: str = "pending",
+    limit: int = 25,
+) -> list[dict[str, Any]]:
+    allowed = {"pending", "reviewing", "approved", "rejected", "all"}
+    normalized_status = str(status or "pending").lower()
+    if normalized_status not in allowed:
+        raise ApplicationStoreError("حالة الطلب غير صالحة.")
+    safe_limit = max(1, min(int(limit), 100))
+    query = """
+        SELECT a.id, a.form_id, a.user_id, a.username, a.status, a.created_at,
+               f.name AS form_name
+        FROM community_applications a
+        JOIN community_application_forms f ON f.id = a.form_id
+        WHERE a.guild_id = ?
+    """
+    params: list[Any] = [int(guild_id)]
+    if normalized_status != "all":
+        query += " AND a.status = ?"
+        params.append(normalized_status)
+    query += " ORDER BY a.created_at DESC, a.id DESC LIMIT ?"
+    params.append(safe_limit)
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(query, tuple(params)) as cursor:
+            rows = await cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
+async def attach_application_review_message(
+    guild_id: int, application_id: int, channel_id: int, message_id: int
+) -> bool:
+    async with connect() as db:
+        cursor = await db.execute(
+            """
+            UPDATE community_applications
+            SET review_channel_id = ?, review_message_id = ?
+            WHERE guild_id = ? AND id = ? AND status = 'pending'
+            """,
+            (int(channel_id), int(message_id), int(guild_id), int(application_id)),
+        )
+        changed = cursor.rowcount > 0
+        await cursor.close()
+        await db.commit()
+    return changed
+
+
+async def get_recoverable_application_reviews() -> list[dict[str, Any]]:
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """
+            SELECT guild_id, id FROM community_applications
+            WHERE status IN ('pending', 'reviewing')
+              AND review_channel_id IS NOT NULL AND review_message_id IS NOT NULL
+            ORDER BY id DESC LIMIT 500
+            """
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
+async def begin_application_review(
+    guild_id: int, application_id: int, reviewer_id: int
+) -> bool:
+    async with connect() as db:
+        cursor = await db.execute(
+            """
+            UPDATE community_applications
+            SET status = 'reviewing', reviewed_by = ?, review_started_at = CURRENT_TIMESTAMP
+            WHERE guild_id = ? AND id = ?
+              AND (
+                status = 'pending'
+                OR (status = 'reviewing' AND review_started_at <= datetime('now', '-5 minutes'))
+              )
+            """,
+            (int(reviewer_id), int(guild_id), int(application_id)),
+        )
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed
+
+
+async def finish_application_review(
+    guild_id: int,
+    application_id: int,
+    reviewer_id: int,
+    decision: str,
+    note: str = "",
+) -> bool:
+    normalized = str(decision or "").lower()
+    if normalized not in {"approved", "rejected"}:
+        raise ApplicationStoreError("قرار المراجعة غير صالح.")
+    async with connect() as db:
+        cursor = await db.execute(
+            """
+            UPDATE community_applications
+            SET status = ?, review_note = ?, reviewed_at = CURRENT_TIMESTAMP,
+                review_started_at = NULL
+            WHERE guild_id = ? AND id = ? AND status = 'reviewing' AND reviewed_by = ?
+            """,
+            (normalized, str(note or "")[:1000], int(guild_id), int(application_id), int(reviewer_id)),
+        )
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed
+
+
+async def abort_application_review(
+    guild_id: int, application_id: int, reviewer_id: int
+) -> bool:
+    async with connect() as db:
+        cursor = await db.execute(
+            """
+            UPDATE community_applications
+            SET status = 'pending', reviewed_by = NULL, review_started_at = NULL
+            WHERE guild_id = ? AND id = ? AND status = 'reviewing' AND reviewed_by = ?
+            """,
+            (int(guild_id), int(application_id), int(reviewer_id)),
+        )
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed

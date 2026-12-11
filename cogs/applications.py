@@ -1,0 +1,494 @@
+"""PRIME Discord application forms and staff review workflow."""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+from community_applications_store import (
+    ApplicationStoreError,
+    abort_application_review,
+    attach_application_review_message,
+    begin_application_review,
+    create_application_form,
+    ensure_community_application_schema,
+    finish_application_review,
+    get_application_form,
+    get_application_forms,
+    get_community_application,
+    get_recoverable_application_reviews,
+    list_community_applications,
+    set_application_form_enabled,
+    submit_community_application,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def parse_question_lines(raw: str) -> list[dict[str, Any]]:
+    """Parse one question per line: Label | short/paragraph | required/optional."""
+    questions: list[dict[str, Any]] = []
+    for line in str(raw or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = [part.strip() for part in line.split("|")]
+        label = parts[0]
+        style = parts[1].lower() if len(parts) > 1 and parts[1] else "paragraph"
+        required_token = parts[2].lower() if len(parts) > 2 and parts[2] else "required"
+        if style not in {"short", "paragraph"}:
+            raise ApplicationStoreError(
+                f"نوع السؤال غير صحيح في «{label[:35]}». استخدم short أو paragraph."
+            )
+        if required_token not in {"required", "optional"}:
+            raise ApplicationStoreError(
+                f"تحديد الإلزام غير صحيح في «{label[:35]}». استخدم required أو optional."
+            )
+        questions.append({
+            "key": f"q{len(questions) + 1}",
+            "label": label,
+            "style": style,
+            "required": required_token == "required",
+            "max_length": 200 if style == "short" else 1000,
+        })
+    return questions
+
+
+class ApplicationQuestionBuilderModal(discord.ui.Modal):
+    def __init__(
+        self,
+        form_name: str,
+        description: str,
+        review_channel_id: int,
+        accepted_role_id: int | None,
+        cooldown_hours: int,
+    ):
+        super().__init__(title="إعداد أسئلة نموذج التقديم")
+        self.form_name = form_name
+        self.form_description = description
+        self.review_channel_id = int(review_channel_id)
+        self.accepted_role_id = int(accepted_role_id) if accepted_role_id else None
+        self.cooldown_hours = int(cooldown_hours)
+        self.questions_input = discord.ui.TextInput(
+            label="الأسئلة (سؤال واحد في كل سطر)",
+            placeholder="ما خبرتك؟ | paragraph | required\nما رابط أعمالك؟ | short | optional",
+            style=discord.TextStyle.paragraph,
+            max_length=2000,
+            required=True,
+        )
+        self.add_item(self.questions_input)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return await interaction.response.send_message("هذا الإعداد متاح داخل السيرفر فقط.", ephemeral=True)
+        try:
+            questions = parse_question_lines(str(self.questions_input.value))
+            form = await create_application_form(
+                interaction.guild.id,
+                self.form_name,
+                self.form_description,
+                self.review_channel_id,
+                self.accepted_role_id,
+                self.cooldown_hours,
+                questions,
+                interaction.user.id,
+            )
+        except ApplicationStoreError as error:
+            return await interaction.response.send_message(f"تعذر إنشاء النموذج: {error}", ephemeral=True)
+        except Exception:
+            logger.exception("Could not create application form in guild %s", interaction.guild_id)
+            return await interaction.response.send_message(
+                "حدث خطأ أثناء حفظ النموذج. لم يتم إنشاء نموذج جزئي.", ephemeral=True
+            )
+        await interaction.response.send_message(
+            f"تم إنشاء نموذج {discord.utils.escape_markdown(form['name'])} "
+            f"بالرقم #{form['id']}. يمكن للأعضاء استخدام /apply.",
+            ephemeral=True,
+        )
+
+
+class ApplicationSubmissionModal(discord.ui.Modal):
+    def __init__(self, form: dict[str, Any]):
+        super().__init__(title=f"تقديم · {form['name']}"[:45])
+        self.form = form
+        self.inputs: list[tuple[str, discord.ui.TextInput]] = []
+        for question in form["questions"][:5]:
+            field = discord.ui.TextInput(
+                label=question["label"][:45],
+                placeholder=question.get("placeholder") or None,
+                style=(
+                    discord.TextStyle.short
+                    if question["style"] == "short"
+                    else discord.TextStyle.paragraph
+                ),
+                required=bool(question["required"]),
+                max_length=int(question["max_length"]),
+            )
+            self.inputs.append((question["key"], field))
+            self.add_item(field)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        cog = interaction.client.get_cog("Applications")
+        if cog is None or interaction.guild is None:
+            return await interaction.response.send_message(
+                "نظام التقديمات غير متاح في هذه اللحظة.", ephemeral=True
+            )
+        answers = {key: str(field.value) for key, field in self.inputs}
+        try:
+            application = await submit_community_application(
+                interaction.guild.id,
+                self.form["id"],
+                interaction.user.id,
+                interaction.user.display_name,
+                answers,
+            )
+        except ApplicationStoreError as error:
+            return await interaction.response.send_message(f"لم يتم إرسال الطلب: {error}", ephemeral=True)
+        except Exception:
+            logger.exception("Application submission failed in guild %s", interaction.guild_id)
+            return await interaction.response.send_message(
+                "تعذر حفظ الطلب حالياً. لم يتم إرسال إجاباتك إلى قناة المراجعة.", ephemeral=True
+            )
+        await interaction.response.send_message(
+            f"تم استلام طلبك رقم #{application['id']}. ستصلك نتيجة المراجعة عبر رسالة خاصة.",
+            ephemeral=True,
+        )
+        await cog.publish_application_for_review(interaction, self.form, application)
+
+
+class ApplicationFormsSelect(discord.ui.Select):
+    def __init__(self, forms: list[dict[str, Any]]):
+        options = [
+            discord.SelectOption(
+                label=str(form["name"])[:100],
+                description=(str(form.get("description") or "نموذج تقديم")[:100]),
+                value=str(form["id"]),
+            )
+            for form in forms[:25]
+        ]
+        super().__init__(
+            placeholder="اختر نموذج التقديم",
+            min_values=1,
+            max_values=1,
+            options=options,
+            custom_id="prime:applications:choose-form",
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return await interaction.response.send_message("هذا الأمر متاح داخل السيرفر فقط.", ephemeral=True)
+        try:
+            form = await get_application_form(interaction.guild.id, int(self.values[0]))
+        except (ValueError, TypeError):
+            form = None
+        if not form or not form["enabled"]:
+            return await interaction.response.send_message("هذا النموذج لم يعد متاحاً.", ephemeral=True)
+        await interaction.response.send_modal(ApplicationSubmissionModal(form))
+
+
+class ApplicationFormsView(discord.ui.View):
+    def __init__(self, forms: list[dict[str, Any]]):
+        super().__init__(timeout=180)
+        self.add_item(ApplicationFormsSelect(forms))
+
+
+class ApplicationReviewView(discord.ui.View):
+    """Persistent, submission-specific decision buttons."""
+    def __init__(self, application_id: int):
+        super().__init__(timeout=None)
+        self.application_id = int(application_id)
+        approve = discord.ui.Button(
+            label="قبول",
+            style=discord.ButtonStyle.success,
+            custom_id=f"prime:application:{self.application_id}:approve",
+        )
+        reject = discord.ui.Button(
+            label="رفض",
+            style=discord.ButtonStyle.danger,
+            custom_id=f"prime:application:{self.application_id}:reject",
+        )
+        approve.callback = self._approve
+        reject.callback = self._reject
+        self.add_item(approve)
+        self.add_item(reject)
+
+    async def _approve(self, interaction: discord.Interaction) -> None:
+        cog = interaction.client.get_cog("Applications")
+        if cog is None:
+            return await interaction.response.send_message("نظام التقديمات غير متاح.", ephemeral=True)
+        await cog.review_application(interaction, self.application_id, "approved")
+
+    async def _reject(self, interaction: discord.Interaction) -> None:
+        cog = interaction.client.get_cog("Applications")
+        if cog is None:
+            return await interaction.response.send_message("نظام التقديمات غير متاح.", ephemeral=True)
+        await cog.review_application(interaction, self.application_id, "rejected")
+
+
+class Applications(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+
+    async def publish_application_for_review(
+        self,
+        interaction: discord.Interaction,
+        form: dict[str, Any],
+        application: dict[str, Any],
+    ) -> None:
+        guild = interaction.guild
+        if guild is None:
+            return
+        channel = guild.get_channel(int(form["review_channel_id"]))
+        if not isinstance(channel, discord.TextChannel):
+            logger.error(
+                "Application %s saved but review channel %s is unavailable in guild %s",
+                application["id"], form["review_channel_id"], guild.id,
+            )
+            return
+        embed = self.build_application_embed(form, application)
+        try:
+            message = await channel.send(
+                embed=embed,
+                view=ApplicationReviewView(application["id"]),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            await attach_application_review_message(
+                guild.id, application["id"], channel.id, message.id
+            )
+        except (discord.Forbidden, discord.HTTPException):
+            logger.exception("Application %s saved but its review message could not be published", application["id"])
+
+    @staticmethod
+    def build_application_embed(form: dict[str, Any], application: dict[str, Any]) -> discord.Embed:
+        embed = discord.Embed(
+            title=f"طلب تقديم جديد · {form['name']}"[:256],
+            description=(
+                f"رقم الطلب: #{application['id']}\n"
+                f"المتقدم: <@{application['user_id']}>\n"
+                f"الحساب: {discord.utils.escape_markdown(application['username'])}\n"
+                f"النموذج: {discord.utils.escape_markdown(form['name'])}"
+            )[:4096],
+            color=discord.Color.blurple(),
+            timestamp=discord.utils.utcnow(),
+        )
+        for question in form["questions"]:
+            value = str(application["answers"].get(question["key"]) or "—").strip()
+            if len(value) > 1024:
+                value = value[:1021] + "..."
+            embed.add_field(name=question["label"][:256], value=value or "—", inline=False)
+        embed.set_footer(text=f"PRIME Applications • Pending • ID {application['id']}")
+        return embed
+
+    async def review_application(
+        self,
+        interaction: discord.Interaction,
+        application_id: int,
+        decision: str,
+    ) -> None:
+        guild = interaction.guild
+        member = interaction.user
+        if guild is None or not isinstance(member, discord.Member):
+            return await interaction.response.send_message("لا يمكن تنفيذ المراجعة خارج السيرفر.", ephemeral=True)
+        permissions = member.guild_permissions
+        if not (permissions.administrator or permissions.manage_guild):
+            return await interaction.response.send_message(
+                "تحتاج صلاحية إدارة السيرفر لمراجعة طلبات التقديم.", ephemeral=True
+            )
+        application = await get_community_application(guild.id, application_id)
+        if not application:
+            return await interaction.response.send_message("الطلب غير موجود.", ephemeral=True)
+        if application["status"] not in {"pending", "reviewing"}:
+            return await interaction.response.send_message("تمت مراجعة هذا الطلب مسبقاً.", ephemeral=True)
+
+        role = None
+        target_member = None
+        if decision == "approved" and application.get("accepted_role_id"):
+            role = guild.get_role(int(application["accepted_role_id"]))
+            bot_member = guild.me
+            if (
+                role is None or role.is_default() or role.managed or bot_member is None
+                or not bot_member.guild_permissions.manage_roles or role >= bot_member.top_role
+            ):
+                return await interaction.response.send_message(
+                    "تعذر القبول: رتبة القبول غير صالحة أو أعلى من رتبة PRIME أو تنقص البوت صلاحية إدارة الرتب.",
+                    ephemeral=True,
+                )
+            target_member = guild.get_member(int(application["user_id"]))
+            if target_member is None:
+                try:
+                    target_member = await guild.fetch_member(int(application["user_id"]))
+                except discord.NotFound:
+                    return await interaction.response.send_message(
+                        "غادر المتقدم السيرفر؛ لا يمكن منح رتبة القبول.", ephemeral=True
+                    )
+                except (discord.Forbidden, discord.HTTPException):
+                    return await interaction.response.send_message(
+                        "تعذر العثور على العضو للتحقق من إمكانية منح الرتبة.", ephemeral=True
+                    )
+
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        claimed = await begin_application_review(guild.id, application_id, member.id)
+        if not claimed:
+            return await interaction.edit_original_response(
+                content="هذا الطلب قيد المراجعة من مشرف آخر أو تمت مراجعته."
+            )
+
+        role_added = False
+        try:
+            if role is not None and target_member is not None and role not in target_member.roles:
+                await target_member.add_roles(role, reason=f"PRIME application #{application_id} approved")
+                role_added = True
+            saved = await finish_application_review(guild.id, application_id, member.id, decision)
+            if not saved:
+                raise RuntimeError("application review state changed before finalization")
+        except (discord.Forbidden, discord.HTTPException, RuntimeError):
+            if role_added and target_member is not None and role is not None:
+                try:
+                    await target_member.remove_roles(role, reason=f"Rollback failed PRIME application #{application_id}")
+                except (discord.Forbidden, discord.HTTPException):
+                    logger.exception("Failed to roll back role after application review error")
+            await abort_application_review(guild.id, application_id, member.id)
+            logger.exception("Application review failed for application %s", application_id)
+            return await interaction.edit_original_response(
+                content="فشلت المراجعة ولم يُسجّل القرار. أعد المحاولة بعد التأكد من صلاحيات PRIME."
+            )
+
+        if interaction.message is not None:
+            embed = interaction.message.embeds[0] if interaction.message.embeds else discord.Embed()
+            embed.color = discord.Color.green() if decision == "approved" else discord.Color.red()
+            status_text = "تم القبول" if decision == "approved" else "تم الرفض"
+            embed.set_footer(text=f"PRIME Applications • {status_text} بواسطة {member} • ID {application_id}")
+            try:
+                await interaction.message.edit(embed=embed, view=None)
+            except discord.HTTPException:
+                logger.warning("Could not update reviewed application message %s", application_id)
+
+        try:
+            applicant = target_member or guild.get_member(int(application["user_id"]))
+            if applicant is None:
+                applicant = await guild.fetch_member(int(application["user_id"]))
+            await applicant.send(
+                f"نتيجة طلبك في {application['form_name']} داخل {guild.name}: "
+                f"{'تم قبول طلبك' if decision == 'approved' else 'نعتذر، لم يتم قبول طلبك'}."
+            )
+        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+            pass
+        await interaction.edit_original_response(
+            content=f"تم {'قبول' if decision == 'approved' else 'رفض'} الطلب #{application_id}."
+        )
+
+    @app_commands.command(name="apply", description="عرض نماذج التقديم المتاحة وإرسال طلب")
+    @app_commands.guild_only()
+    async def apply(self, interaction: discord.Interaction) -> None:
+        forms = await get_application_forms(interaction.guild.id, enabled_only=True)
+        if not forms:
+            return await interaction.response.send_message("لا توجد نماذج تقديم متاحة حالياً.", ephemeral=True)
+        if len(forms) == 1:
+            return await interaction.response.send_modal(ApplicationSubmissionModal(forms[0]))
+        await interaction.response.send_message(
+            "اختر النموذج الذي تريد التقديم عليه:",
+            view=ApplicationFormsView(forms),
+            ephemeral=True,
+        )
+
+    @app_commands.command(name="application_form_create", description="إنشاء نموذج تقديم جديد")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def application_form_create(
+        self,
+        interaction: discord.Interaction,
+        name: str,
+        description: str,
+        review_channel: discord.TextChannel,
+        accepted_role: discord.Role | None = None,
+        cooldown_hours: app_commands.Range[int, 0, 720] = 72,
+    ) -> None:
+        bot_member = interaction.guild.me
+        if bot_member is None:
+            return await interaction.response.send_message("تعذر التحقق من صلاحيات PRIME.", ephemeral=True)
+        channel_permissions = review_channel.permissions_for(bot_member)
+        if not (
+            channel_permissions.view_channel
+            and channel_permissions.send_messages
+            and channel_permissions.embed_links
+        ):
+            return await interaction.response.send_message(
+                "يحتاج PRIME إلى صلاحيات عرض القناة وإرسال الرسائل وإرفاق Embed داخل قناة المراجعة.",
+                ephemeral=True,
+            )
+        if accepted_role is not None and (
+            accepted_role.is_default() or accepted_role.managed
+            or not bot_member.guild_permissions.manage_roles
+            or accepted_role >= bot_member.top_role
+        ):
+            return await interaction.response.send_message(
+                "رتبة القبول غير قابلة للإدارة بواسطة PRIME. ارفع رتبة البوت فوقها وامنحه Manage Roles.",
+                ephemeral=True,
+            )
+        await interaction.response.send_modal(
+            ApplicationQuestionBuilderModal(
+                str(name), str(description), review_channel.id,
+                accepted_role.id if accepted_role else None, cooldown_hours,
+            )
+        )
+
+    @app_commands.command(name="application_forms", description="عرض وإدارة نماذج التقديم")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def application_forms(self, interaction: discord.Interaction) -> None:
+        forms = await get_application_forms(interaction.guild.id)
+        if not forms:
+            return await interaction.response.send_message("لا توجد نماذج منشأة.", ephemeral=True)
+        lines = [
+            f"#{form['id']}  {discord.utils.escape_markdown(form['name'])} — "
+            f"{'مفعّل' if form['enabled'] else 'متوقف'} — الأسئلة: {len(form['questions'])}"
+            for form in forms[:20]
+        ]
+        await interaction.response.send_message("نماذج التقديم\n" + "\n".join(lines), ephemeral=True)
+
+    @app_commands.command(name="application_form_toggle", description="تفعيل أو إيقاف نموذج تقديم")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def application_form_toggle(
+        self,
+        interaction: discord.Interaction,
+        form_id: int,
+        enabled: bool,
+    ) -> None:
+        changed = await set_application_form_enabled(interaction.guild.id, form_id, enabled)
+        if not changed:
+            return await interaction.response.send_message("لم يتم العثور على النموذج.", ephemeral=True)
+        await interaction.response.send_message(
+            f"تم {'تفعيل' if enabled else 'إيقاف'} النموذج #{form_id}.",
+            ephemeral=True,
+        )
+
+    @app_commands.command(name="applications_pending", description="عرض أحدث طلبات التقديم المعلقة")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def applications_pending(self, interaction: discord.Interaction) -> None:
+        items = await list_community_applications(interaction.guild.id, "pending", 15)
+        if not items:
+            return await interaction.response.send_message("لا توجد طلبات معلقة.", ephemeral=True)
+        lines = [
+            f"#{item['id']} — {discord.utils.escape_markdown(item['username'])} — "
+            f"{discord.utils.escape_markdown(item['form_name'])} — {item['created_at']}"
+            for item in items
+        ]
+        await interaction.response.send_message(
+            "طلبات التقديم المعلقة\n" + "\n".join(lines),
+            ephemeral=True,
+        )
+
+
+async def setup(bot: commands.Bot) -> None:
+    await ensure_community_application_schema()
+    for item in await get_recoverable_application_reviews():
+        try:
+            bot.add_view(ApplicationReviewView(int(item["id"])))
+        except (TypeError, ValueError):
+            logger.warning("Skipped invalid persisted application review view: %s", item)
+    await bot.add_cog(Applications(bot))
