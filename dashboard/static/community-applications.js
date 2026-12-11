@@ -661,8 +661,8 @@
           depends_on: item.depends_on || null,
           depends_value: item.depends_on ? String(item.depends_value || "").trim() : "",
         }));
-        if (!name.value.trim()) return toast("اكتب اسم النموذج");
-        if (!channel.value) return toast("اختر قناة المراجعة");
+        if (!name.value.trim()) { name.closest("details").open = true; name.focus(); return toast("اكتب اسم الخدمة"); }
+        if (!channel.value) { channel.closest("details").open = true; channel.focus(); return toast("اختر قناة استقبال الطلبات"); }
         if (questions.some((item) => !item.label)) return toast("أكمل نصوص الأسئلة أولاً");
         if (questions.some((item) => item.style === "choice" && (item.options.length < 2 || item.options.length > 10))) return toast("كل سؤال اختيار يحتاج خيارين إلى عشرة خيارات");
         if (questions.some((item) => item.depends_on && !item.depends_value)) return toast("أكمل إجابة شرط الظهور لكل سؤال مشروط");
@@ -701,6 +701,7 @@
           role.value = "";
           cooldown.value = "72";
           editingFormId = null;
+          activePage = "services";
           questionDraft = [
             { key: "q1", label: "لماذا ترغب بالانضمام؟", style: "paragraph", required: true },
             { key: "q2", label: "ما خبرتك السابقة؟", style: "paragraph", required: true },
@@ -750,9 +751,18 @@
       };
       method.addEventListener("change", updatePaymentVisibility);
       updatePaymentVisibility();
+      const resetEditor = () => {
+        if (saving || !confirm("بدء خدمة جديدة؟ ستُفقد التعديلات التي لم تحفظها.")) return;
+        editingFormId = null;
+        questionDraft = [{ key: "q1", label: "", style: "paragraph", required: true }];
+        questionSequence = 2;
+        activePage = "editor";
+        render();
+      };
       const builder = el("section", { class: "prime-app-panel prime-app-form-editor" },
         el("div", { class: "prime-app-panel-head" },
           el("div", {}, el("span", { class: "prime-app-kicker", text: "محرر الخدمة" }), el("h2", { text: editingFormId ? "تعديل نموذج التقديم" : "إنشاء خدمة جديدة" })),
+          actionButton("بدء خدمة جديدة", "secondary", resetEditor),
         ),
         el("p", { class: "prime-app-description", text: "ابدأ بالمعلومات والأسئلة وقناة المراجعة. افتح الأقسام الاختيارية إذا احتجت إلى الدفع أو التخصيص." }),
         editorSection("١ · معلومات الخدمة", "ما الذي سيظهر للعضو؟", true,
