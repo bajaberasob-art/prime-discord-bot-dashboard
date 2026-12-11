@@ -6678,12 +6678,17 @@ async def static_asset(req):
         "interactive-info-panel.js": "application/javascript",
         "welcome-editor.css": "text/css",
         "welcome-editor.js": "application/javascript",
+        "community-applications.css": "text/css",
+        "community-applications.js": "application/javascript",
         "app.js": "application/javascript",
         "profile-store-admin.js": "application/javascript",
     }
     if name not in types:
         raise web.HTTPNotFound()
     asset = DASHBOARD_DIR / name
+    if not asset.is_file():
+        # New modular dashboard assets may be stored under dashboard/static/.
+        asset = DASHBOARD_DIR / "static" / name
     if not asset.is_file():
         raise web.HTTPNotFound()
     return web.Response(text=asset.read_text("utf-8"), content_type=types[name], charset="utf-8")

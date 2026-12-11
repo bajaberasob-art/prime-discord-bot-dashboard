@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import os
 import unittest
+from types import SimpleNamespace
 
 import database
+import web_server
 from cogs.applications import parse_question_lines
 from community_applications_api import _safe_csv_cell, _snowflake
 from community_applications_store import (
@@ -20,6 +22,22 @@ from community_applications_store import (
     set_application_form_enabled,
     submit_community_application,
 )
+
+
+class CommunityApplicationStaticAssetTests(unittest.IsolatedAsyncioTestCase):
+    async def test_new_dashboard_assets_are_served_by_static_asset_route(self) -> None:
+        assets = (
+            ("community-applications.css", "text/css"),
+            ("community-applications.js", "application/javascript"),
+        )
+        for name, content_type in assets:
+            with self.subTest(name=name):
+                response = await web_server.static_asset(
+                    SimpleNamespace(match_info={"name": name})
+                )
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.content_type, content_type)
+                self.assertTrue(response.text)
 
 
 class CommunityApplicationApiValidationTests(unittest.TestCase):
