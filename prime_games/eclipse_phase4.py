@@ -4,6 +4,7 @@ import math
 from PIL import Image, ImageDraw
 from prime_games.visual_kit import scene,panel,pill,text,progress,mix,WHITE,MUTED,GOLD,GREEN
 from prime_games.eclipse_multiplayer import _avatar,_tile,_bottom
+from prime_games.studio import ACTIVE_PROFILE
 
 RED="#F77D91"
 DARK="#0B1220"
@@ -175,7 +176,7 @@ def vaults(players,*,round_number,current_bid,leader_id,seconds_left,result=None
     text(d,(600,551),"HIGHEST BID",15,MUTED,width=300)
     c=RED if seconds_left<=3 else t.secondary
     text(d,(990,517),f"{max(0,seconds_left):.1f}s",35,c,width=270,bold=True)
-    progress(d,(70,597,1130,614),seconds_left,10,c)
+    progress(d,(70,597,1130,614),seconds_left,(ACTIVE_PROFILE.get() or {}).get("rules",{}).get("bid_seconds",10),c)
     _bottom(im,t,{"legendary":"كنز أسطوري","normal":"مكسب عادي","trap":"فخ","": "الخزائن مغلقة حتى نهاية الجولة"}.get(result.get("content",""),"نتيجة المزاد"),c)
     return im.resize((1200,790),Image.Resampling.LANCZOS)
 
@@ -193,8 +194,9 @@ def connect_power(players,state,avatars=None):
         text(d,(x+120,298),p.name,23,WHITE,width=210,bold=True)
         pill(d,(x+28,324,x+212,357),"YOUR TURN" if active else f"PLAYER {i}",t,color=c,filled=active)
         for j,(key,label) in enumerate(power_labels.items()):
+            enabled=(ACTIVE_PROFILE.get() or {}).get("rules",{}).get(key,True)
             used=key in p.used_powers
-            pill(d,(x+22,380+j*53,x+218,421+j*53),label+(" / USED" if used else " / READY"),t,color=MUTED if used else c)
+            pill(d,(x+22,380+j*53,x+218,421+j*53),label+(" / OFF" if not enabled else " / USED" if used else " / READY"),t,color=MUTED if used or not enabled else c)
     panel(d,(286,150,914,658),t,edge="#546681")
     pill(d,(460,166,740,202),"GRAVITY UP" if state.gravity=="up" else "GRAVITY DOWN",t,color=t.secondary)
     step=65;x0=600-7*step//2;y0=232
