@@ -705,7 +705,16 @@ async def update_application_interview_status(
     normalized = str(status or "").lower()
     if normalized not in {"completed", "cancelled"}:
         raise ApplicationStoreError("حالة المقابلة غير صالحة.")
-    async with connect() as db:
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT application_id FROM community_application_interviews
+               WHERE guild_id = ? AND id = ? AND status = 'scheduled'""",
+            (int(guild_id), int(interview_id)),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return False
+        application_id = int(row["application_id"])
         cursor = await db.execute(
             """UPDATE community_application_interviews SET status = ?
                WHERE guild_id = ? AND id = ? AND status = 'scheduled'""",
@@ -716,11 +725,10 @@ async def update_application_interview_status(
         await db.commit()
     if changed:
         await record_application_audit(
-            guild_id, int(interview_id), actor_id, "interview_status_changed",
+            guild_id, application_id, actor_id, "interview_status_changed",
             {"status": normalized, "interview_id": int(interview_id)},
         )
     return changed
-
 
 
 async def get_application_statistics(guild_id: int) -> dict[str, int]:
