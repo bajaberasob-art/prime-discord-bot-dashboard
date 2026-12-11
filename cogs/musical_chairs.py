@@ -1,5 +1,6 @@
 """Visual multiplayer Musical Chairs game for PRIME Discord servers."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
 from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 
@@ -387,10 +388,25 @@ class MusicalChairsGameView(discord.ui.View):
                     self._update_controls()
                 await self._edit_board()
 
+                async def seat_ai(member,round_no):
+                    await asyncio.sleep(min(response_delay(member),self.seating_seconds*.85))
+                    async with self._lock:
+                        if self.closed or self.round_number!=round_no or self.phase!="seating" or member.id not in self.alive_ids or member.id in self.seated_ids:return
+                        free=sorted(self.active_chair_indices-self.chair_assignments.keys())
+                        if not free:return
+                        if member.difficulty=="easy" and random.random()<.2:return
+                        self.chair_assignments[random.choice(free)]=member.id;self.seated_ids.append(member.id)
+                        if len(self.seated_ids)>=self.chair_count:self.phase="resolving";self._seat_event.set()
+                        self._update_controls()
+                    await self._edit_board()
+                jobs=[asyncio.create_task(seat_ai(p,self.round_number)) for p in self.players if is_ai(p) and p.id in self.alive_ids]
                 try:
                     await asyncio.wait_for(self._seat_event.wait(), timeout=self.seating_seconds)
                 except asyncio.TimeoutError:
                     pass
+                finally:
+                    for job in jobs:job.cancel()
+                    await asyncio.gather(*jobs,return_exceptions=True)
 
                 async with self._lock:
                     if self.closed:
