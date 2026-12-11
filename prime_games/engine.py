@@ -30,6 +30,8 @@ async def ensure_game_schema() -> None:
         await ensure_cosmetics_schema(db)
         await ensure_world_schema(db)
         await ensure_tournament_link_schema(db)
+        from prime_games.ranked import ensure_schema as ensure_ranked_schema
+        await ensure_ranked_schema(db)
         await db.execute("""
             CREATE TABLE IF NOT EXISTS prime_game_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -159,6 +161,7 @@ async def create_session(
     players: list[int],
     xo_mode: str | None = None,
     modern_classics: bool = False,
+    ranked: bool = False,
 ) -> dict[str, Any]:
     """Create a durable session; attach_message binds it to its Discord message."""
     game = registry.get(game_key)
@@ -188,6 +191,16 @@ async def create_session(
         if modern_classics or xo_mode=="server":
             from prime_games.studio import local_rules
             state=await local_rules(db,guild_id,game,clean_players,xo_mode=xo_mode)
+        if ranked:
+            from prime_games.ranked import GAMES
+            if game.key not in GAMES or len(clean_players)!=2:raise ValueError("invalid_ranked_game")
+            if game.key=="xo":
+                from prime_games.xo_tactical import initial_state
+                state=initial_state("tactical")
+            else:
+                from prime_games.classic_v2 import local_state
+                state=local_state(game,clean_players)
+            state={**state,"ranked":True}
         cur = await db.execute(
             """
             INSERT INTO prime_game_sessions
@@ -201,6 +214,9 @@ async def create_session(
             ),
         )
         session_id = int(cur.lastrowid)
+        if ranked:
+            from prime_games.ranked import register
+            await register(db,session_id,guild_id,clean_players)
         await db.commit()
         async with db.execute(
             "SELECT * FROM prime_game_sessions WHERE id = ?", (session_id,)
@@ -406,6 +422,9 @@ async def apply_action(
                 reward = payout
             reward_capped = payout < configured_reward
 
+        if finished:
+            from prime_games.ranked import finalize
+            await finalize(db,session,transition.winner_id,transition.is_draw)
         bracket_advanced=False
         if finished and transition.winner_id is not None:
             bracket_advanced=await advance_linked_bracket(db,int(session_id),session['guild_id'],transition.winner_id)
