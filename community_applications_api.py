@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import logging
+import re
 from typing import Any, Callable
 
 import discord
@@ -14,6 +15,7 @@ from aiohttp import web
 from application_service_media import MAX_MEDIA_BYTES, validate_image, store_image, verify_asset_refs, attach_service_images
 from application_review_permissions import may_review_application
 from application_role_expiry import safe_subscription_role
+from application_personal_roles import provision_personal_role, safe_sale_role
 from application_ticket_actions import configured_ticket_categories
 from application_event_embeds import publish_service_event, send_service_decision_dm, build_service_event_embed
 
@@ -147,6 +149,75 @@ def register_community_application_routes(
     logger: logging.Logger,
     ai_session_getter: Callable[[], Any] | None = None,
 ) -> None:
+    @routes.get("/api/guild/{guild_id}/applications/resources")
+    @routes.get("/api/guilds/{guild_id}/applications/resources")
+    async def application_resources(req):
+        _, guild = await authorize(req, management_tier="admin")
+        bot = guild.me
+        if bot is None:
+            return json_error(503, "bot_member_unavailable")
+        channels = []
+        for channel in guild.text_channels:
+            permissions = channel.permissions_for(bot)
+            channels.append({
+                "id": str(channel.id), "name": channel.name,
+                "category": channel.category.name if channel.category else "",
+                "private": not channel.permissions_for(guild.default_role).view_channel,
+                "usable": bool(permissions.view_channel and permissions.send_messages and permissions.embed_links),
+            })
+        roles = [{"id": str(role.id), "name": role.name, "sale_safe": safe_sale_role(role, bot),
+                  "assignable": bool(not role.managed and role < bot.top_role and bot.guild_permissions.manage_roles)}
+                 for role in guild.roles if not role.is_default()]
+        return web.json_response({"channels": channels, "roles": roles, "can_create_role": bot.guild_permissions.manage_roles})
+
+    @routes.post("/api/guild/{guild_id}/applications/roles")
+    @routes.post("/api/guilds/{guild_id}/applications/roles")
+    async def application_create_role(req):
+        _, guild = await authorize(req, write=True, management_tier="admin")
+        from application_personal_roles import validate_personal_role
+        try:
+            body = await read_json_body(req)
+            name, color = validate_personal_role({"personal_role_name": body.get("name"), "personal_role_color": body.get("color")})
+            if guild.me is None or not guild.me.guild_permissions.manage_roles:
+                return json_error(403, "missing_manage_roles")
+            role = await guild.create_role(name=name, colour=discord.Colour(color),
+                permissions=discord.Permissions.none(), hoist=False, mentionable=False,
+                reason="PRIME service catalog role created from dashboard")
+        except (ApplicationStoreError, ValueError, TypeError, AttributeError) as error:
+            return json_error(400, "validation", fields={"role": str(error)})
+        except discord.HTTPException:
+            return json_error(503, "role_create_failed")
+        return web.json_response({"role": {"id": str(role.id), "name": role.name, "sale_safe": True, "assignable": True}}, status=201)
+
+    @routes.get("/api/guild/{guild_id}/applications/panel-messages")
+    @routes.get("/api/guilds/{guild_id}/applications/panel-messages")
+    async def application_panel_messages(req):
+        session, guild = await authorize(req, management_tier="admin")
+        channel_id, error = _snowflake(req.query.get("channel_id"), "قناة النشر")
+        channel = guild.get_channel(channel_id) if channel_id else None
+        if error or not isinstance(channel, discord.TextChannel) or guild.me is None:
+            return json_error(400, "invalid_channel")
+        actor = await _review_actor(session, guild)
+        if actor is None or not channel.permissions_for(actor).view_channel:
+            return json_error(403, "channel_forbidden")
+        if not channel.permissions_for(guild.me).read_message_history:
+            return json_error(403, "missing_read_message_history")
+        try:
+            messages = []
+            async for msg in channel.history(limit=100):
+                if msg.author.id != guild.me.id:
+                    continue
+                if not any(getattr(child, "custom_id", None) == "prime:applications:catalog:v1"
+                           for row in msg.components for child in row.children):
+                    continue
+                embed = msg.embeds[0] if msg.embeds else None
+                messages.append({"id": str(msg.id), "title": (embed.title if embed else None) or "لوحة الخدمات",
+                                 "description": (embed.description if embed else None) or "",
+                                 "color": f"#{embed.colour.value:06x}" if embed and embed.colour else "#5865F2", "url": msg.jump_url})
+            return web.json_response({"messages": messages})
+        except discord.HTTPException:
+            return json_error(503, "messages_unavailable")
+
     @routes.post("/api/guild/{guild_id}/applications/media")
     @routes.post("/api/guilds/{guild_id}/applications/media")
     async def applications_media_upload(req):
@@ -257,11 +328,34 @@ def register_community_application_routes(
             return json_error(400, "bot_channel_forbidden")
         from cogs.applications import ApplicationCatalogPanel, build_catalog_panel_embed
         try:
-            message = await channel.send(embed=build_catalog_panel_embed(), view=ApplicationCatalogPanel(),
-                                         allowed_mentions=discord.AllowedMentions.none())
+            embed = build_catalog_panel_embed()
+            title = str(body.get("title") or "").strip()
+            description = str(body.get("description") or "").strip()
+            color = str(body.get("color") or "#5865F2")
+            if len(title) > 256 or len(description) > 4096 or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                return json_error(400, "invalid_panel_design")
+            if title:
+                embed.title = title
+            if description:
+                embed.description = description
+            embed.colour = discord.Colour(int(color[1:], 16))
+            message_id, error = _snowflake(body.get("message_id"), "رسالة اللوحة", optional=True)
+            if error:
+                return json_error(400, "invalid_message")
+            if message_id:
+                message = await channel.fetch_message(message_id)
+                if message.author.id != bot_member.id or not any(
+                    getattr(child, "custom_id", None) == "prime:applications:catalog:v1"
+                    for row in message.components for child in row.children
+                ):
+                    return json_error(403, "not_service_panel")
+                await message.edit(embed=embed, view=ApplicationCatalogPanel(), allowed_mentions=discord.AllowedMentions.none())
+            else:
+                message = await channel.send(embed=embed, view=ApplicationCatalogPanel(),
+                                             allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
             return json_error(503, "panel_publish_failed")
-        return web.json_response({"ok": True, "channel_id": str(channel.id), "message_id": str(message.id)}, status=201)
+        return web.json_response({"ok": True, "channel_id": str(channel.id), "message_id": str(message.id), "url": message.jump_url}, status=200 if message_id else 201)
 
     @routes.post("/api/guild/{guild_id}/applications/forms")
     @routes.post("/api/guilds/{guild_id}/applications/forms")
@@ -314,6 +408,11 @@ def register_community_application_routes(
             )
 
         try:
+            metadata = normalize_service_metadata(body.get("service"))
+            if metadata["kind"] == "role_sale" and not safe_sale_role(role, bot_member):
+                raise ApplicationStoreError("اختر رتبة بيع قابلة للإدارة ولا تحمل صلاحيات إدارية أو خطرة.")
+            if metadata["kind"] == "personal_role" and not bot_member.guild_permissions.manage_roles:
+                raise ApplicationStoreError("يحتاج PRIME إلى إدارة الرتب لإنشاء رتبة شخصية.")
             _validate_event_channels(guild, body.get("service"), bot_member, channel)
             await verify_asset_refs(guild.id,normalize_service_metadata(body.get("service"))["notifications"])
             if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
@@ -392,6 +491,11 @@ def register_community_application_routes(
             )
 
         try:
+            metadata = normalize_service_metadata(body.get("service"))
+            if metadata["kind"] == "role_sale" and not safe_sale_role(role, bot_member):
+                raise ApplicationStoreError("اختر رتبة بيع قابلة للإدارة ولا تحمل صلاحيات إدارية أو خطرة.")
+            if metadata["kind"] == "personal_role" and not bot_member.guild_permissions.manage_roles:
+                raise ApplicationStoreError("يحتاج PRIME إلى إدارة الرتب لإنشاء رتبة شخصية.")
             _validate_event_channels(guild, body.get("service"), bot_member, channel)
             await verify_asset_refs(guild.id,normalize_service_metadata(body.get("service"))["notifications"])
             if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
@@ -519,7 +623,7 @@ def register_community_application_routes(
                 return json_error(409, "information_request_unavailable")
             try:
                 member = guild.get_member(int(application["user_id"])) or await guild.fetch_member(int(application["user_id"]))
-                await member.send(f"مطلوب معلومات إضافية للطلب #{application_id} في {guild.name}:\n{str(body['message'])[:500]}\nرد من داخل السيرفر عبر /application_reply.",
+                await member.send(f"مطلوب معلومات إضافية للطلب #{application_id} في {guild.name}:\n{str(body['message'])[:500]}\nرد من داخل السيرفر عبر /services application_reply.",
                                   allowed_mentions=discord.AllowedMentions.none())
             except (discord.HTTPException, TimeoutError):
                 pass
@@ -554,6 +658,8 @@ def register_community_application_routes(
                 or role >= bot_member.top_role
             ):
                 return json_error(400, "application_role_unavailable")
+            if application.get("service_kind_snapshot") == "role_sale" and not safe_sale_role(role, bot_member):
+                return json_error(400, "unsafe_sale_role")
             if application.get("duration_days_snapshot") and not safe_subscription_role(role, bot_member):
                 return json_error(400, "subscription_role_unavailable")
             member = guild.get_member(int(application["user_id"]))
@@ -571,6 +677,8 @@ def register_community_application_routes(
                 return json_error(409, "application_already_reviewed_or_claimed")
             role_added = False
             try:
+                if decision == "approved" and application.get("service_kind_snapshot") == "personal_role":
+                    role, member = await provision_personal_role(guild, application, int(session["id"]))
                 if role is not None and member is not None and role not in member.roles:
                     await member.add_roles(role, reason=f"PRIME application #{application_id} approved via dashboard")
                     role_added = True

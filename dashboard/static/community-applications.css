@@ -387,3 +387,73 @@
 .prime-app-interview-row p { flex: 1 1 100%; }
 
 .prime-app-ai-review{margin-top:12px;padding:14px;border:1px solid rgba(125,211,252,.24);border-radius:14px;background:rgba(14,165,233,.07);white-space:pre-wrap;line-height:1.8}.prime-app-ai-review:empty{display:none}.prime-app-ai-review strong{display:block;color:#7dd3fc;margin-bottom:6px}.prime-app-ai-review p{margin:0;overflow-wrap:anywhere}.prime-app-ai-review small{display:block;margin-top:10px;color:var(--muted,#9baac0)}.prime-app-ai-review.is-loading{opacity:.7}
+
+/* Service center navigation and progressive editor. Hidden panels stay mounted
+   so switching sections does not discard unsaved input. */
+.prime-applications-view [hidden] { display: none !important; }
+.prime-app-page-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border, #293346);
+  border-radius: 14px;
+  background: var(--surface, #111827);
+}
+.prime-app-page-nav .prime-app-button {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  white-space: normal;
+}
+.prime-app-page-nav .prime-app-button[aria-pressed="true"] {
+  background: var(--accent, #5865f2);
+  color: #fff;
+  border-color: transparent;
+}
+.prime-app-overview, .prime-app-editor-body {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.prime-app-form-editor { display: grid; gap: 14px; }
+.prime-app-editor-section {
+  min-width: 0;
+  border: 1px solid var(--border, #293346);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.prime-app-editor-section > summary {
+  cursor: pointer;
+  padding: 15px 16px;
+  line-height: 1.55;
+}
+.prime-app-editor-section > summary small {
+  display: block;
+  color: var(--muted, #929db0);
+  font-size: 12px;
+  margin-block-start: 4px;
+}
+.prime-app-editor-section > .prime-app-editor-body {
+  padding: 16px;
+  border-top: 1px solid var(--border, #293346);
+}
+.prime-app-editor-body > .prime-app-field { margin-bottom: 0; }
+.prime-app-save-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block-start: 14px;
+  border-top: 1px solid var(--border, #293346);
+}
+.prime-app-save-bar small { color: var(--muted, #929db0); }
+.prime-applications-view .prime-app-panel-head { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .prime-app-page-nav .prime-app-button { flex: 1 1 42%; }
+  .prime-app-editor-section > summary,
+  .prime-app-editor-section > .prime-app-editor-body { padding: 12px; }
+  .prime-app-save-bar .prime-app-button { width: 100%; }
+  .prime-applications-view .prime-app-form-grid { grid-template-columns: minmax(0, 1fr); }
+}

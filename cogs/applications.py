@@ -13,6 +13,7 @@ from discord.ext import commands, tasks
 from application_auto_assignment import assign_service_request, process_auto_assignments
 from application_review_permissions import may_review_application
 from application_role_expiry import safe_subscription_role, process_role_expiries
+from application_personal_roles import provision_personal_role, safe_sale_role
 from application_ticket_actions import process_ticket_actions
 from application_event_embeds import publish_service_event, retry_due_service_events, send_service_decision_dm
 
@@ -327,6 +328,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
                 expected_payment=self.form.get("_payment_quote", self.form.get("service", {}).get("payment", {"method": "free"})),
                 coupon=self.form.get("_coupon", ""),
                 expected_questions=[q for q in self.form["questions"] if q["key"] != PAYMENT_REFERENCE_KEY],
+                expected_delivery=(self.form.get("service", {}).get("kind", "application"), self.form.get("accepted_role_id")),
             )
         except ApplicationStoreError as error:
             return await interaction.edit_original_response(content=f"لم يتم إرسال الطلب: {error}")
@@ -349,7 +351,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
         if not published:
             await interaction.followup.send(
                 "تم حفظ طلبك بنجاح، لكن تعذر نشره في قناة المراجعة. "
-                "أبلغ الإدارة لعرضه يدوياً عبر /applications_pending ثم /application_view.",
+                "أبلغ الإدارة لعرضه يدوياً عبر /services applications_pending ثم /services application_view.",
                 ephemeral=True,
             )
 
@@ -379,6 +381,16 @@ class ApplicationServiceButton(discord.ui.Button):
 
 
 async def open_service_submission(interaction, form, draft, coupon=""):
+    service = form.get("service", {})
+    guild = interaction.guild
+    if service.get("kind") == "role_sale":
+        role = guild.get_role(int(form.get("accepted_role_id") or 0)) if guild else None
+        if guild is None or not safe_sale_role(role, guild.me):
+            return await interaction.response.send_message("هذه الرتبة غير متاحة للشراء حالياً؛ تواصل مع الإدارة قبل الدفع.", ephemeral=True)
+        if not service.get("duration_days") and role in getattr(interaction.user, "roles", []):
+            return await interaction.response.send_message("هذه الرتبة موجودة لديك بالفعل؛ لا تحتاج إلى شرائها مرة أخرى.", ephemeral=True)
+    if service.get("kind") == "personal_role" and (guild is None or guild.me is None or not guild.me.guild_permissions.manage_roles):
+        return await interaction.response.send_message("خدمة الرتبة الشخصية غير متاحة حالياً؛ تواصل مع الإدارة قبل الدفع.", ephemeral=True)
     try:
         payment = service_payment_quote(form, coupon)
     except ApplicationStoreError as error:
@@ -386,13 +398,17 @@ async def open_service_submission(interaction, form, draft, coupon=""):
     if payment["method"] != "free":
         form = {**form, "questions": submission_questions(form), "_payment_quote": payment, "_coupon": coupon}
         draft.pop(PAYMENT_REFERENCE_KEY, None)  # Never reuse an old payment reference automatically.
-        details = f"السعر: {payment['amount']} {payment['currency']}\n{payment['instructions']}"
+        details = f"**ملخص الطلب**\nالسعر: {payment['amount']} {payment['currency']}\n{payment['instructions']}"
+        if service.get("kind") == "role_sale":
+            details += "\nالتسليم: تمنح الرتبة بعد تأكيد الدفع وقبول الطلب."
+        elif service.get("kind") == "personal_role":
+            details += "\nالتسليم: تُنشأ رتبة خاصة باسمك ولونك بعد الموافقة."
         if form["service"].get("duration_days"):
             details += f"\nمدة الاشتراك: {form['service']['duration_days']} يوم من القبول (لا تجديد تلقائي)."
         if payment.get("discount_percent"):
             details += f"\nخصم {payment['discount_percent']}% · السعر السابق {payment['original_amount']}"
         elif form["service"].get("promotion", {}).get("code"):
-            details += f"\nإذا عندك كوبون استخدم /service_coupon مع رقم الخدمة {form['id']} قبل الدفع."
+            details += f"\nإذا عندك كوبون استخدم /services service_coupon مع رقم الخدمة {form['id']} قبل الدفع."
         if payment.get("url"):
             details += "\nرابط دفع خارجي يحدده مسؤول السيرفر: " + payment["url"]
         details += "\nلا ترسل بيانات البطاقة أو كلمة المرور. يلزم تحقق الإدارة من رقم العملية."
@@ -436,7 +452,7 @@ class ApplicationFormsView(discord.ui.View):
         self._update_page()
         categories = sorted({f.get("service", {}).get("category", "عام") for f in forms})
         if categories:
-            select = discord.ui.Select(placeholder="تصفية التصنيف", row=2, options=[discord.SelectOption(label="كل الخدمات", value="0")] + [discord.SelectOption(label=category[:100], value=str(i+1)) for i, category in enumerate(categories[:24])])
+            select = discord.ui.Select(placeholder="اختر تصنيف الخدمات", row=2, options=[discord.SelectOption(label="كل الخدمات", value="0")] + [discord.SelectOption(label=category[:100], value=str(i+1)) for i, category in enumerate(categories[:24])])
             async def choose(interaction):
                 index = int(select.values[0])
                 self.forms = self.all_forms if index == 0 else [f for f in self.all_forms if f.get("service", {}).get("category", "عام") == categories[index-1]]
@@ -467,7 +483,7 @@ class ApplicationFormsView(discord.ui.View):
         embed = discord.Embed(
             title="مركز خدمات برايم",
             description=(
-                "اختر خدمة من الأزرار لفتح نموذجها."
+                "١. اختر التصنيف إذا رغبت.\n٢. اضغط اسم الخدمة لفتح الطلب.\n٣. تابع حالة طلبك من زر «طلباتي»."
                 if self.forms else "لا توجد خدمات متاحة حالياً."
             ),
             color=discord.Color.blurple(),
@@ -478,7 +494,10 @@ class ApplicationFormsView(discord.ui.View):
             service = form.get("service", {})
             category = discord.utils.escape_markdown(service.get("category", "عام"))
             conditions = discord.utils.escape_markdown(service.get("conditions", ""))
-            details = f"**{category}**\n{description[:450]}"
+            kind_label = {"application": "طلب خدمة", "role_sale": "شراء رتبة", "personal_role": "إنشاء رتبة شخصية"}.get(service.get("kind"), "طلب خدمة")
+            details = f"**{kind_label} · {category}**\n{description[:450]}"
+            if service.get("kind") == "personal_role":
+                details += "\nاختر الاسم واللون عند تقديم الطلب."
             if service.get("featured"):
                 details += "\n⭐ خدمة مميزة"
             if service.get("availability") == "paused":
@@ -521,7 +540,7 @@ class ApplicationFormsView(discord.ui.View):
             self.guild_id, status="all", limit=10, user_id=interaction.user.id,
         )
         embed = discord.Embed(
-            title="أحدث طلباتي",
+            title="طلباتي • متابعة الحالة",
             description="لا توجد طلبات لهذا السيرفر حتى الآن." if not requests else None,
             color=discord.Color.blurple(),
         )
@@ -536,13 +555,13 @@ class ApplicationFormsView(discord.ui.View):
                        + ("\n" + discord.utils.escape_markdown(request["latest_message"])[:350] if request.get("latest_message") else "")),
                 inline=False,
             )
-        await interaction.followup.send(embed=embed, content="لمتابعة الرسائل استخدم /application_history وللرد /application_reply، ولتقييم الخدمة بعد إغلاق الطلب /service_rate.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        await interaction.followup.send(embed=embed, content="لمتابعة الرسائل استخدم /services application_history وللرد /services application_reply، ولتقييم الخدمة بعد إغلاق الطلب /services service_rate.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 def build_catalog_panel_embed() -> discord.Embed:
     return discord.Embed(
         title="مركز خدمات برايم",
-        description="تصفح الخدمات المتاحة وقدّم طلباتك وتابع حالتها بشكل خاص.",
+        description="**كيف تستخدم المركز؟**\n١. اضغط الزر أدناه لتصفح الخدمات.\n٢. اختر الخدمة وأكمل الأسئلة المطلوبة.\n٣. تابع حالة الطلب عبر «طلباتي».\n\nطلباتك وإجاباتك تُعرض لك بشكل خاص.",
         color=discord.Color.blurple(),
     )
 
@@ -553,7 +572,7 @@ class ApplicationCatalogPanel(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(label="فتح مركز الخدمات", emoji="📋",
+    @discord.ui.button(label="تصفح الخدمات وتقديم طلب", emoji="📋",
                        style=discord.ButtonStyle.primary,
                        custom_id="prime:applications:catalog:v1")
     async def open_catalog(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -752,6 +771,8 @@ class Applications(commands.Cog):
                 return await interaction.edit_original_response(
                     content="تعذر القبول: رتبة القبول غير صالحة أو أعلى من رتبة PRIME أو تنقص البوت صلاحية إدارة الرتب."
                 )
+            if application.get("service_kind_snapshot") == "role_sale" and not safe_sale_role(role, bot_member):
+                return await interaction.edit_original_response(content="رتبة البيع غير آمنة أو غير قابلة للإدارة.")
             if application.get("duration_days_snapshot") and not safe_subscription_role(role, bot_member):
                 return await interaction.edit_original_response(content="رتبة الاشتراك غير مناسبة أو إدارية.")
             target_member = guild.get_member(int(application["user_id"]))
@@ -775,6 +796,8 @@ class Applications(commands.Cog):
 
         role_added = False
         try:
+            if decision == "approved" and application.get("service_kind_snapshot") == "personal_role":
+                role, target_member = await provision_personal_role(guild, application, member.id)
             if role is not None and target_member is not None and role not in target_member.roles:
                 await target_member.add_roles(role, reason=f"PRIME application #{application_id} approved")
                 role_added = True

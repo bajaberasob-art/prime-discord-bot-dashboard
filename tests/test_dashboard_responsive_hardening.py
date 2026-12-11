@@ -11,6 +11,22 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DashboardResponsiveHardeningTests(unittest.TestCase):
+    def test_service_center_has_separate_workspaces_and_versioned_assets(self):
+        script = (ROOT / "dashboard/static/community-applications.js").read_text("utf-8")
+        styles = (ROOT / "dashboard/static/community-applications.css").read_text("utf-8")
+        html = (ROOT / "dashboard/index.html").read_text("utf-8")
+        worker = web_server.service_worker_source()
+        for page in ("overview", "services", "editor", "requests", "settings"):
+            self.assertIn('["' + page + '",', script)
+        self.assertIn('showPage("editor");', script)
+        self.assertIn('panel.hidden = id !== key;', script)
+        self.assertIn('paymentFields.hidden = method.value === "free";', script)
+        self.assertIn(".prime-applications-view [hidden]", styles)
+        for extension in ("js", "css"):
+            asset = f"static/community-applications.{extension}?v=community-apps-ux-4"
+            self.assertIn(asset, html)
+            self.assertIn("./" + asset, worker)
+
     def test_mobile_overrides_cover_narrow_layout_and_touch_tables(self):
         styles = (ROOT / "dashboard/visual-refresh.css").read_text("utf-8")
         self.assertIn("@media (max-width: 640px)", styles)

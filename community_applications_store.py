@@ -158,6 +158,9 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
         raw = {}
     if not isinstance(raw, dict):
         raise ApplicationStoreError("إعدادات الخدمة غير صالحة.")
+    kind = str(raw.get("kind") or "application")
+    if kind not in {"application", "role_sale", "personal_role"}:
+        raise ApplicationStoreError("نوع الخدمة غير صالح.")
     icon = str(raw.get("icon") or "📋")
     if icon not in SERVICE_ICONS:
         raise ApplicationStoreError("اختر أيقونة من القائمة.")
@@ -232,6 +235,8 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
     duration_days = int(raw.get("duration_days") or 0)
     if not 0 <= duration_days <= 3650 or (duration_days and method == "free"):
         raise ApplicationStoreError("مدة الاشتراك من 1 إلى 3650 يوماً لخدمة مدفوعة، أو صفر لخدمة دائمة.")
+    if kind == "personal_role" and duration_days:
+        raise ApplicationStoreError("الرتبة الشخصية تدعم التسليم الدائم حالياً.")
     reviewer_roles = raw.get("reviewer_roles") or []
     if not isinstance(reviewer_roles, list) or len(reviewer_roles)>10 or any(not re.fullmatch(r"[0-9]{15,20}", str(role)) for role in reviewer_roles):
         raise ApplicationStoreError("حدد حتى عشرة أدوار مراجعة صالحة.")
@@ -242,7 +247,7 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
     auto_assign = raw.get("auto_assign", False)
     if not isinstance(auto_assign, bool) or (auto_assign and not reviewer_roles):
         raise ApplicationStoreError("التوزيع التلقائي يتطلب تحديد رتب فريق المراجعة.")
-    return {"approval_actions": normalize_approval_actions(raw.get("approval_actions")), "auto_assign": auto_assign, "reviewer_roles": reviewer_roles, "notify_member": notify_member, "duration_days": duration_days, "promotion": promotion, "ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
+    return {"kind": kind, "approval_actions": normalize_approval_actions(raw.get("approval_actions")), "auto_assign": auto_assign, "reviewer_roles": reviewer_roles, "notify_member": notify_member, "duration_days": duration_days, "promotion": promotion, "ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
             "capacity": capacity, "banner": banner, "icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
             "payment": normalized_payment, "notifications": normalize_event_notifications(raw.get("notifications"))}
 
@@ -282,6 +287,12 @@ def submission_questions(form: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def validate_service_questions(questions: list[dict[str, Any]], metadata: dict[str, Any]) -> None:
+    if metadata["kind"] == "personal_role":
+        required = {"personal_role_name": 60, "personal_role_color": 7}
+        for key, maximum in required.items():
+            question = next((q for q in questions if q["key"] == key), None)
+            if not question or question["style"] != "short" or not question["required"] or question["depends_on"] or question["max_length"] > maximum:
+                raise ApplicationStoreError("الرتبة الشخصية تحتاج سؤال اسم ولون إلزاميين دون شروط.")
     if any(q["key"] == PAYMENT_REFERENCE_KEY for q in questions):
         raise ApplicationStoreError("معرّف السؤال محجوز للنظام.")
     if metadata["payment"]["method"] != "free" and len(questions) > 24:
@@ -370,6 +381,8 @@ async def ensure_community_application_schema() -> None:
             ("form_name_snapshot", "TEXT DEFAULT NULL"),
             ("accepted_role_id_snapshot", "INTEGER DEFAULT NULL"),
             ("form_snapshot_version", "INTEGER NOT NULL DEFAULT 0"),
+            ("service_kind_snapshot", "TEXT NOT NULL DEFAULT 'application'"),
+            ("personal_role_id", "INTEGER DEFAULT NULL"),
             ("payment_snapshot_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("payment_reference", "TEXT NOT NULL DEFAULT ''"),
             ("payment_confirmed_by", "INTEGER DEFAULT NULL"),
@@ -602,6 +615,10 @@ async def create_application_form(
     normalized = normalize_questions(questions)
     metadata = normalize_service_metadata(service)
     validate_service_questions(normalized, metadata)
+    if metadata["kind"] == "role_sale" and not accepted_role_id:
+        raise ApplicationStoreError("اختر الرتبة التي سيحصل عليها المشتري.")
+    if metadata["kind"] == "personal_role" and accepted_role_id:
+        raise ApplicationStoreError("الرتبة الشخصية تُنشأ لكل عضو؛ لا تختَر رتبة ثابتة.")
     if metadata["duration_days"] and not accepted_role_id:
         raise ApplicationStoreError("حدد رتبة مخصصة للاشتراك المؤقت.")
     async with connect() as db:
@@ -666,6 +683,10 @@ async def update_application_form(
                 raise ApplicationStoreError("نموذج التقديم غير موجود.")
             effective_metadata = metadata or normalize_service_metadata(json.loads(existing[0]))
             validate_service_questions(normalized, effective_metadata)
+            if effective_metadata["kind"] == "role_sale" and not accepted_role_id:
+                raise ApplicationStoreError("اختر الرتبة التي سيحصل عليها المشتري.")
+            if effective_metadata["kind"] == "personal_role" and accepted_role_id:
+                raise ApplicationStoreError("الرتبة الشخصية تُنشأ لكل عضو؛ لا تختَر رتبة ثابتة.")
             if effective_metadata["duration_days"] and not accepted_role_id:
                 raise ApplicationStoreError("حدد رتبة مخصصة للاشتراك المؤقت.")
             cursor = await db.execute(
@@ -806,6 +827,7 @@ async def submit_community_application(
     answers: dict[str, str],
     *, expected_payment: dict[str, Any] | None = None,
     expected_questions: list[dict[str, Any]] | None = None,
+    expected_delivery: tuple[str, int | None] | None = None,
     coupon: str = "",
 ) -> dict[str, Any]:
     async with connect(aiosqlite.Row) as db:
@@ -835,6 +857,8 @@ async def submit_community_application(
                     raise ApplicationStoreError("نفدت الكمية المتاحة لهذه الخدمة.")
             if expected_questions is not None and expected_questions != form["questions"]:
                 raise ApplicationStoreError("تم تعديل الأسئلة. افتح الخدمة من جديد.")
+            if expected_delivery is not None and expected_delivery != (form["service"]["kind"], form.get("accepted_role_id")):
+                raise ApplicationStoreError("تغير نوع الخدمة أو الرتبة التي سيتم تسليمها. افتح الخدمة مجدداً.")
             payment = service_payment_quote(form, coupon)
             if expected_payment is not None and expected_payment != payment:
                 raise ApplicationStoreError("تغيرت شروط الدفع. افتح الخدمة مجدداً وتواصل مع الإدارة إن كنت قد دفعت.")
@@ -863,6 +887,9 @@ async def submit_community_application(
                 if value and question["style"] == "attachment_url" and not value.startswith(("https://", "http://")):
                     raise ApplicationStoreError(f"أدخل رابط مرفق يبدأ بـ https:// أو http:// للسؤال «{question['label']}».")
                 clean_answers[question["key"]] = value
+            if form["service"]["kind"] == "personal_role":
+                from application_personal_roles import validate_personal_role
+                validate_personal_role(clean_answers)
             async with db.execute(
                 """
                 SELECT COUNT(*) FROM community_applications
@@ -895,8 +922,8 @@ async def submit_community_application(
                 INSERT INTO community_applications
                     (guild_id, form_id, user_id, username, answers_json,
                      questions_snapshot_json, form_name_snapshot, accepted_role_id_snapshot,
-                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, sla_hours_snapshot, approvals_required, ticket_category_snapshot, duration_days_snapshot, approval_actions_json, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, sla_hours_snapshot, approvals_required, ticket_category_snapshot, duration_days_snapshot, approval_actions_json, service_kind_snapshot, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
                 """,
                 (
                     int(guild_id), int(form_id), int(user_id), str(username)[:100],
@@ -906,7 +933,7 @@ async def submit_community_application(
                     int(form["accepted_role_id"]) if form.get("accepted_role_id") else None,
                     1,
                     int(form["review_channel_id"]),
-                    json.dumps(payment, ensure_ascii=False), reference if paid else "", form["service"]["sla_hours"], form["service"]["approvals_required"], form["service"]["ticket_category"], form["service"]["duration_days"], json.dumps(form["service"]["approval_actions"]),
+                    json.dumps(payment, ensure_ascii=False), reference if paid else "", form["service"]["sla_hours"], form["service"]["approvals_required"], form["service"]["ticket_category"], form["service"]["duration_days"], json.dumps(form["service"]["approval_actions"]), form["service"]["kind"],
                 ),
             )
             application_id = int(cursor.lastrowid)
@@ -961,6 +988,8 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
         item["answers"], item["questions"] = {}, []
     item["automation_steps"] = json.loads(item.pop("automation_steps_json","[]") or "[]")
     item["payment"] = json.loads(item.pop("payment_snapshot_json", "{}") or "{}")
+    if item.get("personal_role_id") is not None:
+        item["personal_role_id"] = str(item["personal_role_id"])
     item["accepted_role_id"] = int(item["accepted_role_id"]) if item.get("accepted_role_id") is not None else None
     return item
 
@@ -1145,6 +1174,20 @@ async def begin_application_review(
     return changed
 
 
+async def record_personal_role(guild_id: int, application_id: int, reviewer_id: int, role_id: int) -> bool:
+    async with connect() as db:
+        cursor = await db.execute(
+            """UPDATE community_applications SET personal_role_id=?
+               WHERE guild_id=? AND id=? AND reviewed_by=? AND status='reviewing'
+               AND service_kind_snapshot='personal_role' AND personal_role_id IS NULL""",
+            (role_id, guild_id, application_id, reviewer_id),
+        )
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+        return changed
+
+
 async def finish_application_review(
     guild_id: int,
     application_id: int,
@@ -1166,11 +1209,12 @@ async def finish_application_review(
                 ticket_action_status = CASE WHEN ? = 'approved' AND ticket_category_snapshot != '' THEN 'pending' ELSE ticket_action_status END,
                 review_started_at = NULL
             WHERE guild_id = ? AND id = ? AND status = 'reviewing' AND reviewed_by = ?
+              AND (service_kind_snapshot != 'personal_role' OR personal_role_id IS NOT NULL OR status = 'reviewing' AND ? = 'rejected')
               AND (? = 'rejected' OR approvals_required <= 1 OR approvals_required <= (SELECT COUNT(*) FROM community_service_approval_votes v WHERE v.guild_id=community_applications.guild_id AND v.application_id=community_applications.id))
               AND (? = 'rejected' OR payment_reference = '' OR payment_confirmed_by IS NOT NULL)
               AND (? = 'rejected' OR COALESCE((SELECT kind FROM community_application_messages m WHERE m.guild_id=community_applications.guild_id AND m.application_id=community_applications.id ORDER BY m.id DESC LIMIT 1), '') != 'request')
             """,
-            (normalized, str(note or "")[:1000], normalized, normalized, int(role_added), normalized, int(guild_id), int(application_id), int(reviewer_id), normalized, normalized, normalized),
+            (normalized, str(note or "")[:1000], normalized, normalized, int(role_added), normalized, int(guild_id), int(application_id), int(reviewer_id), normalized, normalized, normalized, normalized),
         )
         changed = cursor.rowcount == 1
         await cursor.close()
