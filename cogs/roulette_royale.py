@@ -670,9 +670,10 @@ class RouletteRoyale(commands.Cog):
             game_message = None
             try:
                 initial = game._render()
+                embed=game._embed("بدأت اللعبة!");embed.set_image(url=f"attachment://{initial.filename}")
                 try:
                     game_message = await start_interaction.followup.send(
-                        "👑 استعدوا لروليت الملوك!", embed=game._embed("بدأت اللعبة!"),
+                        "👑 استعدوا لروليت الملوك!", embed=embed,
                         file=initial, wait=True,
                     )
                 finally:
