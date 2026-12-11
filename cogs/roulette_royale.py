@@ -1,5 +1,6 @@
 """Roulette Royale: a visual, turn-based survival game for PRIME."""
 from __future__ import annotations
+from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 
 import asyncio
@@ -106,7 +107,7 @@ class RoyaleTurnView(discord.ui.View):
     """The active target's private action controls for the current 15-second turn."""
 
     def __init__(self, game: "RouletteRoyaleGame", target_id: int) -> None:
-        super().__init__(timeout=TURN_SECONDS)
+        super().__init__(timeout=rule_setting(game,'turn_seconds',TURN_SECONDS))
         self.game = game
         self.target_id = int(target_id)
         self.action = "eliminate"
@@ -339,7 +340,7 @@ class RouletteRoyaleGame:
         embed.add_field(name="الجولة", value=str(max(1, self.round_number)), inline=True)
         if self.event_text:
             embed.add_field(name="حدث العالم", value=self.event_text[:1024], inline=True)
-        embed.set_footer(text="PRIME • Roulette Royale • القرار خلال 15 ثانية")
+        embed.set_footer(text="PRIME • Roulette Royale • مدة القرار قابلة للتخصيص")
         return embed
 
     async def _update_board(self, text: str, *, target_id: int | None = None,
@@ -388,10 +389,10 @@ class RouletteRoyaleGame:
         self.current_target = target_id
         view = RoyaleTurnView(self, target_id)
         self._turn_view = view
-        await self._update_board(f"الدور ينتقل إلى <@{target_id}>! أمامك {TURN_SECONDS} ثانية.",
+        await self._update_board(f"الدور ينتقل إلى <@{target_id}>! أمامك {rule_setting(self,'turn_seconds',TURN_SECONDS)} ثانية.",
                                  target_id=target_id, view=view)
         try:
-            await asyncio.wait_for(self._wait_until_turn_resolved(view), timeout=TURN_SECONDS + 1)
+            await asyncio.wait_for(self._wait_until_turn_resolved(view), timeout=rule_setting(self,'turn_seconds',TURN_SECONDS) + 1)
         except asyncio.TimeoutError:
             # Watchdog fallback; the View timeout normally claims the turn at 15 seconds.
             if view._claim_decision():
@@ -420,13 +421,13 @@ class RouletteRoyaleGame:
                 view = RoyaleTurnView(self, target_id)
                 self._turn_view = view
                 await self._update_board(
-                    f"دور <@{target_id}>! أمامك **{TURN_SECONDS} ثانية** لاختيار قرارك. "
+                    f"دور <@{target_id}>! أمامك **{rule_setting(self,'turn_seconds',TURN_SECONDS)} ثانية** لاختيار قرارك. "
                     "عدم اتخاذ قرار يعني الطرد تلقائيًا.",
                     target_id=target_id, view=view,
                 )
                 # Wait for the view's timeout or for a callback to resolve the turn.
                 try:
-                    await asyncio.wait_for(self._wait_until_turn_resolved(view), timeout=TURN_SECONDS + 1)
+                    await asyncio.wait_for(self._wait_until_turn_resolved(view), timeout=rule_setting(self,'turn_seconds',TURN_SECONDS) + 1)
                 except asyncio.TimeoutError:
                     if view._claim_decision():
                         await self.resolve_turn(target_id, action="timeout")
