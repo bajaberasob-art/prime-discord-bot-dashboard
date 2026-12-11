@@ -1102,6 +1102,1096 @@ self.addEventListener("fetch", (event) => {
 });"""
 
 
+
+
+import aiohttp
+import discord
+from aiohttp import web
+
+import subscription_service
+import prime_ai_service
+import prime_ai_control
+import prime_ai_knowledge
+import prime_ai_runtime
+import guild_backup
+from database import (
+    AUTO_RESPONSE_MAX_LENGTH,
+    LOG_ROUTING_ALL_KEYS,
+    LOG_ROUTING_KEYS,
+    SETTINGS_SCHEMA,
+    SettingsConflict,
+    get_auto_responders,
+    get_shortcuts,
+    get_warning,
+    get_recent_warnings,
+    get_dashboard_stats,
+    get_analytics_summary,
+    get_channel_traffic,
+    get_dead_channels,
+    get_top_messenger,
+    get_hourly_heatmap,
+    get_golden_hour,
+    get_economy_leaderboard,
+    get_logging_channels,
+    set_logging_channels,
+    get_role_multipliers,
+    get_scrims,
+    get_guild_settings,
+    get_command_policies,
+    get_self_role_panels,
+    delete_shortcut,
+    save_shortcut,
+    update_guild_settings,
+    validate_setting,
+    get_ticket_config,
+    get_ticket_options,
+    get_ticket_panels,
+    delete_ticket_panel,
+    save_ticket_panel,
+    save_ticket_config,
+    replace_ticket_options,
+    update_ticket_control_config,
+    get_ticket_dashboard_analytics,
+    get_ticket_overview_metrics,
+    get_ticket_ratings,
+    get_ticket_categories,
+    save_ticket_category,
+    delete_ticket_category,
+    get_ticket_settings,
+    save_ticket_settings,
+    get_ticket_permissions,
+    save_ticket_permissions,
+    save_ticket_log,
+    get_ticket_blacklist,
+    save_ticket_blacklist,
+    delete_ticket_blacklist,
+    get_user_dashboard_theme,
+    save_user_dashboard_theme,
+    get_clan_applications,
+    update_clan_application,
+    get_clan_roster,
+    save_clan_roster_player,
+    delete_clan_roster_player,
+    get_scrim_logs,
+    add_scrim_log,
+    get_ticket_dropdown_config,
+    save_ticket_dropdown_config,
+    get_ticket_dropdown_categories,
+    replace_ticket_dropdown_categories,
+    add_broadcast_log,
+    get_recent_broadcast_logs,
+    get_welcome_background_asset,
+    save_welcome_background_asset,
+    delete_welcome_background_asset,
+)
+from management_access import member_has_management_tier
+from cogs.command_meta import (
+    AUTO_DELETE_PRESETS,
+    MASTER_COMMANDS_REGISTRY,
+    RESPONSE_STYLES,
+    grouped_command_registry,
+)
+from cogs.community import PersistentDropdownTicketView, normalize_ticket_categories
+from level_admin import is_level_admin
+from leveling_api import register_leveling_routes
+from public_leaderboard import register_public_leaderboard_routes
+
+routes = web.RouteTableDef()
+PROJECT_DIR = Path(__file__).parent.resolve()
+DASHBOARD_DIR = (PROJECT_DIR / "dashboard").resolve()
+HOST = "0.0.0.0"
+PORT = int((os.environ.get("PORT") or "8080").strip())
+bot_ref: discord.Client = None
+
+C_ID = (os.getenv("CLIENT_ID") or "").strip()
+C_SEC = (os.getenv("CLIENT_SECRET") or "").strip()
+R_URI = (os.getenv("REDIRECT_URI") or "").strip()
+DASHBOARD_BASE_PATH = (os.getenv("DASHBOARD_BASE_PATH") or "/").strip().rstrip("/") + "/"
+LOCAL_LOGIN_COOKIE = "local-dashboard-development"
+LOCAL_LOGIN_MAX_AGE = 10 * 365 * 24 * 60 * 60
+DISCORD_API = "https://discord.com/api/v10"
+ADMIN_BIT = 0x8
+MANAGE_GUILD_BIT = 0x20
+DASHBOARD_PERMISSION_BITS = ADMIN_BIT | MANAGE_GUILD_BIT
+MESSAGE_CHANNEL_TYPES = (
+    discord.TextChannel,
+    discord.VoiceChannel,
+    discord.StageChannel,
+    discord.ForumChannel,
+)
+BOT_INVITE_PERMISSIONS = (os.getenv("BOT_INVITE_PERMISSIONS") or "8").strip()
+DISCORD_AUTHORIZE = "https://discord.com/oauth2/authorize"
+SESSIONS: dict[str, dict] = {}
+STATES: dict[str, float] = {}
+STATE_TTL, SESSION_TTL = 300, 2_592_000
+AUTHORIZED_ROLE_NAMES = frozenset(
+    {"admin", "owner", "prime", "management", "مشرف"}
+)
+# حدود معدل الطلبات: (عدد الطلبات، النافذة بالثواني)
+SAVE_LIMIT, READ_LIMIT = (5, 10.0), (60, 10.0)
+IP_API_LIMIT, IP_SENSITIVE_LIMIT = (180, 60.0), (10, 60.0)
+MAX_BODY = 256 * 1024
+GRANT_TTL = 60.0
+RATE_BUCKETS: dict[tuple, deque] = {}
+GRANT_CACHE: dict[tuple[str, int], tuple[float, bool]] = {}
+SETTINGS_LISTENERS: dict[int, set[asyncio.Queue]] = {}
+PROCESS_STARTED_AT = time.monotonic()
+_DANGEROUS_BLOCK_RE = re.compile(
+    r"<\s*(script|style|iframe|object|embed|svg|math|form)\b[^>]*>.*?"
+    r"<\s*/\s*\1\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_DANGEROUS_TAG_RE = re.compile(
+    r"<\s*/?\s*(script|style|iframe|object|embed|svg|math|form)\b[^>]*>",
+    re.IGNORECASE,
+)
+_HTML_TAG_RE = re.compile(
+    r"<\s*/?\s*(img|video|audio|source|link|meta|base)\b[^>]*>",
+    re.IGNORECASE,
+)
+_EVENT_HANDLER_RE = re.compile(r"\bon[a-z]+\s*=", re.IGNORECASE)
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_DISCORD_TOKEN_RE = re.compile(r"<(?:a?):[A-Za-z0-9_~]+:\d+>|<@!?\d+>|<#\d+>|<@&\d+>")
+_SENSITIVE_PATH_RE = re.compile(r"(backup|purge|mass|reset|delete|lockdown)", re.IGNORECASE)
+logger = logging.getLogger("DashboardOAuth")
+
+
+async def _await_if_needed(value):
+    """Keep dashboard adapters compatible with async cogs and test doubles."""
+    if hasattr(value, "__await__"):
+        return await value
+    return value
+
+
+async def _security_incident_rows(security, guild_id: int):
+    getter = getattr(security, "get_persisted_incidents", None)
+    if callable(getter):
+        return await _await_if_needed(getter(guild_id))
+    return security.get_incidents(guild_id)
+
+
+def prune_expired():
+    now = time.time()
+    for state, created in list(STATES.items()):
+        if now - created >= STATE_TTL:
+            STATES.pop(state, None)
+    for sid, session in list(SESSIONS.items()):
+        if now >= session.get("expires_at", 0):
+            SESSIONS.pop(sid, None)
+
+
+def local_login_enabled(req=None) -> bool:
+    """Enable the persistent review session only in an explicit dev environment."""
+    if (os.getenv("DASHBOARD_LOCAL_LOGIN") or "").strip() != "1":
+        return False
+    if req is None:
+        return True
+    hosts = {str(req.host or "").split(",", 1)[0].split(":", 1)[0].lower()}
+    forwarded = req.headers.get("X-Forwarded-Host", "")
+    hosts.update(
+        item.strip().split(",", 1)[0].split(":", 1)[0].lower()
+        for item in forwarded.split(",")
+        if item.strip()
+    )
+    return any(
+        host in {"localhost", "127.0.0.1", "0.0.0.0"}
+        or host.endswith(".replit.dev")
+        for host in hosts
+    )
+
+
+def local_development_session() -> dict:
+    """Return a non-expiring local operator identity; never used by OAuth."""
+    guilds = [
+        dashboard_guild_payload(guild)
+        for guild in (getattr(bot_ref, "guilds", ()) or ())
+    ]
+    return {
+        "id": "0",
+        "username": "Local Developer",
+        "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+        "guilds": guilds,
+        "expires_at": float("inf"),
+        "csrf": "local-development-csrf",
+        "_local_dev": True,
+        "bot_ready": bot_is_connected(bot_ref),
+        "bot_guilds_checked": bot_is_connected(bot_ref),
+        "bot_identity_matches_client": bot_identity_matches_client(bot_ref),
+        "connected_guilds_count": len(getattr(bot_ref, "guilds", ()) or ()),
+    }
+
+
+def current_session(req):
+    prune_expired()
+    if (
+        req.cookies.get("bot_session") == LOCAL_LOGIN_COOKIE
+        and local_login_enabled(req)
+    ):
+        return local_development_session()
+    return SESSIONS.get(req.cookies.get("bot_session"))
+
+
+def bot_invite_url(guild_id: str | int | None = None) -> str | None:
+    """Build a public install link, optionally targeting one authorized guild."""
+    if not C_ID:
+        return None
+    params = {
+        "client_id": C_ID,
+        "scope": "bot applications.commands",
+        "permissions": BOT_INVITE_PERMISSIONS,
+    }
+    if guild_id is not None:
+        raw_guild_id = str(guild_id)
+        if raw_guild_id.isdigit() and 15 <= len(raw_guild_id) <= 22:
+            params.update({"guild_id": raw_guild_id, "disable_guild_select": "true"})
+    return f"{DISCORD_AUTHORIZE}?{urlencode(params)}"
+
+
+def request_bot(request) -> discord.Client | None:
+    """Return the exact bot instance shared with the aiohttp application."""
+    app = getattr(request, "app", None)
+    if app is not None:
+        try:
+            app_bot = app["bot"]
+        except (KeyError, TypeError):
+            app_bot = None
+        if app_bot is not None:
+            return app_bot
+    return bot_ref
+
+
+def bot_is_connected(bot) -> bool:
+    """Treat a populated gateway cache as usable before READY finishes."""
+    if bot is None:
+        return False
+    ready = getattr(bot, "is_ready", None)
+    if callable(ready):
+        try:
+            if ready():
+                return True
+        except Exception:
+            logger.debug("Could not read Discord gateway readiness.", exc_info=True)
+    return bool(getattr(bot, "guilds", ()))
+
+
+def bot_identity_matches_client(bot) -> bool | None:
+    """Return whether CLIENT_ID matches the live bot user ID, when known."""
+    if not C_ID:
+        return None
+    bot_user_id = getattr(getattr(bot, "user", None), "id", None)
+    if bot_user_id is None:
+        return None
+    try:
+        return int(bot_user_id) == int(C_ID)
+    except (TypeError, ValueError):
+        return False
+
+
+def configured_admin_role_ids() -> set[int]:
+    """Read optional dashboard role IDs without exposing them to the browser."""
+    raw = (os.getenv("ADMIN_ROLE_IDS") or "").strip()
+    role_ids: set[int] = set()
+    for value in re.split(r"[,\s]+", raw):
+        if value.isdigit():
+            role_ids.add(int(value))
+    return role_ids
+
+
+async def bot_guild_snapshot(bot) -> tuple[list, bool]:
+    """Discover the bot's guilds even before the Discord gateway cache is ready.
+
+    The boolean distinguishes a confirmed empty guild list from an unavailable
+    bot/API. Without it, the dashboard can incorrectly tell users to invite an
+    already-installed bot when the local gateway cache is temporarily empty.
+    """
+    if bot is None:
+        return [], False
+
+    cached_guilds = list(getattr(bot, "guilds", ()) or ())
+    if cached_guilds:
+        return cached_guilds, True
+
+    ready = getattr(bot, "is_ready", None)
+    if callable(ready):
+        try:
+            if ready():
+                # A ready gateway with an empty guild cache is an authoritative
+                # empty list; don't turn this into an invite when the bot is
+                # actually available but has no installed guilds.
+                return [], True
+        except Exception:
+            logger.debug("Could not read Discord gateway readiness.", exc_info=True)
+
+    fetch_guilds = getattr(bot, "fetch_guilds", None)
+    if not callable(fetch_guilds):
+        return [], False
+
+    async def collect_guilds() -> list:
+        result = fetch_guilds(limit=None)
+        if hasattr(result, "__aiter__"):
+            return [guild async for guild in result]
+        result = await _await_if_needed(result)
+        return list(result or ())
+
+    try:
+        # Do not let a stale Discord HTTP request hang dashboard startup.
+        guilds = await asyncio.wait_for(collect_guilds(), timeout=8.0)
+        return guilds, True
+    except Exception as error:
+        logger.warning(
+            "Dashboard could not verify bot guilds via Discord REST (%s).",
+            type(error).__name__,
+        )
+        return [], False
+
+
+def oauth_guild_allows_dashboard(guild_data: dict) -> bool:
+    try:
+        permissions = int(guild_data.get("permissions", 0))
+    except (TypeError, ValueError):
+        permissions = 0
+    return bool(
+        guild_data.get("owner") is True
+        or permissions & MANAGE_GUILD_BIT
+        or permissions & ADMIN_BIT
+    )
+
+
+def member_allows_dashboard(member, guild) -> bool:
+    """Check ownership, Discord permissions, or an explicitly trusted role."""
+    try:
+        if int(getattr(member, "id", 0)) == int(getattr(guild, "owner_id", 0) or 0):
+            return True
+    except (TypeError, ValueError):
+        pass
+
+    permissions = getattr(member, "guild_permissions", None)
+    if (
+        permissions is not None
+        and (
+            bool(getattr(permissions, "administrator", False))
+            or bool(getattr(permissions, "manage_guild", False))
+        )
+    ):
+        return True
+
+    role_ids = configured_admin_role_ids()
+    for role in getattr(member, "roles", ()) or ():
+        try:
+            role_id = int(getattr(role, "id", 0))
+        except (TypeError, ValueError):
+            role_id = 0
+        role_name = str(getattr(role, "name", "") or "").strip().casefold()
+        if role_id in role_ids or role_name in AUTHORIZED_ROLE_NAMES:
+            return True
+    return False
+
+
+async def resolve_dashboard_member(guild, user_id: int):
+    """Use the cache first, then fetch the member when the cache is cold."""
+    get_member = getattr(guild, "get_member", None)
+    member = get_member(user_id) if callable(get_member) else None
+    if member is not None:
+        return member
+    fetch_member = getattr(guild, "fetch_member", None)
+    if not callable(fetch_member):
+        return None
+    try:
+        return await fetch_member(user_id)
+    except (
+        discord.NotFound,
+        discord.Forbidden,
+        discord.HTTPException,
+        asyncio.TimeoutError,
+    ):
+        return None
+
+
+def dashboard_guild_payload(
+    guild=None,
+    member=None,
+    oauth_data=None,
+    *,
+    bot_present: bool = True,
+) -> dict:
+    """Build a safe guild entry from OAuth data, with bot membership as metadata."""
+    oauth_data = oauth_data if isinstance(oauth_data, dict) else {}
+    guild_id = str(getattr(guild, "id", oauth_data.get("id", "")))
+    icon = getattr(guild, "icon", None)
+    icon_url = icon.url if icon else None
+    if not icon_url and oauth_data.get("icon"):
+        extension = "gif" if str(oauth_data["icon"]).startswith("a_") else "png"
+        icon_url = (
+            f"https://cdn.discordapp.com/icons/{guild_id}/"
+            f"{oauth_data['icon']}.{extension}?size=128"
+        )
+    try:
+        is_owner = bool(
+            member
+            and int(getattr(member, "id", 0))
+            == int(getattr(guild, "owner_id", 0) or 0)
+        )
+    except (TypeError, ValueError):
+        is_owner = False
+    is_owner = is_owner or oauth_data.get("owner") is True
+    return {
+        "id": guild_id,
+        "name": str(getattr(guild, "name", None) or oauth_data.get("name") or guild_id),
+        "members": getattr(guild, "member_count", None),
+        "icon": icon_url,
+        "is_owner": is_owner,
+        "bot_present": bool(bot_present),
+        "invite_url": bot_invite_url(guild_id) if not bot_present else None,
+    }
+
+
+async def verified_dashboard_guilds(
+    bot,
+    user_id: int,
+    oauth_guilds: list[dict] | None = None,
+    *,
+    guild_snapshot: tuple[list, bool] | None = None,
+) -> list[dict]:
+    """Return every OAuth-authorized guild and mark whether PRIME is installed."""
+    if guild_snapshot is None:
+        bot_guilds, snapshot_checked = await bot_guild_snapshot(bot)
+    else:
+        bot_guilds, snapshot_checked = guild_snapshot
+
+    # OAuth's guild scope is the authoritative list of servers the signed-in
+    # user owns or can manage. Do not intersect it with the bot's guild list:
+    # doing so hid every manageable server where PRIME had not been invited yet.
+    if oauth_guilds is not None:
+        bot_by_id = {}
+        for guild in bot_guilds:
+            try:
+                bot_by_id[str(int(guild.id))] = guild
+            except (AttributeError, TypeError, ValueError):
+                continue
+        get_guild = getattr(bot, "get_guild", None) if bot else None
+        verified = []
+        for oauth_data in oauth_guilds:
+            if not isinstance(oauth_data, dict) or not oauth_guild_allows_dashboard(oauth_data):
+                continue
+            try:
+                guild_id = str(int(oauth_data["id"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            guild = bot_by_id.get(guild_id)
+            if guild is None and callable(get_guild):
+                guild = get_guild(int(guild_id))
+            verified.append(
+                dashboard_guild_payload(
+                    guild,
+                    None,
+                    oauth_data,
+                    bot_present=guild is not None,
+                )
+            )
+        return verified
+
+    # Older/local sessions without OAuth data can only use live bot membership.
+    verified = []
+    get_guild = getattr(bot, "get_guild", None) if bot else None
+    for guild in bot_guilds:
+        try:
+            guild_id = int(guild.id)
+        except (AttributeError, TypeError, ValueError):
+            continue
+        bot_guild = (get_guild(guild_id) if callable(get_guild) else None) or guild
+        member = await resolve_dashboard_member(bot_guild, user_id)
+        if member and member_allows_dashboard(member, bot_guild):
+            verified.append(dashboard_guild_payload(bot_guild, member, bot_present=True))
+    if not bot_guilds and snapshot_checked:
+        return []
+    return verified
+
+
+async def sync_session_guilds(request, session: dict) -> list[dict]:
+    """Refresh a session from the shared bot without blocking on READY."""
+    bot = request_bot(request)
+    if bot is None:
+        session["bot_ready"] = False
+        session["bot_guilds_checked"] = False
+        session["bot_identity_matches_client"] = None
+        return session.get("guilds", [])
+    if session.get("_local_dev"):
+        bot_guilds, snapshot_checked = await bot_guild_snapshot(bot)
+        session["guilds"] = [
+            dashboard_guild_payload(guild)
+            for guild in bot_guilds
+        ]
+        session["bot_ready"] = bot_is_connected(bot)
+        session["bot_guilds_checked"] = snapshot_checked
+        session["bot_identity_matches_client"] = bot_identity_matches_client(bot)
+        session["connected_guilds_count"] = len(bot_guilds)
+        return session["guilds"]
+    bot_guilds, snapshot_checked = await bot_guild_snapshot(bot)
+    try:
+        user_id = int(session["id"])
+    except (KeyError, TypeError, ValueError):
+        session["guilds"] = []
+        return []
+
+    verified = await verified_dashboard_guilds(
+        bot,
+        user_id,
+        session.get("_oauth_guilds"),
+        guild_snapshot=(bot_guilds, snapshot_checked),
+    )
+    session["guilds"] = verified
+    session["bot_ready"] = bot_is_connected(bot)
+    session["bot_guilds_checked"] = snapshot_checked
+    session["bot_identity_matches_client"] = bot_identity_matches_client(bot)
+    session["connected_guilds_count"] = len(bot_guilds)
+    return verified
+
+
+@web.middleware
+async def private_responses(req, handler):
+    try:
+        if req.path.startswith("/api/") and req.path not in {"/api/status", "/api/health"}:
+            tier = "sensitive" if _SENSITIVE_PATH_RE.search(req.path) else "standard"
+            limit = IP_SENSITIVE_LIMIT if tier == "sensitive" else IP_API_LIMIT
+            wait = rate_limited(("ip", request_ip(req), tier), limit)
+            if wait:
+                response = web.json_response(
+                    {"error": "Too Many Requests", "retry_after": max(1, int(wait) + 1)},
+                    status=429,
+                    headers={"Retry-After": str(max(1, int(wait) + 1))},
+                )
+            else:
+                response = await handler(req)
+        else:
+            response = await handler(req)
+    except web.HTTPException as error:
+        response = error
+    except Exception:
+        if req.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            logger.exception(
+                "[WRITE EXCEPTION] method=%s path=%s host=%s",
+                req.method,
+                req.path,
+                req.host,
+            )
+        raise
+
+    if (
+        req.method in {"POST", "PUT", "PATCH", "DELETE"}
+        and response.status >= 400
+        and response.status != 499
+    ):
+        origin = req.headers.get("Origin") or req.headers.get("Referer") or ""
+        origin_host = urlsplit(origin).netloc.lower() if origin else ""
+        logger.warning(
+            "[WRITE FAILURE] method=%s path=%s status=%s host=%s "
+            "origin_host=%s forwarded_host=%s csrf_present=%s",
+            req.method,
+            req.path,
+            response.status,
+            req.host,
+            origin_host,
+            req.headers.get("X-Forwarded-Host", ""),
+            bool(req.headers.get("X-CSRF-Token")),
+        )
+
+    if req.path == "/sw.js":
+        # The worker must be revalidated so routing fixes can reach existing
+        # clients instead of leaving an older worker in control indefinitely.
+        response.headers["Cache-Control"] = "no-store"
+    elif req.path.startswith(("/static/", "/manifest.json", "/icon-")):
+        response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=86400"
+    else:
+        response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "img-src 'self' data: blob: https://cdn.discordapp.com https://media.discordapp.net; "
+        "connect-src 'self' https://discord.com; frame-ancestors 'none'; "
+        "base-uri 'self'; form-action 'self' https://discord.com"
+    )
+    return response
+
+
+@routes.get('/login')
+async def login(req):
+    if not C_ID or not C_SEC or not R_URI:
+        return web.Response(
+            text="⚠️ يلزم إعداد CLIENT_ID وCLIENT_SECRET وREDIRECT_URI لتسجيل الدخول.",
+            status=503,
+        )
+    prune_expired()
+    STATES.pop(req.cookies.get("oauth_state"), None)
+    state = secrets.token_urlsafe(32)
+    STATES[state] = time.time()
+    redirect_uri = R_URI.strip()
+    query = urlencode({
+        "client_id": C_ID, "redirect_uri": redirect_uri,
+        "response_type": "code", "scope": "identify guilds",
+        "state": state,
+    })
+    response = web.HTTPFound(f"{DISCORD_AUTHORIZE}?{query}")
+    response.set_cookie(
+        "oauth_state", state, max_age=STATE_TTL, httponly=True,
+        secure=True, samesite="Lax", path="/",
+    )
+    return response
+
+
+@routes.get('/__local_login')
+async def local_login(req):
+    """Development-only persistent login for reviewing every dashboard section."""
+    if not local_login_enabled(req):
+        raise web.HTTPNotFound()
+    response = web.HTTPFound(DASHBOARD_BASE_PATH)
+    response.set_cookie(
+        "bot_session",
+        LOCAL_LOGIN_COOKIE,
+        max_age=LOCAL_LOGIN_MAX_AGE,
+        httponly=True,
+        secure=req.secure or req.headers.get("X-Forwarded-Proto", "").lower() == "https",
+        samesite="Lax",
+        path="/",
+    )
+    return response
+
+
+@routes.get('/callback')
+@routes.get('/callback/')
+@routes.get('/api/auth/callback')
+async def callback(request):
+    prune_expired()
+    code = request.query.get("code")
+    state = request.query.get("state")
+    browser_state = request.cookies.get("oauth_state")
+    if (
+        not state or not browser_state or state not in STATES
+        or not secrets.compare_digest(state, browser_state)
+    ):
+        logger.info("Stale or invalid dashboard OAuth state; starting a fresh login.")
+        login_url = f"{DASHBOARD_BASE_PATH}login"
+        return web.Response(
+            text=(
+                "<!doctype html><meta charset='utf-8'>"
+                f"<meta http-equiv='refresh' content='0;url={login_url}'>"
+                f"<p>انتهت جلسة تسجيل الدخول. <a href='{login_url}'>إعادة تسجيل الدخول</a></p>"
+            ),
+            status=403,
+            content_type="text/html",
+            headers={"Refresh": f"0; url={login_url}"},
+        )
+    STATES.pop(state, None)
+    if request.query.get("error") or not code:
+        login_url = escape(f"{DASHBOARD_BASE_PATH}login", quote=True)
+        return web.Response(
+            text=(
+                "<!doctype html><html lang='ar' dir='rtl'><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<title>تعذر تسجيل الدخول</title>"
+                "<body><main>"
+                "<h1>تعذر تسجيل الدخول عبر Discord</h1>"
+                "<p>لم يكتمل التفويض. أعد المحاولة من زر دخول Discord.</p>"
+                f"<a href=\"{login_url}\">إعادة المحاولة</a>"
+                "</main></body></html>"
+            ),
+            status=400,
+            content_type="text/html",
+        )
+    if not C_ID or not C_SEC or not R_URI:
+        return web.Response(text="إعدادات تسجيل الدخول غير مكتملة.", status=503)
+    session = None
+    owns_session = False
+    try:
+        bot = request_bot(request)
+        session = getattr(bot, "session", None)
+        owns_session = session is None
+        if owns_session:
+            session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))
+        if getattr(session, "closed", False):
+            return web.Response(text="خدمة الاتصال غير جاهزة.", status=503)
+        redirect_uri = R_URI.strip()
+        data = {
+            "client_id": C_ID, "client_secret": C_SEC,
+            "grant_type": "authorization_code", "code": code,
+            "redirect_uri": redirect_uri,
+        }
+        async with session.post(f"{DISCORD_API}/oauth2/token", data=data) as response:
+            if response.status != 200:
+                logger.warning(
+                    "Discord OAuth token exchange rejected with status=%s",
+                    response.status,
+                )
+                return web.Response(
+                    text=(
+                        "فشل تسجيل الدخول عبر Discord. تحقق من أن CLIENT_SECRET هو "
+                        "Client Secret الموجود في OAuth2 → General، وليس Bot Token "
+                        "أو Public Key، وأن Redirect URI مطابق تماماً."
+                    ),
+                    status=400,
+                )
+            token = (await response.json()).get("access_token")
+            if not token:
+                return web.Response(text="استجابة المصادقة غير صالحة.", status=502)
+        headers = {"Authorization": f"Bearer {token}"}
+        async with session.get(f"{DISCORD_API}/users/@me", headers=headers) as response:
+            if response.status != 200:
+                return web.Response(text="تعذر جلب بيانات المستخدم.", status=502)
+            user_data = await response.json()
+        guild_data, after = [], None
+        while True:
+            params = {"limit": "200"}
+            if after:
+                params["after"] = after
+            async with session.get(
+                f"{DISCORD_API}/users/@me/guilds", headers=headers, params=params,
+            ) as response:
+                if response.status != 200:
+                    return web.Response(text="تعذر جلب السيرفرات.", status=502)
+                page = await response.json()
+            if not isinstance(page, list):
+                raise ValueError("Invalid guild list")
+            guild_data.extend(page)
+            if len(page) < 200:
+                break
+            next_after = str(page[-1]["id"])
+            if next_after == after:
+                raise ValueError("Invalid pagination")
+            after = next_after
+        bot_guilds, bot_guilds_checked = await bot_guild_snapshot(bot)
+        guilds = await verified_dashboard_guilds(
+            bot,
+            int(user_data["id"]),
+            guild_data,
+            guild_snapshot=(bot_guilds, bot_guilds_checked),
+        )
+        user_session = {
+            "id": user_data["id"], "username": user_data["username"],
+            "avatar": (
+                f"https://cdn.discordapp.com/avatars/{user_data['id']}/{user_data['avatar']}.png"
+                if user_data.get("avatar")
+                else "https://cdn.discordapp.com/embed/avatars/0.png"
+            ),
+            "guilds": guilds, "expires_at": time.time() + SESSION_TTL,
+            "csrf": secrets.token_urlsafe(32),
+            "bot_ready": bot_is_connected(bot),
+            "bot_guilds_checked": bot_guilds_checked,
+            "bot_identity_matches_client": bot_identity_matches_client(bot),
+            "connected_guilds_count": len(bot_guilds),
+            # Keep the provider's mutual-guild view private so later dashboard
+            # requests can re-check live bot membership and role access.
+            "_oauth_guilds": [
+                {
+                    "id": str(item.get("id")),
+                    "permissions": str(item.get("permissions", 0)),
+                    "owner": item.get("owner") is True,
+                    "name": str(item.get("name") or ""),
+                    "icon": item.get("icon"),
+                }
+                for item in guild_data
+                if isinstance(item, dict) and item.get("id") is not None
+            ],
+        }
+    except (
+        aiohttp.ClientError,
+        asyncio.TimeoutError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
+        logger.warning("Discord OAuth request failed or returned invalid data.")
+        return web.Response(text="تسجيل الدخول غير متاح مؤقتاً.", status=502)
+    finally:
+        if owns_session and session is not None:
+            close = getattr(session, "close", None)
+            if close and not getattr(session, "closed", False):
+                await close()
+
+    SESSIONS.pop(request.cookies.get("bot_session"), None)
+    sid = secrets.token_urlsafe(32)
+    SESSIONS[sid] = user_session
+    res = web.HTTPFound(DASHBOARD_BASE_PATH)
+    res.del_cookie("oauth_state", path="/")
+    res.set_cookie("bot_session", sid, max_age=SESSION_TTL, httponly=True, secure=True, samesite="Lax", path="/")
+    return res
+
+@routes.get('/logout')
+async def logout(req):
+    SESSIONS.pop(req.cookies.get("bot_session"), None)
+    STATES.pop(req.cookies.get("oauth_state"), None)
+    res = web.HTTPFound(DASHBOARD_BASE_PATH)
+    res.del_cookie("bot_session", path="/")
+    res.del_cookie("oauth_state", path="/")
+    return res
+
+@routes.get('/api/me')
+async def api_me(req):
+    session = current_session(req)
+    if not session:
+        return web.json_response({"auth": False}, status=401)
+    await sync_session_guilds(req, session)
+    public_session = {
+        key: value
+        for key, value in session.items()
+        if key != "expires_at" and not key.startswith("_")
+    }
+    public_session["local_development"] = bool(session.get("_local_dev"))
+    # This is intentionally derived on every request so a session created
+    # before a code update still gets the recovery link.
+    public_session["invite_url"] = bot_invite_url()
+    response = web.json_response({
+        "auth": True,
+        "session": public_session,
+    })
+    # Refresh the browser expiry after a successful authenticated request.
+    # The server-side expiry remains authoritative and is still checked by
+    # current_session() on every request.
+    session_id = req.cookies.get("bot_session")
+    if session_id and session_id in SESSIONS:
+        response.set_cookie(
+            "bot_session",
+            session_id,
+            max_age=SESSION_TTL,
+            httponly=True,
+            secure=True,
+            samesite="Lax",
+            path="/",
+        )
+    return response
+
+
+# -------------------------------------------------------------
+# درع الحماية: التفويض لكل سيرفر، CSRF، وحدود المعدل
+# -------------------------------------------------------------
+def json_error(status: int, error: str, **extra):
+    return web.json_response({"error": error, **extra}, status=status)
+
+
+def request_ip(req) -> str:
+    """Use the forwarded client address supplied by the workspace proxy."""
+    forwarded = req.headers.get("X-Forwarded-For", "")
+    if forwarded:
+        candidate = forwarded.split(",", 1)[0].strip()
+        if candidate:
+            return candidate[:128]
+    return (req.remote or "unknown")[:128]
+
+
+def sanitize_string(value: str) -> str:
+    """Remove executable HTML while preserving Discord mention/emoji tokens."""
+    text = _CONTROL_RE.sub("", str(value))
+    tokens: list[str] = []
+
+    def preserve(match):
+        tokens.append(match.group(0))
+        return f"\x00DISCORD_TOKEN_{len(tokens) - 1}\x00"
+
+    text = _DISCORD_TOKEN_RE.sub(preserve, text)
+    text = _DANGEROUS_BLOCK_RE.sub("", text)
+    text = _DANGEROUS_TAG_RE.sub("", text)
+    text = _HTML_TAG_RE.sub("", text)
+    text = _EVENT_HANDLER_RE.sub("", text)
+    text = re.sub(r"(?i)javascript\s*:", "", text)
+    for index, token in enumerate(tokens):
+        text = text.replace(f"\x00DISCORD_TOKEN_{index}\x00", token)
+    return text.strip()
+
+
+def sanitize_payload(value):
+    if isinstance(value, str):
+        return sanitize_string(value)
+    if isinstance(value, list):
+        return [sanitize_payload(item) for item in value]
+    if isinstance(value, dict):
+        return {key: sanitize_payload(item) for key, item in value.items()}
+    return value
+
+
+def _process_memory_mb() -> float:
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as status:
+            for line in status:
+                if line.startswith("VmRSS:"):
+                    return round(int(line.split()[1]) / 1024, 2)
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        return round(float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss) / 1024, 2)
+    except (AttributeError, ValueError):
+        return 0.0
+
+
+async def health_payload() -> dict:
+    database_status = "healthy"
+    try:
+        from database import connect
+
+        async with connect() as db:
+            async with db.execute("SELECT 1") as cur:
+                await cur.fetchone()
+    except Exception:
+        database_status = "unhealthy"
+        logger.warning("[HEALTH] Database probe failed.", exc_info=True)
+
+    bot = bot_ref
+    latency = getattr(bot, "latency", float("nan")) if bot else float("nan")
+    latency_ms = (
+        round(latency * 1000)
+        if isinstance(latency, (int, float)) and latency == latency and latency != float("inf")
+        else None
+    )
+    started_at = getattr(bot, "started_at", PROCESS_STARTED_AT) if bot else PROCESS_STARTED_AT
+    return {
+        "status": "online",
+        "bot_latency_ms": latency_ms,
+        "uptime_seconds": max(0, int(time.monotonic() - started_at)),
+        "guilds_count": len(getattr(bot, "guilds", ())) if bot else 0,
+        "database_status": database_status,
+        "system_memory_mb": _process_memory_mb(),
+    }
+
+
+def liveness_payload() -> dict:
+    """Return a dependency-free probe payload for container health checks."""
+    started_at = getattr(bot_ref, "started_at", PROCESS_STARTED_AT) if bot_ref else PROCESS_STARTED_AT
+    return {
+        "status": "healthy",
+        "uptime": max(0, int(time.monotonic() - started_at)),
+        "bot": "online",
+    }
+
+
+def _png_chunk(kind: bytes, payload: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(payload))
+        + kind
+        + payload
+        + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+    )
+
+
+@lru_cache(maxsize=2)
+def pwa_png(size: int) -> bytes:
+    """Generate a small maskable AMOLED icon without adding binary assets."""
+    rows = bytearray()
+    center = (size - 1) / 2
+    for y in range(size):
+        rows.append(0)
+        for x in range(size):
+            dx, dy = x - center, y - center
+            distance = (dx * dx + dy * dy) ** 0.5 / size
+            red, green, blue = 0, 0, 0
+            if distance < 0.44:
+                red, green, blue = 24, 44, 104
+            shield_top = size * 0.25
+            shield_bottom = size * 0.75
+            shield_width = size * 0.26 * ((y - shield_top) / (shield_bottom - shield_top) + 0.2)
+            if shield_top <= y <= shield_bottom and abs(dx) <= max(2, shield_width):
+                red, green, blue = 76, 132, 255
+            if y > size * 0.55 and abs(dx) < size * 0.08 and y < size * 0.68:
+                red, green, blue = 240, 248, 255
+            rows.extend((red, green, blue, 255))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+        + _png_chunk(b"IDAT", zlib.compress(bytes(rows), 9))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def pwa_svg() -> str:
+    return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" rx="112" fill="#000"/>
+<circle cx="256" cy="256" r="220" fill="#182c68"/>
+<path d="M256 112l112 38v106c0 72-47 120-112 150-65-30-112-78-112-150V150z" fill="#4c84ff"/>
+<path d="M211 262l31 31 61-70" fill="none" stroke="#f0f8ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="28"/>
+</svg>"""
+
+
+def service_worker_source() -> str:
+    return """const CACHE = "prime-dashboard-shell-v70";
+const STATIC = [
+  "./",
+  "./static/app.css?v=level-card-media-upload-1",
+  "./static/ai-control.css?v=prime-ai-usage-1",
+  "./static/visual-refresh.css?v=prime-card-anime-cinematic-1",
+  "./static/subscriptions.css?v=subs-1",
+  "./static/announcement-space.css?v=announcements-3",
+  "./static/announcement-space.js?v=announcements-3",
+  "./static/temp-voice.css?v=temp-voice-5",
+  "./static/temp-voice.js?v=temp-voice-5",
+  "./static/interactive-info-panel.css?v=iip-3",
+  "./static/interactive-info-panel.js?v=iip-4",
+  "./static/welcome-editor.css?v=welcome-editor-15",
+  "./static/welcome-editor.js?v=welcome-editor-15",
+  "./static/leveling-card-assets.css?v=phase7",
+  "./static/ai-control.js?v=prime-ai-free-provider-1",
+  "./static/ai-magic-island.js?v=prime-ai-usage-1",
+  "./static/app.js?v=prime-card-anime-cinematic-2",
+  "./manifest.json",
+  "./icon.svg",
+  "./icon-192.png",
+  "./icon-512.png"
+];
+const isAsset = (url) =>
+  url.pathname.includes("/static/") ||
+  url.pathname.endsWith("/manifest.json") ||
+  url.pathname.endsWith("/icon.svg") ||
+  url.pathname.includes("/icon-");
+const isAuthRoute = (url) =>
+  url.pathname.includes("/api/auth/") ||
+  url.pathname.endsWith("/login") ||
+  url.pathname.endsWith("/login/");
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(STATIC)));
+  self.skipWaiting();
+});
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))
+    ).then(() => self.clients.claim())
+  );
+});
+self.addEventListener("fetch", (event) => {
+  if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+  // Never replace OAuth/login navigations with the cached app shell. The
+  // document URL must stay on the real callback route so relative assets and
+  // the authentication redirect both resolve through the public mount.
+  if (event.request.mode === "navigate" && isAuthRoute(url)) return;
+  if (event.request.mode === "navigate") {
+    const shell = new URL("./", self.registration.scope);
+    event.respondWith(
+      fetch(event.request).then((response) => {
+        if (response.ok && url.pathname === shell.pathname) {
+          caches.open(CACHE).then((cache) => cache.put(shell.href, response.clone()));
+        }
+        return response;
+      }).catch(() => caches.match(shell.href))
+    );
+    return;
+  }
+  if (!isAsset(url)) return;
+  event.respondWith(
+    caches.match(event.request).then((cached) => {
+      const fresh = fetch(event.request).then((response) => {
+        if (response.ok) caches.open(CACHE).then((cache) => cache.put(event.request, response.clone()));
+        return response;
+      }).catch(() => cached);
+      return cached || fresh;
+    })
+  );
+});"""
+
+
 async def read_json_body(req) -> dict:
     """Read the complete bounded JSON request body before parsing it."""
     if req.content_length is not None and req.content_length > MAX_BODY:
@@ -2699,6 +3789,62 @@ async def api_arcade_studio(req):
     except (ValueError,TypeError) as error:
         return json_error(400,str(error))
     return web.json_response({"ok":True,"profile":result})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/assets')
+async def api_arcade_asset(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.studio_assets import put,remove,MAX_INPUT
+    body=await read_json_body(req,max_bytes=MAX_INPUT*4//3+16384)
+    try:
+        key,kind=body.get("game_key"),body.get("kind")
+        if body.get("action")=="remove":
+            await remove(guild.id,key,kind)
+            return web.json_response({"ok":True})
+        if body.get("action")!="upload":
+            raise ValueError("invalid_asset_action")
+        result=await put(guild.id,key,kind,body.get("data"))
+        return web.json_response({"ok":True,"asset":result})
+    except (ValueError,TypeError) as error:
+        return json_error(400,str(error))
+
+
+@routes.get('/api/guild/{guild_id}/gaming/arcade/assets/{game_key}/{kind}')
+async def api_arcade_asset_get(req):
+    _,guild=await authorize(req)
+    from prime_games.studio_assets import get
+    try:
+        row=await get(guild.id,req.match_info["game_key"],req.match_info["kind"])
+    except (ValueError,TypeError):
+        return json_error(400,"invalid_asset_slot")
+    if row is None:return json_error(404,"asset_not_found")
+    return web.Response(body=row[0],content_type=row[1],headers={"Cache-Control":"private, no-store"})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/preview')
+async def api_arcade_preview(req):
+    _,guild=await authorize(req,write=True)
+    import base64
+    from prime_games.studio import profile,_color
+    from prime_games.studio_preview import preview_bytes
+    body=await read_json_body(req)
+    try:
+        key=body.get("game_key")
+        settings=await profile(guild.id,key)
+        for field in ("accent","secondary"):
+            if field in body:settings[field]=_color(body[field])
+        for field in ("motion","round_motion"):
+            if field in body:
+                if type(body[field]) is not bool:raise ValueError("invalid_motion")
+                settings[field]=body[field]
+        if "mode" in body:
+            allowed={"tactical","grand","classic"} if key=="xo" else {"classic","modern"} if settings["mode"] is not None else {None}
+            if body["mode"] not in allowed:raise ValueError("invalid_studio_mode")
+            settings["mode"]=body["mode"]
+        data,mime=await asyncio.to_thread(preview_bytes,key,settings)
+        return web.json_response({"ok":True,"mime":mime,"data":base64.b64encode(data).decode("ascii")})
+    except (ValueError,TypeError) as error:
+        return json_error(400,str(error))
 
 
 @routes.post('/api/guild/{guild_id}/gaming/arcade/reward')
