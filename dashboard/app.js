@@ -68,6 +68,9 @@
     arcadeRooms: [],
     arcadeSettings: [],
     arcadeMissions: {},
+    arcadeParty: {},
+    arcadePartyGames: [],
+    arcadePartyRank: [],
     arcadeShop: [],
     arcadeWorldEnabled: false,
     arcadeBrackets: [],
@@ -6692,6 +6695,25 @@
         el("h3",{text:game.name}),
         el("p",{class:"muted",text:`${game.min_players}–${game.max_players} لاعب · ${game.runtime==="realtime"?"محرك لحظي":game.reward_coins+" عملة"} · ${game.enabled?"مفعلة":"معطلة"}`}),toggle,game.runtime==="durable"?el("div",{},el("label",{}, "مكافأة الفوز",rewardInput),rewardSave):null));
     });
+    const partyEnabled=el("input",{type:"checkbox",checked:state.arcadeParty.enabled!==false});
+    const partySeconds=el("input",{type:"number",min:10,max:90,step:1,value:state.arcadeParty.seconds??30});
+    const partyRounds=el("input",{type:"number",min:1,max:10,step:1,value:state.arcadeParty.rounds??5});
+    const party=el("div",{class:"gaming-list"},
+      el("p",{text:"PRIME PARTY · ألعاب مباشرة لكل أعضاء الروم. شغّل /game party من Discord."}),
+      el("label",{},partyEnabled," تفعيل ألعاب الروم"),
+      el("label",{},"مدة الجولة بالثواني",partySeconds),
+      el("label",{},"عدد الجولات (حتى المتاح في بنك الأسئلة)",partyRounds),
+      el("button",{class:"btn",type:"button",text:"حفظ إعدادات الروم",onClick:async()=>{
+        const seconds=Number(partySeconds.value),rounds=Number(partyRounds.value);
+        if(!Number.isInteger(seconds)||seconds<10||seconds>90||!Number.isInteger(rounds)||rounds<1||rounds>10)return toast("تحقق من وقت الجولة وعدد الجولات");
+        try{
+          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/party`,{enabled:partyEnabled.checked,seconds,rounds});
+          if(!response.ok)return toast("تعذر حفظ ألعاب الروم");
+          await refreshGaming();
+        }catch(error){toast("تعذر حفظ ألعاب الروم");}
+      }}),
+      el("h3",{text:"الألعاب المتاحة"}),...state.arcadePartyGames.map(game=>el("p",{text:game.name})),
+      el("h3",{text:"متصدرو ألعاب الروم"}),...state.arcadePartyRank.map((row,i)=>el("p",{text:`#${i+1} · ${row.user_id} · ${row.points} نقطة`})));
     const missions=el("div",{class:"gaming-list"});
     const missionInputs={};
     for(const [key,label,min,max,def] of [["match_target","عدد المباريات المطلوب",1,20,3],["win_target","عدد الانتصارات المطلوب",1,10,1],["match_reward","مكافأة تحدي المباريات",0,50,0],["win_reward","مكافأة تحدي الانتصارات",0,50,0]]){
@@ -6760,6 +6782,7 @@
       arcadeBanner("hero", "PRIME ARCADE"),
       card("PRIME ARCADE · غرف الانتظار", rooms),
       card("مكتبة الألعاب · التفعيل والمكافآت", controls),
+      card("PRIME PARTY · ألعاب الروم",party),
       card("التحديات اليومية",missions),
       card("متجر مظاهر PRIME ARCADE",shop),
       card("البطولات · التأهل الآلي",brackets),
@@ -6784,6 +6807,9 @@
         state.arcadeRooms = payload.arcade_rooms || [];
         state.arcadeSettings = payload.arcade_settings || [];
         state.arcadeMissions = payload.arcade_missions || {};
+        state.arcadeParty = payload.arcade_party || {};
+        state.arcadePartyGames = payload.arcade_party_games || [];
+        state.arcadePartyRank = payload.arcade_party_rank || [];
         state.arcadeShop = payload.arcade_shop || [];
         state.arcadeWorldEnabled = Boolean(payload.arcade_world_enabled);
         state.arcadeBrackets = payload.arcade_brackets || [];
@@ -11598,6 +11624,9 @@
     state.arcadeRooms = [];
     state.arcadeSettings = [];
     state.arcadeMissions = {};
+    state.arcadeParty = {};
+    state.arcadePartyGames = [];
+    state.arcadePartyRank = [];
     state.arcadeShop = [];
     state.arcadeWorldEnabled = false;
     state.arcadeBrackets = [];
@@ -11780,6 +11809,9 @@
       state.arcadeRooms = gaming.arcade_rooms || [];
       state.arcadeSettings = gaming.arcade_settings || [];
       state.arcadeMissions = gaming.arcade_missions || {};
+      state.arcadeParty = gaming.arcade_party || {};
+      state.arcadePartyGames = gaming.arcade_party_games || [];
+      state.arcadePartyRank = gaming.arcade_party_rank || [];
       state.arcadeShop = gaming.arcade_shop || [];
       state.arcadeWorldEnabled = Boolean(gaming.arcade_world_enabled);
       state.arcadeBrackets = gaming.arcade_brackets || [];

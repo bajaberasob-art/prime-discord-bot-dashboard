@@ -9,6 +9,7 @@ import discord
 from prime_games.party_data import GAMES,puzzles_for
 from prime_games.party_core import Round,record_round,party_ranks,settings
 from prime_games.party_media import load_puzzle_image,prompt_art,reveal_map,world_geometry
+from command_policy_service import ensure_command_policy,CommandPolicyDenied
 
 logger=logging.getLogger(__name__)
 
@@ -34,6 +35,10 @@ class PartyRuntime:
             return await interaction.response.send_message("داخل السيرفر فقط.",ephemeral=True)
         if game not in GAMES:return await interaction.response.send_message("اللعبة غير متاحة.",ephemeral=True)
         await interaction.response.defer(ephemeral=True,thinking=True)
+        try:
+            await ensure_command_policy(interaction.guild_id,"game party",interaction.user,interaction.channel_id)
+        except CommandPolicyDenied:
+            return await interaction.followup.send("لا تملك صلاحية تشغيل ألعاب الروم هنا.",ephemeral=True)
         policy=await settings(interaction.guild_id)
         key=(interaction.guild_id,interaction.channel_id)
         if not policy["enabled"]:
@@ -74,6 +79,9 @@ class PartyRuntime:
         try:
             puzzles=puzzles_for(event.game,policy["rounds"])
             for index,puzzle in enumerate(puzzles,1):
+                if not (await settings(key[0]))["enabled"]:
+                    await channel.send("تم تعطيل ألعاب الروم من الإدارة.")
+                    break
                 event.current=None
                 try:
                     photo,credit=await load_puzzle_image(puzzle)
@@ -84,7 +92,13 @@ class PartyRuntime:
                 if puzzle.flash:
                     flash=await channel.send(embed=discord.Embed(title="FLASH MEMORY",description=f"احفظ الرقم: **{puzzle.flash}**",color=0x64748B))
                     await asyncio.sleep(3)
-                    await flash.delete()
+                    try:
+                        await flash.delete()
+                    except discord.HTTPException:
+                        try:await flash.edit(embed=discord.Embed(title="FLASH MEMORY",description="انتهى وقت الحفظ.",color=0x64748B))
+                        except discord.HTTPException:
+                            await channel.send("تعذر إخفاء الرقم؛ تم تخطي الجولة.")
+                            continue
                 # Display photo without answer-revealing filename. Attribution stays
                 # attached to original message immediately, in a spoiler if necessary.
                 embed=discord.Embed(title=f"{GAMES[event.game]} | {index}/{len(puzzles)}",

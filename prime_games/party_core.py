@@ -40,7 +40,14 @@ class Round:
             if not guess:return False
             self.guesses[user_id]=guess
             return True
-        if normalize(text) not in {normalize(a) for a in self.puzzle.answers}:
+        # Preserve mathematical signs; textual normalization must not equate -7 with 7.
+        import re
+        answers=self.puzzle.answers
+        if answers and all(re.fullmatch(r"-?\d+",a) for a in answers):
+            value=text.strip().replace("−","-")
+            if not re.fullmatch(r"-?\d+",value) or int(value) not in {int(a) for a in answers}:
+                return False
+        elif normalize(text) not in {normalize(a) for a in answers}:
             return False
         self.winner=user_id
         self.closed=True

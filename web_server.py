@@ -2619,6 +2619,8 @@ async def api_guild_gaming(req):
     from prime_games.lobbies import list_lobbies
     from prime_games.arcade_settings import game_settings
     from prime_games.rewards import get_mission_policy
+    from prime_games.party_core import settings as party_settings,party_ranks
+    from prime_games.party_data import GAMES as PARTY_GAMES
     from prime_games.stats import leaderboard
     from prime_games.cosmetics import shop_catalog
     from prime_games.world import world_enabled
@@ -2648,6 +2650,9 @@ async def api_guild_gaming(req):
         ],
         "arcade_settings": await game_settings(guild.id),
         "arcade_missions":await get_mission_policy(guild.id),
+        "arcade_party":await party_settings(guild.id),
+        "arcade_party_games":[{"key":key,"name":name} for key,name in PARTY_GAMES.items()],
+        "arcade_party_rank":[{"user_id":str(uid),"points":points} for uid,points in await party_ranks(guild.id)],
         "arcade_shop":await shop_catalog(guild.id),
         "arcade_world_enabled":await world_enabled(guild.id),
         "arcade_brackets":[{**row,"player_one_id":str(row["player_one_id"]),"player_two_id":str(row["player_two_id"]),"channel_id":str(row["channel_id"])} for row in await scheduled_brackets(guild.id)],
@@ -2676,6 +2681,18 @@ async def api_arcade_reward(req):
         await set_reward(guild.id,str(body.get("game_key","")),body.get("coins"))
     except ValueError:
         return json_error(400,"invalid_reward")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/party')
+async def api_arcade_party(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.party_core import save_settings
+    body=await read_json_body(req)
+    try:
+        await save_settings(guild.id,body.get("enabled"),body.get("seconds"),body.get("rounds"))
+    except ValueError:
+        return json_error(400,"invalid_party_settings")
     return web.json_response({"ok":True})
 
 

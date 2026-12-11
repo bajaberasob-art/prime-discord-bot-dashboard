@@ -27,6 +27,16 @@ class PartyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(round_.accept(3,"Australia",13,now=10))
         self.assertEqual(round_.results()[0][:2],(2,100))
 
+    async def test_signed_arithmetic_and_visual_puzzles(self):
+        from prime_games.party_media import visual_art
+        round_=Round(Puzzle("?",("-7",)),100,10)
+        self.assertFalse(round_.accept(1,"7",11,now=10))
+        self.assertTrue(round_.accept(2,"−٧",12,now=10))
+        for key in ("spot","count","hidden"):
+            for puzzle in puzzles_for(key,3):
+                self.assertTrue(puzzle.visual)
+                self.assertEqual(visual_art(puzzle.visual).size,(1100,600))
+
     async def test_geo_single_guess_distance_and_cutoff(self):
         round_=Round(Puzzle("?",(),location=("fr","Paris",48.86,2.35,"x")),100,10)
         self.assertTrue(round_.accept(1,"فرنسا",11,now=10))

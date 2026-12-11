@@ -45,6 +45,8 @@ def plain(value):
 
 
 async def load_puzzle_image(puzzle):
+    if puzzle.visual:
+        return await asyncio.to_thread(visual_art,puzzle.visual),""
     if puzzle.image_key:
         data=await fetch("https://flagcdn.com/w640/"+puzzle.image_key+".png",{"flagcdn.com"})
         return await asyncio.to_thread(clean_image,data),"Flagpedia — https://flagpedia.net"
@@ -65,6 +67,35 @@ async def load_puzzle_image(puzzle):
         credit=f"{author[:160]} | {license_name[:80]} | <{url}> | resized"
         return await asyncio.to_thread(clean_image,data),credit
     return None,""
+
+
+def visual_art(visual):
+    mode,grid,other=visual
+    image=Image.new("RGB",(1100,600),"#172334")
+    draw=ImageDraw.Draw(image)
+    colors=("#91AFC4","#D6B882","#B4A3CD","#89B6AC")
+    def shape(value,x,y,size):
+        color=colors[value]
+        r=size//2
+        if value==0:draw.ellipse((x-r,y-r,x+r,y+r),fill=color)
+        elif value==1:draw.rounded_rectangle((x-r,y-r,x+r,y+r),radius=5,fill=color)
+        elif value==2:draw.polygon([(x,y-r),(x-r,y+r),(x+r,y+r)],fill=color)
+        else:draw.polygon([(x,y-r),(x+r,y),(x,y+r),(x-r,y)],fill=color)
+    def board(values,cols,x0,y0,cell,numbered=True):
+        for i,value in enumerate(values):
+            x=x0+i%cols*cell;y=y0+i//cols*cell
+            draw.rounded_rectangle((x+4,y+4,x+cell-4,y+cell-4),radius=10,fill="#253549",outline="#42556C",width=1)
+            shape(value,x+cell//2,y+cell//2,cell//3)
+            if numbered:draw.text((x+9,y+7),str(i+1),font=_font(15),fill="#DCE4EF")
+    if mode=="spot":
+        draw.text((285,38),"A",font=_font(26,True),fill="#DCE4EF",anchor="mm")
+        draw.text((815,38),"B",font=_font(26,True),fill="#DCE4EF",anchor="mm")
+        board(grid,4,65,76,110);board(other,4,595,76,110)
+    elif mode=="count":
+        board(grid,6,310,58,80,False)
+    else:
+        board(grid,5,300,48,100)
+    return image
 
 
 def prompt_art(title,prompt,photo=None):

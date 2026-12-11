@@ -16,6 +16,9 @@ GAMES={
     "sequence":"Next Up · أكمل المتتالية",
     "type":"Type Race · سباق الكتابة",
     "memory":"Flash Memory · ذاكرة خاطفة",
+    "spot":"Spot the Difference · اكتشف الاختلاف",
+    "count":"Shape Count · عد الأشكال",
+    "hidden":"Hidden Symbol · الرمز المختلف",
 }
 # Representative coordinates for country guesses, not precise borders or centroids.
 COUNTRIES={
@@ -144,6 +147,7 @@ class Puzzle:
     image_key:str=""
     location:tuple=()
     flash:str=""
+    visual:tuple=()
 
 
 def puzzles_for(game,count,rng=None):
@@ -191,6 +195,20 @@ def puzzles_for(game,count,rng=None):
             a,b=rng.randint(1,20),rng.randint(2,12)
             nums=[a+b*i for i in range(5)]
             result.append(Puzzle(" · ".join(map(str,nums[:4]))+" · ?",(str(nums[4]),)))
+        elif game=="spot":
+            grid=tuple(rng.randrange(4) for _ in range(16))
+            idx=rng.randrange(16)
+            other=list(grid);other[idx]=(other[idx]+1)%4
+            result.append(Puzzle("أي خانة تغيرت بين اللوحتين؟ اكتب رقمها.",(str(idx+1),),visual=("spot",grid,tuple(other))))
+        elif game=="count":
+            grid=tuple(rng.randrange(4) for _ in range(36))
+            target=rng.randrange(4)
+            names=("الدوائر","المربعات","المثلثات","المعينات")
+            result.append(Puzzle(f"كم عدد {names[target]} في اللوحة؟",(str(grid.count(target)),),visual=("count",grid,target)))
+        elif game=="hidden":
+            value=rng.randrange(4);idx=rng.randrange(25)
+            grid=[value]*25;grid[idx]=(value+1)%4
+            result.append(Puzzle("اكتب رقم الخانة التي تحتوي الرمز المختلف.",(str(idx+1),),visual=("hidden",tuple(grid),None)))
         elif game=="memory":
             value="".join(rng.choices("23456789",k=6))
             result.append(Puzzle("اكتب الرقم الذي ظهر قبل قليل",(value,),flash=value))
