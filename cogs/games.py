@@ -24,6 +24,8 @@ from prime_games.engine import (
 from prime_games.registry import registry
 from prime_games.classic_renderer import render_classic_game
 from prime_games.portal import ArcadePortalView, build_portal_embed, render_arcade_banner
+from prime_games.lobbies import ensure_lobby_schema, create_lobby, bind_lobby_message, list_lobbies, close_lobby_as_manager
+from prime_games.lobby_ui import ArcadeLobbyView, lobby_embed, room_file
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
 
@@ -810,7 +812,7 @@ class Games(commands.Cog):
             await interaction.followup.send(
                 embed=build_portal_embed(),
                 file=banner,
-                view=ArcadePortalView(self._start_duel),
+                view=ArcadePortalView(self._start_duel, on_room=self._open_room),
                 ephemeral=True,
             )
         except Exception:
@@ -827,6 +829,9 @@ class Games(commands.Cog):
 
     async def cog_load(self) -> None:
         await ensure_game_schema()
+        await ensure_lobby_schema()
+        for lobby in await list_lobbies(include_started=True):
+            self.bot.add_view(ArcadeLobbyView(lobby["id"], self._publish_room_match), message_id=lobby["message_id"])
 
         # Expire abandoned games after 72 hours, but keep handlers registered for
         # old buttons even when a message cannot be edited or its channel is gone.
@@ -860,6 +865,47 @@ class Games(commands.Cog):
                 GameBoardView(session),
                 message_id=int(session["message_id"]),
             )
+
+    async def _open_room(self, interaction: discord.Interaction, game_key: str) -> None:
+        if interaction.guild is None or interaction.channel is None:
+            return await interaction.response.send_message("الغرف متاحة داخل السيرفر فقط.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        lobby = None
+        message = None
+        try:
+            game = registry.get(game_key)
+            lobby = await create_lobby(interaction.guild.id, interaction.channel.id, interaction.user.id, game.key, game.max_players)
+            try:
+                artwork = await room_file(lobby, interaction.guild)
+            except Exception:
+                logger.exception("Room artwork unavailable")
+                artwork = None
+            view = ArcadeLobbyView(lobby["id"], self._publish_room_match)
+            kwargs = {"embed": lobby_embed(lobby, with_image=artwork is not None), "view": view,
+                      "allowed_mentions": discord.AllowedMentions.none()}
+            if artwork:
+                kwargs["file"] = artwork
+            message = await interaction.channel.send(**kwargs)
+            if not await bind_lobby_message(lobby["id"], interaction.guild.id, message.id):
+                raise RuntimeError("room message binding failed")
+            self.bot.add_view(view, message_id=message.id)
+            await interaction.followup.send(f"تم إنشاء غرفة {game.name} بنجاح.", ephemeral=True)
+        except Exception:
+            logger.exception("Room publication failed")
+            if lobby:
+                await close_lobby_as_manager(lobby["id"], interaction.guild.id)
+            if message:
+                try:
+                    await message.edit(view=None)
+                except discord.HTTPException:
+                    pass
+            await interaction.followup.send("تعذر نشر الغرفة.", ephemeral=True)
+
+    async def _publish_room_match(self, interaction: discord.Interaction, session: dict) -> None:
+        embed, artwork = await _game_presentation(session, interaction)
+        view = GameBoardView(session)
+        await interaction.message.edit(embed=embed, attachments=[artwork] if artwork else [], view=view)
+        self.bot.add_view(view, message_id=interaction.message.id)
 
     async def _start_duel(
         self,

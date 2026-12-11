@@ -2616,6 +2616,7 @@ def _gaming_cog():
 async def api_guild_gaming(req):
     _, guild = await authorize(req)
     from prime_games.engine import list_active_sessions
+    from prime_games.lobbies import list_lobbies
 
     sessions = await list_active_sessions(guild.id)
     games = [
@@ -2633,6 +2634,7 @@ async def api_guild_gaming(req):
     return web.json_response({
         "scrims": await get_scrims(guild.id),
         "games": games,
+        "arcade_rooms": await list_lobbies(guild.id),
     })
 
 

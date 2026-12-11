@@ -167,9 +167,10 @@ def render_arcade_banner() -> discord.File:
 class ArcadePortalView(discord.ui.View):
     """Interactive game/category/opponent picker for the new arcade entry point."""
 
-    def __init__(self, on_start: StartGameCallback):
+    def __init__(self, on_start: StartGameCallback, *, on_room=None):
         super().__init__(timeout=300)
         self.on_start_game = on_start
+        self.opponent_id = None
         self.category = "all"
         self.selected_game = games_for_category("all")[0].key
         self.category_select = discord.ui.Select(
@@ -222,6 +223,12 @@ class ArcadePortalView(discord.ui.View):
         )
         start.callback = self._start_selected_game
         self.add_item(start)
+        if on_room is not None:
+            room = discord.ui.Button(label="إنشاء غرفة عامة",emoji="👥",style=discord.ButtonStyle.primary,row=3,custom_id="prime:arcade:room")
+            async def open_room(interaction):
+                await on_room(interaction,self.selected_game)
+            room.callback = open_room
+            self.add_item(room)
 
     def _game_options(self) -> list[discord.SelectOption]:
         return [
@@ -254,6 +261,7 @@ class ArcadePortalView(discord.ui.View):
         )
 
     async def _select_opponent(self, interaction: discord.Interaction) -> None:
+        self.opponent_id = self.opponent_select.values[0].id if self.opponent_select.values else None
         await interaction.response.defer()
 
     async def _start_selected_game(self, interaction: discord.Interaction) -> None:
@@ -262,20 +270,15 @@ class ArcadePortalView(discord.ui.View):
                 "تشغيل الألعاب متاح داخل السيرفرات فقط.", ephemeral=True
             )
             return
-        selected = list(self.opponent_select.values or [])
-        if not selected:
+        if self.opponent_id is None:
             await interaction.response.send_message(
                 "اختر خصمك أولاً من القائمة الثالثة.", ephemeral=True
             )
             return
-        chosen = selected[0]
-        opponent = (
-            chosen if isinstance(chosen, discord.Member)
-            else interaction.guild.get_member(int(chosen.id))
-        )
+        opponent = interaction.guild.get_member(int(self.opponent_id))
         if opponent is None:
             try:
-                opponent = await interaction.guild.fetch_member(int(chosen.id))
+                opponent = await interaction.guild.fetch_member(int(self.opponent_id))
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 await interaction.response.send_message(
                     "تعذر العثور على العضو المختار داخل هذا السيرفر.", ephemeral=True

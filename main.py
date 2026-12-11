@@ -349,7 +349,7 @@ class EnterpriseBot(commands.Bot):
             # so unrelated Discord commands stay untouched.
             await publish_command_groups(
                 self,
-                ("game", "tournament", "mafia", "musical_chairs", "roulette_royale", "uno_visual", "buckshot", "bank_heist", "blind_vaults", "connect4_power"),
+                ("game", "arcade", "tournament", "mafia", "musical_chairs", "roulette_royale", "uno_visual", "buckshot", "bank_heist", "blind_vaults", "connect4_power"),
                 guild=self.sync_guild,
             )
 
