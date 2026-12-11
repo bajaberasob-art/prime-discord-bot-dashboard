@@ -211,7 +211,8 @@ class BlindVaults(commands.Cog):
                 if gid in self.games:raise RuntimeError("blind_vaults_already_active")
                 self.games[gid]=g
             f=g.file()
-            try:msg=await si.followup.send("🔐 بدأ مزاد الخزائن!",embed=g.embed(),file=f,view=g.view,wait=True)
+            embed=g.embed();embed.set_image(url=f"attachment://{f.filename}")
+            try:msg=await si.followup.send("🔐 بدأ مزاد الخزائن!",embed=embed,file=f,view=g.view,wait=True)
             finally:f.close()
             await g.start(msg)
         lobby=UniversalLobbyView(i.user,game_name="Blind Vaults Auction",rules="عدد جولات قابل للتخصيص، 3 خزائن. الكنز الأسطوري 3×–4×، الخزنة العادية +20%، والفخ يخسرك المزايدة و3 نقاط. +100/+250/+500؛ المؤقت قابل للتخصيص. لاعب واحد يحصل على تلميح مؤكد كل جولة.",on_start=on_start,min_players=2,max_players=8,timeout=300,avatar_session=getattr(self.bot,"session",None))
