@@ -103,7 +103,7 @@ async def record_round(event_id,round_number,guild_id,game,rows):
     async with connect() as db:
         await db.executemany("""INSERT OR IGNORE INTO prime_arcade_party_scores
             (event_id,round_number,guild_id,user_id,game_key,points) VALUES(?,?,?,?,?,?)""",
-            [(event_id,round_number,guild_id,row[0],game,row[1]) for row in rows])
+            [(event_id,round_number,guild_id,row[0],game,row[1]) for row in rows if row[0]>0])
         await db.commit()
 
 
