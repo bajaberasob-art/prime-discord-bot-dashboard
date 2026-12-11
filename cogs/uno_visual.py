@@ -611,7 +611,8 @@ class VisualUNO(commands.Cog):
             from prime_games.eclipse_multiplayer import uno_snapshot
             image_file = await asyncio.to_thread(_uno_file, uno_snapshot(state), dict(game.avatars),game.studio_profile)
             try:
-                game.message = await lobby_interaction.followup.send(embed=game.embed(), file=image_file, view=game, wait=True)
+                embed=game.embed();embed.set_image(url=f"attachment://{image_file.filename}")
+                game.message = await lobby_interaction.followup.send(embed=embed, file=image_file, view=game, wait=True)
             finally:
                 image_file.close()
             await lobby.stop()
