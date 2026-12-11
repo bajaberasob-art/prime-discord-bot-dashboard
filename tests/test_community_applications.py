@@ -73,10 +73,13 @@ class CommunityApplicationQuestionParserTests(unittest.TestCase):
     def test_question_parser_supports_choice_and_yes_no(self) -> None:
         questions = parse_question_lines(
             "مستواك؟ | choice | required | مبتدئ; متوسط; محترف\n"
-            "هل لديك خبرة؟ | yes_no | optional"
+            "هل لديك خبرة؟ | yes_no | required\n"
+            "اشرح خبرتك | paragraph | required | | depends_on=q2:نعم"
         )
         self.assertEqual(questions[0]["options"], ["مبتدئ", "متوسط", "محترف"])
         self.assertEqual(questions[1]["style"], "yes_no")
+        self.assertEqual(questions[2]["depends_on"], "q2")
+        self.assertEqual(questions[2]["depends_value"], "نعم")
 
     def test_question_parser_rejects_unknown_style(self) -> None:
         with self.assertRaises(ApplicationStoreError):
