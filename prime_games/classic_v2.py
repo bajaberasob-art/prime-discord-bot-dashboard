@@ -85,6 +85,8 @@ def gravity_move(state, players, actor, action):
     power = action.get("arena_power")
     event = ""
     last = None
+    if power and power!="flip":
+        raise ValueError("ability_unavailable")
     if power == "flip":
         used = _use(state, actor, power)
         gravity = "up" if gravity == "down" else "down"
@@ -134,7 +136,7 @@ def reduce_v2(key, state, players, actor, action, legacy):
         next_state = {**state,"arena_used":used,"arena_event":""}
         if key in {"dice","rps"} and power=="heal":
             hp = dict(state["hp"])
-            if hp[uid]>=4 or uid in state.get("committed",[]) or uid in state.get("choices",{}):
+            if hp[uid]>=state.get("max_hp",4) or uid in state.get("committed",[]) or uid in state.get("choices",{}):
                 raise ValueError("ability_unavailable")
             hp[uid]+=1
             next_state.update(hp=hp,arena_event="استعادة قلب")
@@ -188,7 +190,7 @@ def reduce_v2(key, state, players, actor, action, legacy):
             "round":state["round"]+1,"last_round":{"choices":choices,"winner_id":winner,"damage":damage}}
         if winner is not None and hp[str(_other(players,winner))]==0:
             return _transition(ns,winner=winner)
-        if ns["round"]>20:
+        if ns["round"]>state.get("studio_rules",{}).get("round_cap",20):
             return _transition(ns,winner=players[0] if hp[str(players[0])]>hp[str(players[1])] else players[1] if hp[str(players[1])]>hp[str(players[0])] else None,draw=hp[str(players[0])]==hp[str(players[1])])
         return _transition(ns,players[(ns["round"]-1)%2])
     if key=="word" and "answer_text" in action:
@@ -202,7 +204,7 @@ def reduce_v2(key, state, players, actor, action, legacy):
         if ns.get("last_match"):
             ns["scores"]={**ns["scores"],uid:ns["scores"][uid]+ns.get("combo_multiplier",1)}
             ns["arena_event"]="زوج مضاعف"
-    if key=="quiz" and ns.get("last_answer",{}).get("correct"):
+    if key=="quiz" and (ns.get("last_answer") or {}).get("correct") and not power:
         extra=state["questions"][state["question_index"]].get("value",1)-1
         ns["scores"]={**ns["scores"],uid:ns["scores"][uid]+extra}
     if key=="word" and "answer_text" in action:
@@ -215,14 +217,14 @@ def reduce_v2(key, state, players, actor, action, legacy):
             ns["arena_event"]="مكافأة سلسلة الإجابات"
     if key=="dice" and action.get("lock") and not ns.get("committed") and ns.get("last_round"):
         lr=ns["last_round"]; winner=lr.get("winner_id")
-        if winner is not None and lr.get("damage",0)>0 and lr["rolls"][str(winner)]==6:
+        if state.get("studio_rules",{}).get("critical",True) and winner is not None and lr.get("damage",0)>0 and lr["rolls"][str(winner)]==6:
             loser=_other(players,winner)
             ns["hp"]={**ns["hp"],str(loser):max(0,ns["hp"][str(loser)]-1)}
             ns["last_round"]={**lr,"damage":lr["damage"]+1}
             ns["arena_event"]="ضربة حرجة"
             if ns["hp"][str(loser)]==0:
                 return _transition(ns,winner=winner)
-        if ns["round"]>20 and result.winner_id is None:
+        if ns["round"]>state.get("studio_rules",{}).get("round_cap",20) and result.winner_id is None:
             a,b=(ns["hp"][str(p)] for p in players)
             return _transition(ns,winner=players[0] if a>b else players[1] if b>a else None,draw=a==b)
         if result.next_player_id is not None:
