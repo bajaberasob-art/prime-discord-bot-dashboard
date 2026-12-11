@@ -293,6 +293,7 @@ class EnterpriseBot(commands.Bot):
             "cogs.uno_visual",
             "cogs.roulette_royale",
             "cogs.community",
+            "cogs.community_events",
             "cogs.applications",
             "cogs.announcement_reactions",
             "cogs.interactive_info_panel",
