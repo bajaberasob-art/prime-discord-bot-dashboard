@@ -146,6 +146,16 @@ async def ensure_community_application_schema() -> None:
             CREATE INDEX IF NOT EXISTS idx_community_applications_member
             ON community_applications(guild_id, form_id, user_id, created_at DESC)
         """)
+        async with db.execute("PRAGMA table_info(community_applications)") as cursor:
+            application_columns = {row[1] for row in await cursor.fetchall()}
+        for column, definition in (
+            ("questions_snapshot_json", "TEXT DEFAULT NULL"),
+            ("form_name_snapshot", "TEXT DEFAULT NULL"),
+        ):
+            if column not in application_columns:
+                await db.execute(
+                    f"ALTER TABLE community_applications ADD COLUMN {column} {definition}"
+                )
         # Additive reviewer workflow tables. Existing application rows remain intact.
         await db.execute("""
             CREATE TABLE IF NOT EXISTS community_application_scores (
@@ -252,6 +262,58 @@ async def create_application_form(
     result = await get_application_form(int(guild_id), form_id)
     if result is None:
         raise RuntimeError("Application form was inserted but could not be loaded")
+    return result
+
+
+async def update_application_form(
+    guild_id: int,
+    form_id: int,
+    name: str,
+    description: str,
+    review_channel_id: int,
+    accepted_role_id: int | None,
+    cooldown_hours: int,
+    questions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Update a form without rewriting the question/name snapshots on old submissions."""
+    clean_name = str(name or "").strip()
+    clean_description = str(description or "").strip()
+    if not 2 <= len(clean_name) <= 80:
+        raise ApplicationStoreError("اسم النموذج يجب أن يكون بين حرفين و80 حرفاً.")
+    if len(clean_description) > 1000:
+        raise ApplicationStoreError("وصف النموذج يتجاوز 1000 حرف.")
+    if not 0 <= int(cooldown_hours) <= 720:
+        raise ApplicationStoreError("مدة منع إعادة التقديم يجب أن تكون بين 0 و720 ساعة.")
+    normalized = normalize_questions(questions)
+    async with connect() as db:
+        try:
+            cursor = await db.execute(
+                """
+                UPDATE community_application_forms
+                SET name = ?, description = ?, review_channel_id = ?,
+                    accepted_role_id = ?, cooldown_hours = ?, questions_json = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE guild_id = ? AND id = ?
+                """,
+                (
+                    clean_name, clean_description, int(review_channel_id),
+                    int(accepted_role_id) if accepted_role_id else None,
+                    int(cooldown_hours), json.dumps(normalized, ensure_ascii=False),
+                    int(guild_id), int(form_id),
+                ),
+            )
+            changed = cursor.rowcount == 1
+            await cursor.close()
+            if not changed:
+                await db.rollback()
+                raise ApplicationStoreError("نموذج التقديم غير موجود.")
+            await db.commit()
+        except aiosqlite.IntegrityError as error:
+            await db.rollback()
+            raise ApplicationStoreError("يوجد نموذج آخر بالاسم نفسه في هذا السيرفر.") from error
+    result = await get_application_form(int(guild_id), int(form_id))
+    if result is None:
+        raise RuntimeError("Application form was updated but could not be loaded")
     return result
 
 
@@ -366,12 +428,14 @@ async def submit_community_application(
                 """
                 INSERT INTO community_applications
                     (guild_id, form_id, user_id, username, answers_json,
-                     review_channel_id, status)
-                VALUES (?, ?, ?, ?, ?, ?, 'pending')
+                     questions_snapshot_json, form_name_snapshot, review_channel_id, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')
                 """,
                 (
                     int(guild_id), int(form_id), int(user_id), str(username)[:100],
                     json.dumps(clean_answers, ensure_ascii=False),
+                    json.dumps(form["questions"], ensure_ascii=False),
+                    str(form["name"])[:80],
                     int(form["review_channel_id"]),
                 ),
             )
@@ -391,7 +455,9 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
     async with connect(aiosqlite.Row) as db:
         async with db.execute(
             """
-            SELECT a.*, f.name AS form_name, f.questions_json, f.accepted_role_id,
+            SELECT a.*,
+                   COALESCE(NULLIF(a.form_name_snapshot, ''), f.name) AS form_name,
+                   f.questions_json, f.accepted_role_id,
                    f.review_channel_id AS form_review_channel_id
             FROM community_applications a
             JOIN community_application_forms f ON f.id = a.form_id
@@ -405,7 +471,11 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
     item = dict(row)
     try:
         item["answers"] = json.loads(item.pop("answers_json") or "{}")
-        item["questions"] = normalize_questions(json.loads(item.pop("questions_json") or "[]"))
+        snapshot = item.pop("questions_snapshot_json", None)
+        current_questions = item.pop("questions_json", "[]")
+        item["questions"] = normalize_questions(
+            json.loads(snapshot if snapshot else current_questions or "[]")
+        )
     except (json.JSONDecodeError, ApplicationStoreError):
         item["answers"], item["questions"] = {}, []
     item["accepted_role_id"] = int(item["accepted_role_id"]) if item.get("accepted_role_id") is not None else None
@@ -424,7 +494,7 @@ async def list_community_applications(
     safe_limit = max(1, min(int(limit), 100))
     query = """
         SELECT a.id, a.form_id, a.user_id, a.username, a.status, a.created_at,
-               f.name AS form_name
+               COALESCE(NULLIF(a.form_name_snapshot, ''), f.name) AS form_name
         FROM community_applications a
         JOIN community_application_forms f ON f.id = a.form_id
         WHERE a.guild_id = ?
