@@ -1,0 +1,7 @@
+# PRIME Asset Studio / phase V-C
+- Separate authenticated, guild-scoped background and cover slots for the fifteen Eclipse games. Upload PNG/JPEG/WebP/GIF up to 4 MiB, normalize to safe bounded dimensions and at most six GIF frames, 3 MiB stored per slot and 45 MiB per guild.
+- Covers are static 1280×720 and appear in local durable room panels and the live game library. Backgrounds are 1200×760 static or normalized animated GIF; legacy images remain readable.
+- Dashboard previews call the actual renderers with synthetic game state, saved assets and unsaved visual options; no actual match state or player data is used.
+- Opt-in round motion uses bounded GIF with PNG fallback. Classic active boards and seven live engines using frame_file support it; Mafia normal scenes remain static (victory GIF remains supported). Animation affects only unchanged background pixels or a narrow border; it does not animate pieces/cards or continuously re-render game decisions. Frame durations are normalized; original animation timing and animated covers are not preserved.
+- Covers and asset settings are not published outside the guild. Reset removes the slot, including old background data. Existing visual settings and rules are preserved on asset upload.
+- Tests added for storage isolation, GIF/static decoding, all preview renderers and fallback behavior. Live Discord/dashboard checks and performance profiling remain required. No persistence migration or economy changes.
