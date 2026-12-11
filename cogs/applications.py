@@ -151,8 +151,9 @@ class ApplicationSubmissionWizardView(discord.ui.View):
         super().__init__(timeout=900)
         self.form = form
         self.answers = dict(answers or {})
+        self.pages = self._build_pages(form.get("questions", []))
         self.page = max(0, int(page))
-        self.total_pages = max(1, (len(form.get("questions", [])) + 4) // 5)
+        self.total_pages = len(self.pages)
         self._skip_hidden_pages()
         self.continue_button = discord.ui.Button(
             label=self._button_label(),
@@ -161,11 +162,29 @@ class ApplicationSubmissionWizardView(discord.ui.View):
         self.continue_button.callback = self._continue
         self.add_item(self.continue_button)
 
+    @staticmethod
+    def _build_pages(questions: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+        """Keep each page within five fields and put dependent questions after their parent."""
+        pages: list[list[dict[str, Any]]] = []
+        current: list[dict[str, Any]] = []
+        current_keys: set[str] = set()
+        for question in questions:
+            dependency = question.get("depends_on")
+            if current and (len(current) >= 5 or dependency in current_keys):
+                pages.append(current)
+                current = []
+                current_keys = set()
+            current.append(question)
+            current_keys.add(str(question.get("key") or ""))
+        if current:
+            pages.append(current)
+        return pages
+
     def _page_questions(self) -> list[dict[str, Any]]:
-        start = self.page * 5
-        page_questions = self.form.get("questions", [])[start:start + 5]
+        if not 0 <= self.page < self.total_pages:
+            return []
         visible = []
-        for question in page_questions:
+        for question in self.pages[self.page]:
             dependency = question.get("depends_on")
             if (
                 dependency
@@ -179,7 +198,6 @@ class ApplicationSubmissionWizardView(discord.ui.View):
     def _skip_hidden_pages(self) -> None:
         while self.page < self.total_pages and not self._page_questions():
             self.page += 1
-        self.continue_button_label = self._button_label()
 
     def _button_label(self) -> str:
         if self.page <= 0:
