@@ -567,6 +567,8 @@ def _reduce_word_action(state: dict[str, Any], players: list[int], actor_id: int
 
 def _arena_reducer(key, legacy):
     def reduce(state, players, actor, action):
+        from prime_games.studio_rules import check_action
+        check_action(state,action)
         if state.get("arena_v2"):
             from prime_games.classic_v2 import reduce_v2
             return reduce_v2(key, state, players, actor, action, legacy)
