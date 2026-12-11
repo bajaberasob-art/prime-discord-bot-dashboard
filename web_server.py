@@ -2617,6 +2617,8 @@ async def api_guild_gaming(req):
     _, guild = await authorize(req)
     from prime_games.engine import list_active_sessions
     from prime_games.lobbies import list_lobbies
+    from prime_games.arcade_settings import game_settings
+    from prime_games.stats import leaderboard
 
     sessions = await list_active_sessions(guild.id)
     games = [
@@ -2634,8 +2636,49 @@ async def api_guild_gaming(req):
     return web.json_response({
         "scrims": await get_scrims(guild.id),
         "games": games,
-        "arcade_rooms": await list_lobbies(guild.id),
+        "arcade_rooms": [
+            {"id": room["id"], "game_key": room["game_key"], "capacity":room["capacity"],
+             "player_count":len(room["players"]), "host_id":str(room["host_id"]),
+             "channel_id":str(room["channel_id"])}
+            for room in await list_lobbies(guild.id)
+        ],
+        "arcade_settings": await game_settings(guild.id),
+        "arcade_leaderboard": [{**row,"user_id":str(row["user_id"])} for row in await leaderboard(guild.id)],
     })
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/settings')
+async def api_arcade_settings(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.arcade_settings import set_game_enabled
+    body=await read_json_body(req)
+    try:
+        await set_game_enabled(guild.id,str(body.get("game_key","")),body.get("enabled"))
+    except ValueError:
+        return json_error(400,"invalid_game_settings")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/close')
+async def api_arcade_close(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.lobbies import close_lobby_as_manager,get_lobby
+    from prime_games.lobby_ui import lobby_embed
+    body=await read_json_body(req)
+    room_id=str(body.get("room_id",""))
+    if not re.fullmatch(r"[a-f0-9]{24}",room_id):
+        return json_error(400,"invalid_room_id")
+    if not await close_lobby_as_manager(room_id,guild.id):
+        return json_error(409,"room_not_waiting")
+    room=await get_lobby(room_id)
+    try:
+        channel=guild.get_channel(room["channel_id"])
+        if channel and room["message_id"]:
+            message=await channel.fetch_message(room["message_id"])
+            await message.edit(embed=lobby_embed(room,with_image=False),attachments=[],view=None)
+    except (discord.HTTPException,AttributeError):
+        logger.warning("Closed arcade room %s but could not edit its message",room_id)
+    return web.json_response({"ok":True})
 
 
 @routes.post('/api/guild/{guild_id}/gaming/deploy')

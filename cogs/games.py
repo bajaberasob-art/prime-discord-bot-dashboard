@@ -26,6 +26,7 @@ from prime_games.classic_renderer import render_classic_game
 from prime_games.portal import ArcadePortalView, build_portal_embed, render_arcade_banner
 from prime_games.lobbies import ensure_lobby_schema, create_lobby, bind_lobby_message, list_lobbies, close_lobby_as_manager
 from prime_games.lobby_ui import ArcadeLobbyView, lobby_embed, room_file
+from prime_games.stats import player_stats, leaderboard
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
 
@@ -830,7 +831,7 @@ class Games(commands.Cog):
             await interaction.followup.send(
                 embed=build_portal_embed(),
                 file=banner,
-                view=ArcadePortalView(self._start_duel, on_room=self._open_room),
+                view=ArcadePortalView(self._start_duel, on_room=self._open_room, on_stats=self._show_stats, on_rank=self._show_rank),
                 ephemeral=True,
             )
         except Exception:
@@ -883,6 +884,27 @@ class Games(commands.Cog):
                 GameBoardView(session),
                 message_id=int(session["message_id"]),
             )
+
+    async def _show_stats(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return await interaction.response.send_message("الإحصائيات متاحة داخل السيرفر.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        stats=await player_stats(interaction.guild.id,interaction.user.id)
+        embed=discord.Embed(title="PRIME ARCADE | ملف اللاعب",color=0x7459EF)
+        embed.set_author(name=interaction.user.display_name,icon_url=interaction.user.display_avatar.url)
+        for key,label in (("matches","المباريات"),("wins","الانتصارات"),("losses","الخسائر"),("draws","التعادل"),("coins","مكافآت اللعب")):
+            embed.add_field(name=label,value=str(stats[key]))
+        embed.set_footer(text="إحصائيات محرك PRIME ARCADE المحفوظ")
+        await interaction.followup.send(embed=embed,ephemeral=True)
+
+    async def _show_rank(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return await interaction.response.send_message("التصنيف متاح داخل السيرفر.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        rows=await leaderboard(interaction.guild.id)
+        description="\n".join(f"**#{i+1}** <@{row['user_id']}> — {row['wins']} انتصار" for i,row in enumerate(rows))
+        embed=discord.Embed(title="PRIME ARCADE | تصنيف السيرفر",description=description or "لا توجد مباريات مكتملة حتى الآن.",color=0xF1BE55)
+        await interaction.followup.send(embed=embed,ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
 
     async def _open_room(self, interaction: discord.Interaction, game_key: str) -> None:
         if interaction.guild is None or interaction.channel is None:

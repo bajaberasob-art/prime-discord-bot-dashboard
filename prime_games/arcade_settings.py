@@ -1,0 +1,36 @@
+"""Per-guild control for games sharing the durable Arcade engine."""
+from database import connect
+from prime_games.registry import registry
+
+
+async def ensure_settings_table(db):
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS prime_arcade_game_settings (
+            guild_id INTEGER NOT NULL, game_key TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY(guild_id,game_key)
+        )""")
+
+
+async def is_enabled(db,guild_id,game_key):
+    async with db.execute("SELECT enabled FROM prime_arcade_game_settings WHERE guild_id=? AND game_key=?",(guild_id,game_key)) as cur:
+        row=await cur.fetchone()
+    return row is None or bool(row[0])
+
+
+async def game_settings(guild_id):
+    async with connect() as db:
+        async with db.execute("SELECT game_key,enabled FROM prime_arcade_game_settings WHERE guild_id=?",(guild_id,)) as cur:
+            overrides={row[0]:bool(row[1]) for row in await cur.fetchall()}
+    return [{"key":game.key,"name":game.name,"enabled":overrides.get(game.key,True),
+             "min_players":game.min_players,"max_players":game.max_players,"reward_coins":game.reward_coins}
+            for game in registry.all()]
+
+
+async def set_game_enabled(guild_id,game_key,enabled):
+    game=registry.get(game_key)
+    if type(enabled) is not bool:
+        raise ValueError("invalid_enabled")
+    async with connect() as db:
+        await db.execute("INSERT INTO prime_arcade_game_settings(guild_id,game_key,enabled) VALUES(?,?,?) ON CONFLICT(guild_id,game_key) DO UPDATE SET enabled=excluded.enabled",(guild_id,game.key,int(enabled)))
+        await db.commit()

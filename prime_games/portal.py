@@ -169,7 +169,7 @@ def render_arcade_banner() -> discord.File:
 class ArcadePortalView(discord.ui.View):
     """Interactive game/category/opponent picker for the new arcade entry point."""
 
-    def __init__(self, on_start: StartGameCallback, *, on_room=None):
+    def __init__(self, on_start: StartGameCallback, *, on_room=None, on_stats=None, on_rank=None):
         super().__init__(timeout=300)
         self.on_start_game = on_start
         self.opponent_id = None
@@ -231,6 +231,11 @@ class ArcadePortalView(discord.ui.View):
                 await on_room(interaction,self.selected_game)
             room.callback = open_room
             self.add_item(room)
+        for key,label,callback in (("stats","ملف اللاعب",on_stats),("rank","المتصدرون",on_rank)):
+            if callback is not None:
+                button=discord.ui.Button(label=label,style=discord.ButtonStyle.secondary,row=4,custom_id=f"prime:arcade:{key}")
+                button.callback=callback
+                self.add_item(button)
 
     def _game_options(self) -> list[discord.SelectOption]:
         return [

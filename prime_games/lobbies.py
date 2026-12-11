@@ -8,6 +8,7 @@ import aiosqlite
 from database import connect
 from prime_games.engine import get_session
 from prime_games.registry import registry
+from prime_games.arcade_settings import is_enabled
 
 LOBBY_IDLE_HOURS = 24
 
@@ -50,6 +51,9 @@ async def create_lobby(guild_id, channel_id, host_id, game_key, capacity):
         raise ValueError("invalid_lobby")
     lobby_id = secrets.token_hex(12)
     async with connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        if not await is_enabled(db,guild_id,game.key):
+            raise ValueError("game_disabled")
         await db.execute(
             "INSERT INTO prime_arcade_lobbies(id,guild_id,channel_id,host_id,game_key,capacity,players_json) VALUES(?,?,?,?,?,?,?)",
             (lobby_id,guild_id,channel_id,host_id,game.key,capacity,json.dumps([host_id])))
@@ -154,6 +158,8 @@ async def start_lobby(lobby_id, guild_id, actor_id, message_id):
             if lobby["status"] != "waiting" or lobby["expired"]:
                 raise ValueError("lobby_unavailable")
             game = registry.get(lobby["game_key"])
+            if not await is_enabled(db,guild_id,game.key):
+                raise ValueError("game_disabled")
             players = lobby["players"]
             if not game.min_players <= len(players) <= game.max_players:
                 raise ValueError("not_enough_players")

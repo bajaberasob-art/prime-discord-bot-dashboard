@@ -9,6 +9,7 @@ import aiosqlite
 
 from database import connect
 from prime_games.registry import GameTransition, registry
+from prime_games.arcade_settings import ensure_settings_table, is_enabled
 
 logger = logging.getLogger("PrimeGames")
 
@@ -19,6 +20,7 @@ GAME_SESSION_MAX_IDLE_HOURS = 72
 async def ensure_game_schema() -> None:
     """Create additive game tables in PRIME's existing SQLite database."""
     async with connect() as db:
+        await ensure_settings_table(db)
         await db.execute("""
             CREATE TABLE IF NOT EXISTS prime_game_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -159,6 +161,9 @@ async def create_session(
 
     state = game.initial_state(clean_players)
     async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        if not await is_enabled(db, guild_id, game.key):
+            raise ValueError("game_disabled")
         cur = await db.execute(
             """
             INSERT INTO prime_game_sessions

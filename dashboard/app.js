@@ -65,6 +65,9 @@
     ticketPermissions: {},
     gaming: [],
     gameSessions: [],
+    arcadeRooms: [],
+    arcadeSettings: [],
+    arcadeLeaderboard: [],
     clanOps: {
       applications: [],
       roster: [],
@@ -713,7 +716,7 @@
   const viewLabels = {
     overview: { label: "نظرة عامة", icon: "⌂", hint: "مركز القيادة" },
     tickets: { label: "التذاكر", icon: "▣", hint: "Help Desk" },
-    gaming: { label: "السكريمات", icon: "◉", hint: "Gaming Ops" },
+    gaming: { label: "الألعاب والسكريمات", icon: "◉", hint: "PRIME ARCADE" },
     subscriptions: { label: "الاشتراكات", icon: "◈", hint: "Subscription Control" },
     clan: { label: "الكلان والتنافس", icon: "♛", hint: "Clan Ops" },
     broadcast: { label: "استوديو البث", icon: "✦", hint: "Broadcast Studio" },
@@ -6640,7 +6643,41 @@
         ));
       });
     }
+    const rooms = el("div", { class: "gaming-list" });
+    if (!state.arcadeRooms.length) rooms.append(el("p",{class:"muted",text:"لا توجد غرف انتظار نشطة. افتح /arcade من Discord."}));
+    state.arcadeRooms.forEach(room => {
+      const button = el("button",{class:"btn",type:"button",text:"إغلاق الغرفة",onClick:async()=>{
+        if(!confirm("إغلاق غرفة الانتظار؟")) return;
+        try {
+          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/close`,{room_id:room.id});
+          if(!response.ok) {toast("تعذر إغلاق الغرفة");return;}
+          await refreshGaming();
+        } catch(error) {toast("تعذر إغلاق الغرفة");}
+      }});
+      rooms.append(el("article",{class:"overview-panel gaming-card"},
+        el("h3",{text:String(room.game_key).toUpperCase()}),
+        el("p",{class:"muted",text:`${room.player_count}/${room.capacity} لاعب · قناة ${room.channel_id}`}),button));
+    });
+    const controls=el("div",{class:"gaming-list"});
+    state.arcadeSettings.forEach(game=>{
+      const toggle=el("button",{class:"btn",type:"button",text:game.enabled?"إيقاف اللعبة":"تفعيل اللعبة",onClick:async()=>{
+        try {
+          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/settings`,{game_key:game.key,enabled:!game.enabled});
+          if(!response.ok) {toast("تعذر حفظ الإعداد");return;}
+          await refreshGaming();
+        } catch(error) {toast("تعذر حفظ الإعداد");}
+      }});
+      controls.append(el("article",{class:"overview-panel gaming-card"},
+        el("h3",{text:game.name}),
+        el("p",{class:"muted",text:`${game.min_players}–${game.max_players} لاعب · ${game.reward_coins} عملة · ${game.enabled?"مفعلة":"معطلة"}`}),toggle));
+    });
+    const ranks=el("div",{class:"gaming-list"});
+    if(!state.arcadeLeaderboard.length) ranks.append(el("p",{class:"muted",text:"لا توجد نتائج مكتملة بعد"}));
+    state.arcadeLeaderboard.forEach((player,i)=>ranks.append(el("p",{text:`#${i+1} · ${player.user_id} · ${player.wins} انتصار`})));
     return el("section", { id: "view-gaming", class: "gaming-view" },
+      card("PRIME ARCADE · غرف الانتظار", rooms),
+      card("مكتبة الألعاب · التحكم بالتفعيل", controls),
+      card("المتصدرون · محرك الألعاب المحفوظ", ranks),
       el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / GAMING OPS` }), el("h1", { text: "Gaming, Scrims & Esports" }), el("p", { text: "أنشئ لوحات سكريم تفاعلية، راقب الحجوزات، وأرسل بيانات الغرف من مكان واحد." })),
       card("نشر لوحة جديدة", form),
       el("div", { class: "section-intro compact-intro" }, el("h2", { text: "اللوحات المحفوظة" }), el("p", { text: "الحجوزات تُحفظ وتستمر بعد إعادة تشغيل البوت." })),
@@ -6657,6 +6694,9 @@
         const payload = await readJson(response, { scrims: [], games: [] });
         state.gaming = payload.scrims || [];
         state.gameSessions = payload.games || [];
+        state.arcadeRooms = payload.arcade_rooms || [];
+        state.arcadeSettings = payload.arcade_settings || [];
+        state.arcadeLeaderboard = payload.arcade_leaderboard || [];
         if (state.activeView === "gaming") renderPage();
       }
     } catch (error) {
@@ -11463,6 +11503,10 @@
     state.commandSearch = "";
     state.tickets = { active: [], archive: [], kpis: [], canned: [] };
     state.gaming = [];
+    state.gameSessions = [];
+    state.arcadeRooms = [];
+    state.arcadeSettings = [];
+    state.arcadeLeaderboard = [];
     state.clanOps = { applications: [], roster: [], scrims: [], dropdown: { config: {}, categories: [] } };
     state.broadcast = {
       history: [],
@@ -11637,6 +11681,10 @@
       state.stats = stats?.counts ? stats : meta.stats || stats;
       state.actions = actions.actions || [];
       state.gaming = gaming.scrims || [];
+      state.gameSessions = gaming.games || [];
+      state.arcadeRooms = gaming.arcade_rooms || [];
+      state.arcadeSettings = gaming.arcade_settings || [];
+      state.arcadeLeaderboard = gaming.arcade_leaderboard || [];
       state.clanOps = {
         applications: clanApplications.applications || [],
         roster: clanRoster.roster || [],
