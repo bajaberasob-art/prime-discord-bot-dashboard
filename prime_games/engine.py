@@ -158,6 +158,7 @@ async def create_session(
     game_key: str,
     players: list[int],
     xo_mode: str | None = None,
+    modern_classics: bool = False,
 ) -> dict[str, Any]:
     """Create a durable session; attach_message binds it to its Discord message."""
     game = registry.get(game_key)
@@ -174,6 +175,9 @@ async def create_session(
             raise ValueError("invalid_xo_mode")
         from prime_games.xo_tactical import initial_state
         state = initial_state(xo_mode)
+    elif modern_classics:
+        from prime_games.classic_v2 import local_state
+        state = local_state(game, clean_players)
     else:
         state = game.initial_state(clean_players)
     async with connect(aiosqlite.Row) as db:
