@@ -219,6 +219,26 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
             created_by=100,
         )
 
+    async def test_combined_checkout_preserves_guild_member_isolation_and_live_blocks(self):
+        from community_applications_store import get_service_checkout, save_application_draft, set_service_block
+
+        form = await self.create_form()
+        await save_application_draft(700, form["id"], 101, {"experience": "private draft"})
+        loaded, blocked, draft = await get_service_checkout(700, form["id"], 101)
+        self.assertEqual(loaded["id"], form["id"])
+        self.assertFalse(blocked)
+        self.assertEqual(draft, {"experience": "private draft"})
+        self.assertEqual((await get_service_checkout(700, form["id"], 102))[2], {})
+        self.assertEqual(await get_service_checkout(701, form["id"], 101), (None, False, {}))
+        await set_service_block(700, 101, 100, True, "test")
+        self.assertEqual((await get_service_checkout(700, form["id"], 101))[1:], (True, {}))
+        await set_service_block(700, 101, 100, False)
+        await set_application_form_enabled(700, form["id"], False)
+        loaded, blocked, draft = await get_service_checkout(700, form["id"], 101)
+        self.assertFalse(loaded["enabled"])
+        self.assertFalse(blocked)
+        self.assertEqual(draft, {})
+
     async def test_personal_role_request_requires_recorded_role_and_preserves_type(self):
         from community_applications_store import record_personal_role
         questions = [
