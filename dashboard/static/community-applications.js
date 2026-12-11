@@ -495,6 +495,9 @@
       const capacity = el("input", { type: "number", min: "0", max: "100000", value: "0", class: "prime-app-input" });
       const banner = textInput("رابط بانر الخدمة HTTPS", { maxlength: "500" });
       const eventDefaults = {
+        customer_rating: ["رضا العملاء", "★ تقييم تجربة الخدمة", "الخدمة: {service} · {score}/5", "#E6B84E"],
+        dm_approved: ["رسالة قبول خاصة", "✦ تم قبول طلبك", "تهانينا! تم قبول طلبك في {service}.", "#2ECC71"],
+        dm_rejected: ["رسالة رفض خاصة", "نتيجة طلبك", "لم يتم قبول طلبك في {service}.", "#E74C3C"],
         score: ["التقييم", "⭐ تقييم جديد", "تم تقييم الطلب #{request_id} · {service}\nالتقييم: {score}/5", "#F5B942"],
         approved: ["المقبولون", "✦ تم قبول الطلب", "تهانينا {member}! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "#2ECC71"],
         rejected: ["المرفوضون", "✦ نتيجة الطلب", "لم يتم قبول طلب {member} في {service}.\nرقم الطلب: #{request_id}", "#E74C3C"],
@@ -517,7 +520,9 @@
         const thumbnail = textInput("رابط الصورة المصغرة HTTPS", { maxlength: "500" });
         const image = textInput("رابط صورة البانر HTTPS", { maxlength: "500" });
         const preview = el("div", { class: "prime-app-card", "aria-live": "polite" });
+        const fieldRows = el("textarea", { class: "prime-app-textarea", rows: "3", placeholder: "عنوان | قيمة | inline (اختياري) — سطر لكل حقل" });
         const controls = { channel_id: channel, title, description, color, footer, thumbnail, image };
+        const readFields = () => fieldRows.value.split("\n").filter(line => line.trim()).map(line => { const [name, value, inline] = line.split("|").map(part => part.trim()); return {name, value, inline: inline === "inline"}; });
         const update = () => {
           const example = text => text.replace(/\{(member|service|request_id|event|score)\}/g, (_, token) => ({member: "@Member", service: name.value || "خدمة برايم", request_id: "123", event: defaults[0], score: "5"})[token]);
           preview.style.borderInlineStart = "4px solid " + color.value;
@@ -525,20 +530,28 @@
         };
         Object.values(controls).forEach(control => control.addEventListener("input", update));
         name.addEventListener("input", update);
-        eventEditors[key] = { controls, update };
+        eventEditors[key] = { controls, update, readFields, fieldRows };
         eventPanel.append(el("details", { class: "prime-app-workflow" }, el("summary", { text: defaults[0] }),
-          field("قناة الإرسال", channel), field("العنوان", title), field("الوصف", description),
-          field("اللون", color), field("التذييل", footer), field("الصورة المصغرة", thumbnail), field("البانر", image), preview));
+          key.startsWith("dm_") ? null : field("قناة الإرسال", channel), field("العنوان", title), field("الوصف", description),
+          field("اللون", color), field("التذييل", footer), field("الصورة المصغرة", thumbnail), field("البانر", image), field("حقول إضافية (حتى 8)", fieldRows), preview,
+          actionButton("إرسال تجربة إلى الخاص", "secondary", async () => {
+            try {
+              const config = {...Object.fromEntries(Object.entries(controls).map(([field, control]) => [field, control.value])), fields: readFields()};
+              const response = await writeApi(endpoint + "/embed-test", {kind: key, config});
+              toast(response.ok ? "تم إرسال المعاينة إلى الخاص" : "تعذر إرسال المعاينة", response.ok ? "success" : "warn");
+            } catch (_) { toast("تعذر إرسال المعاينة", "warn"); }
+          })));
       });
       const loadNotifications = (settings = {}) => {
         Object.entries(eventEditors).forEach(([key, editor]) => {
           const defaults = eventDefaults[key];
           const values = { channel_id: "", title: defaults[1], description: defaults[2], color: defaults[3], footer: "PRIME • Community Services", thumbnail: "", image: "", ...settings[key] };
           Object.entries(editor.controls).forEach(([field, control]) => { control.value = values[field] || ""; });
+          editor.fieldRows.value = (values.fields || []).map(item => item.name + " | " + item.value + (item.inline ? " | inline" : "")).join("\n");
           editor.update();
         });
       };
-      const readNotifications = () => Object.fromEntries(Object.entries(eventEditors).map(([key, editor]) => [key, Object.fromEntries(Object.entries(editor.controls).map(([field, control]) => [field, control.value]))]));
+      const readNotifications = () => Object.fromEntries(Object.entries(eventEditors).map(([key, editor]) => [key, {...Object.fromEntries(Object.entries(editor.controls).map(([field, control]) => [field, control.value])), fields: editor.readFields()}]));
       loadNotifications();
       questionWrap = el("div", { id: "prime-app-questions", class: "prime-app-question-list" });
       questionCounter = el("span", { class: "prime-app-counter", text: questionDraft.length + "/25 سؤالاً" });
@@ -694,6 +707,12 @@
         el("div", { class: "prime-app-panel-head" },
           el("div", {}, el("span", { class: "prime-app-kicker", text: "YOUR FORMS" }), el("h2", { text: "نماذج السيرفر" })),
           actionButton("تحديث", "quiet", () => refresh(true)),
+          actionButton("نسخة احتياطية JSON", "secondary", () => {
+            const data = forms.map(({name, description, review_channel_id, accepted_role_id, cooldown_hours, questions, service, enabled}) => ({name, description, review_channel_id, accepted_role_id, cooldown_hours, questions, service, enabled}));
+            const url = URL.createObjectURL(new Blob([JSON.stringify({version: 1, forms: data}, null, 2)], {type: "application/json"}));
+            const link = el("a", {href: url, download: "prime-services-" + guildId + ".json"});
+            document.body.append(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+          }),
         ),
         field("نشر لوحة Discord", publishChannel),
         publishPanel,

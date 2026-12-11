@@ -87,6 +87,9 @@ SERVICE_ICONS = ("📋", "👥", "🤝", "🛡️", "🎫", "⭐", "🛒", "💬
 
 
 SERVICE_EVENT_DEFAULTS = {
+    "customer_rating": {"title": "★ تقييم تجربة الخدمة", "description": "الخدمة: {service}\nالطلب: #{request_id}\nالتقييم: {score}/5", "color": "#E6B84E"},
+    "dm_approved": {"title": "✦ تم قبول طلبك", "description": "تهانينا! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}\nقيّم تجربتك عبر /service_rate.", "color": "#2ECC71"},
+    "dm_rejected": {"title": "نتيجة طلبك", "description": "لم يتم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "color": "#E74C3C"},
     "score": {"title": "⭐ تقييم جديد", "description": "تم تقييم الطلب #{request_id} · {service}\nالتقييم: {score}/5", "color": "#F5B942"},
     "approved": {"title": "✦ تم قبول الطلب", "description": "تهانينا {member}! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "color": "#2ECC71"},
     "rejected": {"title": "✦ نتيجة الطلب", "description": "لم يتم قبول طلب {member} في {service}.\nرقم الطلب: #{request_id}", "color": "#E74C3C"},
@@ -107,7 +110,7 @@ def normalize_event_notifications(raw: Any = None) -> dict[str, Any]:
         channel = str(value.get("channel_id") or "")
         if channel and not re.fullmatch(r"[0-9]{15,20}", channel):
             raise ApplicationStoreError("معرّف قناة الإشعار غير صالح.")
-        config = {"channel_id": channel}
+        config = {"channel_id": "" if key.startswith("dm_") else channel}
         for field, limit in (("title", 200), ("description", 2000), ("footer", 200)):
             content = str(value.get(field, defaults.get(field, "PRIME • Community Services")) or "").strip()
             if len(content) > limit or (field == "title" and not content):
@@ -124,6 +127,17 @@ def normalize_event_notifications(raw: Any = None) -> dict[str, Any]:
                 if len(url) > 500 or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
                     raise ApplicationStoreError("رابط الصورة يجب أن يكون HTTPS صالحاً.")
             config[field] = url
+        fields = value.get("fields") or []
+        if not isinstance(fields, list) or len(fields) > 8:
+            raise ApplicationStoreError("يمكن إضافة حتى ثمانية حقول Embed.")
+        config["fields"] = []
+        for entry in fields:
+            if not isinstance(entry, dict):
+                raise ApplicationStoreError("حقل Embed غير صالح.")
+            name, text = str(entry.get("name") or "").strip(), str(entry.get("value") or "").strip()
+            if not 1 <= len(name) <= 100 or not 1 <= len(text) <= 250:
+                raise ApplicationStoreError("عنوان الحقل أو قيمته غير صالح.")
+            config["fields"].append({"name": name, "value": text, "inline": bool(entry.get("inline"))})
         result[key] = config
     return result
 

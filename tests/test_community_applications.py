@@ -76,6 +76,14 @@ class ServiceEventEmbedTests(unittest.TestCase):
         self.assertNotIn("private", str(embed.to_dict()))
         self.assertEqual(configs["score"]["channel_id"], "")
 
+    def test_custom_embed_fields_and_private_templates(self):
+        from community_applications_store import normalize_event_notifications
+        from application_event_embeds import build_service_event_embed
+        config = normalize_event_notifications({"dm_approved": {"fields": [{"name": "طلب", "value": "#{request_id}", "inline": True}]}})["dm_approved"]
+        embed = build_service_event_embed(config, {"id": 7, "user_id": 123, "form_name": "خدمة"}, "قبول")
+        self.assertEqual(embed.fields[0].value, "#7")
+        self.assertEqual(config["channel_id"], "")
+
     def test_invalid_color_channel_and_image_are_rejected(self):
         from community_applications_store import normalize_event_notifications
         for config in ({"color": "red"}, {"channel_id": "bad"}, {"image": "http://example.com/a.png"}):

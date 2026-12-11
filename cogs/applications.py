@@ -10,7 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from application_event_embeds import publish_service_event, retry_due_service_events
+from application_event_embeds import publish_service_event, retry_due_service_events, send_service_decision_dm
 
 from community_applications_store import (
     ApplicationStoreError,
@@ -756,10 +756,7 @@ class Applications(commands.Cog):
             applicant = target_member or guild.get_member(int(application["user_id"]))
             if applicant is None:
                 applicant = await guild.fetch_member(int(application["user_id"]))
-            await applicant.send(
-                f"نتيجة طلبك في {application['form_name']} داخل {guild.name}: "
-                f"{'تم قبول طلبك' if decision == 'approved' else 'نعتذر، لم يتم قبول طلبك'}."
-            )
+            await send_service_decision_dm(guild, application, applicant, decision)
         except (discord.Forbidden, discord.NotFound, discord.HTTPException):
             pass
         await interaction.edit_original_response(
@@ -790,6 +787,7 @@ class Applications(commands.Cog):
         await interaction.edit_original_response(content="شكراً! تم حفظ تقييم تجربتك.")
         application = await get_community_application(interaction.guild_id, application_id)
         if application:
+            await publish_service_event(interaction.guild, application, "customer_rating", "تقييم تجربة الخدمة", score=stars)
             await publish_service_event(interaction.guild, application, "operations", "تقييم تجربة الخدمة", score=stars)
 
     @app_commands.command(name="application_reply", description="الرد على طلب معلومات إضافية")

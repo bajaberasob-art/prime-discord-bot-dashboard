@@ -30,6 +30,8 @@ def build_service_event_embed(config, application, event, *, score=None):
         color=int(config["color"][1:], 16),
         timestamp=discord.utils.utcnow(),
     )
+    for field in config.get("fields", []):
+        embed.add_field(name=render(field["name"], 100), value=render(field["value"], 250), inline=field["inline"])
     if config.get("footer"):
         embed.set_footer(text=render(config["footer"], 2048))
     if config.get("thumbnail"):
@@ -63,7 +65,7 @@ async def deliver_service_event(guild, delivery_id):
         if not isinstance(channel, discord.TextChannel):
             error = "channel_missing"
             return False
-        if kind in {"score", "operations", "rejected"} and channel.permissions_for(guild.default_role).view_channel:
+        if kind in {"score", "operations", "rejected", "customer_rating"} and channel.permissions_for(guild.default_role).view_channel:
             error = "channel_not_private"
             return False
         bot_member = guild.me
@@ -110,3 +112,13 @@ async def retry_due_service_events(bot):
                 await deliver_service_event(guild, row["id"])
             except Exception:
                 logger.exception("Service retry failed: %s", row["id"])
+
+
+async def send_service_decision_dm(guild, application, member, decision):
+    from community_applications_store import normalize_event_notifications
+    form = await get_application_form(guild.id, application["form_id"])
+    settings = form.get("service", {}).get("notifications", {}) if form else {}
+    kind = "dm_approved" if decision == "approved" else "dm_rejected"
+    config = settings.get(kind) or normalize_event_notifications()[kind]
+    await member.send(embed=build_service_event_embed(config, application, decision),
+                      allowed_mentions=discord.AllowedMentions.none())
