@@ -10,6 +10,8 @@ from typing import Any, Callable
 import discord
 from aiohttp import web
 
+from application_event_embeds import publish_service_event
+
 from community_applications_store import (
     ApplicationStoreError,
     abort_application_review,
@@ -35,6 +37,7 @@ from community_applications_store import (
     update_application_interview_status,
     get_application_statistics,
     update_application_form,
+    normalize_service_metadata,
 )
 
 
@@ -45,6 +48,22 @@ def _snowflake(value: Any, label: str, *, optional: bool = False) -> tuple[int |
     if not raw.isdigit() or not 15 <= len(raw) <= 22:
         return None, f"{label} غير صالح"
     return int(raw), None
+
+
+def _validate_event_channels(guild, service, bot_member):
+    if service is None:
+        return
+    for kind, config in normalize_service_metadata(service)["notifications"].items():
+        if not config["channel_id"]:
+            continue
+        channel = guild.get_channel(int(config["channel_id"]))
+        if not isinstance(channel, discord.TextChannel):
+            raise ApplicationStoreError("قناة الإشعار غير موجودة في هذا السيرفر.")
+        if kind in {"score", "operations", "rejected"} and channel.permissions_for(guild.default_role).view_channel:
+            raise ApplicationStoreError("قنوات التقييم والرفض والعمليات يجب أن تكون خاصة.")
+        permissions = channel.permissions_for(bot_member)
+        if not (permissions.view_channel and permissions.send_messages and permissions.embed_links):
+            raise ApplicationStoreError("تحقق من صلاحيات البوت في قناة الإشعار.")
 
 
 def _safe_csv_cell(value: Any) -> str:
@@ -184,6 +203,7 @@ def register_community_application_routes(
             )
 
         try:
+            _validate_event_channels(guild, body.get("service"), bot_member)
             cooldown_hours = int(body.get("cooldown_hours", 72))
             form = await create_application_form(
                 guild_id=guild.id,
@@ -254,6 +274,7 @@ def register_community_application_routes(
             )
 
         try:
+            _validate_event_channels(guild, body.get("service"), bot_member)
             form = await update_application_form(
                 guild_id=guild.id,
                 form_id=form_id,
@@ -341,10 +362,12 @@ def register_community_application_routes(
                                   allowed_mentions=discord.AllowedMentions.none())
             except (discord.HTTPException, TimeoutError):
                 pass
+            await publish_service_event(guild, application, "operations", "طلب معلومات إضافية")
             return web.json_response({"ok": True, "application": await get_community_application(guild.id, application_id)})
         if action == "confirm_payment":
             if not await confirm_application_payment(guild.id, application_id, int(session["id"])):
                 return json_error(409, "payment_not_confirmable")
+            await publish_service_event(guild, application, "operations", "تأكيد الدفع الخارجي")
             return web.json_response({"ok": True, "application": await get_community_application(guild.id, application_id)})
         decision = "approved" if action == "approve" else "rejected"
         if decision == "approved" and application.get("latest_message_kind") == "request":
@@ -403,6 +426,9 @@ def register_community_application_routes(
 
         reviewed = await get_community_application(guild.id, application_id)
         if reviewed:
+            event = "قبول الطلب" if decision == "approved" else "رفض الطلب"
+            await publish_service_event(guild, reviewed, decision, event)
+            await publish_service_event(guild, reviewed, "operations", event)
             channel_id = reviewed.get("review_channel_id")
             message_id = reviewed.get("review_message_id")
             channel = guild.get_channel(int(channel_id)) if channel_id else None
@@ -475,6 +501,10 @@ def register_community_application_routes(
             return json_error(400, "validation", fields={"score": str(error)})
         if not changed:
             return json_error(404, "application_not_scorable")
+        application = await get_community_application(guild.id, application_id)
+        if application:
+            await publish_service_event(guild, application, "score", "تقييم الطلب", score=score)
+            await publish_service_event(guild, application, "operations", "تقييم الطلب")
         return web.json_response({
             "ok": True,
             "scores": await list_application_scores(guild.id, application_id),

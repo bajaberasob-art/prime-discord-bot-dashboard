@@ -216,6 +216,7 @@
       formEditor.currency.value = payment.currency || "";
       formEditor.instructions.value = payment.instructions || "";
       formEditor.paymentUrl.value = payment.url || "";
+      formEditor.loadNotifications(form.service?.notifications || {});
       formEditor.updatePreview();
       renderQuestionRows();
       formEditor.submit.textContent = "حفظ تعديلات النموذج";
@@ -441,6 +442,52 @@
       const currency = textInput("SAR / USD / YER", { maxlength: "3" });
       const instructions = el("textarea", { class: "prime-app-input", maxlength: "500" });
       const paymentUrl = textInput("https://", { maxlength: "500", type: "url" });
+      const eventDefaults = {
+        score: ["التقييم", "⭐ تقييم جديد", "تم تقييم الطلب #{request_id} · {service}\\nالتقييم: {score}/5", "#F5B942"],
+        approved: ["المقبولون", "✦ تم قبول الطلب", "تهانينا {member}! تم قبول طلبك في {service}.\\nرقم الطلب: #{request_id}", "#2ECC71"],
+        rejected: ["المرفوضون", "✦ نتيجة الطلب", "لم يتم قبول طلب {member} في {service}.\\nرقم الطلب: #{request_id}", "#E74C3C"],
+        operations: ["العمليات", "PRIME • سجل العمليات", "العملية: {event}\\nالخدمة: {service}\\nالطلب: #{request_id}", "#5865F2"],
+      };
+      const eventEditors = {};
+      const eventPanel = el("div", { class: "prime-app-panel" },
+        el("h3", { text: "قنوات الإشعارات وتصميم Embed" }),
+        el("p", { text: "التقييم والرفض والعمليات تتطلب قنوات خاصة. القبول قد يظهر اسم العضو في قناة عامة. المتغيرات: {member} {service} {request_id} {event} {score}" }),
+      );
+      Object.entries(eventDefaults).forEach(([key, defaults]) => {
+        const channel = el("select", { class: "prime-app-select" },
+          el("option", { value: "", text: "لا ترسل إشعاراً" }),
+          ...channels.map(item => el("option", { value: item.id, text: "#" + item.name })),
+        );
+        const title = textInput("عنوان الرسالة", { maxlength: "200" });
+        const description = el("textarea", { class: "prime-app-textarea", maxlength: "2000", rows: "4" });
+        const color = el("input", { type: "color", value: defaults[3] });
+        const footer = textInput("تذييل الرسالة", { maxlength: "200" });
+        const thumbnail = textInput("رابط الصورة المصغرة HTTPS", { maxlength: "500" });
+        const image = textInput("رابط صورة البانر HTTPS", { maxlength: "500" });
+        const preview = el("div", { class: "prime-app-card", "aria-live": "polite" });
+        const controls = { channel_id: channel, title, description, color, footer, thumbnail, image };
+        const update = () => {
+          const example = text => text.replace(/\{(member|service|request_id|event|score)\}/g, (_, token) => ({member: "@Member", service: name.value || "خدمة برايم", request_id: "123", event: defaults[0], score: "5"})[token]);
+          preview.style.borderInlineStart = "4px solid " + color.value;
+          preview.replaceChildren(el("strong", { text: example(title.value) }), el("p", { text: example(description.value), style: "white-space:pre-wrap" }), el("small", { text: example(footer.value) }));
+        };
+        Object.values(controls).forEach(control => control.addEventListener("input", update));
+        name.addEventListener("input", update);
+        eventEditors[key] = { controls, update };
+        eventPanel.append(el("details", { class: "prime-app-workflow" }, el("summary", { text: defaults[0] }),
+          field("قناة الإرسال", channel), field("العنوان", title), field("الوصف", description),
+          field("اللون", color), field("التذييل", footer), field("الصورة المصغرة", thumbnail), field("البانر", image), preview));
+      });
+      const loadNotifications = (settings = {}) => {
+        Object.entries(eventEditors).forEach(([key, editor]) => {
+          const defaults = eventDefaults[key];
+          const values = { channel_id: "", title: defaults[1], description: defaults[2], color: defaults[3], footer: "PRIME • Community Services", thumbnail: "", image: "", ...settings[key] };
+          Object.entries(editor.controls).forEach(([field, control]) => { control.value = values[field] || ""; });
+          editor.update();
+        });
+      };
+      const readNotifications = () => Object.fromEntries(Object.entries(eventEditors).map(([key, editor]) => [key, Object.fromEntries(Object.entries(editor.controls).map(([field, control]) => [field, control.value]))]));
+      loadNotifications();
       questionWrap = el("div", { id: "prime-app-questions", class: "prime-app-question-list" });
       questionCounter = el("span", { class: "prime-app-counter", text: questionDraft.length + "/25 سؤالاً" });
       const addQuestion = actionButton("إضافة سؤال", "secondary", () => {
@@ -480,7 +527,7 @@
           accepted_role_id: role.value || null,
           cooldown_hours: Number(cooldown.value),
           questions,
-          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
+          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
         };
         try {
           const target = editingFormId
@@ -554,6 +601,7 @@
         field("رمز العملة", currency),
         field("تعليمات الدفع الخارجي", instructions),
         field("رابط الدفع الخارجي", paymentUrl),
+        eventPanel,
         el("div", { class: "prime-app-form-grid" },
           field("قناة استقبال الطلبات", channel, "يجب أن تكون القناة خاصة بفريق المراجعة"),
           field("رتبة القبول التلقائي", role, "تُمنح بعد قبول الطلب فقط، مع احترام ترتيب رتب Discord"),
@@ -568,7 +616,7 @@
         createButton,
       );
 
-      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, updatePreview, submit: createButton, builder };
+      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, loadNotifications, updatePreview, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),

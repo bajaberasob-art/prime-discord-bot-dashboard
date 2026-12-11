@@ -86,6 +86,48 @@ def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
 SERVICE_ICONS = ("📋", "👥", "🤝", "🛡️", "🎫", "⭐", "🛒", "💬", "🎮")
 
 
+SERVICE_EVENT_DEFAULTS = {
+    "score": {"title": "⭐ تقييم جديد", "description": "تم تقييم الطلب #{request_id} · {service}\nالتقييم: {score}/5", "color": "#F5B942"},
+    "approved": {"title": "✦ تم قبول الطلب", "description": "تهانينا {member}! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "color": "#2ECC71"},
+    "rejected": {"title": "✦ نتيجة الطلب", "description": "لم يتم قبول طلب {member} في {service}.\nرقم الطلب: #{request_id}", "color": "#E74C3C"},
+    "operations": {"title": "PRIME • سجل العمليات", "description": "العملية: {event}\nالخدمة: {service}\nالطلب: #{request_id}", "color": "#5865F2"},
+}
+
+
+def normalize_event_notifications(raw: Any = None) -> dict[str, Any]:
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict) or any(key not in SERVICE_EVENT_DEFAULTS for key in raw):
+        raise ApplicationStoreError("إعدادات قنوات الإشعارات غير صالحة.")
+    result = {}
+    for key, defaults in SERVICE_EVENT_DEFAULTS.items():
+        value = raw.get(key, {})
+        if not isinstance(value, dict):
+            raise ApplicationStoreError("إعدادات رسالة الإشعار غير صالحة.")
+        channel = str(value.get("channel_id") or "")
+        if channel and not re.fullmatch(r"[0-9]{15,20}", channel):
+            raise ApplicationStoreError("معرّف قناة الإشعار غير صالح.")
+        config = {"channel_id": channel}
+        for field, limit in (("title", 200), ("description", 2000), ("footer", 200)):
+            content = str(value.get(field, defaults.get(field, "PRIME • Community Services")) or "").strip()
+            if len(content) > limit or (field == "title" and not content):
+                raise ApplicationStoreError("عنوان أو نص رسالة الإشعار غير صالح.")
+            config[field] = content
+        color = str(value.get("color") or defaults["color"])
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            raise ApplicationStoreError("لون رسالة الإشعار غير صالح.")
+        config["color"] = color
+        for field in ("thumbnail", "image"):
+            url = str(value.get(field) or "").strip()
+            if url:
+                parsed = urlsplit(url)
+                if len(url) > 500 or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                    raise ApplicationStoreError("رابط الصورة يجب أن يكون HTTPS صالحاً.")
+            config[field] = url
+        result[key] = config
+    return result
+
+
 def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
     if raw is None:
         raw = {}
@@ -124,7 +166,7 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
         normalized_payment.update(amount=format(Decimal(amount).normalize(), "f"), currency=currency,
                                   instructions=instructions, url=url)
     return {"icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
-            "payment": normalized_payment}
+            "payment": normalized_payment, "notifications": normalize_event_notifications(raw.get("notifications"))}
 
 
 PAYMENT_REFERENCE_KEY = "prime_payment_reference"

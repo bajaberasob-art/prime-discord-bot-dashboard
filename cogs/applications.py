@@ -10,6 +10,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from application_event_embeds import publish_service_event
+
 from community_applications_store import (
     ApplicationStoreError,
     abort_application_review,
@@ -324,6 +326,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
             content=f"تم استلام طلبك رقم #{application['id']}. ستصلك نتيجة المراجعة عبر رسالة خاصة."
         )
         published = await cog.publish_application_for_review(interaction, self.form, application)
+        await publish_service_event(interaction.guild, application, "operations", "استلام طلب جديد")
         if not published:
             await interaction.followup.send(
                 "تم حفظ طلبك بنجاح، لكن تعذر نشره في قناة المراجعة. "
@@ -525,6 +528,10 @@ class ApplicationReviewView(discord.ui.View):
             return await interaction.response.send_message("تحتاج صلاحية إدارة السيرفر.", ephemeral=True)
         changed = await confirm_application_payment(interaction.guild_id, self.application_id, interaction.user.id)
         await interaction.response.send_message("تم تسجيل تحقق الدفع اليدوي." if changed else "لا يوجد دفع قابل للتأكيد لهذا الطلب.", ephemeral=True)
+        if changed:
+            application = await get_community_application(interaction.guild_id, self.application_id)
+            if application:
+                await publish_service_event(interaction.guild, application, "operations", "تأكيد الدفع الخارجي")
 
     async def _approve(self, interaction: discord.Interaction) -> None:
         cog = interaction.client.get_cog("Applications")
@@ -688,6 +695,9 @@ class Applications(commands.Cog):
                 content="فشلت المراجعة ولم يُسجّل القرار. أعد المحاولة بعد التأكد من صلاحيات PRIME."
             )
 
+        event = "قبول الطلب" if decision == "approved" else "رفض الطلب"
+        await publish_service_event(guild, application, decision, event)
+        await publish_service_event(guild, application, "operations", event)
         if interaction.message is not None:
             embed = interaction.message.embeds[0] if interaction.message.embeds else discord.Embed()
             embed.color = discord.Color.green() if decision == "approved" else discord.Color.red()
@@ -743,6 +753,8 @@ class Applications(commands.Cog):
                 except discord.HTTPException:
                     pass
         await interaction.edit_original_response(content="تم حفظ ردك وإتاحته لفريق المراجعة.")
+        if application:
+            await publish_service_event(interaction.guild, application, "operations", "رد العضو على طلب المعلومات")
 
     @app_commands.command(name="application_history", description="عرض رسائل طلبك الخاصة")
     @app_commands.guild_only()
