@@ -14,6 +14,7 @@ from prime_games.cosmetics import ensure_cosmetics_schema
 from prime_games.world import ensure_world_schema
 from prime_games.tournament_bridge import ensure_tournament_link_schema,advance_linked_bracket
 from prime_games.rewards import ensure_reward_schema,reward_for,remaining_budget,MAX_DAILY_GAME_REWARD_COINS
+from prime_games.party_core import ensure_party_schema
 
 logger = logging.getLogger("PrimeGames")
 
@@ -25,6 +26,7 @@ async def ensure_game_schema() -> None:
     async with connect() as db:
         await ensure_settings_table(db)
         await ensure_reward_schema(db)
+        await ensure_party_schema(db)
         await ensure_cosmetics_schema(db)
         await ensure_world_schema(db)
         await ensure_tournament_link_schema(db)

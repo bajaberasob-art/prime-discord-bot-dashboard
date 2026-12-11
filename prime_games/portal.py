@@ -263,7 +263,7 @@ class ArcadePortalView(discord.ui.View):
             quick.callback=join
             self.add_item(quick)
         if on_legacy is not None:
-            live=discord.ui.Button(label='الألعاب الجماعية',emoji='🎲',style=discord.ButtonStyle.secondary,row=3,custom_id='prime:arcade:live')
+            live=discord.ui.Button(label='ألعاب الروم والجماعية',emoji='🎲',style=discord.ButtonStyle.secondary,row=3,custom_id='prime:arcade:live')
             live.callback=on_legacy
             self.add_item(live)
         for key,label,callback in (("stats","ملف اللاعب",on_stats),("rank","المتصدرون",on_rank),("practice","تدريب AI",on_practice),("shop","المتجر",on_shop),("world","العالمي",on_world)):

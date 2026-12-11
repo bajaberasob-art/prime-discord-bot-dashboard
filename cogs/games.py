@@ -35,6 +35,7 @@ from prime_games.cosmetics import equipped_cosmetic
 from prime_games.shop_ui import open_shop
 from prime_games.world_ui import open_world
 from prime_games.legacy_ui import open_legacy_library
+from prime_games.party_ui import PartyRuntime,open_party_menu
 from prime_games.tournament_bridge import create_bracket_session,pending_auto_matches
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
@@ -846,6 +847,7 @@ class Games(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.party=PartyRuntime()
 
     async def _send_arcade_portal(self, interaction: discord.Interaction) -> None:
         """Open the new visual arcade hub without removing legacy /game commands."""
@@ -856,7 +858,7 @@ class Games(commands.Cog):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop,on_world=open_world,on_legacy=open_legacy_library)
+            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop,on_world=open_world,on_legacy=self._open_party)
             banner=await asyncio.to_thread(render_arcade_banner)
             await interaction.followup.send(
                 embed=build_portal_embed(game_key=view.selected_game,reward_coins=await get_reward(interaction.guild.id,view.selected_game)),
@@ -920,6 +922,7 @@ class Games(commands.Cog):
 
     def cog_unload(self):
         self.auto_publish_matches.cancel()
+        self.party.cancel_all()
 
     @tasks.loop(seconds=60)
     async def auto_publish_matches(self):
@@ -1232,6 +1235,23 @@ class Games(commands.Cog):
         except ValueError as error:
             messages={"already_claimed":"استلمت هذه المكافأة اليوم.","mission_disabled":"لا توجد مكافأة مفعلة لهذا التحدي.","mission_incomplete":"أكمل التحدي أولاً.","daily_cap":"وصلت إلى حد مكافآت اللعب خلال 24 ساعة."}
             await interaction.followup.send(messages.get(str(error),"تعذر استلام المكافأة."),ephemeral=True)
+
+    async def _open_party(self,interaction):
+        await open_party_menu(interaction,self.party)
+
+    @commands.Cog.listener()
+    async def on_message(self,message):
+        await self.party.on_message(message)
+
+    @game.command(name="party",description="ألعاب الروم السريعة والخرائط والأعلام")
+    @app_commands.guild_only()
+    async def party_menu(self,interaction:discord.Interaction) -> None:
+        await self._open_party(interaction)
+
+    @game.command(name="party_stop",description="إيقاف فعالية ألعاب الروم")
+    @app_commands.guild_only()
+    async def party_stop(self,interaction:discord.Interaction) -> None:
+        await self.party.stop(interaction)
 
     @game.command(name="world",description="مواجهة عالمية خاصة مع لاعب من سيرفر آخر")
     @app_commands.guild_only()
