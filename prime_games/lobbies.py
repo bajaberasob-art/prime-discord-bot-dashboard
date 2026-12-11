@@ -184,12 +184,8 @@ async def start_lobby(lobby_id, guild_id, actor_id, message_id):
             players = lobby["players"]
             if not game.min_players <= len(players) <= game.max_players:
                 raise ValueError("not_enough_players")
-            if game.key == "xo":
-                from prime_games.xo_tactical import initial_state
-                state = initial_state("tactical")
-            else:
-                from prime_games.classic_v2 import local_state
-                state = local_state(game, players)
+            from prime_games.studio import local_rules
+            state=await local_rules(db,guild_id,game,players)
             cur = await db.execute("""
                 INSERT INTO prime_game_sessions
                     (guild_id,channel_id,message_id,game_key,players_json,state_json,current_player_id,status)
