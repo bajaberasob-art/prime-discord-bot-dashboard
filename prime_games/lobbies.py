@@ -188,7 +188,8 @@ async def start_lobby(lobby_id, guild_id, actor_id, message_id):
                 from prime_games.xo_tactical import initial_state
                 state = initial_state("tactical")
             else:
-                state = game.initial_state(players)
+                from prime_games.classic_v2 import local_state
+                state = local_state(game, players)
             cur = await db.execute("""
                 INSERT INTO prime_game_sessions
                     (guild_id,channel_id,message_id,game_key,players_json,state_json,current_player_id,status)
