@@ -41,20 +41,31 @@ def parse_question_lines(raw: str) -> list[dict[str, Any]]:
         label = parts[0]
         style = parts[1].lower() if len(parts) > 1 and parts[1] else "paragraph"
         required_token = parts[2].lower() if len(parts) > 2 and parts[2] else "required"
-        if style not in {"short", "paragraph"}:
+        if style not in {"short", "paragraph", "choice", "yes_no"}:
             raise ApplicationStoreError(
-                f"نوع السؤال غير صحيح في «{label[:35]}». استخدم short أو paragraph."
+                f"نوع السؤال غير صحيح في «{label[:35]}». استخدم short أو paragraph أو choice أو yes_no."
             )
         if required_token not in {"required", "optional"}:
             raise ApplicationStoreError(
                 f"تحديد الإلزام غير صحيح في «{label[:35]}». استخدم required أو optional."
             )
+        options = []
+        if style == "choice":
+            options = list(dict.fromkeys(
+                item.strip()[:80] for item in (parts[3].split(";") if len(parts) > 3 else [])
+                if item.strip()
+            ))
+            if not 2 <= len(options) <= 10:
+                raise ApplicationStoreError(
+                    f"سؤال الاختيار «{label[:35]}» يحتاج خيارين إلى عشرة بعد علامة | الرابعة."
+                )
         questions.append({
             "key": f"q{len(questions) + 1}",
             "label": label,
             "style": style,
             "required": required_token == "required",
-            "max_length": 200 if style == "short" else 1000,
+            "max_length": 200 if style in {"short", "choice", "yes_no"} else 1000,
+            "options": options,
         })
     return questions
 
@@ -122,11 +133,15 @@ class ApplicationSubmissionModal(discord.ui.Modal):
         for question in form["questions"][:5]:
             field = discord.ui.TextInput(
                 label=question["label"][:45],
-                placeholder=question.get("placeholder") or None,
+                placeholder=(
+                    question.get("placeholder")
+                    or ("الخيارات: " + " / ".join(question.get("options", [])) if question["style"] == "choice"
+                        else "اكتب نعم أو لا" if question["style"] == "yes_no" else None)
+                ),
                 style=(
-                    discord.TextStyle.short
-                    if question["style"] == "short"
-                    else discord.TextStyle.paragraph
+                    discord.TextStyle.paragraph
+                    if question["style"] == "paragraph"
+                    else discord.TextStyle.short
                 ),
                 required=bool(question["required"]),
                 max_length=int(question["max_length"]),
