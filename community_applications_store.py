@@ -51,6 +51,12 @@ def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
             raise ApplicationStoreError(f"الشرط في السؤال «{label}» يجب أن يعتمد على سؤال سابق.")
         if depends_on and not depends_value:
             raise ApplicationStoreError(f"حدد الإجابة التي تُظهر السؤال المشروط «{label}».")
+        if depends_on:
+            parent = next((item for item in questions if item["key"] == depends_on), None)
+            if parent and parent["style"] == "choice" and depends_value not in parent.get("options", []):
+                raise ApplicationStoreError(f"قيمة الشرط للسؤال «{label}» ليست ضمن خيارات السؤال السابق.")
+            if parent and parent["style"] == "yes_no" and depends_value.casefold() not in {"نعم", "لا", "yes", "no"}:
+                raise ApplicationStoreError(f"قيمة الشرط للسؤال «{label}» يجب أن تكون نعم أو لا.")
         options: list[str] = []
         if style == "choice":
             raw_options = raw.get("options", [])
