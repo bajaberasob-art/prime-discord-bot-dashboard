@@ -23,6 +23,7 @@ from community_applications_store import (
     list_application_audit,
     list_application_interviews,
     list_application_scores,
+    get_application_reviewer,
     record_application_audit,
     schedule_application_interview,
     score_community_application,
@@ -354,6 +355,7 @@ def register_community_application_routes(
             return json_error(404, "application_not_found")
         return web.json_response({
             "scores": await list_application_scores(guild.id, application_id),
+            "assigned_reviewer_id": await get_application_reviewer(guild.id, application_id),
             "interviews": await list_application_interviews(guild.id, application_id),
             "audit": await list_application_audit(guild.id, application_id),
         })
