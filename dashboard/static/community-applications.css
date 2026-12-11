@@ -385,3 +385,5 @@
   gap: 8px;
 }
 .prime-app-interview-row p { flex: 1 1 100%; }
+
+.prime-app-ai-review{margin-top:12px;padding:14px;border:1px solid rgba(125,211,252,.24);border-radius:14px;background:rgba(14,165,233,.07);white-space:pre-wrap;line-height:1.8}.prime-app-ai-review:empty{display:none}.prime-app-ai-review strong{display:block;color:#7dd3fc;margin-bottom:6px}.prime-app-ai-review p{margin:0;overflow-wrap:anywhere}.prime-app-ai-review small{display:block;margin-top:10px;color:var(--muted,#9baac0)}.prime-app-ai-review.is-loading{opacity:.7}
