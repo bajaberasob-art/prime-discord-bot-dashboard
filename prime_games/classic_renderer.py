@@ -35,7 +35,7 @@ async def render_classic_game(
     """Fetch player avatars concurrently and offload Pillow drawing from the event loop."""
     key = str(session.get("game_key") or "xo")
     players = [int(value) for value in session.get("players") or []]
-    if key != "crystal":
+    if key not in {"crystal","math","sequence","color"}:
         players = players[:2]
     names = [_player_name(guild, user_id) for user_id in players]
 
@@ -49,6 +49,9 @@ async def render_classic_game(
         )
 
     avatars = await asyncio.gather(*(load_avatar(user_id) for user_id in players))
+    if key in {"math","sequence","color"}:
+        from prime_games.challenge_renderer import render_challenge
+        return await asyncio.to_thread(render_challenge,session,names,avatars)
     if key == "crystal":
         from prime_games.crystal_renderer import render_crystal_clash
         return await asyncio.to_thread(render_crystal_clash, session, names, avatars)

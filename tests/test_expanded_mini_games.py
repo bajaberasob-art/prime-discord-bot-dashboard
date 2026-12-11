@@ -8,10 +8,10 @@ class ExpandedMiniGameTests(unittest.TestCase):
     def setUp(self):
         self.players = [1101, 2202]
 
-    def test_registry_exposes_all_eight_playable_games(self):
+    def test_registry_exposes_all_eleven_playable_games(self):
         self.assertEqual(
             {game.key for game in registry.all()},
-            {"xo", "connect4", "rps", "quiz", "memory", "dice", "word", "crystal"},
+            {"xo", "connect4", "rps", "quiz", "memory", "dice", "word", "crystal", "math", "sequence", "color"},
         )
         self.assertEqual(registry.get("xo").reward_coins, 25)
         self.assertEqual(registry.get("connect4").reward_coins, 20)

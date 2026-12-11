@@ -5,6 +5,9 @@ from game_engine import _font,draw_arabic_text,image_to_file
 from prime_games.registry import registry
 
 STYLE={
+    "math":("MATH DUEL","#FFB45E"),
+    "sequence":("SEQUENCE RUSH","#81A8FF"),
+    "color":("COLOR CIPHER","#A78BFA"),
     "xo":("INFINITE XO","#36E4D6"),
     "connect4":("CONNECT FOUR","#F6C453"),
     "rps":("TACTICAL DUEL","#FF7A99"),
@@ -57,6 +60,12 @@ def render_game_cover(key):
                 draw.text((cx,cy),"?",font=_font(30,True),fill=accent,anchor="mm")
             else:
                 draw.ellipse((cx-21,cy-21,cx+21,cy+21),outline=accent,width=5)
+    elif key in {"math","sequence","color"}:
+        for i,token in enumerate({"math":["+","−","×","="],"sequence":["2","4","8","?"],"color":["A1","B2","C3","D4"]}[key]):
+            x=710+(i%2)*145;y=115+(i//2)*145
+            tone=["#FF6482","#5B9BFF","#47D8A1","#FFD365"][i] if key=="color" else accent
+            draw.rounded_rectangle((x,y,x+125,y+125),radius=24,fill="#18263B",outline=tone,width=5)
+            draw.text((x+62,y+62),token,font=_font(45,True),fill=tone,anchor="mm")
     elif key=="dice":
         for x,y in [(720,160),(865,260)]:
             draw.rounded_rectangle((x,y,x+140,y+140),radius=27,fill="#17233C",outline=accent,width=5)

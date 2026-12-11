@@ -600,3 +600,14 @@ registry.register(GameDefinition(
     key="crystal", name="صراع الكريستال", min_players=2, max_players=6,
     reward_coins=20, initial_state=_initial_crystal, reduce_action=_reduce_crystal,
 ))
+
+
+# Skill challenge games use a common reducer, independent puzzle modules.
+from prime_games import math_duel, sequence_rush, color_cipher
+for _key,_name,_module in (
+    ("math","مبارزة الحساب",math_duel),
+    ("sequence","تحدي المتتاليات",sequence_rush),
+    ("color","شفرة الألوان",color_cipher),
+):
+    registry.register(GameDefinition(key=_key,name=_name,min_players=2,max_players=4,
+        reward_coins=10,initial_state=_module.initial_state,reduce_action=_module.reduce_action))

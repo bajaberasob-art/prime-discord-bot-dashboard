@@ -35,6 +35,9 @@ from cogs.card_generator import generate_xo_game_card
 logger = logging.getLogger("PrimeGamesCog")
 
 _GAME_TITLES = {
+    "math":"PRIME · مبارزة الحساب",
+    "sequence":"PRIME · تحدي المتتاليات",
+    "color":"PRIME · شفرة الألوان",
     "crystal": "💎 PRIME · صراع الكريستال",
     "xo": "🎮 PRIME · XO",
     "connect4": "🔴 PRIME · أربعة على التوالي",
@@ -70,7 +73,17 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
     description = ""
     color = 0x7C3AED
 
-    if game_key == "crystal":
+    if game_key in {"math","sequence","color"}:
+        scores=state.get("scores",{})
+        description="\n".join(f"<@{uid}>: **{scores.get(str(uid),0)}** نقطة" for uid in players)
+        index=state.get("round",0)
+        puzzles=state.get("puzzles",[])
+        if status=="active" and index<len(puzzles):
+            puzzle=puzzles[index]
+            description+=f"\n\n**{puzzle['prompt']}**\nالدور: <@{session.get('current_player_id')}>"
+            if game_key=="color":
+                description+="\n"+" · ".join(f"{item['name']}: {item['code']}" for item in puzzle["legend"])
+    elif game_key == "crystal":
         scores = state.get("scores", {})
         description = "اختر بلورة من اللوحة. كل بلورة مجاورة تملكها تضيف نقطة إضافية.\\n".replace("\\n","\n")
         description += "\n".join(f"<@{uid}>: **{scores.get(str(uid),0)}** نقطة" for uid in players)
@@ -416,7 +429,15 @@ class GameBoardView(discord.ui.View):
         state = session.get("state") or {}
         terminal = session.get("status") != "active"
 
-        if self.game_key == "crystal":
+        if self.game_key in {"math","sequence","color"}:
+            index=state.get("round",0)
+            puzzles=state.get("puzzles",[])
+            if index<len(puzzles):
+                for i,option in enumerate(puzzles[index]["options"]):
+                    button=discord.ui.Button(label=str(option),style=discord.ButtonStyle.primary,row=0,disabled=terminal,custom_id=f"primegame:{self.game_key}:{self.session_id}:{session['version']}:{i}")
+                    button.callback=self._move({"answer":i,"expected_version":session["version"]})
+                    self.add_item(button)
+        elif self.game_key == "crystal":
             for index,owner in enumerate(state.get("owners", [])):
                 button = discord.ui.Button(
                     label=f"{index+1} · {state['values'][index]}",
