@@ -3710,6 +3710,7 @@ async def api_guild_gaming(req):
     from prime_games.lobbies import list_lobbies
     from prime_games.arcade_settings import game_settings
     from prime_games.studio import profiles as studio_profiles
+    from prime_games.ai_policy import all_policies as ai_policies
     from prime_games.rewards import get_mission_policy
     from prime_games.party_core import settings as party_settings,party_ranks
     from prime_games.game_catalog import catalog as arcade_catalog
@@ -3743,6 +3744,7 @@ async def api_guild_gaming(req):
         ],
         "arcade_settings": await game_settings(guild.id),
         "arcade_studio": await studio_profiles(guild.id),
+        "arcade_ai": await ai_policies(guild.id),
         "arcade_missions":await get_mission_policy(guild.id),
         "arcade_party":await party_settings(guild.id),
         "arcade_geo":await geo_settings(guild.id),
@@ -3846,6 +3848,18 @@ async def api_arcade_preview(req):
         return web.json_response({"ok":True,"mime":mime,"data":base64.b64encode(data).decode("ascii")})
     except (ValueError,TypeError) as error:
         return json_error(400,str(error))
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/ai')
+async def api_arcade_ai(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.ai_policy import save
+    body=await read_json_body(req)
+    try:
+        result=await save(guild.id,body.get("family"),body.get("key"),body)
+        return web.json_response({"ok":True,"policy":result})
+    except (ValueError,TypeError):
+        return json_error(400,"invalid_ai_policy")
 
 
 @routes.post('/api/guild/{guild_id}/gaming/arcade/reward')
