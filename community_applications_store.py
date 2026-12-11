@@ -117,6 +117,65 @@ async def ensure_community_application_schema() -> None:
             CREATE INDEX IF NOT EXISTS idx_community_applications_member
             ON community_applications(guild_id, form_id, user_id, created_at DESC)
         """)
+        # Additive reviewer workflow tables. Existing application rows remain intact.
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_application_scores (
+                guild_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL,
+                reviewer_id INTEGER NOT NULL,
+                score INTEGER NOT NULL CHECK(score BETWEEN 1 AND 5),
+                feedback TEXT NOT NULL DEFAULT '',
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(guild_id, application_id, reviewer_id),
+                FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_application_interviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL,
+                scheduled_at TEXT NOT NULL,
+                location TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'scheduled'
+                    CHECK(status IN ('scheduled', 'completed', 'cancelled')),
+                created_by INTEGER NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_community_application_interviews_queue
+            ON community_application_interviews(guild_id, scheduled_at, status)
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_application_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL,
+                actor_id INTEGER NOT NULL,
+                action TEXT NOT NULL,
+                details_json TEXT NOT NULL DEFAULT '{}',
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("""
+            CREATE INDEX IF NOT EXISTS idx_community_application_audit_history
+            ON community_application_audit(guild_id, application_id, created_at DESC)
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_application_reviewer_assignments (
+                guild_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL,
+                reviewer_id INTEGER NOT NULL,
+                assigned_by INTEGER NOT NULL,
+                assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(guild_id, application_id),
+                FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
+            )
+        """)
         await db.commit()
 
 
@@ -431,6 +490,188 @@ async def abort_application_review(
             WHERE guild_id = ? AND id = ? AND status = 'reviewing' AND reviewed_by = ?
             """,
             (int(guild_id), int(application_id), int(reviewer_id)),
+        )
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed
+
+
+
+async def record_application_audit(
+    guild_id: int, application_id: int, actor_id: int, action: str,
+    details: dict[str, Any] | None = None,
+) -> None:
+    """Append an immutable, guild-scoped application workflow audit event."""
+    async with connect() as db:
+        await db.execute(
+            """INSERT INTO community_application_audit
+               (guild_id, application_id, actor_id, action, details_json)
+               VALUES (?, ?, ?, ?, ?)""",
+            (int(guild_id), int(application_id), int(actor_id), str(action)[:60],
+             json.dumps(details or {}, ensure_ascii=False)[:8000]),
+        )
+        await db.commit()
+
+
+async def list_application_audit(guild_id: int, application_id: int, limit: int = 50) -> list[dict[str, Any]]:
+    safe_limit = max(1, min(int(limit), 100))
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT actor_id, action, details_json, created_at
+               FROM community_application_audit
+               WHERE guild_id = ? AND application_id = ?
+               ORDER BY id DESC LIMIT ?""",
+            (int(guild_id), int(application_id), safe_limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["details"] = json.loads(item.pop("details_json") or "{}")
+        except json.JSONDecodeError:
+            item["details"] = {}
+        result.append(item)
+    return result
+
+
+async def set_application_reviewer(
+    guild_id: int, application_id: int, reviewer_id: int, assigned_by: int,
+) -> bool:
+    async with connect() as db:
+        cursor = await db.execute(
+            """INSERT INTO community_application_reviewer_assignments
+               (guild_id, application_id, reviewer_id, assigned_by)
+               SELECT ?, ?, ?, ?
+               WHERE EXISTS (
+                   SELECT 1 FROM community_applications
+                   WHERE guild_id = ? AND id = ? AND status IN ('pending', 'reviewing')
+               )
+               ON CONFLICT(guild_id, application_id) DO UPDATE SET
+                   reviewer_id = excluded.reviewer_id,
+                   assigned_by = excluded.assigned_by,
+                   assigned_at = CURRENT_TIMESTAMP""",
+            (int(guild_id), int(application_id), int(reviewer_id), int(assigned_by),
+             int(guild_id), int(application_id)),
+        )
+        changed = cursor.rowcount > 0
+        await cursor.close()
+        await db.commit()
+    if changed:
+        await record_application_audit(
+            guild_id, application_id, assigned_by, "reviewer_assigned",
+            {"reviewer_id": int(reviewer_id)},
+        )
+    return changed
+
+
+async def score_community_application(
+    guild_id: int, application_id: int, reviewer_id: int, score: int, feedback: str = "",
+) -> bool:
+    value = int(score)
+    if not 1 <= value <= 5:
+        raise ApplicationStoreError("التقييم يجب أن يكون من 1 إلى 5.")
+    if len(str(feedback or "")) > 1000:
+        raise ApplicationStoreError("الملاحظات تتجاوز 1000 حرف.")
+    async with connect() as db:
+        cursor = await db.execute(
+            """INSERT INTO community_application_scores
+               (guild_id, application_id, reviewer_id, score, feedback)
+               SELECT ?, ?, ?, ?, ?
+               WHERE EXISTS (
+                   SELECT 1 FROM community_applications
+                   WHERE guild_id = ? AND id = ? AND status IN ('pending', 'reviewing')
+               )
+               ON CONFLICT(guild_id, application_id, reviewer_id) DO UPDATE SET
+                   score = excluded.score, feedback = excluded.feedback,
+                   updated_at = CURRENT_TIMESTAMP""",
+            (int(guild_id), int(application_id), int(reviewer_id), value,
+             str(feedback or "").strip(), int(guild_id), int(application_id)),
+        )
+        changed = cursor.rowcount > 0
+        await cursor.close()
+        await db.commit()
+    if changed:
+        await record_application_audit(
+            guild_id, application_id, reviewer_id, "application_scored",
+            {"score": value},
+        )
+    return changed
+
+
+async def list_application_scores(guild_id: int, application_id: int) -> list[dict[str, Any]]:
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT reviewer_id, score, feedback, updated_at
+               FROM community_application_scores
+               WHERE guild_id = ? AND application_id = ?
+               ORDER BY updated_at DESC""",
+            (int(guild_id), int(application_id)),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
+async def schedule_application_interview(
+    guild_id: int, application_id: int, scheduled_at: str,
+    created_by: int, location: str = "", notes: str = "",
+) -> int:
+    timestamp = str(scheduled_at or "").strip()
+    if not timestamp or len(timestamp) > 40:
+        raise ApplicationStoreError("موعد المقابلة غير صالح.")
+    if len(str(location or "")) > 200 or len(str(notes or "")) > 1000:
+        raise ApplicationStoreError("تفاصيل المقابلة تتجاوز الحد المسموح.")
+    async with connect() as db:
+        cursor = await db.execute(
+            """INSERT INTO community_application_interviews
+               (guild_id, application_id, scheduled_at, location, notes, created_by)
+               SELECT ?, ?, ?, ?, ?, ?
+               WHERE EXISTS (
+                   SELECT 1 FROM community_applications
+                   WHERE guild_id = ? AND id = ? AND status IN ('pending', 'reviewing')
+               )""",
+            (int(guild_id), int(application_id), timestamp, str(location or "").strip(),
+             str(notes or "").strip(), int(created_by), int(guild_id), int(application_id)),
+        )
+        interview_id = int(cursor.lastrowid or 0)
+        await cursor.close()
+        await db.commit()
+    if interview_id:
+        await record_application_audit(
+            guild_id, application_id, created_by, "interview_scheduled",
+            {"interview_id": interview_id, "scheduled_at": timestamp},
+        )
+        return interview_id
+    raise ApplicationStoreError("لا يمكن جدولة مقابلة لطلب غير موجود أو تمت مراجعته.")
+
+
+async def list_application_interviews(guild_id: int, application_id: int | None = None) -> list[dict[str, Any]]:
+    query = """SELECT id, application_id, scheduled_at, location, notes, status,
+                      created_by, created_at
+               FROM community_application_interviews WHERE guild_id = ?"""
+    params: list[Any] = [int(guild_id)]
+    if application_id is not None:
+        query += " AND application_id = ?"
+        params.append(int(application_id))
+    query += " ORDER BY scheduled_at ASC, id DESC LIMIT 100"
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(query, tuple(params)) as cursor:
+            rows = await cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
+async def update_application_interview_status(
+    guild_id: int, interview_id: int, status: str, actor_id: int,
+) -> bool:
+    normalized = str(status or "").lower()
+    if normalized not in {"completed", "cancelled"}:
+        raise ApplicationStoreError("حالة المقابلة غير صالحة.")
+    async with connect() as db:
+        cursor = await db.execute(
+            """UPDATE community_application_interviews SET status = ?
+               WHERE guild_id = ? AND id = ? AND status = 'scheduled'""",
+            (normalized, int(guild_id), int(interview_id)),
         )
         changed = cursor.rowcount == 1
         await cursor.close()
