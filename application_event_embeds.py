@@ -6,7 +6,8 @@ import re
 
 import discord
 
-from community_applications_store import get_application_form
+from community_applications_store import (get_application_form, get_community_application, enqueue_service_delivery,
+    claim_service_delivery, finish_service_delivery, list_service_deliveries)
 
 logger = logging.getLogger(__name__)
 
@@ -38,34 +39,74 @@ def build_service_event_embed(config, application, event, *, score=None):
     return embed
 
 
-async def publish_service_event(guild, application, kind, event, *, score=None):
-    """Never send answers, notes or payment references to event channels.
-
-    Use current destinations so revoked channels are not reused for old requests.
-    An announcement failure must not reverse a recorded application decision.
-    """
+async def deliver_service_event(guild, delivery_id):
+    row = await claim_service_delivery(delivery_id)
+    if not row:
+        return False
+    status, error = "retry", ""
     try:
-        form = await get_application_form(guild.id, application["form_id"])
-        if not form:
+        if guild.id != row["guild_id"]:
+            error = "guild_mismatch"
             return False
+        application = await get_community_application(guild.id, row["application_id"])
+        form = await get_application_form(guild.id, application["form_id"]) if application else None
+        if not form:
+            status = "skipped"
+            return False
+        kind = row["kind"]
         config = form.get("service", {}).get("notifications", {}).get(kind, {})
         channel_id = config.get("channel_id")
         if not channel_id:
+            status = "skipped"
             return True
         channel = guild.get_channel(int(channel_id))
         if not isinstance(channel, discord.TextChannel):
+            error = "channel_missing"
             return False
         if kind in {"score", "operations", "rejected"} and channel.permissions_for(guild.default_role).view_channel:
+            error = "channel_not_private"
             return False
         bot_member = guild.me
         if bot_member is None:
+            error = "bot_unavailable"
             return False
         permissions = channel.permissions_for(bot_member)
         if not (permissions.view_channel and permissions.send_messages and permissions.embed_links):
+            error = "missing_permissions"
             return False
-        await channel.send(embed=build_service_event_embed(config, application, event, score=score),
-                           allowed_mentions=discord.AllowedMentions.none())
+        embed = build_service_event_embed(config, application, row["event"], score=row["score"])
+        # Unknown transport outcomes are not retried: a message may already exist.
+        status = "uncertain"
+        try:
+            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        except (discord.Forbidden, discord.NotFound):
+            status, error = "retry", "discord_permission_or_channel"
+            return False
+        status = "sent"
         return True
     except Exception:
-        logger.exception("Service event announcement failed: %s / %s", kind, application.get("id"))
+        error = "delivery_error"
+        logger.exception("Service delivery failed: %s", delivery_id)
         return False
+    finally:
+        await finish_service_delivery(delivery_id, status, error)
+
+
+async def publish_service_event(guild, application, kind, event, *, score=None):
+    """Record intent before attempting delivery, without reversing a recorded decision."""
+    try:
+        delivery_id = await enqueue_service_delivery(guild.id, application["id"], kind, event, score)
+        return bool(delivery_id and await deliver_service_event(guild, delivery_id))
+    except Exception:
+        logger.exception("Service event enqueue failed: %s", application.get("id"))
+        return False
+
+
+async def retry_due_service_events(bot):
+    for row in await list_service_deliveries(due=True):
+        guild = bot.get_guild(row["guild_id"])
+        if guild:
+            try:
+                await deliver_service_event(guild, row["id"])
+            except Exception:
+                logger.exception("Service retry failed: %s", row["id"])

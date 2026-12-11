@@ -8,9 +8,9 @@ from typing import Any
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
-from application_event_embeds import publish_service_event
+from application_event_embeds import publish_service_event, retry_due_service_events
 
 from community_applications_store import (
     ApplicationStoreError,
@@ -576,6 +576,23 @@ class ApplicationReviewView(discord.ui.View):
 class Applications(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+
+    async def cog_load(self):
+        self.service_delivery_worker.start()
+
+    async def cog_unload(self):
+        self.service_delivery_worker.cancel()
+
+    @tasks.loop(minutes=2)
+    async def service_delivery_worker(self):
+        try:
+            await retry_due_service_events(self.bot)
+        except Exception:
+            logger.exception("Service delivery worker failed")
+
+    @service_delivery_worker.before_loop
+    async def before_service_delivery_worker(self):
+        await self.bot.wait_until_ready()
 
     async def publish_application_for_review(
         self,

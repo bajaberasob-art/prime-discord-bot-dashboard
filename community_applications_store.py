@@ -349,6 +349,17 @@ async def ensure_community_application_schema() -> None:
                 FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
             )
         """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_service_deliveries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL, kind TEXT NOT NULL, event TEXT NOT NULL,
+                score INTEGER, status TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_service_delivery_queue ON community_service_deliveries(status, updated_at)")
         # Additive reviewer workflow tables. Existing application rows remain intact.
         await db.execute("""
             CREATE TABLE IF NOT EXISTS community_application_scores (
@@ -1296,3 +1307,66 @@ async def get_application_statistics(guild_id: int) -> dict[str, int]:
         if row["status"] in result:
             result[row["status"]] = int(row["total"])
     return result
+
+
+async def enqueue_service_delivery(guild_id, application_id, kind, event, score=None):
+    if kind not in SERVICE_EVENT_DEFAULTS:
+        raise ApplicationStoreError("نوع الإشعار غير صالح.")
+    async with connect() as db:
+        cursor = await db.execute("""INSERT INTO community_service_deliveries(guild_id,application_id,kind,event,score)
+            SELECT guild_id,id,?,?,? FROM community_applications WHERE guild_id=? AND id=?""",
+            (kind, str(event)[:100], score, int(guild_id), int(application_id)))
+        delivery_id = cursor.lastrowid if cursor.rowcount == 1 else None
+        await cursor.close()
+        await db.commit()
+    return delivery_id
+
+
+async def claim_service_delivery(delivery_id):
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        cursor = await db.execute("""UPDATE community_service_deliveries SET status='sending',
+            attempts=attempts+1, updated_at=CURRENT_TIMESTAMP WHERE id=?
+            AND status IN ('pending','retry') AND attempts<5""", (int(delivery_id),))
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        if not changed:
+            await db.rollback()
+            return None
+        async with db.execute("SELECT * FROM community_service_deliveries WHERE id=?", (int(delivery_id),)) as cursor:
+            row = dict(await cursor.fetchone())
+        await db.commit()
+    return row
+
+
+async def finish_service_delivery(delivery_id, status, error=""):
+    if status not in {"sent", "retry", "uncertain", "skipped"}:
+        raise ValueError("invalid delivery status")
+    async with connect() as db:
+        await db.execute("""UPDATE community_service_deliveries SET status=?,error=?,updated_at=CURRENT_TIMESTAMP
+            WHERE id=? AND status='sending'""", (status, str(error)[:100], int(delivery_id)))
+        await db.commit()
+
+
+async def list_service_deliveries(guild_id=None, *, due=False):
+    query = "SELECT * FROM community_service_deliveries WHERE 1=1"
+    args = []
+    if guild_id is not None:
+        query += " AND guild_id=?"
+        args.append(int(guild_id))
+    if due:
+        query += " AND (status='pending' OR (status='retry' AND attempts<5 AND updated_at<=datetime('now','-2 minutes')))"
+    query += " ORDER BY id " + ("ASC" if due else "DESC") + " LIMIT 100"
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(query, tuple(args)) as cursor:
+            return [dict(row) for row in await cursor.fetchall()]
+
+
+async def reset_service_delivery(guild_id, delivery_id):
+    async with connect() as db:
+        cursor = await db.execute("""UPDATE community_service_deliveries SET status='pending',attempts=0,error='',updated_at=CURRENT_TIMESTAMP
+            WHERE guild_id=? AND id=? AND status='retry'""", (int(guild_id), int(delivery_id)))
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed

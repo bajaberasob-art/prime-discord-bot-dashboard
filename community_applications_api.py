@@ -41,6 +41,8 @@ from community_applications_store import (
     record_external_refund,
     set_application_priority,
     get_service_analytics,
+    list_service_deliveries,
+    reset_service_delivery,
 )
 
 
@@ -590,6 +592,20 @@ def register_community_application_routes(
         if not changed:
             return json_error(404, "interview_not_found_or_already_updated")
         return web.json_response({"ok": True, "status": status})
+
+    @routes.get("/api/guild/{guild_id}/applications/deliveries")
+    @routes.get("/api/guilds/{guild_id}/applications/deliveries")
+    async def applications_deliveries(req):
+        _, guild = await authorize(req)
+        return web.json_response({"deliveries": await list_service_deliveries(guild.id)})
+
+    @routes.post("/api/guild/{guild_id}/applications/deliveries/{delivery_id}/retry")
+    @routes.post("/api/guilds/{guild_id}/applications/deliveries/{delivery_id}/retry")
+    async def applications_delivery_retry(req):
+        _, guild = await authorize(req, write=True)
+        if not await reset_service_delivery(guild.id, int(req.match_info["delivery_id"])):
+            return json_error(409, "delivery_not_retryable")
+        return web.json_response({"ok": True})
 
     @routes.get("/api/guild/{guild_id}/applications/insights")
     @routes.get("/api/guilds/{guild_id}/applications/insights")

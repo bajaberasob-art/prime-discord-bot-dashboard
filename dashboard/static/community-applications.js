@@ -437,6 +437,25 @@
         ...Object.entries(insights?.services?.payments || {}).map(([currency, totals]) => metric("مدفوعات مؤكدة / مستردة " + currency, totals.confirmed + " / " + totals.refunded)),
       );
 
+      const deliveryPanel = el("details", { class: "prime-app-panel" }, el("summary", { text: "سجل إرسال الإشعارات وإعادة المحاولة" }));
+      const deliveryList = el("div", { class: "prime-app-list" });
+      async function loadDeliveries() {
+        try {
+          const response = await api(endpoint + "/deliveries", { cache: "no-store" });
+          const data = await readJson(response, {});
+          if (!response.ok) throw Error("deliveries");
+          deliveryList.replaceChildren(...(data.deliveries || []).map(item => el("div", { class: "prime-app-card" },
+            el("p", { text: "#" + item.application_id + " · " + item.event + " · " + item.status + " · " + item.attempts + " محاولة" }),
+            item.error ? el("small", { text: item.error }) : null,
+            item.status === "retry" ? actionButton("إعادة المحاولة", "secondary", async () => {
+              const result = await writeApi(endpoint + "/deliveries/" + item.id + "/retry", {});
+              if (!result.ok) return toast("تعذر إعادة المحاولة", "warn");
+              await loadDeliveries();
+            }) : null)));
+        } catch (_) { deliveryList.textContent = "تعذر تحميل سجل الإرسال"; }
+      }
+      deliveryPanel.append(actionButton("تحديث السجل", "secondary", loadDeliveries), deliveryList);
+      deliveryPanel.addEventListener("toggle", () => { if (deliveryPanel.open) loadDeliveries(); });
       const name = textInput("مثال: التقديم للإدارة", { maxlength: "80", required: true });
       name.id = "prime-app-form-name";
       const description = el("textarea", {
@@ -705,7 +724,7 @@
         queue,
       );
 
-      host.append(intro, metrics, el("div", { class: "prime-app-workspace" }, builder, formPanel), queuePanel);
+      host.append(intro, metrics, deliveryPanel, el("div", { class: "prime-app-workspace" }, builder, formPanel), queuePanel);
     }
 
     async function refresh(force = false) {
