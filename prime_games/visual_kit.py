@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFilter, ImageColor, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageColor, ImageOps, ImageChops
 from prime_games.studio import ACTIVE_PROFILE
 from game_engine import draw_arabic_text, fit_text, draw_status_avatar
 
@@ -122,6 +122,8 @@ def scene(key,session,*,title=None,subtitle=None):
                 image=Image.blend(image,art,.19)
         except (OSError,ValueError):
             pass
+    # Internal metadata survives Pillow resize; it is not written as PNG text.
+    image.info["_eclipse_scene"]=(key,theme)
     d=ImageDraw.Draw(image)
     text(d,(36,34),"PRIME / ARCADE",17,theme.accent,width=220,bold=True,anchor="lm")
     text(d,(1164,34),f"SESSION #{session.get('id','—')}",16,MUTED,width=225,anchor="rm")
@@ -198,4 +200,50 @@ def victory_gif(image,max_bytes=3*1024*1024):
     frames[0].save(buffer,format="GIF",save_all=True,append_images=frames[1:],
                    duration=[150,150,150,150,150,900],loop=0,disposal=2,optimize=True)
     data=buffer.getvalue()
+    return data if len(data)<=max_bytes else None
+
+
+def round_gif(image,max_bytes=3*1024*1024):
+    """Opt-in animation of unchanged background pixels; never redraw game state."""
+    settings=ACTIVE_PROFILE.get() or {}
+    if not settings.get("round_motion") or not settings.get("motion",True):
+        return None
+    raw=settings.get("background")
+    meta=image.info.get("_eclipse_scene")
+    base=image.convert("RGB")
+    if base.width>1200:
+        base.thumbnail((1200,850))
+    base=base.resize((900,570),Image.Resampling.LANCZOS)
+    frames=[]
+    if raw and meta:
+        key,theme=meta
+        with Image.open(io.BytesIO(raw)) as source:
+            if getattr(source,"n_frames",1)>1:
+                def backdrop():
+                    art=ImageOps.fit(source.convert("RGBA"),(WIDTH,HEIGHT))
+                    mixed=Image.blend(_backdrop(key,theme),art,.19).convert("RGB")
+                    return mixed.resize(image.size,Image.Resampling.LANCZOS)
+                initial=backdrop()
+                diff=ImageChops.difference(image.convert("RGB"),initial)
+                a,b,c=diff.split()
+                mask=ImageChops.lighter(ImageChops.lighter(a,b),c).point(lambda v:255 if v==0 else 0)
+                mask=mask.filter(ImageFilter.MinFilter(5)).resize(base.size,Image.Resampling.NEAREST)
+                if mask.getbbox():
+                    for i in range(min(6,source.n_frames)):
+                        source.seek(i)
+                        other=backdrop().resize(base.size,Image.Resampling.LANCZOS)
+                        frames.append(Image.composite(other,base,mask))
+    if not frames:
+        # A narrow transition border, leaving all public game information intact.
+        for i in range(4):
+            frame=base.copy()
+            d=ImageDraw.Draw(frame)
+            x=20+i*210
+            d.line((x,7,min(880,x+190),7),fill=GOLD,width=3)
+            frames.append(frame)
+    frames=[frame.quantize(colors=128) for frame in frames]
+    output=io.BytesIO()
+    frames[0].save(output,"GIF",save_all=True,append_images=frames[1:],duration=220,
+                   loop=0,disposal=2,optimize=True)
+    data=output.getvalue()
     return data if len(data)<=max_bytes else None
