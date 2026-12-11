@@ -219,6 +219,37 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
             created_by=100,
         )
 
+    async def test_personal_role_request_requires_recorded_role_and_preserves_type(self):
+        from community_applications_store import record_personal_role
+        questions = [
+            {"key": "personal_role_name", "label": "اسم الرتبة", "style": "short", "required": True, "max_length": 60},
+            {"key": "personal_role_color", "label": "لون الرتبة", "style": "short", "required": True, "max_length": 7},
+        ]
+        form = await create_application_form(700, "رتبة شخصية", "اختر اسمك ولونك", 800, None, 0, questions, 100, service={"kind": "personal_role"})
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(700, form["id"], 101, "member", {"personal_role_name": "@everyone", "personal_role_color": "#123456"})
+        application = await submit_community_application(700, form["id"], 101, "member", {"personal_role_name": "Abdullah", "personal_role_color": "#123456"})
+        self.assertEqual(application["service_kind_snapshot"], "personal_role")
+        self.assertTrue(await begin_application_review(700, application["id"], 100))
+        self.assertFalse(await finish_application_review(700, application["id"], 100, "approved"))
+        self.assertTrue(await record_personal_role(700, application["id"], 100, 999))
+        self.assertFalse(await record_personal_role(700, application["id"], 100, 998))
+        self.assertTrue(await finish_application_review(700, application["id"], 100, "approved", role_added=True))
+        saved = await get_community_application(700, application["id"])
+        self.assertEqual(saved["personal_role_id"], "999")
+        self.assertEqual(saved["status"], "approved")
+
+    async def test_role_sale_requires_a_selected_role_and_rejects_stale_delivery(self):
+        questions = [{"key": "note", "label": "ملاحظات", "style": "short", "required": False}]
+        with self.assertRaises(ApplicationStoreError):
+            await create_application_form(700, "VIP", "", 800, None, 0, questions, 100, service={"kind": "role_sale"})
+        form = await create_application_form(700, "VIP", "", 800, 900, 0, questions, 100, service={"kind": "role_sale"})
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(700, form["id"], 101, "member", {}, expected_delivery=("role_sale", 901))
+        application = await submit_community_application(700, form["id"], 101, "member", {}, expected_delivery=("role_sale", 900))
+        self.assertEqual(application["service_kind_snapshot"], "role_sale")
+        self.assertEqual(application["accepted_role_id"], 900)
+
     async def test_information_request_is_private_and_blocks_approval_until_reply(self) -> None:
         from community_applications_store import add_application_message, list_application_messages
         form = await self.create_form()
