@@ -2618,6 +2618,7 @@ async def api_guild_gaming(req):
     from prime_games.engine import list_active_sessions
     from prime_games.lobbies import list_lobbies
     from prime_games.arcade_settings import game_settings
+    from prime_games.studio import profiles as studio_profiles
     from prime_games.rewards import get_mission_policy
     from prime_games.party_core import settings as party_settings,party_ranks
     from prime_games.game_catalog import catalog as arcade_catalog
@@ -2650,6 +2651,7 @@ async def api_guild_gaming(req):
             for room in await list_lobbies(guild.id)
         ],
         "arcade_settings": await game_settings(guild.id),
+        "arcade_studio": await studio_profiles(guild.id),
         "arcade_missions":await get_mission_policy(guild.id),
         "arcade_party":await party_settings(guild.id),
         "arcade_geo":await geo_settings(guild.id),
@@ -2685,6 +2687,18 @@ async def api_arcade_catalog(req):
     except ValueError as error:
         return json_error(400,str(error))
     return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/studio')
+async def api_arcade_studio(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.studio import save_profile
+    body=await read_json_body(req)
+    try:
+        result=await save_profile(guild.id,body.get("game_key"),body)
+    except (ValueError,TypeError) as error:
+        return json_error(400,str(error))
+    return web.json_response({"ok":True,"profile":result})
 
 
 @routes.post('/api/guild/{guild_id}/gaming/arcade/reward')
