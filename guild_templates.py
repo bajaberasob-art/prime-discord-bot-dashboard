@@ -164,7 +164,7 @@ def register_routes(routes, *, authorize, read_json_body, json_error):
         try:
             item = await create_template(
                 guild.id, int(session["id"]), body.get("name", ""),
-                body.get("description", ""), body.get("shared", False),
+                body.get("description", ""), body.get("shared") is True,
             )
             return web.json_response({"ok": True, "template": item}, status=201)
         except GuildTemplateError as error:
@@ -175,14 +175,16 @@ def register_routes(routes, *, authorize, read_json_body, json_error):
 
     @routes.post("/api/guild/{guild_id}/templates/{template_id}/apply")
     async def templates_apply(req: web.Request):
-        _, guild = await authorize(req, write=True, management_tier="admin")
+        session, guild = await authorize(req, write=True, management_tier="admin")
         try:
             template_id = int(req.match_info["template_id"])
             body = await read_json_body(req)
+            if not isinstance(body, dict):
+                return json_error(400, "validation")
             expected_revision = int(body.get("revision"))
         except (KeyError, TypeError, ValueError, AttributeError, UnicodeDecodeError):
             return json_error(400, "validation")
-        item = await get_template(template_id, int((await authorize(req))[0]["id"]))
+        item = await get_template(template_id, int(session["id"]))
         if not item:
             return json_error(404, "template_not_found")
         safe = portable_settings(item.get("settings", {}))
