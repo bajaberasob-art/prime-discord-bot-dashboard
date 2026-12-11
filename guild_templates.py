@@ -23,6 +23,7 @@ from database import (
 )
 
 logger = logging.getLogger(__name__)
+MAX_TEMPLATES_PER_USER = 50
 PORTABLE_SETTING_KEYS = frozenset({
     "prefix",
     "welcome_enabled", "leave_enabled", "welcome_dm_enabled",
@@ -105,16 +106,30 @@ async def create_template(guild_id: int, actor_id: int, name: str,
     snapshot = await get_guild_settings(int(guild_id))
     safe = portable_settings(snapshot.get("settings", {}))
     async with connect(aiosqlite.Row) as db:
-        cursor = await db.execute(
-            """INSERT INTO prime_guild_templates
-               (created_by, source_guild_id, name, description, shared, settings_json)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (int(actor_id), int(guild_id), clean_name, clean_description,
-             int(bool(shared)), json.dumps(safe, ensure_ascii=False)),
-        )
-        template_id = int(cursor.lastrowid)
-        await cursor.close()
-        await db.commit()
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            async with db.execute(
+                "SELECT COUNT(*) FROM prime_guild_templates WHERE created_by = ?",
+                (int(actor_id),),
+            ) as cursor:
+                count = int((await cursor.fetchone())[0] or 0)
+            if count >= MAX_TEMPLATES_PER_USER:
+                raise GuildTemplateError(
+                    f"وصلت إلى الحد الأقصى وهو {MAX_TEMPLATES_PER_USER} قالباً لكل مستخدم."
+                )
+            cursor = await db.execute(
+                """INSERT INTO prime_guild_templates
+                   (created_by, source_guild_id, name, description, shared, settings_json)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (int(actor_id), int(guild_id), clean_name, clean_description,
+                 int(bool(shared)), json.dumps(safe, ensure_ascii=False)),
+            )
+            template_id = int(cursor.lastrowid)
+            await cursor.close()
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
     return await get_template(template_id, int(actor_id))
 
 
