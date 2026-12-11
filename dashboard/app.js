@@ -6673,13 +6673,33 @@
       onError: event => { event.currentTarget.remove(); },
     });
     const controls=el("div",{class:"gaming-list"});
-    state.arcadeSettings.forEach(game=>{
-      const toggle=el("button",{class:"btn",type:"button",text:game.enabled?"إيقاف اللعبة":"تفعيل اللعبة",onClick:async()=>{
-        try {
-          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/settings`,{game_key:game.key,enabled:!game.enabled});
-          if(!response.ok) {toast("تعذر حفظ الإعداد");return;}
+    const search=el("input",{type:"search",placeholder:"ابحث عن لعبة أو اختصار..."});
+    const family=el("select",{},...[[ "all","كل الألعاب"],["live","الجماعية"],["room","غرف المنافسات"],["party","ألعاب الروم"]].map(([value,text])=>el("option",{value,text})));
+    const gameCards=[];
+    const filterGames=()=>gameCards.forEach(({card,game})=>{
+      const q=search.value.trim().toLowerCase();
+      card.hidden=(family.value!=="all"&&game.family!==family.value)||Boolean(q&&![game.name,game.key,...game.aliases].join(" ").toLowerCase().includes(q));
+      card.style.display=card.hidden?"none":"";
+    });
+    search.addEventListener("input",filterGames);
+    family.addEventListener("change",filterGames);
+    controls.append(el("div",{},search,family),el("p",{class:"muted",text:"الاختصارات تفصل بفاصلة، والنقطة تضاف تلقائياً. اتركها فارغة لإيقاف تشغيل اللعبة بالاختصار فقط. تعطيل اللعبة يمنع بدء مباريات جديدة، دون حذف السجلات."}));
+    [...state.arcadeSettings,...state.arcadePartyGames.map(g=>({...g,runtime:"party"}))].forEach(game=>{
+      const name=el("input",{type:"text",maxLength:64,value:game.name});
+      const aliases=el("input",{type:"text",value:(game.aliases||[]).map(a=>"."+a).join("، "),placeholder:".مافيا، .mafia"});
+      const enabled=el("input",{type:"checkbox",checked:game.enabled});
+      const save=el("button",{class:"btn",type:"button",text:"حفظ اللعبة",onClick:async()=>{
+        const list=aliases.value.split(/[,،]/).map(x=>x.trim().replace(/^\./,"")).filter(Boolean);
+        if(!name.value.trim()||name.value.trim().length>64||list.length>8)return toast("تحقق من الاسم والاختصارات (8 كحد أقصى)");
+        try{
+          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/catalog`,{family:game.family,game_key:game.key,name:name.value.trim(),aliases:list,enabled:enabled.checked});
+          if(!response.ok)return toast("تعذر الحفظ: تحقق من الاسم أو تعارض الاختصارات");
           await refreshGaming();
-        } catch(error) {toast("تعذر حفظ الإعداد");}
+        }catch(error){toast("تعذر حفظ اللعبة");}
+      }});
+      const reset=el("button",{class:"btn",type:"button",text:"استعادة الاسم والاختصارات الأصلية",onClick:()=>{
+        name.value=game.default_name;
+        aliases.value=game.default_aliases.map(a=>"."+a).join("، ");
       }});
       const rewardInput=el("input",{type:"number",min:0,max:100,step:1,value:game.reward_coins??0,"aria-label":"مكافأة الفوز"});
       const rewardSave=el("button",{class:"btn",type:"button",text:"حفظ المكافأة",onClick:async()=>{
@@ -6691,10 +6711,11 @@
           await refreshGaming();
         }catch(error){toast("تعذر حفظ المكافأة");}
       }});
-      controls.append(el("article",{class:"overview-panel gaming-card"},
-        arcadeBanner(game.key, game.name),
+      const gameCard=el("article",{class:"overview-panel gaming-card"},
+        game.runtime==="party"?null:arcadeBanner(game.key, game.name),
         el("h3",{text:game.name}),
-        el("p",{class:"muted",text:`${game.min_players}–${game.max_players} لاعب · ${game.runtime==="realtime"?"محرك لحظي":game.reward_coins+" عملة"} · ${game.enabled?"مفعلة":"معطلة"}`}),toggle,game.runtime==="durable"?el("div",{},el("label",{}, "مكافأة الفوز",rewardInput),rewardSave):null));
+        el("p",{class:"muted",text:`${game.runtime==="party"?"ألعاب الروم":game.min_players+"–"+game.max_players+" لاعب"} · ${game.enabled?"مفعلة":"معطلة"}`}),el("label",{},"اسم اللعبة",name),el("label",{},"الاختصارات",aliases),el("label",{},enabled," تفعيل اللعبة"),save,reset,game.runtime==="durable"?el("div",{},el("label",{}, "مكافأة الفوز",rewardInput),rewardSave):null);
+      gameCards.push({card:gameCard,game});controls.append(gameCard);
     });
     const partyEnabled=el("input",{type:"checkbox",checked:state.arcadeParty.enabled!==false});
     const partySeconds=el("input",{type:"number",min:10,max:90,step:1,value:state.arcadeParty.seconds??30});
@@ -6713,7 +6734,7 @@
           await refreshGaming();
         }catch(error){toast("تعذر حفظ ألعاب الروم");}
       }}),
-      el("h3",{text:"الألعاب المتاحة"}),...state.arcadePartyGames.map(game=>el("p",{text:game.name})),
+      el("p",{class:"muted",text:"تعديل اسم كل لعبة واختصاراتها وتفعيلها من مكتبة الألعاب أعلاه."}),
       el("h3",{text:"متصدرو ألعاب الروم"}),...state.arcadePartyRank.map((row,i)=>el("p",{text:`#${i+1} · ${row.user_id} · ${row.points} نقطة`})));
     const geo=el("div",{class:"gaming-list"});
     const geoFields={};
@@ -6799,7 +6820,7 @@
     return el("section", { id: "view-gaming", class: "gaming-view" },
       arcadeBanner("hero", "PRIME ARCADE"),
       card("PRIME ARCADE · غرف الانتظار", rooms),
-      card("مكتبة الألعاب · التفعيل والمكافآت", controls),
+      card("إدارة مكتبة الألعاب · الأسماء والاختصارات والتفعيل", controls),
       card("PRIME PARTY · ألعاب الروم",party),
       card("GEO HUNT · تخمين الدول",geo),
       card("التحديات اليومية",missions),

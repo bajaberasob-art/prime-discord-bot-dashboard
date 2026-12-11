@@ -9,6 +9,7 @@ from prime_games.arcade_settings import is_enabled
 from prime_games.legacy_library import LEGACY_GAMES
 from prime_games.banner_assets import banner_file
 from prime_games.launch_context import LaunchContext
+from prime_games.game_catalog import catalog,game_entry
 
 
 async def allowed(interaction,key):
@@ -35,6 +36,7 @@ async def publish_legacy_lobby(interaction,lobby,key):
     """One rendering/ACK path for slash entry and the Arcade launcher."""
     context=LaunchContext.from_origin(interaction)
     await context.ack(public=True)
+    lobby.game_name=(await game_entry(context.guild_id,"live",key))["name"]
     original=lobby.on_start_callback
     async def guarded(start_interaction,players):
         if not await allowed(start_interaction,key):
@@ -67,9 +69,10 @@ def legacy_art(key):
 
 
 class LegacyLibraryView(discord.ui.View):
-    def __init__(self,bot,owner_id,guild_id):
+    def __init__(self,bot,owner_id,guild_id,profiles=None):
         super().__init__(timeout=180)
         self.bot=bot;self.owner_id=owner_id;self.guild_id=guild_id
+        self.profiles=profiles or {}
         self.selected=next(iter(LEGACY_GAMES))
         self.lock=asyncio.Lock()
         self.select=discord.ui.Select(row=0,placeholder="اختر اللعبة الجماعية",options=self.options())
@@ -79,7 +82,7 @@ class LegacyLibraryView(discord.ui.View):
         launch.callback=self.launch;self.add_item(launch)
 
     def options(self):
-        return [discord.SelectOption(label=item[0],value=key,description=f"{item[2]}–{item[3]} لاعبين",default=key==self.selected) for key,item in LEGACY_GAMES.items()]
+        return [discord.SelectOption(label=(self.profiles.get(key,{}).get("name",item[0])+(" · معطلة" if not self.profiles.get(key,{}).get("enabled",True) else ""))[:100],value=key,description=f"{item[2]}–{item[3]} لاعبين",default=key==self.selected) for key,item in LEGACY_GAMES.items()]
 
     async def interaction_check(self,interaction):
         if interaction.user.id!=self.owner_id or interaction.guild_id!=self.guild_id:
@@ -89,7 +92,7 @@ class LegacyLibraryView(discord.ui.View):
 
     def embed(self):
         name,_,minimum,maximum,accent,_=LEGACY_GAMES[self.selected]
-        embed=discord.Embed(title=f"PRIME ARCADE | {name}",description=f"**{minimum}–{maximum} لاعبين**\nاختر اللعبة ثم افتح غرفة المحرك اللحظي. هذه الألعاب لا تدعم استعادة الجولة بعد إعادة تشغيل البوت.",color=int(accent[1:],16))
+        embed=discord.Embed(title=f"PRIME ARCADE | {self.profiles.get(self.selected,{}).get('name',name)}",description=f"**{minimum}–{maximum} لاعبين**\nاختر اللعبة ثم افتح غرفة المحرك اللحظي. هذه الألعاب لا تدعم استعادة الجولة بعد إعادة تشغيل البوت.",color=int(accent[1:],16))
         embed.set_image(url="attachment://prime-live-game.png")
         return embed
 
@@ -98,6 +101,7 @@ class LegacyLibraryView(discord.ui.View):
         await interaction.response.defer()
         async with self.lock:
             self.selected=chosen
+            self.profiles={r["key"]:r for r in await catalog(interaction.guild_id) if r["family"]=="live"}
             self.select.options=self.options()
             art=await asyncio.to_thread(legacy_art,chosen)
             await interaction.edit_original_response(embed=self.embed(),attachments=[art],view=self)
@@ -116,6 +120,6 @@ async def open_legacy_library(interaction):
     if interaction.guild_id is None:
         return await interaction.response.send_message("داخل السيرفر فقط.",ephemeral=True)
     await interaction.response.defer(thinking=True,ephemeral=True)
-    view=LegacyLibraryView(interaction.client,interaction.user.id,interaction.guild_id)
+    view=LegacyLibraryView(interaction.client,interaction.user.id,interaction.guild_id,{r["key"]:r for r in await catalog(interaction.guild_id) if r["family"]=="live"})
     art=await asyncio.to_thread(legacy_art,view.selected)
     await interaction.followup.send(embed=view.embed(),file=art,view=view,ephemeral=True)

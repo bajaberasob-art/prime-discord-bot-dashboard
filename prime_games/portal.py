@@ -63,14 +63,16 @@ def games_for_category(category: str = "all") -> tuple[GameDefinition, ...]:
     )
 
 
-def build_portal_embed(category: str = "all", game_key: str | None = None, *, reward_coins=None) -> discord.Embed:
+def build_portal_embed(category: str = "all", game_key: str | None = None, *, reward_coins=None, profiles=None) -> discord.Embed:
     """Build the portal's live selection summary from the real game registry."""
     games = games_for_category(category)
     if not games:
         games = games_for_category("all")
     selected = next((game for game in games if game.key == game_key), games[0])
     category_info = _CATEGORIES.get(category, _CATEGORIES["all"])
+    profile=(profiles or {}).get(selected.key,{})
     game_description = _GAME_DESCRIPTIONS.get(selected.key, "لعبة PRIME تفاعلية.")
+    if not profile.get("enabled",True):game_description+="\nهذه اللعبة معطلة من الإدارة."
     player_count = (
         str(selected.min_players)
         if selected.min_players == selected.max_players
@@ -87,7 +89,7 @@ def build_portal_embed(category: str = "all", game_key: str | None = None, *, re
         color=0x7C3AED,
     )
     embed.add_field(
-        name=f"🎯 اللعبة المحددة · {selected.name}",
+        name=f"🎯 اللعبة المحددة · {profile.get('name',selected.name)}",
         value=game_description,
         inline=False,
     )
@@ -177,12 +179,13 @@ def render_arcade_banner() -> discord.File:
 class ArcadePortalView(discord.ui.View):
     """Interactive game/category/opponent picker for the new arcade entry point."""
 
-    def __init__(self, on_start: StartGameCallback, *, on_room=None, on_stats=None, on_rank=None, on_practice=None, on_quick_join=None, on_private=None, on_shop=None, on_world=None, on_legacy=None):
+    def __init__(self, on_start: StartGameCallback, *, on_room=None, on_stats=None, on_rank=None, on_practice=None, on_quick_join=None, on_private=None, on_shop=None, on_world=None, on_legacy=None, profiles=None):
         super().__init__(timeout=300)
         self.on_start_game = on_start
         self.opponent_id = None
         self._launch_lock = asyncio.Lock()
         self._selection_lock = asyncio.Lock()
+        self.profiles=profiles or {}
         self.category = "all"
         self.selected_game = games_for_category("all")[0].key
         self.category_select = discord.ui.Select(
@@ -275,7 +278,7 @@ class ArcadePortalView(discord.ui.View):
     def _game_options(self) -> list[discord.SelectOption]:
         return [
             discord.SelectOption(
-                label=game.name[:100],
+                label=(self.profiles.get(game.key,{}).get("name",game.name)+(" · معطلة" if not self.profiles.get(game.key,{}).get("enabled",True) else ""))[:100],
                 value=game.key,
                 description=_GAME_DESCRIPTIONS.get(game.key, "لعبة PRIME تفاعلية.")[:100],
                 emoji="🎮",
@@ -310,10 +313,13 @@ class ArcadePortalView(discord.ui.View):
     async def _refresh_cover(self, interaction):
         from prime_games.arcade_art import render_game_cover
         from prime_games.rewards import get_reward
+        from prime_games.game_catalog import catalog
+        self.profiles={r["key"]:r for r in await catalog(interaction.guild_id) if r["family"]=="room"}
+        self.game_select.options=self._game_options()
         reward=await get_reward(interaction.guild_id,self.selected_game)
         cover=await asyncio.to_thread(render_game_cover,self.selected_game)
         await interaction.edit_original_response(
-            embed=build_portal_embed(self.category,self.selected_game,reward_coins=reward),
+            embed=build_portal_embed(self.category,self.selected_game,reward_coins=reward,profiles=self.profiles),
             attachments=[cover],view=self)
 
     async def _select_opponent(self, interaction: discord.Interaction) -> None:

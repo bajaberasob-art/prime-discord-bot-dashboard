@@ -43,7 +43,7 @@ class ShortcutTests(unittest.IsolatedAsyncioTestCase):
         cog=Games(SimpleNamespace(get_cog=lambda _:legacy))
         cog.party.open=AsyncMock()
         cog._open_room=AsyncMock()
-        with patch("cogs.games.ensure_command_policy",new=AsyncMock()):
+        with patch("cogs.games.resolve_guild_shortcut",new=AsyncMock(side_effect=lambda guild,content:resolve_shortcut(content))),patch("cogs.games.game_entry",new=AsyncMock(return_value={"enabled":True})),patch("cogs.games.ensure_command_policy",new=AsyncMock()):
             self.assertTrue(await cog.handle_shortcut(self.message(".مافيا")))
             self.assertIsInstance(legacy.launch_arcade.await_args.args[0],LaunchContext)
             await cog.handle_shortcut(self.message(".اعلام"))
@@ -52,7 +52,7 @@ class ShortcutTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cog._open_room.await_args.args[1],"xo")
             self.assertFalse(await cog.handle_shortcut(self.message("فرنسا")))
         legacy.launch_arcade.reset_mock()
-        with patch("cogs.games.ensure_command_policy",new=AsyncMock(side_effect=CommandPolicyDenied("disabled"))):
+        with patch("cogs.games.resolve_guild_shortcut",new=AsyncMock(return_value=("live","mafia"))),patch("cogs.games.ensure_command_policy",new=AsyncMock(side_effect=CommandPolicyDenied("disabled"))):
             self.assertTrue(await cog.handle_shortcut(self.message(".مافيا")))
             legacy.launch_arcade.assert_not_awaited()
 

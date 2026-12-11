@@ -11,6 +11,7 @@ from PIL import ImageDraw
 from game_engine import create_luxury_canvas, draw_arabic_text, draw_glow_panel, draw_status_avatar, get_circular_avatar, image_to_file, _font
 from prime_games.lobbies import change_membership, start_lobby, get_lobby
 from prime_games.registry import registry
+from prime_games.game_catalog import game_entry
 
 logger = logging.getLogger(__name__)
 _ROOM_LOCKS = WeakValueDictionary()
@@ -38,7 +39,7 @@ _ERRORS = {
 def lobby_embed(lobby, *, with_image=True):
     game = registry.get(lobby["game_key"])
     status = {"waiting": "في انتظار اللاعبين", "cancelled": "مغلقة", "started": "بدأت المباراة"}.get(lobby["status"], lobby["status"])
-    embed = discord.Embed(title=f"PRIME ARCADE | {game.name}", description=f"**{status}** · {len(lobby['players'])}/{lobby['capacity']} لاعب", color=0x7459EF)
+    embed = discord.Embed(title=f"PRIME ARCADE | {lobby.get('display_name',game.name)}", description=f"**{status}** · {len(lobby['players'])}/{lobby['capacity']} لاعب", color=0x7459EF)
     embed.add_field(name="نوع الغرفة", value="بالدعوة · رمز مطلوب" if lobby.get("locked") else "عامة")
     embed.add_field(name="القائد", value=f"<@{lobby['host_id']}>")
     embed.add_field(name="المكافأة", value="حسب إعدادات السيرفر وقت انتهاء المباراة")
@@ -53,7 +54,7 @@ def _render_room(lobby, avatars, names):
     canvas = create_luxury_canvas(1200, 600, "PRIME ARCADE", "MATCH LOBBY", accent="#8B5CF6")
     draw = ImageDraw.Draw(canvas)
     game = registry.get(lobby["game_key"])
-    draw_arabic_text(draw, (600, 170), game.name, font=_font(34, True), anchor="mm")
+    draw_arabic_text(draw, (600, 170), lobby.get("display_name",game.name), font=_font(34, True), anchor="mm")
     # Current registry rooms are duels. Layout also supports up to 25 seats.
     capacity = lobby["capacity"]
     cols = min(5, capacity)
@@ -77,6 +78,7 @@ def _render_room(lobby, avatars, names):
 
 
 async def room_file(lobby, guild):
+    lobby["display_name"]=(await game_entry(guild.id,"room",lobby["game_key"]))["name"]
     members = [guild.get_member(uid) for uid in lobby["players"]]
     avatars = await asyncio.gather(*(get_circular_avatar(member,90,timeout=2.0) for member in members))
     names = [getattr(member,"display_name",f"Player {i+1}") for i,member in enumerate(members)]

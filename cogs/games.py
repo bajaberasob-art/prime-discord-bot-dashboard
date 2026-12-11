@@ -37,7 +37,7 @@ from prime_games.world_ui import open_world
 from prime_games.legacy_ui import open_legacy_library
 from prime_games.party_ui import PartyRuntime,open_party_menu
 from prime_games.launch_context import LaunchContext
-from prime_games.shortcuts import resolve_shortcut,shortcut_sections
+from prime_games.game_catalog import catalog,game_entry,resolve_guild_shortcut,guild_shortcut_sections
 from prime_games.legacy_library import LEGACY_GAMES
 from command_policy_service import ensure_command_policy,CommandPolicyDenied
 from prime_games.tournament_bridge import create_bracket_session,pending_auto_matches
@@ -304,7 +304,7 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
         color = 0x64748B
 
     embed = discord.Embed(
-        title=_GAME_TITLES.get(game_key, "🎮 PRIME · لعبة"),
+        title=f"PRIME · {session['display_name']}" if session.get("display_name") else _GAME_TITLES.get(game_key, "🎮 PRIME · لعبة"),
         description=description,
         color=color,
     )
@@ -322,6 +322,8 @@ async def _game_presentation(
     reward_capped: bool = False,
 ) -> tuple[discord.Embed, discord.File | None]:
     """Render every legacy game as a premium Pillow card."""
+    profile=await game_entry(session["guild_id"],"room",session["game_key"])
+    session={**session,"display_name":profile["name"]}
     try:
         image = await render_classic_game(
             session,
@@ -863,10 +865,11 @@ class Games(commands.Cog):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop,on_world=open_world,on_legacy=self._open_party)
+            profiles={r["key"]:r for r in await catalog(interaction.guild_id) if r["family"]=="room"}
+            view=ArcadePortalView(self._start_duel,profiles=profiles,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop,on_world=open_world,on_legacy=self._open_party)
             banner=await asyncio.to_thread(render_arcade_banner)
             await interaction.followup.send(
-                embed=build_portal_embed(game_key=view.selected_game,reward_coins=await get_reward(interaction.guild.id,view.selected_game)),
+                embed=build_portal_embed(game_key=view.selected_game,reward_coins=await get_reward(interaction.guild.id,view.selected_game),profiles=profiles),
                 file=banner,
                 view=view,
                 ephemeral=True,
@@ -1033,6 +1036,7 @@ class Games(commands.Cog):
             game = registry.get(game_key)
             code=invite_code() if private else None
             lobby = await create_lobby(interaction.guild.id, interaction.channel.id, interaction.user.id, game.key, game.max_players,code=code)
+            lobby["display_name"]=(await game_entry(interaction.guild.id,"room",game.key))["name"]
             try:
                 artwork = await room_file(lobby, interaction.guild)
             except Exception:
@@ -1047,7 +1051,7 @@ class Games(commands.Cog):
             if not await bind_lobby_message(lobby["id"], interaction.guild.id, message.id):
                 raise RuntimeError("room message binding failed")
             self.bot.add_view(view, message_id=message.id)
-            info=f"تم إنشاء غرفة {game.name} بنجاح. {message.jump_url}"
+            info=f"تم إنشاء غرفة {lobby['display_name']} بنجاح. {message.jump_url}"
             if code:
                 info+=f"\nرمز الدعوة: `{code}`\nأرسله فقط لمن تريد دعوته. اللوحة مرئية لأعضاء القناة، لكن الانضمام مقفل بالرمز."
             await interaction.notify(info)
@@ -1248,9 +1252,10 @@ class Games(commands.Cog):
         await open_party_menu(interaction,self.party)
 
     async def handle_shortcut(self,message):
-        target=resolve_shortcut(message.content)
-        if target is None or message.guild is None or message.author.bot or message.webhook_id is not None:
+        if message.guild is None or message.author.bot or message.webhook_id is not None or not message.content.strip().startswith("."):
             return False
+        target=await resolve_guild_shortcut(message.guild.id,message.content)
+        if target is None:return False
         group,key=target
         context=LaunchContext(message=message)
         # The shortcut is an alternate entry point, not a policy bypass.
@@ -1267,6 +1272,9 @@ class Games(commands.Cog):
         try:
             for name in policy_names:
                 await ensure_command_policy(context.guild_id,name,context.user,context.channel_id)
+            if group!="utility" and not (await game_entry(context.guild_id,group,key))["enabled"]:
+                await context.notify("هذه اللعبة معطلة من إدارة السيرفر.")
+                return True
             if group=="live":
                 cog=self.bot.get_cog(LEGACY_GAMES[key][1])
                 if cog is None:
@@ -1281,7 +1289,7 @@ class Games(commands.Cog):
                 await self.party.stop(context)
             else:
                 embed=discord.Embed(title="PRIME ARCADE | اختصارات الألعاب",description="اكتب الاختصار في الروم مباشرة. ألعاب الغرف تفتح لوبي، وألعاب الروم تبدأ فوراً (Geo Hunt يفتح لوبي).",color=0x7893AD)
-                for label,lines in shortcut_sections():
+                async for label,lines in guild_shortcut_sections(context.guild_id):
                     embed.add_field(name=label,value=lines,inline=False)
                 await context.publish(embed=embed,allowed_mentions=discord.AllowedMentions.none())
         except CommandPolicyDenied:
@@ -1298,7 +1306,7 @@ class Games(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self,message):
-        if resolve_shortcut(message.content) is None:
+        if not message.content.strip().startswith("."):
             await self.party.on_message(message)
 
     @game.command(name="party",description="ألعاب الروم السريعة والخرائط والأعلام")

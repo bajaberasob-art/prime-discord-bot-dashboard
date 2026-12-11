@@ -11,6 +11,7 @@ from prime_games.party_core import Round,record_round,party_ranks,settings
 from prime_games.party_media import load_puzzle_image,prompt_art,reveal_map,world_geometry
 from command_policy_service import ensure_command_policy,CommandPolicyDenied
 from prime_games.launch_context import LaunchContext
+from prime_games.game_catalog import catalog,game_entry
 
 logger=logging.getLogger(__name__)
 
@@ -21,6 +22,7 @@ class Event:
     game:str
     task:object=None
     current:object=None
+    display_name:str=""
 
 
 class PartyRuntime:
@@ -41,6 +43,8 @@ class PartyRuntime:
             await ensure_command_policy(interaction.guild_id,"game party",interaction.user,interaction.channel_id)
         except CommandPolicyDenied:
             return await interaction.notify("لا تملك صلاحية تشغيل ألعاب الروم هنا.")
+        profile=await game_entry(interaction.guild_id,"party",game)
+        if not profile["enabled"]:return await interaction.notify("هذه اللعبة معطلة من الإدارة.")
         policy=await settings(interaction.guild_id)
         key=(interaction.guild_id,interaction.channel_id)
         if not policy["enabled"]:
@@ -49,7 +53,7 @@ class PartyRuntime:
             return await interaction.notify("توجد فعالية قائمة في هذه القناة.")
         if sum(guild==key[0] for guild,_ in self.events)>=3 or len(self.events)>=50:
             return await interaction.notify("وصلت الفعاليات إلى حد التشغيل.")
-        event=Event(interaction.user.id,game)
+        event=Event(interaction.user.id,game,display_name=profile["name"])
         self.events[key]=event
         event.task=asyncio.create_task(self.run(key,event,interaction.channel,policy))
         def release(_task):
@@ -89,7 +93,7 @@ class PartyRuntime:
                 return
             puzzles=puzzles_for(event.game,policy["rounds"])
             for index,puzzle in enumerate(puzzles,1):
-                if not (await settings(key[0]))["enabled"]:
+                if not (await settings(key[0]))["enabled"] or not (await game_entry(key[0],"party",event.game))["enabled"]:
                     await channel.send("تم تعطيل ألعاب الروم من الإدارة.")
                     break
                 event.current=None
@@ -111,7 +115,7 @@ class PartyRuntime:
                             continue
                 # Display photo without answer-revealing filename. Attribution stays
                 # attached to original message immediately, in a spoiler if necessary.
-                embed=discord.Embed(title=f"{GAMES[event.game]} | {index}/{len(puzzles)}",
+                embed=discord.Embed(title=f"{event.display_name or GAMES[event.game]} | {index}/{len(puzzles)}",
                     description=puzzle.prompt+f"\n\nالوقت: **{policy['seconds']} ثانية**"+("\nتخمين الدولة يمثل موقع عاصمتها تقريباً." if puzzle.location else "\nأول إجابة صحيحة فقط تحصل على 100 نقطة."),
                     color=0x64748B)
                 if credit:embed.set_footer(text="مصدر الصورة في السطر المخصص أسفل السؤال")
@@ -155,12 +159,14 @@ class PartyRuntime:
 
 
 class PartyMenu(discord.ui.View):
-    def __init__(self,runtime,owner):
+    def __init__(self,runtime,owner,profiles=None):
         super().__init__(timeout=180)
         self.runtime=runtime;self.owner=owner
-        select=discord.ui.Select(placeholder="اختر لعبة لكل أعضاء الروم",options=[discord.SelectOption(label=label,value=key) for key,label in GAMES.items()])
-        async def launch(interaction):await runtime.open(interaction,select.values[0])
-        select.callback=launch;self.add_item(select)
+        options=[discord.SelectOption(label=(profiles or {}).get(key,{}).get("name",label),value=key) for key,label in GAMES.items() if (profiles or {}).get(key,{}).get("enabled",True)]
+        if options:
+            select=discord.ui.Select(placeholder="اختر لعبة لكل أعضاء الروم",options=options)
+            async def launch(interaction):await runtime.open(interaction,select.values[0])
+            select.callback=launch;self.add_item(select)
         legacy=discord.ui.Button(label="الألعاب الجماعية الأخرى",style=discord.ButtonStyle.secondary,row=1)
         from prime_games.legacy_ui import open_legacy_library
         legacy.callback=open_legacy_library;self.add_item(legacy)
@@ -181,4 +187,4 @@ class PartyMenu(discord.ui.View):
 async def open_party_menu(interaction,runtime):
     if interaction.guild_id is None:return await interaction.response.send_message("داخل السيرفر فقط.",ephemeral=True)
     embed=discord.Embed(title="PRIME PARTY",description="ألعاب مباشرة لكل أعضاء الروم. اختر لعبة للبدء؛ لا يلزم تسجيل مسبق. النقاط مستقلة عن العملات.\n\nGeo Hunt: غرفة من 1–8 لاعبين، تخمين واحد ثم خريطة تكشف المسافات.\nبقية الألعاب: أول إجابة صحيحة تفوز.",color=0x64748B)
-    await interaction.response.send_message(embed=embed,view=PartyMenu(runtime,interaction.user.id),ephemeral=True)
+    await interaction.response.send_message(embed=embed,view=PartyMenu(runtime,interaction.user.id,{r["key"]:r for r in await catalog(interaction.guild_id) if r["family"]=="party"}),ephemeral=True)

@@ -12,6 +12,8 @@ async def ensure_settings_table(db):
             enabled INTEGER NOT NULL DEFAULT 1,
             PRIMARY KEY(guild_id,game_key)
         )""")
+    from prime_games.game_catalog import ensure_catalog_schema
+    await ensure_catalog_schema(db)
 
 
 async def is_enabled(db,guild_id,game_key):
@@ -21,18 +23,24 @@ async def is_enabled(db,guild_id,game_key):
 
 
 async def game_settings(guild_id):
+    from prime_games.game_catalog import catalog
+    profiles={(r["family"],r["key"]):r for r in await catalog(guild_id)}
     async with connect() as db:
         async with db.execute("SELECT game_key,enabled FROM prime_arcade_game_settings WHERE guild_id=?",(guild_id,)) as cur:
             overrides={row[0]:bool(row[1]) for row in await cur.fetchall()}
         durable=[{"key":game.key,"name":game.name,"enabled":overrides.get(game.key,True),
              "min_players":game.min_players,"max_players":game.max_players,"reward_coins":await reward_for(db,guild_id,game.key),"runtime":"durable"}
             for game in registry.all()]
-    return durable+[{**row,"enabled":overrides.get(row["key"],True)} for row in catalog_rows()]
+    return [{**row,**profiles[("room" if row["runtime"]=="durable" else "live",row["key"])]}
+            for row in durable+catalog_rows()]
 
 
 async def set_game_enabled(guild_id,game_key,enabled):
     key=str(game_key).strip().lower()
-    if key not in LEGACY_GAMES:
+    if key.startswith("party:"):
+        from prime_games.game_catalog import storage_key
+        key=storage_key("party",key.split(":",1)[1])
+    elif key not in LEGACY_GAMES:
         key=registry.get(key).key
     if type(enabled) is not bool:
         raise ValueError("invalid_enabled")

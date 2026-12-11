@@ -2620,7 +2620,7 @@ async def api_guild_gaming(req):
     from prime_games.arcade_settings import game_settings
     from prime_games.rewards import get_mission_policy
     from prime_games.party_core import settings as party_settings,party_ranks
-    from prime_games.party_data import GAMES as PARTY_GAMES
+    from prime_games.game_catalog import catalog as arcade_catalog
     from prime_games.geo_settings import geo_settings
     from prime_games.stats import leaderboard
     from prime_games.cosmetics import shop_catalog
@@ -2653,7 +2653,7 @@ async def api_guild_gaming(req):
         "arcade_missions":await get_mission_policy(guild.id),
         "arcade_party":await party_settings(guild.id),
         "arcade_geo":await geo_settings(guild.id),
-        "arcade_party_games":[{"key":key,"name":name} for key,name in PARTY_GAMES.items()],
+        "arcade_party_games":[row for row in await arcade_catalog(guild.id) if row["family"]=="party"],
         "arcade_party_rank":[{"user_id":str(uid),"points":points} for uid,points in await party_ranks(guild.id)],
         "arcade_shop":await shop_catalog(guild.id),
         "arcade_world_enabled":await world_enabled(guild.id),
@@ -2671,6 +2671,19 @@ async def api_arcade_settings(req):
         await set_game_enabled(guild.id,str(body.get("game_key","")),body.get("enabled"))
     except ValueError:
         return json_error(400,"invalid_game_settings")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/catalog')
+async def api_arcade_catalog(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.game_catalog import save_entry
+    body=await read_json_body(req)
+    reserved=[name for command in getattr(bot_ref,"commands",()) for name in (command.name,*command.aliases)]
+    try:
+        await save_entry(guild.id,body.get("family"),body.get("game_key"),body.get("name"),body.get("aliases"),body.get("enabled"),reserved=reserved)
+    except ValueError as error:
+        return json_error(400,str(error))
     return web.json_response({"ok":True})
 
 
