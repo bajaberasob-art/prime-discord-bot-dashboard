@@ -24,8 +24,9 @@ class RankedChallenge(discord.ui.View):
             if i.user.id!=self.opponent.id or i.guild_id!=self.guild_id or i.channel_id!=self.channel_id:
                 return await i.response.send_message("هذا التحدي مخصص للخصم المحدد.",ephemeral=True)
             if self.done:return await i.response.send_message("انتهى التحدي.",ephemeral=True)
+            await i.response.defer(ephemeral=True,thinking=True)
             if not await allowed(self.guild_id,self.channel_id,self.key,i.user) or not await allowed(self.guild_id,self.channel_id,self.key,self.host):
-                return await i.response.send_message("اللعبة غير مسموحة لأحد المشاركين.",ephemeral=True)
+                return await i.followup.send("اللعبة غير مسموحة لأحد المشاركين.",ephemeral=True)
             self.done=True;self.stop()
             try:await self.message.edit(content="تم قبول التحدي التنافسي.",view=None)
             except discord.HTTPException:pass
