@@ -72,6 +72,8 @@ _RPS_LABELS = {
     "rock": "🪨 حجر",
     "paper": "📄 ورقة",
     "scissors": "✂️ مقص",
+    "lizard": "🦎 سحلية",
+    "spock": "🖖 سبوك",
 }
 
 
@@ -147,8 +149,8 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
         hp = state.get("hp") or {}
         description = (
             f"⚔️ <@{players[0]}> ضد <@{players[1]}>\n"
-            f"❤️ <@{players[0]}>: **{int(hp.get(str(players[0]), 3))}/3**"
-            f"  •  ❤️ <@{players[1]}>: **{int(hp.get(str(players[1]), 3))}/3**\n\n"
+            f"❤️ <@{players[0]}>: **{int(hp.get(str(players[0]), 3))}/{4 if state.get('arena_v2') else 3}**"
+            f"  •  ❤️ <@{players[1]}>: **{int(hp.get(str(players[1]), 3))}/{4 if state.get('arena_v2') else 3}**\n\n"
         )
         if status == "active":
             chosen = len(state.get("choices") or {})
@@ -224,7 +226,7 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
             elif last_round.get("winner_id") is not None:
                 description += f" — نقطة لـ <@{last_round['winner_id']}>"
         if status == "active":
-            description += f"\n\n**الجولة {int(state.get('round') or 1)} • مواجهة بثلاثة قلوب**"
+            description += f"\n\n**الجولة {int(state.get('round') or 1)} • مواجهة تكتيكية**"
             current_rolls = state.get("round_rolls") or {}
             if current_rolls:
                 rolling_player = next(iter(current_rolls))
@@ -252,7 +254,7 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
             description += (
                 f"\n\n**الجولة {round_index + 1} من {len(puzzles)}**"
                 f"\n\n🔐 رتّب الحروف: **{puzzle.get('scrambled', '')}**"
-                "\nاختر الكلمة الصحيحة من الأزرار أسفل الرسالة."
+                "\nأدخل الكلمة سرًا عبر الزر أسفل الرسالة."
                 f"\n\n🎯 الدور الآن على <@{session.get('current_player_id')}>."
             )
         elif status == "finished" and winner_id is None:
@@ -289,6 +291,22 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
         elif status == "finished" and winner_id is None:
             description += "\n\n🤝 انتهى التحدي بالتعادل."
 
+    if state.get("arena_v2"):
+        from prime_games.classic_v2 import TITLES
+        description = "**" + TITLES[game_key] + "**\n" + description
+        if game_key == "connect4":
+            description += "\nالجاذبية: " + ("أعلى" if state["gravity"] == "up" else "أسفل") + " · قلب واحد لكل لاعب."
+        elif game_key == "rps":
+            description += "\nحجر > مقص/سحلية · ورقة > حجر/سبوك · مقص > ورقة/سحلية · سحلية > سبوك/ورقة · سبوك > مقص/حجر."
+        elif game_key == "quiz" and status == "active":
+            description += f"\nقيمة السؤال: {questions[question_index].get('value',1)}"
+            removed = state.get("removed_options", {}).get(str(question_index), [])
+            if removed:
+                description += "\nخيارات مستبعدة: " + "، ".join(str(i+1) for i in removed)
+        if game_key in {"dice","rps"}:
+            description += "\nالصحة: " + " · ".join(f"<@{p}> {state['hp'][str(p)]}/4" for p in players)
+        if state.get("arena_event"):
+            description += "\n⚡ " + state["arena_event"]
     if status == "finished":
         if winner_id is not None:
             description += f"\n\n🏆 **الفائز: <@{winner_id}>**"
@@ -395,16 +413,17 @@ class WordAnswerModal(discord.ui.Modal, title="🔐 إدخال شفرة الخز
         required=True,
     )
 
-    def __init__(self, session_id: int):
+    def __init__(self, session_id: int, version=None):
         super().__init__(timeout=120)
         self.session_id = int(session_id)
+        self.version = version
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             outcome = await apply_action(
                 self.session_id, interaction.user.id,
-                {"answer_text": str(self.answer.value).strip()},
+                {"answer_text": str(self.answer.value).strip(), **({"expected_version": self.version} if self.version is not None else {})},
             )
         except Exception:
             logger.exception("Word modal submission failed for session %s", self.session_id)
@@ -447,6 +466,7 @@ class GameBoardView(discord.ui.View):
         super().__init__(timeout=None)
         self.session_id = int(session["id"])
         self.game_key = str(session.get("game_key") or "xo")
+        self.arena_version = session["version"] if (session.get("state") or {}).get("arena_v2") else None
         state = session.get("state") or {}
         terminal = session.get("status") != "active"
 
@@ -540,6 +560,8 @@ class GameBoardView(discord.ui.View):
 
         elif self.game_key == "rps":
             for choice, label in _RPS_LABELS.items():
+                if not state.get("arena_v2") and choice in {"lizard", "spock"}:
+                    continue
                 button = discord.ui.Button(label=label, style=discord.ButtonStyle.primary,
                     disabled=terminal or str(session.get("current_player_id")) in (state.get("choices") or {}),
                     custom_id=f"primegame:rps:{self.session_id}:{choice}")
@@ -620,7 +642,7 @@ class GameBoardView(discord.ui.View):
                     custom_id=f"primegame:word:{self.session_id}:modal",
                 )
                 async def open_word_modal(interaction: discord.Interaction) -> None:
-                    await interaction.response.send_modal(WordAnswerModal(self.session_id))
+                    await interaction.response.send_modal(WordAnswerModal(self.session_id, self.arena_version))
                 answer_button.callback = open_word_modal
                 self.add_item(answer_button)
                 hint_button = discord.ui.Button(
@@ -642,13 +664,37 @@ class GameBoardView(discord.ui.View):
                         label=f"{index + 1}. {str(option)[:70]}",
                         style=discord.ButtonStyle.secondary,
                         row=index // 2,
-                        disabled=terminal,
+                        disabled=terminal or index in state.get("removed_options", {}).get(str(question_index), []),
                         custom_id=f"primegame:quiz:{self.session_id}:{index}",
                     )
                     button.callback = self._move({"answer": index})
                     self.add_item(button)
 
+        if state.get("arena_v2"):
+            power_labels = {"connect4": ("flip", "قلب الجاذبية"), "memory": ("boost", "مضاعفة الزوج"),
+                            "dice": ("heal", "استعادة قلب"), "rps": ("heal", "استعادة قلب"),
+                            "quiz": ("fifty", "حذف إجابتين"), "word": ("reveal", "كشف حرفين")}
+            power, label = power_labels[self.game_key]
+            actor = str(session.get("current_player_id"))
+            disabled = terminal or power in state.get("arena_used", {}).get(actor, [])
+            if power == "heal":
+                disabled = disabled or state["hp"].get(actor, 4)>=4
+            if power == "boost":
+                disabled = disabled or state.get("pending_index") is not None
+            if power == "reveal":
+                disabled = disabled or str(state["round_index"]) in state.get("hints", {})
+            button = discord.ui.Button(label=label, style=discord.ButtonStyle.success,
+                row=4, disabled=disabled, custom_id=f"primegame:{self.game_key}:{self.session_id}:arena:{power}")
+            button.callback = self._move({"arena_power": power})
+            self.add_item(button)
+            # Capture a version for newly published v2 controls, without changing old game IDs.
+            for item in self.children:
+                if isinstance(item, discord.ui.Button) and item.custom_id:
+                    item.custom_id += f":v{session['version']}"
+
     def _move(self, action: dict):
+        if self.arena_version is not None:
+            action = {**action, "expected_version": self.arena_version}
         async def callback(interaction: discord.Interaction) -> None:
             await interaction.response.defer()
             try:
@@ -708,6 +754,7 @@ class GameBoardView(discord.ui.View):
                     "invalid_roll": "اضغط زر رمي النرد.",
                     "already_rolled": "سُجلت رميتك بالفعل في هذه الجولة.",
                     "ability_used": "استخدمت هذه القدرة مسبقًا في المواجهة.",
+                    "ability_unavailable": "لا يمكن استعمال القدرة في هذه المرحلة.",
                     "ability_after_choice": "لا يمكن استخدام القدرة بعد تثبيت اختيارك.",
                     "ability_after_lock": "لا يمكن استخدام القدرة بعد تثبيت الرمية.",
                     "trap_used": "استخدمت بطاقة الفخ بالفعل.",
@@ -1152,6 +1199,7 @@ class Games(commands.Cog):
                 game_key=game_key,
                 players=[interaction.user.id, opponent.id],
                 xo_mode=xo_mode,
+                modern_classics=True,
             )
             embed, image_file = await _game_presentation(session, interaction)
             send_options = {
