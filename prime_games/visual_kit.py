@@ -27,6 +27,9 @@ class Theme:
 
 
 THEMES = {
+    "uno": Theme("UNO TACTICAL", "CARD TABLE / STRATEGY", "#F9CF65", "#60D4BA", "#14252D"),
+    "chairs": Theme("DANCE FLOOR", "RHYTHM / REACTION", "#B699FF", "#68E9DC", "#211B39"),
+    "buckshot": Theme("BUCKSHOT / SURVIVAL", "TACTICAL / SURVIVAL", "#FF758C", "#9BD8E6", "#261D2E"),
     "xo": Theme("NEON BATTLE", "STRATEGY / ROLLING GRID", "#53E6F6", "#FA77AA", "#101D32"),
     "connect4": Theme("GRAVITY WARS", "STRATEGY / ORBITAL GRID", "#FF6B86", "#FFD16B", "#201B2E"),
     "memory": Theme("MIND ARENA", "MEMORY / RELIC COLLECTION", "#A99AFF", "#6AE7C8", "#1C1933"),
