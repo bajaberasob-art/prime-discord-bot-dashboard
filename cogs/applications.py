@@ -1,6 +1,8 @@
 """PRIME Discord application forms and staff review workflow."""
 from __future__ import annotations
 
+import csv
+import io
 import logging
 from typing import Any
 
@@ -355,7 +357,7 @@ class Applications(commands.Cog):
             saved = await finish_application_review(guild.id, application_id, member.id, decision)
             if not saved:
                 raise RuntimeError("application review state changed before finalization")
-        except (discord.Forbidden, discord.HTTPException, RuntimeError):
+        except Exception:
             if role_added and target_member is not None and role is not None:
                 try:
                     await target_member.remove_roles(role, reason=f"Rollback failed PRIME application #{application_id}")
@@ -498,6 +500,79 @@ class Applications(commands.Cog):
             view=view,
             ephemeral=True,
             allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    @app_commands.command(name="applications_export", description="تصدير طلبات التقديم إلى ملف CSV")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.choices(status=[
+        app_commands.Choice(name="كل الطلبات", value="all"),
+        app_commands.Choice(name="معلقة", value="pending"),
+        app_commands.Choice(name="قيد المراجعة", value="reviewing"),
+        app_commands.Choice(name="مقبولة", value="approved"),
+        app_commands.Choice(name="مرفوضة", value="rejected"),
+    ])
+    async def applications_export(
+        self,
+        interaction: discord.Interaction,
+        status: app_commands.Choice[str],
+    ) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        summaries = await list_community_applications(interaction.guild.id, status.value, 100)
+        if not summaries:
+            return await interaction.edit_original_response(content="لا توجد طلبات ضمن الحالة المحددة.")
+        details = []
+        for item in summaries:
+            detail = await get_community_application(interaction.guild.id, int(item["id"]))
+            if detail is not None:
+                details.append(detail)
+        question_columns: list[str] = []
+        for item in details:
+            for question in item["questions"]:
+                label = str(question["label"])
+                if label not in question_columns:
+                    question_columns.append(label)
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow([
+            "application_id", "form_name", "user_id", "username", "status",
+            "created_at", "reviewed_by", "reviewed_at", "review_note",
+            *question_columns,
+        ])
+        for item in details:
+            labels = {
+                question["key"]: str(question["label"])
+                for question in item["questions"]
+            }
+            answers_by_label = {
+                labels.get(key, key): value
+                for key, value in item["answers"].items()
+            }
+            writer.writerow([
+                item["id"], item["form_name"], item["user_id"], item["username"],
+                item["status"], item["created_at"], item.get("reviewed_by") or "",
+                item.get("reviewed_at") or "", item.get("review_note") or "",
+                *[answers_by_label.get(label, "") for label in question_columns],
+            ])
+        def safe_csv_cell(value: Any) -> str:
+            text = "" if value is None else str(value)
+            if text.startswith(("=", "+", "-", "@", "\\t", "\\r")):
+                return "'" + text
+            return text
+
+        # Escape exported cells to avoid spreadsheet formula injection.
+        safe_output = io.StringIO(newline="")
+        safe_writer = csv.writer(safe_output)
+        for row in csv.reader(io.StringIO(output.getvalue())):
+            safe_writer.writerow([safe_csv_cell(cell) for cell in row])
+        payload = safe_output.getvalue().encode("utf-8-sig")
+        attachment = discord.File(
+            io.BytesIO(payload),
+            filename=f"prime-applications-{interaction.guild.id}-{status.value}.csv",
+        )
+        await interaction.edit_original_response(
+            content=f"تم تصدير {len(details)} طلباً. يحتوي الملف على بيانات المتقدمين وإجاباتهم؛ احفظه في مكان آمن.",
+            attachments=[attachment],
         )
 
     @app_commands.command(name="applications_pending", description="عرض أحدث طلبات التقديم المعلقة")

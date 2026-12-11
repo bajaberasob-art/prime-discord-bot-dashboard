@@ -15,6 +15,7 @@ module adds reusable, server-scoped application forms without replacing those sy
 - /application_form_toggle: enable or disable a form without deleting its history.
 - /apply: members choose an active form and answer it inside Discord.
 - /applications_pending: administrators list pending submissions.
+- /applications_export: export up to 100 submissions in the selected status to UTF-8 CSV (spreadsheet formula cells are escaped).
 - /application_view: reopen a saved pending request in a private review interaction
   when the configured review-channel message could not be delivered.
 - A private review-channel message contains the answers and persistent Accept/Reject
