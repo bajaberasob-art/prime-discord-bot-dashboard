@@ -713,6 +713,8 @@
   }
   const viewLabels = {
     overview: { label: "نظرة عامة", icon: "⌂", hint: "مركز القيادة" },
+    controlCenter: { label: "مركز الإدارة", icon: "▦", hint: "PRIME Control Center" },
+    reputation: { label: "سمعة الأعضاء", icon: "✧", hint: "Member Reputation" },
     tickets: { label: "التذاكر", icon: "▣", hint: "Help Desk" },
     gaming: { label: "السكريمات", icon: "◉", hint: "Gaming Ops" },
     subscriptions: { label: "الاشتراكات", icon: "◈", hint: "Subscription Control" },
@@ -907,6 +909,8 @@
       navButton("security"),
       navButton("moderation"),
       navButton("analytics"),
+      navButton("controlCenter"),
+      navButton("reputation"),
       navButton("leveling"),
       navButton("economy"),
       navButton("community"),
@@ -10881,6 +10885,14 @@
       state.communityApplicationsCleanup();
       state.communityApplicationsCleanup = null;
     }
+    if (typeof state.adminCenterCleanup === "function") {
+      state.adminCenterCleanup();
+      state.adminCenterCleanup = null;
+    }
+    if (typeof state.reputationCleanup === "function") {
+      state.reputationCleanup();
+      state.reputationCleanup = null;
+    }
     main.replaceChildren();
     if (state.newer) {
       const n = el("div", {
@@ -10903,6 +10915,20 @@
     const view = state.activeView;
     document.body.classList.toggle("leveling-route", view === "leveling");
     if (view === "overview") main.append(enhancedOverviewView());
+    else if (view === "controlCenter") {
+      const host = el("section", { id: "view-control-center" });
+      main.append(host);
+      if (!state.guild) host.append(el("div", { class: "notice", text: "اختر سيرفرًا لفتح مركز الإدارة." }));
+      else if (!window.PrimeAdminCenter?.mount) host.append(el("div", { class: "notice", text: "تعذر تحميل مركز الإدارة." }));
+      else state.adminCenterCleanup = window.PrimeAdminCenter.mount(host, { guildId: String(state.guild.id), api, readJson });
+    }
+    else if (view === "reputation") {
+      const host = el("section", { id: "view-member-reputation" });
+      main.append(host);
+      if (!state.guild) host.append(el("div", { class: "notice", text: "اختر سيرفرًا لإدارة سمعة الأعضاء." }));
+      else if (!window.PrimeMemberReputation?.mount) host.append(el("div", { class: "notice", text: "تعذر تحميل وحدة سمعة الأعضاء." }));
+      else state.reputationCleanup = window.PrimeMemberReputation.mount(host, { guildId: String(state.guild.id), api, writeApi, readJson, toast });
+    }
     else if (view === "tickets") main.append(ticketsViewNextGen());
     else if (view === "commands") main.append(commandsView());
     else if (view === "gaming") main.append(gamingView());
