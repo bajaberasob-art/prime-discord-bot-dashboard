@@ -10,6 +10,7 @@ from typing import Any, Callable
 import discord
 from aiohttp import web
 
+from application_ticket_actions import configured_ticket_categories
 from application_event_embeds import publish_service_event, send_service_decision_dm, build_service_event_embed
 
 from community_applications_store import (
@@ -39,6 +40,7 @@ from community_applications_store import (
     update_application_form,
     normalize_service_metadata,
     register_approval_vote,
+    retry_ticket_action,
     record_external_refund,
     set_application_priority,
     get_service_analytics,
@@ -132,6 +134,12 @@ def register_community_application_routes(
         except discord.HTTPException:
             return json_error(503, "test_dm_failed")
         return web.json_response({"ok": True})
+
+    @routes.get("/api/guild/{guild_id}/applications/ticket-categories")
+    @routes.get("/api/guilds/{guild_id}/applications/ticket-categories")
+    async def applications_ticket_categories(req):
+        _, guild = await authorize(req)
+        return web.json_response({"categories": [{"key": item["key"], "label": item["label"]} for item in await configured_ticket_categories(guild.id)]})
 
     @routes.get("/api/guild/{guild_id}/applications/forms")
     @routes.get("/api/guilds/{guild_id}/applications/forms")
@@ -232,6 +240,9 @@ def register_community_application_routes(
 
         try:
             _validate_event_channels(guild, body.get("service"), bot_member)
+            ticket_key = normalize_service_metadata(body.get("service"))["ticket_category"]
+            if ticket_key and ticket_key not in {item["key"] for item in await configured_ticket_categories(guild.id)}:
+                raise ApplicationStoreError("اختر تصنيف تذاكر موجوداً.")
             cooldown_hours = int(body.get("cooldown_hours", 72))
             form = await create_application_form(
                 guild_id=guild.id,
@@ -303,6 +314,9 @@ def register_community_application_routes(
 
         try:
             _validate_event_channels(guild, body.get("service"), bot_member)
+            ticket_key = normalize_service_metadata(body.get("service"))["ticket_category"]
+            if ticket_key and ticket_key not in {item["key"] for item in await configured_ticket_categories(guild.id)}:
+                raise ApplicationStoreError("اختر تصنيف تذاكر موجوداً.")
             form = await update_application_form(
                 guild_id=guild.id,
                 form_id=form_id,
@@ -372,11 +386,15 @@ def register_community_application_routes(
         if not isinstance(body, dict):
             return json_error(400, "validation")
         action = str(body.get("action") or "").strip().lower()
-        if action not in {"approve", "reject", "confirm_payment", "request_info", "record_refund", "priority"}:
+        if action not in {"approve", "reject", "confirm_payment", "request_info", "record_refund", "priority", "retry_ticket"}:
             return json_error(400, "validation", fields={"action": "الإجراء يجب أن يكون approve أو reject"})
         application = await get_community_application(guild.id, application_id)
         if not application:
             return json_error(404, "application_not_found")
+        if action == "retry_ticket":
+            if not await retry_ticket_action(guild.id, application_id):
+                return json_error(409, "ticket_action_not_retryable")
+            return web.json_response({"ok": True})
         if action in {"record_refund", "priority"}:
             try:
                 if action == "record_refund":

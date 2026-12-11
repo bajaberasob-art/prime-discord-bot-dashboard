@@ -196,7 +196,10 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
     approvals_required = int(raw.get("approvals_required") or 1)
     if not 1 <= approvals_required <= 5:
         raise ApplicationStoreError("عدد الموافقات يجب أن يكون بين 1 و5.")
-    return {"approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
+    ticket_category = str(raw.get("ticket_category") or "").strip()
+    if ticket_category and not re.fullmatch(r"[a-zA-Z0-9_-]{1,60}", ticket_category):
+        raise ApplicationStoreError("مفتاح تصنيف التذكرة غير صالح.")
+    return {"ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
             "capacity": capacity, "banner": banner, "icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
             "payment": normalized_payment, "notifications": normalize_event_notifications(raw.get("notifications"))}
 
@@ -315,6 +318,10 @@ async def ensure_community_application_schema() -> None:
             ("priority", "INTEGER NOT NULL DEFAULT 0"),
             ("sla_hours_snapshot", "INTEGER NOT NULL DEFAULT 0"),
             ("approvals_required", "INTEGER NOT NULL DEFAULT 1"),
+            ("ticket_category_snapshot", "TEXT NOT NULL DEFAULT ''"),
+            ("ticket_action_status", "TEXT NOT NULL DEFAULT 'disabled'"),
+            ("ticket_action_id", "INTEGER DEFAULT NULL"),
+            ("ticket_action_error", "TEXT NOT NULL DEFAULT ''"),
         ):
             if column not in application_columns:
                 await db.execute(
@@ -767,8 +774,8 @@ async def submit_community_application(
                 INSERT INTO community_applications
                     (guild_id, form_id, user_id, username, answers_json,
                      questions_snapshot_json, form_name_snapshot, accepted_role_id_snapshot,
-                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, sla_hours_snapshot, approvals_required, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, sla_hours_snapshot, approvals_required, ticket_category_snapshot, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
                 """,
                 (
                     int(guild_id), int(form_id), int(user_id), str(username)[:100],
@@ -778,7 +785,7 @@ async def submit_community_application(
                     int(form["accepted_role_id"]) if form.get("accepted_role_id") else None,
                     1,
                     int(form["review_channel_id"]),
-                    json.dumps(payment, ensure_ascii=False), reference if paid else "", form["service"]["sla_hours"], form["service"]["approvals_required"],
+                    json.dumps(payment, ensure_ascii=False), reference if paid else "", form["service"]["sla_hours"], form["service"]["approvals_required"], form["service"]["ticket_category"],
                 ),
             )
             application_id = int(cursor.lastrowid)
@@ -1023,13 +1030,14 @@ async def finish_application_review(
             """
             UPDATE community_applications
             SET status = ?, review_note = ?, reviewed_at = CURRENT_TIMESTAMP,
+                ticket_action_status = CASE WHEN ? = 'approved' AND ticket_category_snapshot != '' THEN 'pending' ELSE ticket_action_status END,
                 review_started_at = NULL
             WHERE guild_id = ? AND id = ? AND status = 'reviewing' AND reviewed_by = ?
               AND (? = 'rejected' OR approvals_required <= 1 OR approvals_required <= (SELECT COUNT(*) FROM community_service_approval_votes v WHERE v.guild_id=community_applications.guild_id AND v.application_id=community_applications.id))
               AND (? = 'rejected' OR payment_reference = '' OR payment_confirmed_by IS NOT NULL)
               AND (? = 'rejected' OR COALESCE((SELECT kind FROM community_application_messages m WHERE m.guild_id=community_applications.guild_id AND m.application_id=community_applications.id ORDER BY m.id DESC LIMIT 1), '') != 'request')
             """,
-            (normalized, str(note or "")[:1000], int(guild_id), int(application_id), int(reviewer_id), normalized, normalized, normalized),
+            (normalized, str(note or "")[:1000], normalized, int(guild_id), int(application_id), int(reviewer_id), normalized, normalized, normalized),
         )
         changed = cursor.rowcount == 1
         await cursor.close()
@@ -1456,3 +1464,35 @@ async def list_service_blocks(guild_id):
     async with connect(aiosqlite.Row) as db:
         async with db.execute("SELECT * FROM community_service_blacklist WHERE guild_id=? ORDER BY created_at DESC LIMIT 100", (int(guild_id),)) as cursor:
             return [dict(row) for row in await cursor.fetchall()]
+
+
+async def list_pending_ticket_actions():
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute("SELECT id, guild_id FROM community_applications WHERE status='approved' AND ticket_action_status='pending' ORDER BY id LIMIT 50") as cursor:
+            return [dict(row) for row in await cursor.fetchall()]
+
+
+async def claim_ticket_action(guild_id, application_id):
+    async with connect() as db:
+        cursor = await db.execute("UPDATE community_applications SET ticket_action_status='running' WHERE guild_id=? AND id=? AND status='approved' AND ticket_action_status='pending'", (guild_id, application_id))
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed
+
+
+async def finish_ticket_action(guild_id, application_id, status, ticket_id=None, error=""):
+    if status not in {"done", "failed", "uncertain"}:
+        raise ValueError("invalid action status")
+    async with connect() as db:
+        await db.execute("UPDATE community_applications SET ticket_action_status=?,ticket_action_id=?,ticket_action_error=? WHERE guild_id=? AND id=? AND ticket_action_status='running'", (status, ticket_id, str(error)[:100], guild_id, application_id))
+        await db.commit()
+
+
+async def retry_ticket_action(guild_id, application_id):
+    async with connect() as db:
+        cursor = await db.execute("UPDATE community_applications SET ticket_action_status='pending',ticket_action_error='' WHERE guild_id=? AND id=? AND status='approved' AND ticket_action_status='failed'", (guild_id, application_id))
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed

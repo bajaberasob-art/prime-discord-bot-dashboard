@@ -224,6 +224,7 @@
       formEditor.capacity.value = String(form.service?.capacity || 0);
       formEditor.banner.value = form.service?.banner || "";
       formEditor.approvalsRequired.value = String(form.service?.approvals_required || 1);
+      formEditor.loadTicketCategories(form.service?.ticket_category || "");
       formEditor.updatePreview();
       renderQuestionRows();
       formEditor.submit.textContent = "حفظ تعديلات النموذج";
@@ -255,6 +256,10 @@
         application.payment_reference ? el("div", { class: "prime-app-answer" }, el("strong", { text: "دفع خارجي: " + application.payment.amount + " " + application.payment.currency }), el("p", { text: "مرجع العملية: " + application.payment_reference }), el("p", { text: application.payment_confirmed_by ? "تم التحقق يدوياً" : "بانتظار التحقق" })) : null,
         el("div", { class: "prime-app-answers" }, ...answers),
       );
+      if (application.ticket_action_status && application.ticket_action_status !== "disabled") {
+        card.append(el("p", {text:"فتح التذكرة: "+application.ticket_action_status+(application.ticket_action_id?" #"+application.ticket_action_id:"")}));
+        if (application.ticket_action_status === "failed") card.append(actionButton("إعادة محاولة فتح التذكرة","secondary",async()=>{const result=await writeApi(endpoint+"/"+application.id+"/action",{action:"retry_ticket"});if(!result.ok)return toast("تعذرت إعادة المحاولة","warn");await refresh(true);}));
+      }
       if (application.approvals_required > 1) card.append(el("p", { text: "الموافقات: " + (application.approval_count || 0) + "/" + application.approvals_required }));
       if (application.status === "pending" || application.status === "reviewing") {
         const aiReview = el("div", { class: "prime-app-ai-review", role: "status" });
@@ -497,6 +502,19 @@
       const capacity = el("input", { type: "number", min: "0", max: "100000", value: "0", class: "prime-app-input" });
       const banner = textInput("رابط بانر الخدمة HTTPS", { maxlength: "500" });
       const approvalsRequired = el("input", { type: "number", min: "1", max: "5", value: "1", class: "prime-app-input" });
+      const ticketCategory = el("select", { class: "prime-app-select" }, el("option", {value:"",text:"بدون تذكرة"}));
+      async function loadTicketCategories(selected = "") {
+        try {
+          const response = await api(endpoint + "/ticket-categories", {cache:"no-store"});
+          const data = await readJson(response, {});
+          if (!response.ok) throw Error("ticket categories");
+          const categories = data.categories || [];
+          ticketCategory.replaceChildren(el("option", {value:"",text:"بدون تذكرة"}), ...categories.map(item => el("option",{value:item.key,text:item.label})));
+          if (selected && !categories.some(item=>item.key===selected)) ticketCategory.append(el("option",{value:selected,text:selected+" (غير متاح)"}));
+          ticketCategory.value=selected;
+        } catch (_) { if (selected) { ticketCategory.append(el("option",{value:selected,text:selected})); ticketCategory.value=selected; } }
+      }
+      loadTicketCategories();
       const eventDefaults = {
         customer_rating: ["رضا العملاء", "★ تقييم تجربة الخدمة", "الخدمة: {service} · {score}/5", "#E6B84E"],
         dm_approved: ["رسالة قبول خاصة", "✦ تم قبول طلبك", "تهانينا! تم قبول طلبك في {service}.", "#2ECC71"],
@@ -595,7 +613,7 @@
           accepted_role_id: role.value || null,
           cooldown_hours: Number(cooldown.value),
           questions,
-          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
+          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
         };
         try {
           const target = editingFormId
@@ -675,6 +693,7 @@
         el("div", { class: "prime-app-form-grid" },
           field("قناة استقبال الطلبات", channel, "يجب أن تكون القناة خاصة بفريق المراجعة"),
           field("عدد الموافقات المستقلة المطلوبة", approvalsRequired),
+          field("فتح تذكرة بعد القبول", ticketCategory),
           field("رتبة القبول التلقائي", role, "تُمنح بعد قبول الطلب فقط، مع احترام ترتيب رتب Discord"),
           field("مدة منع إعادة التقديم (ساعة)", cooldown, "من 0 إلى 720 ساعة"),
         ),
@@ -687,7 +706,7 @@
         createButton,
       );
 
-      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, approvalsRequired, loadNotifications, updatePreview, submit: createButton, builder };
+      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),
@@ -847,7 +866,7 @@
         const response = await writeApi(endpoint + "/" + application.id + "/action", { action });
         const data = await readJson(response, {});
         if (!response.ok) return toast(data.error === "application_already_reviewed_or_claimed" ? "الطلب قيد المراجعة أو تم اتخاذ قرار بشأنه" : "تعذر تحديث الطلب", "warn");
-        toast(approving ? "تم قبول الطلب" : "تم رفض الطلب", "success");
+        toast(data.awaiting_approvals ? "تم تسجيل الموافقة "+data.count+"/"+data.required : approving ? "تم قبول الطلب" : "تم رفض الطلب", "success");
         await refresh(true);
       } catch (error) {
         toast("تعذر تنفيذ قرار الطلب", "warn");

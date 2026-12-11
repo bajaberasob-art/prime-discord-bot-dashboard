@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from application_ticket_actions import process_ticket_actions
 from application_event_embeds import publish_service_event, retry_due_service_events, send_service_decision_dm
 
 from community_applications_store import (
@@ -591,6 +592,7 @@ class Applications(commands.Cog):
     async def service_delivery_worker(self):
         try:
             await retry_due_service_events(self.bot)
+            await process_ticket_actions(self.bot)
         except Exception:
             logger.exception("Service delivery worker failed")
 

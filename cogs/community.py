@@ -1839,18 +1839,25 @@ class Community(commands.Cog):
             return await itx.response.send_message(
                 "🔒 فتح التذاكر متاح داخل السيرفرات فقط.", ephemeral=True
             )
-        if await is_ticket_user_blacklisted(guild.id, itx.user.id):
-            return await itx.response.send_message(
+        return await self.open_ticket_for_member(guild, itx.user, itx.channel, category, subject, details,
+                                                 intake_data, notify=itx.response.send_message)
+
+    async def open_ticket_for_member(self, guild, member, source_channel, category, subject, details,
+                                     intake_data=None, *, notify, reuse_existing=False):
+        if await is_ticket_user_blacklisted(guild.id, member.id):
+            return await notify(
                 "⛔ لا يمكنك فتح تذكرة حالياً. تواصل مع إدارة السيرفر إذا كنت ترى أن هذا بالخطأ.",
                 ephemeral=True,
             )
         existing = await get_active_ticket_for_user_category(
             guild.id,
-            itx.user.id,
+            member.id,
             category["key"],
         )
+        if existing and reuse_existing:
+            return existing
         if existing:
-            return await itx.response.send_message(
+            return await notify(
                 f"📌 لديك تذكرة مفتوحة في قسم «{category['label']}» بالفعل.",
                 ephemeral=True,
             )
@@ -1859,10 +1866,10 @@ class Community(commands.Cog):
             parent = guild.get_channel(int(category["category_id"]))
             if not isinstance(parent, discord.CategoryChannel):
                 parent = None
-        if parent is None and isinstance(itx.channel, discord.TextChannel):
-            parent = itx.channel.category
-        safe_name = re.sub(r"[^a-zA-Z0-9-]+", "-", itx.user.name.lower()).strip("-")
-        safe_name = (safe_name or f"user-{itx.user.id}")[:80]
+        if parent is None and isinstance(source_channel, discord.TextChannel):
+            parent = source_channel.category
+        safe_name = re.sub(r"[^a-zA-Z0-9-]+", "-", member.name.lower()).strip("-")
+        safe_name = (safe_name or f"user-{member.id}")[:80]
         channel_name = f"ticket-{safe_name}"[:100]
         existing_names = {
             str(item.name).casefold()
@@ -1870,10 +1877,10 @@ class Community(commands.Cog):
             if getattr(item, "name", None)
         }
         if channel_name.casefold() in existing_names:
-            channel_name = f"ticket-{safe_name[:85]}-{itx.user.id}"[:100]
+            channel_name = f"ticket-{safe_name[:85]}-{member.id}"[:100]
         overwrites = {
             guild.default_role: discord.PermissionOverwrite(view_channel=False),
-            itx.user: discord.PermissionOverwrite(
+            member: discord.PermissionOverwrite(
                 view_channel=True,
                 send_messages=True,
                 read_message_history=True,
@@ -1906,7 +1913,7 @@ class Community(commands.Cog):
             ticket = await create_ticket(
                 guild.id,
                 channel.id,
-                itx.user.id,
+                member.id,
                 category["key"],
                 category["label"],
                 subject,
@@ -1920,7 +1927,7 @@ class Community(commands.Cog):
                 await channel.delete(reason="Duplicate active ticket prevented")
             except (discord.Forbidden, discord.HTTPException):
                 logger.warning("Could not remove duplicate ticket channel %s", channel.id)
-            return await itx.response.send_message(
+            return await notify(
                 f"📌 لديك تذكرة مفتوحة في قسم «{category['label']}» بالفعل.",
                 ephemeral=True,
             )
@@ -1936,7 +1943,7 @@ class Community(commands.Cog):
             f"<@&{role_id}>" for role_id in ping_role_ids if str(role_id).isdigit()
         )
         message = await channel.send(
-            content=ping_mentions or itx.user.mention,
+            content=ping_mentions or member.mention,
             embed=embed,
             view=StreamlinedTicketControlsView(),
             allowed_mentions=discord.AllowedMentions(users=True, roles=True, everyone=False),
@@ -1945,7 +1952,7 @@ class Community(commands.Cog):
             await message.pin()
         except (AttributeError, discord.Forbidden, discord.HTTPException):
             logger.debug("Unable to pin ticket control message", exc_info=True)
-        await itx.response.send_message(
+        await notify(
             f"✅ تم فتح تذكرتك: {channel.mention}", ephemeral=True
         )
         analytics = self.bot.get_cog("Analytics")
@@ -1954,10 +1961,10 @@ class Community(commands.Cog):
                 guild,
                 "🎫 فتح تذكرة",
                 f"تم فتح تذكرة جديدة في {channel.mention}.",
-                actor=itx.user,
+                actor=member,
                 fields=[
                     ("🎫 التذكرة", f"#{ticket['id']}", True),
-                    ("👤 صاحب التذكرة", itx.user.mention, True),
+                    ("👤 صاحب التذكرة", member.mention, True),
                     ("📂 التصنيف", category["label"], True),
                     ("📝 الموضوع", subject, False),
                 ],
