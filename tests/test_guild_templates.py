@@ -35,6 +35,15 @@ class GuildTemplateTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("log_channel_id", template["settings"])
         self.assertTrue(template["shared"])
 
+    async def test_portable_text_replaces_source_server_mentions(self):
+        portable = guild_templates.portable_settings({
+            "welcome_message": "أهلاً <@123456789012345> في <#123456789012346> رتبة <@&123456789012347>",
+        })
+        self.assertEqual(
+            portable["welcome_message"],
+            "أهلاً [عضو] في [قناة] رتبة [رتبة]",
+        )
+
     async def test_private_templates_are_owner_only_and_shared_are_visible(self):
         private = await guild_templates.create_template(700, 900, "قالب خاص")
         shared = await guild_templates.create_template(700, 900, "قالب مشترك", shared=True)
