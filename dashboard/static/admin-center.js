@@ -184,11 +184,14 @@
         staffRows.slice(0, 8).forEach(item => {
           const line = make("div", "prime-control-staff-row");
           const who = item.staff_id || item.user_id || item.id || "عضو";
-          const count = item.closed_tickets ?? item.tickets_closed ?? item.count ?? item.total ?? 0;
+          const count = item.resolved ?? item.closed_tickets ?? item.tickets_closed ?? item.count ?? item.total ?? 0;
           const rating = item.average_rating ?? item.avg_rating ?? item.rating;
           line.append(make("strong", "", "عضو " + who),
-            make("span", "", number(count) + " تذكرة"),
-            make("span", "", rating == null ? "لا يوجد تقييم" : "تقييم " + Number(rating).toFixed(2) + " / 5"));
+            make("span", "", number(count) + " تذكرة مغلقة"),
+            make("span", "", rating == null ? "لا يوجد تقييم" : "تقييم " + Number(rating).toFixed(2) + " / 5"),
+            count >= 5 && rating != null && Number(rating) < 3
+              ? make("em", "prime-control-review-flag", "يستحق مراجعة التقييمات")
+              : null);
           staffPanel.append(line);
         });
         renderTemplates(templatesData.templates || [], data.settings_revision);
