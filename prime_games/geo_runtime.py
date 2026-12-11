@@ -14,6 +14,8 @@ from prime_games.geo_settings import geo_settings
 from prime_games.game_catalog import game_entry
 from prime_games.geo_source import GeoSource,hint_region
 from prime_games.geo_visual import map_art,score_art
+from prime_games.computer_seats import actor_label
+from prime_games.party_ai import answer_round
 
 logger=logging.getLogger(__name__)
 MIN_PLAYERS=1
@@ -23,14 +25,15 @@ MAX_PLAYERS=8
 class GeoLobby(discord.ui.View):
     def __init__(self,event,policy):
         super().__init__(timeout=policy["lobby_seconds"]+10)
-        self.event=event;self.policy=policy;self.players=[event.host];self.ready=asyncio.Event()
+        self.event=event;self.policy=policy;self.players=[event.host]+[p.id for p in getattr(event,"bots",[])];self.ready=asyncio.Event()
         self.cancelled=False;self.lock=asyncio.Lock()
         self.ends=int(time.time())+policy["lobby_seconds"]
         self.message=None
 
     def embed(self):
         e=discord.Embed(title=f"PRIME · {getattr(self.event,'display_name',None) or 'GEO HUNT'}",description="صور حقيقية من العالم. اكتب تخمينك مرة واحدة في كل جولة؛ الأقرب يحصل على نقاط أكثر. أعلى مجموع يفوز. يمكنك اللعب منفرداً أو مع أصدقائك؛ الغرفة تتسع لثمانية لاعبين.",color=0x7893AD)
-        e.add_field(name=f"المشاركون ({len(self.players)}/{MAX_PLAYERS})",value="\n".join(f"<@{uid}>" for uid in self.players),inline=False)
+        e.add_field(name=f"المشاركون ({len(self.players)}/{MAX_PLAYERS})",value="\n".join(f"{actor_label(uid)}" for uid in self.players),inline=False)
+        if getattr(self.event,"bots",[]):e.add_field(name="نوع المباراة",value="ودية مع AI · بلا تصنيف",inline=False)
         e.add_field(name="الجولات",value=str(self.policy["rounds"]))
         e.add_field(name="وقت الجولة",value=f"{self.policy['seconds']} ثانية")
         e.add_field(name="البدء التلقائي",value=f"<t:{self.ends}:R>")
@@ -128,7 +131,8 @@ async def run_geo(event,channel,guild_id):
         if lobby.cancelled or len(players)<MIN_PLAYERS:
             await channel.send("ألغيت اللعبة لعدم اكتمال اللاعبين أو بطلب المضيف.")
             return
-        members=[channel.guild.get_member(uid) for uid in players]
+        bots={p.id:p for p in getattr(event,"bots",[])}
+        members=[bots.get(uid) or channel.guild.get_member(uid) for uid in players]
         avatars=dict(zip(players,await asyncio.gather(*(get_circular_avatar(m,96,timeout=2) for m in members))))
         names={uid:getattr(m,"display_name",f"Player {i+1}") for i,(uid,m) in enumerate(zip(players,members))}
         for uid in players:totals[uid]=0
@@ -152,20 +156,23 @@ async def run_geo(event,channel,guild_id):
             question=await channel.send(embed=e,file=image_to_file(photo,"prime-geo-photo.png"),view=hint,allowed_mentions=discord.AllowedMentions.none())
             round_.message_id=question.id;round_.deadline=time.monotonic()+policy["seconds"]
             event.current=round_
-            await wait_for_geo_round(round_,question,e)
+            bot_task=asyncio.create_task(answer_round(round_,list(bots.values()),policy["seconds"])) if bots else None
+            try:await wait_for_geo_round(round_,question,e)
+            finally:
+                if bot_task:bot_task.cancel();await asyncio.gather(bot_task,return_exceptions=True)
             rows=round_.results();event.current=None
             if hint:hint.stop()
             e.set_field_at(0,name="حالة الجولة",value="**انتهت الجولة**",inline=True)
             e.set_field_at(1,name="التخمينات المسجلة",value=f"{len(round_.guesses)}/{len(players)}",inline=True)
             try:await question.edit(embed=e,view=None)
             except discord.HTTPException:pass
-            await record_round(event_id,index,guild_id,"geo",rows)
+            if not bots:await record_round(event_id,index,guild_id,"geo",rows)
             gains={r[0]:r[1] for r in rows}
             for uid,points in gains.items():totals[uid]+=points
             completed=index
             code,place,*_=puzzle.location
             desc=f"**{COUNTRIES[code][0]} · {place}**\n"
-            desc+="\n".join(f"#{i+1} <@{r[0]}> · {r[3]} · {r[2]:,.0f} كم · +{r[1]:,}" if r[2] is not None else f"<@{r[0]}> · لم يجب في الوقت المحدد · **+0**" for i,r in enumerate(rows)) or "لا توجد تخمينات."
+            desc+="\n".join(f"#{i+1} {actor_label(r[0])} · {r[3]} · {r[2]:,.0f} كم · +{r[1]:,}" if r[2] is not None else f"{actor_label(r[0])} · لم يجب في الوقت المحدد · **+0**" for i,r in enumerate(rows)) or "لا توجد تخمينات."
             geometry=await world_geometry()
             mapfile=await asyncio.to_thread(map_art,puzzle.location,[r for r in rows if r[2] is not None],geometry,avatars)
             result=discord.Embed(title="كشف الموقع",description=desc,color=0xB8A17D);result.set_image(url="attachment://prime-geo-map.png")
@@ -181,8 +188,8 @@ async def run_geo(event,channel,guild_id):
             if len(players)==1:
                 desc=f"انتهى التحدي الفردي · مجموعك **{best:,} نقطة**\n\n"
             else:
-                desc=("الفائز: "+" · ".join(f"<@{u}>" for u in winners) if winners else "لا يوجد فائز") + "\n\n"
-            desc+="\n".join(f"#{i+1} <@{u}> · {totals[u]:,} نقطة" for i,u in enumerate(ordered))
+                desc=("الفائز: "+" · ".join(f"{actor_label(u)}" for u in winners) if winners else "لا يوجد فائز") + "\n\n"
+            desc+="\n".join(f"#{i+1} {actor_label(u)} · {totals[u]:,} نقطة" for i,u in enumerate(ordered))
             await channel.send(embed=discord.Embed(title=f"{event.display_name or 'GEO HUNT'} | النتيجة النهائية",description=desc,color=0xB8A17D),allowed_mentions=discord.AllowedMentions.none())
     finally:
         lobby.stop()
