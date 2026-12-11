@@ -45,6 +45,12 @@ def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
             raise ApplicationStoreError("الحد الأقصى لطول الإجابة غير صالح.") from None
         if not 1 <= max_length <= 4000:
             raise ApplicationStoreError("طول الإجابة يجب أن يكون بين 1 و4000 حرف.")
+        depends_on = str(raw.get("depends_on") or "").strip()
+        depends_value = str(raw.get("depends_value") or "").strip()[:100]
+        if depends_on and (depends_on not in used_keys or depends_on == key):
+            raise ApplicationStoreError(f"الشرط في السؤال «{label}» يجب أن يعتمد على سؤال سابق.")
+        if depends_on and not depends_value:
+            raise ApplicationStoreError(f"حدد الإجابة التي تُظهر السؤال المشروط «{label}».")
         options: list[str] = []
         if style == "choice":
             raw_options = raw.get("options", [])
@@ -63,6 +69,8 @@ def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
             "required": bool(raw.get("required", True)),
             "max_length": max_length,
             "options": options,
+            "depends_on": depends_on or None,
+            "depends_value": depends_value,
         })
     return questions
 
@@ -303,6 +311,9 @@ async def submit_community_application(
             clean_answers: dict[str, str] = {}
             for question in form["questions"]:
                 value = str(answers.get(question["key"], "") or "").strip()
+                dependency = question.get("depends_on")
+                if dependency and clean_answers.get(dependency, "") != question.get("depends_value"):
+                    value = ""
                 if question["required"] and not value:
                     raise ApplicationStoreError(f"الإجابة عن «{question['label']}» مطلوبة.")
                 if len(value) > question["max_length"]:
