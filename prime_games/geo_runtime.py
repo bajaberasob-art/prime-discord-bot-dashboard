@@ -146,8 +146,11 @@ async def run_geo(event,channel,guild_id):
                 break
             puzzle,photo,credit=media
             round_=Round(puzzle,float("inf"),eligible=frozenset(players),geo_max=policy["points"],geo_cutoff=policy["cutoff_km"])
-            hint=GeoHint(event,round_,puzzle.location[0],policy["seconds"]) if policy["hints"] else None
-            e=discord.Embed(title=f"{event.display_name or 'GEO HUNT'} | {index}/{policy['rounds']}",description=f"أمامك **{policy['seconds']} ثانية**. اكتب اسم الدولة أو إحداثيات lat,lon. تخمين واحد لكل مشارك.\nالدولة تمثل نقطة عاصمتها تقريباً.\nالمصدر: {discord.utils.escape_markdown(credit.split(' | ')[0])}\nتفاصيل الترخيص: ||{credit}||",color=0x7893AD)
+            hint=GeoHint(event,round_,puzzle.location[0],policy["seconds"])
+            if not policy["hints"]:hint.clear_items()
+            from prime_games.geo_guess_ui import add_guess_controls
+            add_guess_controls(hint,event,round_)
+            e=discord.Embed(title=f"{event.display_name or 'GEO HUNT'} | {index}/{policy['rounds']}",description=f"أمامك **{policy['seconds']} ثانية**. اختر الدولة من القائمة أو أدخل الإحداثيات؛ ويمكنك الكتابة كما في السابق. تخمين واحد لكل مشارك.\nالدولة تمثل نقطة عاصمتها تقريباً.\nالمصدر: {discord.utils.escape_markdown(credit.split(' | ')[0])}\nتفاصيل الترخيص: ||{credit}||",color=0x7893AD)
             provider="Mapillary" if credit.startswith("Mapillary ") else "Wikimedia Commons"
             e.add_field(name="الوقت المتبقي",value=f"**{policy['seconds']} ثانية**",inline=True)
             e.add_field(name="التخمينات المسجلة",value=f"0/{len(players)}",inline=True)
