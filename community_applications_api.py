@@ -358,6 +358,30 @@ def register_community_application_routes(
             "audit": await list_application_audit(guild.id, application_id),
         })
 
+    @routes.post("/api/guild/{guild_id}/applications/interviews/{interview_id}/status")
+    @routes.post("/api/guilds/{guild_id}/applications/interviews/{interview_id}/status")
+    async def applications_interview_status(req: web.Request) -> web.Response:
+        session, guild = await authorize(req, write=True)
+        try:
+            interview_id = int(req.match_info["interview_id"])
+            body = await read_json_body(req)
+        except (KeyError, TypeError, ValueError, web.HTTPBadRequest):
+            return json_error(400, "validation")
+        if not isinstance(body, dict):
+            return json_error(400, "validation")
+        status = str(body.get("status") or "").lower()
+        if status not in {"completed", "cancelled"}:
+            return json_error(400, "validation", fields={"status": "الحالة يجب أن تكون completed أو cancelled"})
+        try:
+            changed = await update_application_interview_status(
+                guild.id, interview_id, status, int(session["id"]),
+            )
+        except ApplicationStoreError as error:
+            return json_error(400, "validation", fields={"status": str(error)})
+        if not changed:
+            return json_error(404, "interview_not_found_or_already_updated")
+        return web.json_response({"ok": True, "status": status})
+
     @routes.get("/api/guild/{guild_id}/applications/insights")
     @routes.get("/api/guilds/{guild_id}/applications/insights")
     async def applications_insights(req: web.Request) -> web.Response:
