@@ -1,5 +1,6 @@
 """Visual multiplayer Musical Chairs game for PRIME Discord servers."""
 from __future__ import annotations
+from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 
 import asyncio
@@ -529,6 +530,9 @@ class MusicalChairs(commands.Cog):
                 view = MusicalChairsGameView(self, players)
                 from prime_games.studio import profile as load_studio
                 view.studio_profile=await load_studio(guild_id,"musical_chairs")
+                view.music_min_seconds=rule_setting(view,"music_min_seconds",MUSIC_MIN_SECONDS)
+                view.music_max_seconds=rule_setting(view,"music_max_seconds",MUSIC_MAX_SECONDS)
+                view.seating_seconds=rule_setting(view,"seating_seconds",SEATING_SECONDS)
                 view.guild_id = guild_id
                 self.active_games[guild_id] = view
             game_message = None
