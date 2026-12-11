@@ -5,7 +5,7 @@ import discord
 from game_engine import image_to_file
 from prime_games.ai_academy import TrainingMatch,KEYS,capacity,label,LEVELS
 
-LEVEL_NAMES={"easy":"سهل","medium":"متوسط","hard":"صعب"}
+LEVEL_NAMES={"easy":"سهل","medium":"متوسط","hard":"صعب","mixed":"مختلط"}
 
 
 async def permitted(guild_id,key,user=None,channel_id=None):
@@ -14,6 +14,9 @@ async def permitted(guild_id,key,user=None,channel_id=None):
     from prime_games.ai_academy import EXTRA
     entry=await game_entry(guild_id,"live" if key in EXTRA else "room",key)
     if not entry["enabled"]:return False
+    from prime_games.ai_policy import policy
+    config=await policy(guild_id,"live" if key in EXTRA else "room",key)
+    if not config["enabled"] or not config["max_bots"]:return False
     if user is not None:
         from command_policy_service import ensure_command_policy,CommandPolicyDenied
         try:await ensure_command_policy(guild_id,key,user,channel_id)
@@ -73,7 +76,7 @@ class AcademyView(discord.ui.View):
                     self.level=value;self.rebuild();await i.response.edit_message(embed=self.embed(),view=self)
             self.add_select(0,"اختر اللعبة",[discord.SelectOption(label=label(k)[:100],value=k,default=k==self.key) for k in self.keys],game)
             self.add_select(1,"عدد لاعبي الكمبيوتر",[discord.SelectOption(label=f"{i} AI",value=str(i),default=i==self.count) for i in range(1,capacity(self.key))],count)
-            self.add_select(2,"مستوى الصعوبة",[discord.SelectOption(label=LEVEL_NAMES[k],value=k,default=k==self.level) for k in LEVELS],level)
+            self.add_select(2,"مستوى الصعوبة",[discord.SelectOption(label=LEVEL_NAMES[k],value=k,default=k==self.level) for k in (*LEVELS,"mixed")],level)
             start=discord.ui.Button(label="ابدأ التدريب",style=discord.ButtonStyle.success,row=3)
             async def launch(i):
                 await i.response.defer()
@@ -81,6 +84,11 @@ class AcademyView(discord.ui.View):
                     if self.match is not None:return
                     if not await permitted(self.guild_id,self.key,i.user,i.channel_id):
                         return await i.followup.send("اللعبة معطلة أو غير مسموحة في القناة.",ephemeral=True)
+                    if self.guild_id is not None:
+                        from prime_games.ai_policy import policy
+                        from prime_games.ai_academy import EXTRA
+                        config=await policy(self.guild_id,"live" if self.key in EXTRA else "room",self.key)
+                        if self.count>config["max_bots"]:return await i.followup.send("عدد الكمبيوتر يتجاوز الحد الإداري.",ephemeral=True)
                     from prime_games.studio import KEYS as STUDIO_KEYS,profile
                     self.settings=await profile(self.guild_id,self.key) if self.guild_id is not None and self.key in STUDIO_KEYS else {}
                     self.match=TrainingMatch(self.key,self.count,self.level,self.settings)
