@@ -10,6 +10,7 @@ from cogs.community_events import (
     ensure_community_events_schema,
     get_event,
     list_events,
+    payout_event_rewards,
     toggle_event_rsvp,
 )
 
@@ -57,6 +58,23 @@ class CommunityEventsStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(await get_event(700, event["id"]))
         self.assertIsNone(await get_event(701, event["id"]))
         self.assertEqual(await list_events(701), [])
+
+    async def test_event_reward_is_paid_once_to_confirmed_attendees(self) -> None:
+        event = await create_event(
+            700, "فعالية المكافآت", "", "2026-12-20T18:00:00+03:00", "", 0, 100,
+        )
+        await toggle_event_rsvp(700, event["id"], 10)
+        await toggle_event_rsvp(700, event["id"], 11)
+        await toggle_event_rsvp(700, event["id"], 12)
+        await toggle_event_rsvp(700, event["id"], 12)  # cancelled RSVP must not be paid
+        paid = await payout_event_rewards(700, event["id"], 250, 100)
+        self.assertEqual(paid, 2)
+        self.assertEqual((await database.get_or_create_user(10, 700))["balance"], 250)
+        self.assertEqual((await database.get_or_create_user(11, 700))["balance"], 250)
+        self.assertEqual((await database.get_or_create_user(12, 700))["balance"], 0)
+        with self.assertRaises(Exception):
+            await payout_event_rewards(700, event["id"], 250, 100)
+        self.assertEqual((await database.get_or_create_user(10, 700))["balance"], 250)
 
     async def test_event_can_be_cancelled_only_once(self) -> None:
         event = await create_event(
