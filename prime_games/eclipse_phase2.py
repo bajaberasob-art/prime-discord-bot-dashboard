@@ -21,14 +21,14 @@ def _player_ids(session):
 
 def _combat_players(image,t,session,names,avatars,key):
     s = session["state"]
-    maximum = 4 if s.get("arena_v2") else 3
+    maximum = s.get("max_hp",4) if s.get("arena_v2") else 3
     for i,uid in enumerate(_player_ids(session)):
         hp = max(0,min(maximum,int(s.get("hp",{}).get(uid,maximum))))
         wins = s.get("scores",{}).get(uid,0)
         used = s.get("abilities_used",{}).get(uid,[])
         heal_used = "heal" in s.get("arena_used",{}).get(uid,[])
-        available = [label for power,label in (("double","2X"),("shield","SHIELD"),("reroll","REROLL")) if power not in used and (key=="dice" or power!="reroll")]
-        if s.get("arena_v2") and not heal_used:
+        available = [label for power,label in (("double","2X"),("shield","SHIELD"),("reroll","REROLL")) if power not in used and s.get("studio_rules",{}).get(power,True) and (key=="dice" or power!="reroll")]
+        if s.get("arena_v2") and not heal_used and s.get("studio_rules",{}).get("heal",True):
             available.append("HEAL")
         player_card(image,t,session,names,avatars,i,symbol=f"{hp}/{maximum}",
                     metric=f"{wins} ROUND WINS",detail="HEALTH",charge=(hp,maximum))
@@ -172,7 +172,7 @@ def _score_players(image,t,session,names,avatars,key):
     for i,uid in enumerate(_player_ids(session)):
         score=s.get("scores",{}).get(uid,0)
         power="fifty" if key=="quiz" else "reveal"
-        ready=power not in s.get("arena_used",{}).get(uid,[])
+        ready=power not in s.get("arena_used",{}).get(uid,[]) and s.get("studio_rules",{}).get(power,True)
         if key=="quiz":
             detail=("50/50 READY" if ready else "50/50 USED") if s.get("arena_v2") else "CONTESTANT"
             symbol="Q"
