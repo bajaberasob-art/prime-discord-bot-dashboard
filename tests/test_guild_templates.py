@@ -10,6 +10,7 @@ import guild_templates
 class GuildTemplateTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.original_db_name = database.DB_NAME
+        database.invalidate_guild_settings(700)
         self.db_path = "/tmp/test_prime_guild_templates.db"
         for suffix in ("", "-wal", "-shm"):
             path = self.db_path + suffix
@@ -21,6 +22,7 @@ class GuildTemplateTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         database.DB_NAME = self.original_db_name
+        database.invalidate_guild_settings(700)
         for suffix in ("", "-wal", "-shm"):
             path = self.db_path + suffix
             if os.path.exists(path):
