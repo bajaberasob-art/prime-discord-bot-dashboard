@@ -1,5 +1,6 @@
 """Mafia Royale — configurable social-deduction game for PRIME."""
 from __future__ import annotations
+from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import profile_call
 
 import asyncio
@@ -352,7 +353,7 @@ class LastWillModal(discord.ui.Modal, title="وصية الموت • Last Will")
 
 class MafiaActionView(discord.ui.View):
     def __init__(self, game: "MafiaGame", *, phase: str, candidate_id: int | None = None):
-        super().__init__(timeout=TRIAL_SECONDS if phase == "trial" else 90)
+        super().__init__(timeout=rule_setting(game,"trial_seconds",TRIAL_SECONDS) if phase == "trial" else rule_setting(game,"night_seconds",90))
         self.game = game
         self.phase = phase
         self.candidate_id = candidate_id
@@ -534,7 +535,7 @@ class MafiaGame:
                         or (p.role == "veteran" and p.veteran_alerts > 0)
                     )
                 }
-                deadline = asyncio.get_running_loop().time() + 90
+                deadline = asyncio.get_running_loop().time() + rule_setting(self,"night_seconds",90)
                 while not required.issubset(view.actions):
                     remaining = deadline - asyncio.get_running_loop().time()
                     if remaining <= 0:
@@ -606,7 +607,7 @@ class MafiaGame:
                 if self.message:
                     await self.message.edit(content=self.last_newspaper + "\n\nرشّحوا المشتبه به عبر أزرار التصويت.", view=day_view)
                 eligible_voters = {p.user_id for p in self.players if p.alive}
-                deadline = asyncio.get_running_loop().time() + 60
+                deadline = asyncio.get_running_loop().time() + rule_setting(self,"day_seconds",60)
                 while not eligible_voters.issubset(day_view.votes):
                     remaining = deadline - asyncio.get_running_loop().time()
                     if remaining <= 0:
@@ -635,10 +636,10 @@ class MafiaGame:
         view = MafiaActionView(self, phase="trial", candidate_id=candidate_id)
         if self.message:
             f = image_to_file(profile_call(getattr(self,'studio_profile',None),render_mafia_board,self.players, phase="trial", headline=f"المتهم: {candidate.name}", candidate_id=candidate_id, avatars=self.avatars), "mafia-trial.png")
-            await self.message.edit(content=f"⚖️ قفص الاتهام: **{candidate.name}** — أمامكم {TRIAL_SECONDS} ثانية.", attachments=[f], view=view)
+            await self.message.edit(content=f"⚖️ قفص الاتهام: **{candidate.name}** — أمامكم {rule_setting(self,'trial_seconds',TRIAL_SECONDS)} ثانية.", attachments=[f], view=view)
             f.close()
         eligible = {p.user_id for p in self.players if p.alive and p.user_id != candidate_id}
-        deadline = asyncio.get_running_loop().time() + TRIAL_SECONDS
+        deadline = asyncio.get_running_loop().time() + rule_setting(self,'trial_seconds',TRIAL_SECONDS)
         while not eligible.issubset(view.votes):
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
@@ -691,7 +692,7 @@ class MafiaGame:
 
 class MafiaDayView(discord.ui.View):
     def __init__(self, game: MafiaGame):
-        super().__init__(timeout=60)
+        super().__init__(timeout=rule_setting(game,'day_seconds',60))
         self.game = game
         self.votes: dict[int, int] = {}
         self.event = asyncio.Event()
