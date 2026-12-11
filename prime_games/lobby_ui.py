@@ -79,6 +79,9 @@ def _render_room(lobby, avatars, names):
 
 async def room_file(lobby, guild):
     lobby["display_name"]=(await game_entry(guild.id,"room",lobby["game_key"]))["name"]
+    from prime_games.studio_assets import cover_file
+    cover=await cover_file(guild.id,lobby["game_key"],"prime-arcade-room.png")
+    if cover:return cover
     members = [guild.get_member(uid) for uid in lobby["players"]]
     avatars = await asyncio.gather(*(get_circular_avatar(member,90,timeout=2.0) for member in members))
     names = [getattr(member,"display_name",f"Player {i+1}") for i,member in enumerate(members)]
