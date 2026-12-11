@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+from datetime import datetime, timezone
 
 import aiosqlite
 from aiohttp import web
@@ -97,7 +99,20 @@ def register_routes(routes, *, authorize, json_error, management_check=None):
             component("ticket_sla", _ticket_sla_watch(guild.id, threshold), {"threshold_minutes": threshold, "overdue_count": 0, "items": []}),
         )
         latency = getattr(req.app.get("bot"), "latency", None)
+        latency_ms = round(float(latency) * 1000) if latency is not None and math.isfinite(float(latency)) else None
+        alerts = []
+        if "ticket_sla" not in unavailable and sla["overdue_count"]:
+            alerts.append({"key": "sla", "severity": "warning", "count": sla["overdue_count"], "label": "تذاكر تجاوزت مهلة الرد"})
+        pending = int(apps.get("pending", 0) or 0) + int(apps.get("reviewing", 0) or 0)
+        if "applications" not in unavailable and pending:
+            alerts.append({"key": "applications", "severity": "info", "count": pending, "label": "طلبات تنتظر المراجعة"})
+        if "reports" not in unavailable and open_reports:
+            alerts.append({"key": "reports", "severity": "warning", "count": len(open_reports), "label": "بلاغات مفتوحة ضمن آخر عشرة سجلات"})
+        if unavailable:
+            alerts.append({"key": "health", "severity": "warning", "count": len(unavailable), "label": "أنظمة لم تستجب"})
         return web.json_response({
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "alerts": alerts,
             "unavailable_components": sorted(unavailable),
             "settings_revision": int(settings_snapshot.get("revision", 0) or 0),
             "can_manage_templates": can_manage_templates,
@@ -124,7 +139,7 @@ def register_routes(routes, *, authorize, json_error, management_check=None):
             },
             "warnings": {"recent": len(warnings), "items": warnings[:5]},
             "runtime": {
-                "latency_ms": round(float(latency) * 1000) if latency is not None else None,
-                "status": "online" if latency is not None else "unknown",
+                "latency_ms": latency_ms,
+                "status": "online" if latency_ms is not None else "unknown",
             },
         })
