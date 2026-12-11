@@ -67,14 +67,32 @@ class CommunityEventsStoreTests(unittest.IsolatedAsyncioTestCase):
         await toggle_event_rsvp(700, event["id"], 11)
         await toggle_event_rsvp(700, event["id"], 12)
         await toggle_event_rsvp(700, event["id"], 12)  # cancelled RSVP must not be paid
+        # New economy accounts may have a configured starting balance. Assert
+        # the reward delta rather than assuming every account starts at zero.
+        initial_balances = {
+            user_id: (await database.get_or_create_user(user_id, 700))["balance"]
+            for user_id in (10, 11, 12)
+        }
         paid = await payout_event_rewards(700, event["id"], 250, 100)
         self.assertEqual(paid, 2)
-        self.assertEqual((await database.get_or_create_user(10, 700))["balance"], 250)
-        self.assertEqual((await database.get_or_create_user(11, 700))["balance"], 250)
-        self.assertEqual((await database.get_or_create_user(12, 700))["balance"], 0)
+        self.assertEqual(
+            (await database.get_or_create_user(10, 700))["balance"],
+            initial_balances[10] + 250,
+        )
+        self.assertEqual(
+            (await database.get_or_create_user(11, 700))["balance"],
+            initial_balances[11] + 250,
+        )
+        self.assertEqual(
+            (await database.get_or_create_user(12, 700))["balance"],
+            initial_balances[12],
+        )
         with self.assertRaises(Exception):
             await payout_event_rewards(700, event["id"], 250, 100)
-        self.assertEqual((await database.get_or_create_user(10, 700))["balance"], 250)
+        self.assertEqual(
+            (await database.get_or_create_user(10, 700))["balance"],
+            initial_balances[10] + 250,
+        )
 
     async def test_event_can_be_cancelled_only_once(self) -> None:
         event = await create_event(
