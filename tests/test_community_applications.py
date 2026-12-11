@@ -4,6 +4,7 @@ import os
 import unittest
 
 import database
+from cogs.applications import parse_question_lines
 from community_applications_store import (
     ApplicationStoreError,
     abort_application_review,
@@ -18,6 +19,19 @@ from community_applications_store import (
     set_application_form_enabled,
     submit_community_application,
 )
+
+
+class CommunityApplicationQuestionParserTests(unittest.TestCase):
+    def test_question_parser_supports_short_optional_and_paragraph_required(self) -> None:
+        questions = parse_question_lines(
+            "اسمك؟ | short | required\nخبرتك؟ | paragraph | optional"
+        )
+        self.assertEqual([item["style"] for item in questions], ["short", "paragraph"])
+        self.assertEqual([item["required"] for item in questions], [True, False])
+
+    def test_question_parser_rejects_unknown_style(self) -> None:
+        with self.assertRaises(ApplicationStoreError):
+            parse_question_lines("اسمك؟ | dropdown | required")
 
 
 class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):

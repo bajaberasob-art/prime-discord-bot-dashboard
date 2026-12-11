@@ -156,7 +156,13 @@ class ApplicationSubmissionModal(discord.ui.Modal):
             f"تم استلام طلبك رقم #{application['id']}. ستصلك نتيجة المراجعة عبر رسالة خاصة.",
             ephemeral=True,
         )
-        await cog.publish_application_for_review(interaction, self.form, application)
+        published = await cog.publish_application_for_review(interaction, self.form, application)
+        if not published:
+            await interaction.followup.send(
+                "تم حفظ طلبك بنجاح، لكن تعذر نشره في قناة المراجعة. "
+                "أبلغ الإدارة لعرضه يدوياً عبر /applications_pending ثم /application_view.",
+                ephemeral=True,
+            )
 
 
 class ApplicationFormsSelect(discord.ui.Select):
@@ -237,17 +243,17 @@ class Applications(commands.Cog):
         interaction: discord.Interaction,
         form: dict[str, Any],
         application: dict[str, Any],
-    ) -> None:
+    ) -> bool:
         guild = interaction.guild
         if guild is None:
-            return
+            return False
         channel = guild.get_channel(int(form["review_channel_id"]))
         if not isinstance(channel, discord.TextChannel):
             logger.error(
                 "Application %s saved but review channel %s is unavailable in guild %s",
                 application["id"], form["review_channel_id"], guild.id,
             )
-            return
+            return False
         embed = self.build_application_embed(form, application)
         try:
             message = await channel.send(
@@ -255,11 +261,16 @@ class Applications(commands.Cog):
                 view=ApplicationReviewView(application["id"]),
                 allowed_mentions=discord.AllowedMentions.none(),
             )
-            await attach_application_review_message(
+            attached = await attach_application_review_message(
                 guild.id, application["id"], channel.id, message.id
             )
-        except (discord.Forbidden, discord.HTTPException):
+            if not attached:
+                logger.error("Review message sent but could not persist its ID for application %s", application["id"])
+                return False
+            return True
+        except Exception:
             logger.exception("Application %s saved but its review message could not be published", application["id"])
+            return False
 
     @staticmethod
     def build_application_embed(form: dict[str, Any], application: dict[str, Any]) -> discord.Embed:
@@ -464,6 +475,29 @@ class Applications(commands.Cog):
         await interaction.response.send_message(
             f"تم {'تفعيل' if enabled else 'إيقاف'} النموذج #{form_id}.",
             ephemeral=True,
+        )
+
+    @app_commands.command(name="application_view", description="عرض طلب محفوظ وإعادة إظهار أزرار مراجعته")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def application_view(self, interaction: discord.Interaction, application_id: int) -> None:
+        application = await get_community_application(interaction.guild.id, application_id)
+        if not application:
+            return await interaction.response.send_message("لم يتم العثور على هذا الطلب.", ephemeral=True)
+        form = {"name": application["form_name"], "questions": application["questions"]}
+        embed = self.build_application_embed(form, application)
+        if application["status"] == "pending":
+            view = ApplicationReviewView(application_id)
+            message = "طلب محفوظ. يمكنك مراجعته من هنا:"
+        else:
+            view = None
+            message = f"حالة هذا الطلب: {application['status']}."
+        await interaction.response.send_message(
+            content=message,
+            embed=embed,
+            view=view,
+            ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
         )
 
     @app_commands.command(name="applications_pending", description="عرض أحدث طلبات التقديم المعلقة")

@@ -15,6 +15,8 @@ module adds reusable, server-scoped application forms without replacing those sy
 - /application_form_toggle: enable or disable a form without deleting its history.
 - /apply: members choose an active form and answer it inside Discord.
 - /applications_pending: administrators list pending submissions.
+- /application_view: reopen a saved pending request in a private review interaction
+  when the configured review-channel message could not be delivered.
 - A private review-channel message contains the answers and persistent Accept/Reject
   controls. A successful acceptance can grant the configured role automatically.
 
@@ -38,6 +40,10 @@ may contain personal information; do not expose review messages to ordinary memb
 
 The module uses additive community_application_forms and community_applications
 tables through PRIME's existing shared SQLite connection manager. Existing
-clan_applications rows are not migrated, renamed, or modified. Existing tickets,
+clan_applications rows are not migrated, renamed, or modified. A failed review-channel
+delivery does not delete a submission; administrators can recover it from the pending
+queue with /application_view. The initial release is operated through Discord slash
+commands; a visual form-builder section in the web dashboard is a follow-up integration.
+Existing tickets,
 welcome settings, CAPTCHA settings, roles, Profile, and Rank remain on their
 current implementations.
