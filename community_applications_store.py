@@ -26,8 +26,8 @@ def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
         if not label or len(label) > 45:
             raise ApplicationStoreError("يجب أن يكون نص كل سؤال بين حرف واحد و45 حرفاً.")
         style = str(raw.get("style") or "paragraph").strip().lower()
-        if style not in {"short", "paragraph"}:
-            raise ApplicationStoreError("نوع السؤال يجب أن يكون short أو paragraph.")
+        if style not in {"short", "paragraph", "choice", "yes_no"}:
+            raise ApplicationStoreError("نوع السؤال يجب أن يكون short أو paragraph أو choice أو yes_no.")
         key = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(raw.get("key") or f"q{index}")).strip("_")
         key = key[:40] or f"q{index}"
         base_key, suffix = key, 2
@@ -41,6 +41,16 @@ def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
             raise ApplicationStoreError("الحد الأقصى لطول الإجابة غير صالح.") from None
         if not 1 <= max_length <= 4000:
             raise ApplicationStoreError("طول الإجابة يجب أن يكون بين 1 و4000 حرف.")
+        options: list[str] = []
+        if style == "choice":
+            raw_options = raw.get("options", [])
+            if isinstance(raw_options, str):
+                raw_options = [part.strip() for part in raw_options.split(";")]
+            if not isinstance(raw_options, list):
+                raise ApplicationStoreError(f"خيارات السؤال «{label}» غير صالحة.")
+            options = list(dict.fromkeys(str(item).strip()[:80] for item in raw_options if str(item).strip()))
+            if not 2 <= len(options) <= 10:
+                raise ApplicationStoreError(f"يجب إضافة خيارين إلى عشرة خيارات للسؤال «{label}».")
         questions.append({
             "key": key,
             "label": label,
@@ -48,6 +58,7 @@ def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
             "style": style,
             "required": bool(raw.get("required", True)),
             "max_length": max_length,
+            "options": options,
         })
     return questions
 
@@ -292,6 +303,10 @@ async def submit_community_application(
                     raise ApplicationStoreError(f"الإجابة عن «{question['label']}» مطلوبة.")
                 if len(value) > question["max_length"]:
                     raise ApplicationStoreError(f"الإجابة عن «{question['label']}» أطول من الحد المسموح.")
+                if value and question["style"] == "choice" and value not in question.get("options", []):
+                    raise ApplicationStoreError(f"اختر إجابة من الخيارات المحددة للسؤال «{question['label']}».")
+                if value and question["style"] == "yes_no" and value.casefold() not in {"نعم", "لا", "yes", "no"}:
+                    raise ApplicationStoreError(f"إجابة السؤال «{question['label']}» يجب أن تكون نعم أو لا.")
                 clean_answers[question["key"]] = value
             async with db.execute(
                 """
