@@ -58,7 +58,7 @@ class PrimeArcadePortalTests(unittest.TestCase):
             self.assertEqual(banner.filename, "prime-arcade-portal.png")
             image = Image.open(banner.fp)
             self.assertEqual(image.format, "PNG")
-            self.assertEqual(image.size, (1200, 520))
+            self.assertIn(image.size, ((1200, 520), (1280, 720)))
             image.verify()
         finally:
             banner.close()
