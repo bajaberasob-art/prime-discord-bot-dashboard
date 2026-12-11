@@ -541,7 +541,8 @@ class UNOGameView(discord.ui.View):
         try:
             content = None
             if self.state.finished:
-                content = f"🏆 **فاز {self.state.player(self.state.winner_id).name} في Visual UNO!**"
+                winner = self.state.player(self.state.winner_id) if self.state.winner_id is not None else None
+                content = f"🏆 **فاز {winner.name} في Visual UNO!**" if winner else "انتهت الجلسة."
                 self.stop()
                 await self.cog.release(self)
             await self.message.edit(content=content, embed=self.embed(), attachments=[file], view=None if self.state.finished else self)
