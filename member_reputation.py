@@ -64,7 +64,11 @@ async def ensure_schema() -> None:
 def _validate(guild_id: int, user_id: int, actor_id: int, delta: int,
               reason: str, idempotency_key: str) -> tuple[int, int, int, int, str, str]:
     try:
-        gid, uid, aid, change = int(guild_id), int(user_id), int(actor_id), int(delta)
+        gid, uid, aid = int(guild_id), int(user_id), int(actor_id)
+        raw_delta = str(delta).strip()
+        if isinstance(delta, bool) or not re.fullmatch(r"[+-]?[0-9]+", raw_delta):
+            raise ValueError
+        change = int(raw_delta)
     except (TypeError, ValueError, OverflowError):
         raise ReputationError("بيانات تعديل السمعة غير صالحة.") from None
     if min(gid, uid, aid) <= 0:
