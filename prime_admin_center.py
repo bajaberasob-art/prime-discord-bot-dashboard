@@ -61,6 +61,7 @@ def register_routes(routes, *, authorize, json_error):
                 "active": int(ticket_data.get("active_tickets", 0) or 0),
                 "total": int(ticket_data.get("total_tickets", 0) or 0),
                 "average_rating": ticket_data.get("average_rating"),
+                "average_response_seconds": (ticket_data.get("overview") or {}).get("avg_response"),
                 "staff": ticket_data.get("staff_leaderboard", [])[:5],
             },
             "applications": apps,
