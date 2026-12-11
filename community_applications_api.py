@@ -20,6 +20,14 @@ from community_applications_store import (
     list_community_applications,
     set_application_form_enabled,
     finish_application_review,
+    list_application_audit,
+    list_application_interviews,
+    list_application_scores,
+    record_application_audit,
+    schedule_application_interview,
+    score_community_application,
+    set_application_reviewer,
+    update_application_interview_status,
 )
 
 
@@ -256,6 +264,123 @@ def register_community_application_routes(
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 pass
         return web.json_response({"ok": True, "application": reviewed})
+
+    @routes.post("/api/guild/{guild_id}/applications/{application_id}/reviewer")
+    @routes.post("/api/guilds/{guild_id}/applications/{application_id}/reviewer")
+    async def applications_assign_reviewer(req: web.Request) -> web.Response:
+        session, guild = await authorize(req, write=True)
+        try:
+            application_id = int(req.match_info["application_id"])
+            body = await read_json_body(req)
+            reviewer_id, error = _snowflake(body.get("reviewer_id") if isinstance(body, dict) else None, "المراجع")
+        except (KeyError, TypeError, ValueError, web.HTTPBadRequest):
+            return json_error(400, "validation")
+        if error or reviewer_id is None:
+            return json_error(400, "validation", fields={"reviewer_id": error or "اختر مراجعاً"})
+        reviewer = guild.get_member(reviewer_id)
+        if reviewer is None:
+            try:
+                reviewer = await guild.fetch_member(reviewer_id)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                return json_error(404, "reviewer_not_found")
+        if not (reviewer.guild_permissions.administrator or reviewer.guild_permissions.manage_guild):
+            return json_error(400, "reviewer_not_authorized")
+        application = await get_community_application(guild.id, application_id)
+        if not application:
+            return json_error(404, "application_not_found")
+        changed = await set_application_reviewer(guild.id, application_id, reviewer_id, int(session["id"]))
+        if not changed:
+            return json_error(409, "application_not_assignable")
+        await record_application_audit(
+            guild.id, application_id, int(session["id"]), "reviewer_assignment_changed",
+            {"reviewer_id": reviewer_id},
+        )
+        return web.json_response({"ok": True, "reviewer_id": reviewer_id})
+
+    @routes.post("/api/guild/{guild_id}/applications/{application_id}/score")
+    @routes.post("/api/guilds/{guild_id}/applications/{application_id}/score")
+    async def applications_score(req: web.Request) -> web.Response:
+        session, guild = await authorize(req, write=True)
+        try:
+            application_id = int(req.match_info["application_id"])
+            body = await read_json_body(req)
+        except (KeyError, TypeError, ValueError, web.HTTPBadRequest):
+            return json_error(400, "validation")
+        if not isinstance(body, dict):
+            return json_error(400, "validation")
+        try:
+            score = int(body.get("score"))
+            changed = await score_community_application(
+                guild.id, application_id, int(session["id"]), score, str(body.get("feedback") or ""),
+            )
+        except (TypeError, ValueError, ApplicationStoreError) as error:
+            return json_error(400, "validation", fields={"score": str(error)})
+        if not changed:
+            return json_error(404, "application_not_scorable")
+        return web.json_response({
+            "ok": True,
+            "scores": await list_application_scores(guild.id, application_id),
+        })
+
+    @routes.post("/api/guild/{guild_id}/applications/{application_id}/interviews")
+    @routes.post("/api/guilds/{guild_id}/applications/{application_id}/interviews")
+    async def applications_interview_create(req: web.Request) -> web.Response:
+        session, guild = await authorize(req, write=True)
+        try:
+            application_id = int(req.match_info["application_id"])
+            body = await read_json_body(req)
+        except (KeyError, TypeError, ValueError, web.HTTPBadRequest):
+            return json_error(400, "validation")
+        if not isinstance(body, dict):
+            return json_error(400, "validation")
+        try:
+            interview_id = await schedule_application_interview(
+                guild.id, application_id, str(body.get("scheduled_at") or ""),
+                int(session["id"]), str(body.get("location") or ""), str(body.get("notes") or ""),
+            )
+        except (TypeError, ValueError, ApplicationStoreError) as error:
+            return json_error(400, "validation", fields={"interview": str(error)})
+        return web.json_response({
+            "ok": True, "interview_id": interview_id,
+            "interviews": await list_application_interviews(guild.id, application_id),
+        }, status=201)
+
+    @routes.get("/api/guild/{guild_id}/applications/{application_id}/workflow")
+    @routes.get("/api/guilds/{guild_id}/applications/{application_id}/workflow")
+    async def applications_workflow_get(req: web.Request) -> web.Response:
+        _, guild = await authorize(req)
+        try:
+            application_id = int(req.match_info["application_id"])
+        except (KeyError, TypeError, ValueError):
+            return json_error(400, "validation")
+        if not await get_community_application(guild.id, application_id):
+            return json_error(404, "application_not_found")
+        return web.json_response({
+            "scores": await list_application_scores(guild.id, application_id),
+            "interviews": await list_application_interviews(guild.id, application_id),
+            "audit": await list_application_audit(guild.id, application_id),
+        })
+
+    @routes.get("/api/guild/{guild_id}/applications/insights")
+    @routes.get("/api/guilds/{guild_id}/applications/insights")
+    async def applications_insights(req: web.Request) -> web.Response:
+        _, guild = await authorize(req)
+        try:
+            totals = await list_community_applications(guild.id, "all", 100)
+            counts = {key: 0 for key in ("pending", "reviewing", "approved", "rejected")}
+            for item in totals:
+                if item["status"] in counts:
+                    counts[item["status"]] += 1
+            decided = counts["approved"] + counts["rejected"]
+            return web.json_response({
+                "counts": counts,
+                "total": len(totals),
+                "approval_rate": round(counts["approved"] / decided * 100, 1) if decided else None,
+                "sample_limit": 100,
+            })
+        except Exception:
+            logger.exception("Application insights failed in guild %s", guild.id)
+            return json_error(500, "application_insights_unavailable")
 
     @routes.get("/api/guild/{guild_id}/applications/export")
     @routes.get("/api/guilds/{guild_id}/applications/export")
