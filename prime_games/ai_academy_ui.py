@@ -132,6 +132,13 @@ class AcademyView(discord.ui.View):
             await i.response.defer()
             async with self.lock:
                 if not await permitted(self.guild_id,self.key,i.user,i.channel_id):return await i.followup.send("اللعبة غير مسموحة.",ephemeral=True)
+                if self.guild_id is not None:
+                    from prime_games.ai_policy import policy
+                    from prime_games.ai_academy import EXTRA
+                    config=await policy(self.guild_id,"live" if self.key in EXTRA else "room",self.key)
+                    if not config["enabled"] or self.count>config["max_bots"]:return await i.followup.send("تغير حد الكمبيوتر؛ اختر العدد من جديد.",ephemeral=True)
+                    from prime_games.studio import KEYS as STUDIO_KEYS,profile
+                    self.settings=await profile(self.guild_id,self.key) if self.key in STUDIO_KEYS else {}
                 self.match=TrainingMatch(self.key,self.count,self.level,self.settings);self.version+=1;self.page=0
                 await self.refresh(i)
         restart.callback=reset;self.add_item(restart)
