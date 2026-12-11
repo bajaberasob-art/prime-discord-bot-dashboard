@@ -358,7 +358,7 @@ async def _game_presentation(
             avatar_timeout=2.0,
         )
         embed = _game_embed(session, reward=reward, reward_capped=reward_capped)
-        if session.get("game_key") in {"xo", "connect4", "memory"} and session.get("status") == "finished" and session.get("winner_id") is not None:
+        if session.get("game_key") in {"xo", "connect4", "memory", "dice", "rps", "quiz", "word"} and session.get("status") == "finished" and session.get("winner_id") is not None:
             try:
                 import io
                 from prime_games.visual_kit import victory_gif
