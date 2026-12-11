@@ -6737,8 +6737,24 @@
       const paint=()=>{preview.style.borderColor=useAccent.checked?accent.value:"#53667f";preview.style.background="linear-gradient(135deg,"+(useAccent.checked?accent.value+"55":"#101d32")+","+(useSecondary.checked?secondary.value+"44":"#151d31")+")";};
       for(const input of [useAccent,useSecondary,accent,secondary])input.addEventListener("input",paint);
       paint();
+      const ruleLabels={freeze:"تجميد الخانات",move_cap:"حد الحركات (0 = تلقائي)",flip:"قلب الجاذبية",boost:"مضاعفة الزوج",trap:"خلط البطاقات",heal:"استعادة الصحة",double:"ضربة مزدوجة",shield:"درع",reroll:"إعادة الرمي",critical:"الضربة الحرجة",health:"الصحة الابتدائية (النمط المطور)",round_cap:"الحد الأقصى للجولات (النمط المطور)",fifty:"حذف إجابتين",rounds:"عدد الجولات (النمط المطور للكلاسيكية)",hint:"كشف حرف",reveal:"كشف حرفين",night_seconds:"مدة الليل (ثانية)",day_seconds:"مدة النهار (ثانية)",trial_seconds:"مدة المحاكمة (ثانية)",turn_seconds:"مدة القرار (ثانية)",bid_seconds:"نافذة المزايدة (ثانية)",heavy_anvil:"القرص الحديدي",freeze_column:"تجميد عمود",disk_bomb:"قنبلة اللعبة",gravity_shift:"قلب الجاذبية",swap:"تبديل ورقة UNO",idle_seconds:"مهلة عدم النشاط (ثانية)",music_min_seconds:"أقل مدة للموسيقى",music_max_seconds:"أطول مدة للموسيقى",seating_seconds:"مدة اختيار الكرسي"};
+      const ruleControls={};
+      const ruleBox=el("div",{class:"overview-panel"},el("h3",{text:"قواعد المباراة والقدرات"}),el("p",{class:"muted",text:"تطبق على المباريات المحلية الجديدة. الحقول المرتبطة بالنمط المطور لا تغير القواعد الكلاسيكية أو البطولات."}));
+      Object.entries(p.rule_fields||{}).forEach(([key,spec])=>{
+        const value=p.rules?.[key]??spec.default;
+        const input=spec.type==="bool"?el("input",{type:"checkbox",checked:value}):el("input",{type:"number",min:spec.min,max:spec.max,step:spec.step,value});
+        ruleControls[key]={input,spec};
+        ruleBox.append(el("label",{},ruleLabels[key]||key,input));
+      });
+      ruleBox.append(el("button",{class:"btn",type:"button",text:"استعادة القواعد الافتراضية",onClick:()=>{Object.values(ruleControls).forEach(({input,spec})=>{if(spec.type==="bool")input.checked=spec.default;else input.value=spec.default;});}}));
       const saveStudio=el("button",{class:"btn",type:"button",text:"حفظ إعدادات Game Studio",onClick:async()=>{
         const body={game_key:p.game_key,accent:useAccent.checked?accent.value:null,secondary:useSecondary.checked?secondary.value:null,motion:motion.checked,mode:p.mode===null?null:mode.value,remove_background:remove.checked};
+        body.rules={};
+        for(const [key,{input,spec}] of Object.entries(ruleControls)){
+          const value=spec.type==="bool"?input.checked:Number(input.value);
+          if(spec.type!=="bool"&&(input.value.trim()===""||!Number.isInteger(value)||value<spec.min||value>spec.max||(value-spec.min)%spec.step!==0))return toast("تحقق من "+(ruleLabels[key]||key));
+          body.rules[key]=value;
+        }
         const file=upload.files?.[0];
         if(file){
           if(remove.checked)return toast("اختر رفع صورة أو حذفها، لا الاثنين");
@@ -6747,7 +6763,7 @@
         }
         try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/studio`,body);if(!response.ok)return toast("تعذر الحفظ: تحقق من الألوان والصورة");await refreshGaming();}catch(error){toast("تعذر حفظ Game Studio");}
       }});
-      studioFields.append(preview,el("label",{},useAccent," لون أساسي مخصص",accent),el("label",{},useSecondary," لون ثانوي مخصص",secondary),el("label",{},motion," تفعيل GIF للانتصار"),p.mode===null?el("p",{class:"muted",text:"إعدادات القواعد الجماعية غير متاحة هنا بعد"}):el("label",{},"نمط اللعب الافتراضي للمباريات الجديدة",mode),el("label",{},"خلفية PNG/JPEG/WebP — حتى 150KB",upload),el("p",{class:"muted",text:p.has_background?"خلفية محفوظة":"لا توجد خلفية مخصصة"}),el("label",{},remove," حذف الخلفية المحفوظة"),saveStudio);
+      studioFields.append(preview,el("label",{},useAccent," لون أساسي مخصص",accent),el("label",{},useSecondary," لون ثانوي مخصص",secondary),el("label",{},motion," تفعيل GIF للانتصار"),p.mode===null?null:el("label",{},"نمط اللعب الافتراضي للمباريات الجديدة",mode),ruleBox,el("label",{},"خلفية PNG/JPEG/WebP — حتى 150KB",upload),el("p",{class:"muted",text:p.has_background?"خلفية محفوظة":"لا توجد خلفية مخصصة"}),el("label",{},remove," حذف الخلفية المحفوظة"),saveStudio);
     };
     studioSelect.addEventListener("change",loadStudio);
     studio.append(el("p",{class:"muted",text:"الألوان والخلفية تخص هذا السيرفر فقط. الجماعية تطبقها في المباراة الجديدة؛ الكلاسيكية عند تحديث اللوحة. قواعد البطولات والعالم لا تتغير."}),studioSelect,studioFields);
