@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from interaction_runtime import mark_modal_callback, mark_manual_response
 from application_auto_assignment import assign_service_request, process_auto_assignments
 from application_review_permissions import may_review_application
 from application_role_expiry import safe_subscription_role, process_role_expiries
@@ -226,6 +227,7 @@ class ApplicationSubmissionWizardView(discord.ui.View):
             return "ابدأ التقديم"
         return f"تابع · الخطوة {self.page + 1} من {self.total_pages}"[:80]
 
+    @mark_modal_callback
     async def _continue(self, interaction: discord.Interaction) -> None:
         self._skip_hidden_pages()
         if self.page >= self.total_pages:
@@ -239,6 +241,8 @@ class ApplicationSubmissionWizardView(discord.ui.View):
 
 
 class ApplicationSubmissionModal(discord.ui.Modal):
+    _interaction_runtime_private_submit = True
+
     def __init__(
         self,
         form: dict[str, Any],
@@ -366,6 +370,7 @@ class ApplicationServiceButton(discord.ui.Button):
         )
         self.form_id = int(form["id"])
 
+    @mark_modal_callback
     async def callback(self, interaction: discord.Interaction) -> None:
         form = await get_application_form(interaction.guild_id, self.form_id)
         if not form or not form["enabled"]:
@@ -534,6 +539,7 @@ class ApplicationFormsView(discord.ui.View):
         await interaction.response.edit_message(embed=self.embed(), view=self)
 
     @discord.ui.button(label="طلباتي", emoji="📬", style=discord.ButtonStyle.secondary, row=1)
+    @mark_manual_response
     async def my_requests(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         requests = await list_community_applications(
@@ -575,12 +581,14 @@ class ApplicationCatalogPanel(discord.ui.View):
     @discord.ui.button(label="تصفح الخدمات وتقديم طلب", emoji="📋",
                        style=discord.ButtonStyle.primary,
                        custom_id="prime:applications:catalog:v1")
+    @mark_manual_response
     async def open_catalog(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if interaction.guild_id is None:
             return await interaction.response.send_message("الخدمات متاحة داخل السيرفر فقط.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
         forms = await get_application_forms(interaction.guild_id, enabled_only=True)
         catalog = ApplicationFormsView(forms, guild_id=interaction.guild_id, user_id=interaction.user.id)
-        await interaction.response.send_message(embed=catalog.embed(), view=catalog, ephemeral=True)
+        await interaction.edit_original_response(embed=catalog.embed(), view=catalog)
 
 
 class ApplicationReviewView(discord.ui.View):
@@ -619,12 +627,14 @@ class ApplicationReviewView(discord.ui.View):
             if application:
                 await publish_service_event(interaction.guild, application, "operations", "تأكيد الدفع الخارجي")
 
+    @mark_manual_response
     async def _approve(self, interaction: discord.Interaction) -> None:
         cog = interaction.client.get_cog("Applications")
         if cog is None:
             return await interaction.response.send_message("نظام التقديمات غير متاح.", ephemeral=True)
         await cog.review_application(interaction, self.application_id, "approved")
 
+    @mark_manual_response
     async def _reject(self, interaction: discord.Interaction) -> None:
         cog = interaction.client.get_cog("Applications")
         if cog is None:
@@ -844,17 +854,18 @@ class Applications(commands.Cog):
 
     @app_commands.command(name="apply", description="افتح مركز خدمات برايم وتابع طلباتك")
     @app_commands.guild_only()
+    @mark_manual_response
     async def apply(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
         forms = await get_application_forms(interaction.guild.id, enabled_only=True)
         catalog = ApplicationFormsView(
             forms, guild_id=interaction.guild.id, user_id=interaction.user.id,
         )
-        await interaction.response.send_message(
-            embed=catalog.embed(), view=catalog, ephemeral=True,
-        )
+        await interaction.edit_original_response(embed=catalog.embed(), view=catalog)
 
     @app_commands.command(name="service_search", description="البحث في خدمات السيرفر")
     @app_commands.guild_only()
+    @mark_manual_response
     async def service_search(self, interaction: discord.Interaction, query: str) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         search = query.strip().casefold()[:100]
@@ -865,6 +876,7 @@ class Applications(commands.Cog):
 
     @app_commands.command(name="service_coupon", description="فتح خدمة مدفوعة باستخدام كوبون قبل الدفع")
     @app_commands.guild_only()
+    @mark_modal_callback
     async def service_coupon(self, interaction: discord.Interaction, service_id: int, coupon: str) -> None:
         form = await get_application_form(interaction.guild_id, service_id)
         if not form or not form["enabled"] or form["service"]["availability"] != "open":
@@ -876,6 +888,7 @@ class Applications(commands.Cog):
 
     @app_commands.command(name="service_cancel", description="إلغاء طلب مجاني لم يبدأ المشرف بمراجعته")
     @app_commands.guild_only()
+    @mark_manual_response
     async def service_cancel(self, interaction: discord.Interaction, application_id: int) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         changed = await cancel_free_application(interaction.guild_id, application_id, interaction.user.id)
@@ -886,6 +899,7 @@ class Applications(commands.Cog):
 
     @app_commands.command(name="service_appeal", description="الاعتراض على رفض طلبك")
     @app_commands.guild_only()
+    @mark_manual_response
     async def service_appeal(self, interaction: discord.Interaction, application_id: int, reason: str) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
@@ -899,6 +913,7 @@ class Applications(commands.Cog):
 
     @app_commands.command(name="service_rate", description="تقييم تجربتك بعد إغلاق الطلب")
     @app_commands.guild_only()
+    @mark_manual_response
     async def service_rate(self, interaction: discord.Interaction, application_id: int, stars: app_commands.Range[int, 1, 5], feedback: str = "") -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
@@ -915,6 +930,7 @@ class Applications(commands.Cog):
 
     @app_commands.command(name="application_reply", description="الرد على طلب معلومات إضافية")
     @app_commands.guild_only()
+    @mark_manual_response
     async def application_reply(self, interaction: discord.Interaction, application_id: int, message: str) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
@@ -938,6 +954,7 @@ class Applications(commands.Cog):
 
     @app_commands.command(name="application_history", description="عرض رسائل طلبك الخاصة")
     @app_commands.guild_only()
+    @mark_manual_response
     async def application_history(self, interaction: discord.Interaction, application_id: int) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         application = await get_community_application(interaction.guild_id, application_id)

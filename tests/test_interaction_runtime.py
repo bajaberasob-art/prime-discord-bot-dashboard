@@ -1,6 +1,7 @@
 import asyncio
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
+from types import SimpleNamespace
 
 import discord
 
@@ -86,6 +87,82 @@ class InteractionAcknowledgementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, "original-edited")
         interaction.edit_original_response.assert_awaited_once_with(content="updated")
         interaction.followup.edit_message.assert_not_awaited()
+
+    async def test_ephemeral_component_edit_uses_webhook_not_channel_endpoint(self):
+        from interaction_runtime import InteractionProxy
+
+        message = SimpleNamespace(flags=SimpleNamespace(ephemeral=True), edit=AsyncMock())
+        interaction = SimpleNamespace(
+            message=message, response=Mock(), followup=Mock(),
+            edit_original_response=AsyncMock(return_value="private-edited"),
+        )
+        proxy = InteractionProxy(interaction, deferred=True)
+        result = await proxy.response.edit_message(embed="catalog", view="updated")
+        self.assertEqual(result, "private-edited")
+        message.edit.assert_not_awaited()
+        interaction.edit_original_response.assert_awaited_once_with(embed="catalog", view="updated")
+
+    async def test_actual_service_button_opens_modal_without_prior_ack(self):
+        from cogs.applications import ApplicationServiceButton, ApplicationSubmissionModal
+        from interaction_runtime import guarded_view_task
+
+        form = {"id": 1, "name": "VIP", "enabled": True, "accepted_role_id": 900,
+                "service": {"kind": "role_sale", "payment": {"method": "free"}},
+                "questions": [{"key": "note", "label": "Notes", "style": "short",
+                               "required": False, "max_length": 100}]}
+        button = ApplicationServiceButton(form)
+        role = object()
+        response = SimpleNamespace(is_done=Mock(return_value=False), defer=AsyncMock(), send_modal=AsyncMock())
+        interaction = SimpleNamespace(guild_id=7, guild=SimpleNamespace(me=object(), get_role=Mock(return_value=role)),
+                                      user=SimpleNamespace(id=8, roles=[]), data={}, response=response, followup=Mock())
+        item = SimpleNamespace(callback=button.callback, _refresh_state=Mock(), _run_checks=AsyncMock(return_value=True))
+        view = SimpleNamespace(interaction_check=AsyncMock(return_value=True), timeout=None)
+        with patch("cogs.applications.get_application_form", new=AsyncMock(return_value=form)), \
+             patch("cogs.applications.is_service_blocked", new=AsyncMock(return_value=False)), \
+             patch("cogs.applications.get_application_draft", new=AsyncMock(return_value={})), \
+             patch("cogs.applications.safe_sale_role", return_value=True):
+            await guarded_view_task(view, item, interaction)
+        response.defer.assert_not_awaited()
+        response.send_modal.assert_awaited_once()
+        self.assertIsInstance(response.send_modal.await_args.args[0], ApplicationSubmissionModal)
+
+    async def test_catalog_category_selection_updates_ephemeral_view(self):
+        from cogs.applications import ApplicationFormsView
+        from interaction_runtime import guarded_view_task
+
+        form = {"id": 1, "name": "VIP", "description": "", "service": {
+            "kind": "role_sale", "category": "Roles", "payment": {"method": "free"}}}
+        view = ApplicationFormsView([form], guild_id=7, user_id=8)
+        select = next(child for child in view.children if isinstance(child, discord.ui.Select))
+        response = SimpleNamespace(is_done=Mock(return_value=False), defer=AsyncMock())
+        message = SimpleNamespace(flags=SimpleNamespace(ephemeral=True), edit=AsyncMock())
+        interaction = SimpleNamespace(guild_id=7, guild=None, user=SimpleNamespace(id=8),
+                                      response=response, followup=Mock(), message=message, data={},
+                                      edit_original_response=AsyncMock())
+        item = SimpleNamespace(callback=select.callback, _refresh_state=Mock(), _run_checks=AsyncMock(return_value=True))
+        with patch.object(type(select), "values", new_callable=PropertyMock, return_value=["1"]):
+            await guarded_view_task(view, item, interaction)
+        response.defer.assert_awaited_once_with(ephemeral=False)
+        message.edit.assert_not_awaited()
+        interaction.edit_original_response.assert_awaited_once()
+        self.assertIs(interaction.edit_original_response.await_args.kwargs["view"], view)
+        self.assertEqual([form["id"] for form in view.forms], [1])
+
+    async def test_service_modal_guard_acknowledges_privately(self):
+        from cogs.applications import ApplicationSubmissionModal
+        from interaction_runtime import guarded_modal_task
+
+        form = {"id": 1, "name": "VIP", "questions": [{"key": "note", "label": "Notes",
+                "style": "short", "required": False, "max_length": 100}]}
+        modal = ApplicationSubmissionModal(form)
+        response = SimpleNamespace(is_done=Mock(return_value=False), defer=AsyncMock())
+        interaction = SimpleNamespace(response=response, followup=Mock())
+        with patch.object(modal, "_refresh"), patch.object(modal, "_refresh_timeout"), \
+             patch.object(modal, "interaction_check", new=AsyncMock(return_value=True)), \
+             patch.object(modal, "on_submit", new=AsyncMock()):
+            await guarded_modal_task(modal, interaction, [], {})
+            modal.on_submit.assert_awaited_once()
+        response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
 
     async def test_unacknowledged_component_edit_uses_initial_response(self):
         from interaction_runtime import InteractionProxy
