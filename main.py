@@ -294,6 +294,7 @@ class EnterpriseBot(commands.Bot):
             "cogs.roulette_royale",
             "cogs.community",
             "cogs.community_events",
+            "cogs.community_reports",
             "cogs.applications",
             "cogs.announcement_reactions",
             "cogs.interactive_info_panel",
