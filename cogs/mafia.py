@@ -230,62 +230,14 @@ def check_victory(players: Sequence[MafiaPlayer]) -> str | None:
 
 
 def render_setup_board(settings: MafiaSettings, *, player_count: int, host_name: str = "المضيف") -> Image.Image:
-    image = create_luxury_canvas(1200, 850, "MAFIA ROYALE", "لوحة تخصيص الأدوار والقواعد", accent=PURPLE).convert("RGBA")
-    draw = ImageDraw.Draw(image)
-    draw_glow_panel(image, (45, 145, 1155, 785), fill=(12, 16, 29, 235), outline="#49376b", glow=PURPLE, radius=26)
-    draw = ImageDraw.Draw(image)
-    draw_arabic_text(draw, (1100, 105), f"المضيف: {host_name} • اللاعبون: {player_count}", font=_font(18, True), fill=CYAN, anchor="ra")
-    for index, role in enumerate(ROLE_ORDER):
-        col, row = index % 2, index // 2
-        x, y = 75 + col * 550, 170 + row * 99
-        active = role in settings.enabled_roles
-        color = GREEN if active else "#667085"
-        draw_glow_panel(image, (x, y, x + 510, y + 78), fill=(18, 26, 42, 225), outline=color, glow=color if active else "#29324a", radius=14, width=2)
-        draw = ImageDraw.Draw(image)
-        draw_arabic_text(draw, (x + 490, y + 23), ROLE_LABELS[role], font=_font(18, True), fill=WHITE if active else MUTED, anchor="ra")
-        draw_arabic_text(draw, (x + 490, y + 54), "مفعّل" if active else "معطّل", font=_font(13, True), fill=color, anchor="ra")
-    options = [
-        ("🌧️ الطقس الليلي", settings.night_weather),
-        ("📰 الأدلة الجنائية", settings.forensic_newspaper),
-        ("🎙️ الميوت التلقائي", settings.auto_mute),
-    ]
-    for index, (label, active) in enumerate(options):
-        x = 85 + index * 365
-        draw.rounded_rectangle((x, 700, x + 330, 750), radius=12, fill="#142536", outline=GREEN if active else "#667085", width=2)
-        draw_arabic_text(draw, (x + 165, 725), f"{label}: {'ON' if active else 'OFF'}", font=_font(14, True), fill=WHITE, anchor="mm")
-    return image
+    from prime_games.eclipse_phase4 import mafia_setup
+    return mafia_setup(settings,ROLE_ORDER,ROLE_LABELS,player_count,host_name)
 
 
 def render_mafia_board(players: Sequence[MafiaPlayer], *, phase: str, headline: str = "",
                        candidate_id: int | None = None, avatars: dict[int, Image.Image] | None = None) -> Image.Image:
-    titles = {"night": "الليل الدامس", "morning": "جريدة جريمة الفجر", "trial": "قفص الاتهام • ميزان العدالة", "reveal": "كشف الأقنعة"}
-    accent = RED if phase in {"night", "trial"} else CYAN
-    image = create_luxury_canvas(1200, 800, "MAFIA ROYALE", titles.get(phase, "MAFIA ROYALE"), accent=accent).convert("RGBA")
-    draw_radial_glow(image, (600, 370), 300, color=accent, max_alpha=45, blur=24)
-    draw = ImageDraw.Draw(image)
-    draw_glow_panel(image, (45, 155, 1155, 710), fill=(11, 15, 27, 235), outline=accent, glow=accent, radius=25)
-    draw = ImageDraw.Draw(image)
-    draw_arabic_text(draw, (600, 125), headline[:100], font=_font(22, True), fill=WHITE, anchor="mm")
-    avatars = avatars or {}
-    for index, player in enumerate(players):
-        col, row = index % 4, index // 4
-        x, y = 70 + col * 275, 190 + row * 145
-        alive_color = GREEN if player.alive else "#6b7280"
-        outline = RED if player.user_id == candidate_id else alive_color
-        draw.rounded_rectangle((x, y, x + 250, y + 122), radius=15, fill="#171d2d", outline=outline, width=3)
-        avatar = avatars.get(player.user_id)
-        if avatar is not None:
-            image.alpha_composite(avatar.convert("RGBA").resize((54, 54)), (x + 12, y + 20))
-        else:
-            draw.ellipse((x + 12, y + 20, x + 66, y + 74), fill="#29233f", outline=outline, width=2)
-        draw = ImageDraw.Draw(image)
-        draw_arabic_text(draw, (x + 78, y + 30), player.name[:17], font=_font(15, True), fill=WHITE if player.alive else MUTED)
-        draw_arabic_text(draw, (x + 78, y + 65), "على قيد الحياة" if player.alive else "ميت", font=_font(13), fill=alive_color)
-        if phase == "reveal":
-            draw_arabic_text(draw, (x + 125, y + 100), ROLE_LABELS[player.role], font=_font(13, True), fill=PURPLE, anchor="mm")
-    draw_arabic_text(draw, (600, 755), "PRIME • SOCIAL DEDUCTION", font=_font(13, True), fill=MUTED, anchor="mm")
-    return image
-
+    from prime_games.eclipse_phase4 import mafia
+    return mafia(players,phase=phase,headline=headline,candidate_id=candidate_id,avatars=avatars,labels=ROLE_LABELS)
 
 class MafiaSetupView(discord.ui.View):
     def __init__(self, game: "MafiaGame"):
@@ -724,7 +676,9 @@ class MafiaGame:
     async def end_game(self, winner: str) -> None:
         self.finished = True
         if self.message:
-            f = image_to_file(render_mafia_board(self.players, phase="reveal", headline=f"انتصار: {winner}", avatars=self.avatars), "mafia-reveal.png")
+            from prime_games.eclipse_multiplayer import frame_file
+            image = await asyncio.to_thread(render_mafia_board,self.players,phase="reveal",headline=f"انتصار: {winner}",avatars=self.avatars)
+            f = await asyncio.to_thread(frame_file,image,"mafia-reveal.png",victory=True)
             try:
                 await self.message.edit(content=f"🎭 **كشف الأقنعة — الفائز: {winner}**", attachments=[f], view=None)
             finally:
