@@ -21,6 +21,12 @@ from community_applications_store import (
     list_community_applications,
     set_application_form_enabled,
     submit_community_application,
+    list_application_audit,
+    list_application_interviews,
+    list_application_scores,
+    schedule_application_interview,
+    score_community_application,
+    set_application_reviewer,
 )
 
 
@@ -166,6 +172,39 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
             await submit_community_application(
                 700, form["id"], 58, "Applicant", {"experience": "طلب جديد", "availability": ""},
             )
+
+    async def test_reviewer_scoring_and_private_feedback_are_persisted_per_reviewer(self) -> None:
+        form = await self.create_form()
+        created = await submit_community_application(
+            700, form["id"], 61, "Applicant", {"experience": "خبرة", "availability": ""},
+        )
+        self.assertTrue(await score_community_application(
+            700, created["id"], 101, 4, "إجابة جيدة"
+        ))
+        self.assertTrue(await score_community_application(
+            700, created["id"], 102, 5, "ممتاز"
+        ))
+        scores = await list_application_scores(700, created["id"])
+        self.assertEqual({item["score"] for item in scores}, {4, 5})
+        with self.assertRaises(ApplicationStoreError):
+            await score_community_application(700, created["id"], 103, 6, "")
+
+    async def test_reviewer_assignment_and_interview_create_audit_history(self) -> None:
+        form = await self.create_form()
+        created = await submit_community_application(
+            700, form["id"], 62, "Applicant", {"experience": "خبرة", "availability": ""},
+        )
+        self.assertTrue(await set_application_reviewer(700, created["id"], 104, 101))
+        interview_id = await schedule_application_interview(
+            700, created["id"], "2026-12-20T16:00:00+03:00", 101,
+            "غرفة المقابلات", "إحضار نماذج الأعمال",
+        )
+        interviews = await list_application_interviews(700, created["id"])
+        self.assertEqual(interviews[0]["id"], interview_id)
+        self.assertEqual(interviews[0]["location"], "غرفة المقابلات")
+        audit = await list_application_audit(700, created["id"])
+        self.assertIn("reviewer_assigned", {item["action"] for item in audit})
+        self.assertIn("interview_scheduled", {item["action"] for item in audit})
 
     async def test_form_can_be_disabled_without_deleting_history(self) -> None:
         form = await self.create_form()
