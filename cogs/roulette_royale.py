@@ -749,6 +749,8 @@ class RouletteRoyaleGame:
                 message_parts.append(f"🔗 انكسر رباط المصير وأُخرج <@{victim}>.")
         # Fate-link is explicitly for the next round only, whether or not it
         # triggered, so it cannot unexpectedly eliminate someone later.
+        self.players[first].used_skills.discard("_fate_link")
+        self.players[second].used_skills.discard("_fate_link")
         self._fate_pair = None
         self._fate_round = None
 
