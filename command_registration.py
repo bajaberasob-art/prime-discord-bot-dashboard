@@ -13,9 +13,7 @@ logger = logging.getLogger("CommandRegistration")
 PRIME_SELECTIVE_COMMANDS = (
     "game", "tournament", "mafia", "musical_chairs", "roulette_royale",
     "uno_visual", "buckshot", "bank_heist", "blind_vaults", "connect4_power",
-    "apply", "application_form_create", "application_forms",
-    "application_form_toggle", "applications_pending", "application_view",
-    "applications_export", "event_create", "events", "event_cancel",
+    "apply", "services", "sanctions", "event_create", "events", "event_cancel",
     "event_reward", "report_member", "reports_pending", "report_view",
 )
 

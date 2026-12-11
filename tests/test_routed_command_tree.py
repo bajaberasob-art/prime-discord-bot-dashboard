@@ -21,6 +21,21 @@ class RoutedCommandTreeRollbackTests(unittest.TestCase):
         self.tree = RoutedCommandTree(self.client)
         self.tree._slash_groups = {}
 
+    def test_service_registration_stays_below_discord_limit(self):
+        from routed_command_tree import SLASH_COMMAND_GROUPS
+        self.client._active_cog_name = None
+        for index in range(97):
+            self.tree.add_command(make_command(f"existing_{index}"))
+        for cog_name, group_name in (("Applications", "services"), ("SanctionsVoiceCog", "sanctions")):
+            self.client._active_cog_name = cog_name
+            names = SLASH_COMMAND_GROUPS[cog_name][group_name]
+            for name in sorted(names):
+                self.tree.add_command(make_command(name))
+            self.assertEqual({item.name for item in self.tree.get_command(group_name).commands}, names)
+        self.client._active_cog_name = "Applications"
+        self.tree.add_command(make_command("apply"))
+        self.assertEqual(len(self.tree.get_commands()), 100)
+
     def test_remove_command_removes_nested_child_and_empty_group(self):
         command = make_command("clear_user")
         self.tree.add_command(command)
