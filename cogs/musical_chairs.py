@@ -314,7 +314,7 @@ class MusicalChairsGameView(discord.ui.View):
             color = 0x36E0D0
         elif self.phase in {"resolving", "result"}:
             title = f"📣 نتيجة الجولة {self.round_number}"
-            out_mentions = [f"<@{user_id}>" for user_id in self._last_round_eliminated]
+            out_mentions = [f"{actor_label(user_id)}" for user_id in self._last_round_eliminated]
             description = (
                 "خرج من المنافسة: " + ", ".join(out_mentions)
                 if out_mentions else "لم يخرج أي لاعب في هذه الجولة."
@@ -322,7 +322,7 @@ class MusicalChairsGameView(discord.ui.View):
             color = 0xFF5577 if out_mentions else 0x35E68B
         elif self.phase == "finished":
             title = "🏆 انتهت الكراسي الموسيقية!"
-            description = f"الفائز هو <@{self.winner_id}>! مبروك الفوز."
+            description = f"الفائز هو {actor_label(self.winner_id)}! مبروك الفوز."
             color = 0x35E68B
         else:
             title = "🎮 الكراسي الموسيقية"
@@ -330,7 +330,7 @@ class MusicalChairsGameView(discord.ui.View):
             color = 0x64748B
 
         embed = discord.Embed(title=title, description=description, color=color)
-        alive_mentions = ", ".join(f"<@{user_id}>" for user_id in self.alive_ids)
+        alive_mentions = ", ".join(f"{actor_label(user_id)}" for user_id in self.alive_ids)
         if alive_mentions and self.phase != "finished":
             embed.add_field(name="المتنافسون", value=alive_mentions[:1024], inline=False)
         embed.set_footer(text=f"PRIME • الجولة {self.round_number} • Visual Musical Chairs")
@@ -399,7 +399,7 @@ class MusicalChairsGameView(discord.ui.View):
                         if len(self.seated_ids)>=self.chair_count:self.phase="resolving";self._seat_event.set()
                         self._update_controls()
                     await self._edit_board()
-                jobs=[asyncio.create_task(seat_ai(p,self.round_number)) for p in self.players if is_ai(p) and p.id in self.alive_ids]
+                jobs=[asyncio.create_task(seat_ai(p,self.round_number)) for p in self.players.values() if is_ai(p) and p.id in self.alive_ids]
                 try:
                     await asyncio.wait_for(self._seat_event.wait(), timeout=self.seating_seconds)
                 except asyncio.TimeoutError:
