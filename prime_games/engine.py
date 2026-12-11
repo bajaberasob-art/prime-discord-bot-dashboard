@@ -170,20 +170,24 @@ async def create_session(
     if any(value <= 0 for value in clean_players):
         raise ValueError("invalid_player_id")
 
-    if xo_mode is not None:
+    if xo_mode is not None and game.key != "xo":
+        raise ValueError("invalid_xo_mode")
+    if xo_mode is not None and xo_mode != "server":
         if game.key != "xo":
             raise ValueError("invalid_xo_mode")
         from prime_games.xo_tactical import initial_state
         state = initial_state(xo_mode)
-    elif modern_classics:
-        from prime_games.classic_v2 import local_state
-        state = local_state(game, clean_players)
+    elif modern_classics and game.key != "xo":
+        state = game.initial_state(clean_players)
     else:
         state = game.initial_state(clean_players)
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
         if not await is_enabled(db, guild_id, game.key):
             raise ValueError("game_disabled")
+        if modern_classics or xo_mode=="server":
+            from prime_games.studio import local_rules
+            state=await local_rules(db,guild_id,game,clean_players,xo_mode=xo_mode)
         cur = await db.execute(
             """
             INSERT INTO prime_game_sessions
