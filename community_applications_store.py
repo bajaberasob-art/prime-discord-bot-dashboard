@@ -476,6 +476,11 @@ async def finish_application_review(
         changed = cursor.rowcount == 1
         await cursor.close()
         await db.commit()
+    if changed:
+        await record_application_audit(
+            guild_id, application_id, reviewer_id, "application_decision",
+            {"decision": normalized, "review_note": str(note or "")[:1000]},
+        )
     return changed
 
 
