@@ -827,6 +827,7 @@ async def submit_community_application(
     answers: dict[str, str],
     *, expected_payment: dict[str, Any] | None = None,
     expected_questions: list[dict[str, Any]] | None = None,
+    expected_delivery: tuple[str, int | None] | None = None,
     coupon: str = "",
 ) -> dict[str, Any]:
     async with connect(aiosqlite.Row) as db:
@@ -856,6 +857,8 @@ async def submit_community_application(
                     raise ApplicationStoreError("نفدت الكمية المتاحة لهذه الخدمة.")
             if expected_questions is not None and expected_questions != form["questions"]:
                 raise ApplicationStoreError("تم تعديل الأسئلة. افتح الخدمة من جديد.")
+            if expected_delivery is not None and expected_delivery != (form["service"]["kind"], form.get("accepted_role_id")):
+                raise ApplicationStoreError("تغير نوع الخدمة أو الرتبة التي سيتم تسليمها. افتح الخدمة مجدداً.")
             payment = service_payment_quote(form, coupon)
             if expected_payment is not None and expected_payment != payment:
                 raise ApplicationStoreError("تغيرت شروط الدفع. افتح الخدمة مجدداً وتواصل مع الإدارة إن كنت قد دفعت.")
@@ -1206,11 +1209,12 @@ async def finish_application_review(
                 ticket_action_status = CASE WHEN ? = 'approved' AND ticket_category_snapshot != '' THEN 'pending' ELSE ticket_action_status END,
                 review_started_at = NULL
             WHERE guild_id = ? AND id = ? AND status = 'reviewing' AND reviewed_by = ?
+              AND (service_kind_snapshot != 'personal_role' OR personal_role_id IS NOT NULL OR status = 'reviewing' AND ? = 'rejected')
               AND (? = 'rejected' OR approvals_required <= 1 OR approvals_required <= (SELECT COUNT(*) FROM community_service_approval_votes v WHERE v.guild_id=community_applications.guild_id AND v.application_id=community_applications.id))
               AND (? = 'rejected' OR payment_reference = '' OR payment_confirmed_by IS NOT NULL)
               AND (? = 'rejected' OR COALESCE((SELECT kind FROM community_application_messages m WHERE m.guild_id=community_applications.guild_id AND m.application_id=community_applications.id ORDER BY m.id DESC LIMIT 1), '') != 'request')
             """,
-            (normalized, str(note or "")[:1000], normalized, normalized, int(role_added), normalized, int(guild_id), int(application_id), int(reviewer_id), normalized, normalized, normalized),
+            (normalized, str(note or "")[:1000], normalized, normalized, int(role_added), normalized, int(guild_id), int(application_id), int(reviewer_id), normalized, normalized, normalized, normalized),
         )
         changed = cursor.rowcount == 1
         await cursor.close()
