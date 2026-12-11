@@ -109,9 +109,9 @@ class Connect4RulesTests(unittest.TestCase):
         apply_move(state, 1, 4, power="freeze_column", used_powers=used)
         self.assertIn("freeze_column", used)
 
-    def test_power_list_contains_three_unique_abilities(self):
-        self.assertEqual(len(POWERS), 3)
-        self.assertEqual(len(set(POWERS)), 3)
+    def test_power_list_contains_four_unique_abilities(self):
+        self.assertEqual(len(POWERS), 4)
+        self.assertEqual(len(set(POWERS)), 4)
 
 
 class Connect4RenderingTests(unittest.TestCase):
