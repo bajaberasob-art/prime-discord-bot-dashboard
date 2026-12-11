@@ -29,6 +29,7 @@ from community_applications_store import (
     set_application_reviewer,
     get_application_statistics,
     update_application_interview_status,
+    update_application_form,
 )
 
 
@@ -174,6 +175,40 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
                 questions + [{"key": "q26", "label": "سؤال 26", "style": "short"}],
                 100,
             )
+
+    async def test_editing_form_preserves_historical_question_and_name_snapshots(self) -> None:
+        form = await self.create_form()
+        application = await submit_community_application(
+            700, form["id"], 55, "Applicant",
+            {"experience": "خبرة سابقة", "availability": "مساءً"},
+        )
+        updated = await update_application_form(
+            700,
+            form["id"],
+            "الإدارة الجديدة",
+            "وصف محدث",
+            801,
+            None,
+            24,
+            [
+                {"key": "new_q1", "label": "ما خطتك؟", "style": "paragraph", "required": True},
+                {"key": "new_q2", "label": "هل أنت متفرغ؟", "style": "yes_no", "required": True},
+            ],
+        )
+        self.assertEqual(updated["name"], "الإدارة الجديدة")
+        old_application = await get_community_application(700, application["id"])
+        self.assertEqual(old_application["form_name"], "الإدارة")
+        self.assertEqual(old_application["questions"][0]["label"], "ما خبرتك؟")
+        self.assertEqual(old_application["answers"]["experience"], "خبرة سابقة")
+        summaries = await list_community_applications(700, "all", 10)
+        self.assertEqual(summaries[0]["form_name"], "الإدارة")
+
+        new_application = await submit_community_application(
+            700, form["id"], 56, "New Applicant",
+            {"new_q1": "خطة واضحة", "new_q2": "نعم"},
+        )
+        self.assertEqual(new_application["form_name"], "الإدارة الجديدة")
+        self.assertEqual(new_application["questions"][0]["label"], "ما خطتك؟")
 
     async def test_duplicate_form_name_is_rejected_case_insensitively(self) -> None:
         await self.create_form()
