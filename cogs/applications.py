@@ -318,33 +318,22 @@ class ApplicationSubmissionModal(discord.ui.Modal):
             )
 
 
-class ApplicationFormsSelect(discord.ui.Select):
-    def __init__(self, forms: list[dict[str, Any]]):
-        options = [
-            discord.SelectOption(
-                label=str(form["name"])[:100],
-                description=(str(form.get("description") or "نموذج تقديم")[:100]),
-                value=str(form["id"]),
-            )
-            for form in forms[:25]
-        ]
+class ApplicationServiceButton(discord.ui.Button):
+    def __init__(self, form: dict[str, Any]):
         super().__init__(
-            placeholder="اختر نموذج التقديم",
-            min_values=1,
-            max_values=1,
-            options=options,
-            custom_id="prime:applications:choose-form",
+            label=str(form["name"])[:80],
+            emoji="📋",
+            style=discord.ButtonStyle.primary,
+            row=0,
         )
+        self.form_id = int(form["id"])
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        if interaction.guild is None:
-            return await interaction.response.send_message("هذا الأمر متاح داخل السيرفر فقط.", ephemeral=True)
-        try:
-            form = await get_application_form(interaction.guild.id, int(self.values[0]))
-        except (ValueError, TypeError):
-            form = None
+        form = await get_application_form(interaction.guild_id, self.form_id)
         if not form or not form["enabled"]:
-            return await interaction.response.send_message("هذا النموذج لم يعد متاحاً.", ephemeral=True)
+            return await interaction.response.send_message(
+                "هذه الخدمة لم تعد متاحة.", ephemeral=True,
+            )
         if len(form["questions"]) > 5:
             return await interaction.response.send_message(
                 f"هذا النموذج يتكون من {len(form['questions'])} سؤالاً موزعة على خطوات. اضغط للبدء.",
@@ -355,9 +344,89 @@ class ApplicationFormsSelect(discord.ui.Select):
 
 
 class ApplicationFormsView(discord.ui.View):
-    def __init__(self, forms: list[dict[str, Any]]):
-        super().__init__(timeout=180)
-        self.add_item(ApplicationFormsSelect(forms))
+    PAGE_SIZE = 4
+    STATUS_LABELS = {
+        "pending": "بانتظار المراجعة",
+        "reviewing": "قيد المراجعة",
+        "approved": "مقبول",
+        "rejected": "مرفوض",
+    }
+
+    def __init__(
+        self, forms: list[dict[str, Any]], *, guild_id: int, user_id: int,
+    ):
+        super().__init__(timeout=600)
+        self.forms = forms
+        self.guild_id = guild_id
+        self.user_id = user_id
+        self.page = 0
+        self.page_count = max(1, (len(forms) + self.PAGE_SIZE - 1) // self.PAGE_SIZE)
+        self._update_page()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.guild_id == self.guild_id and interaction.user.id == self.user_id
+
+    def _page_forms(self) -> list[dict[str, Any]]:
+        start = self.page * self.PAGE_SIZE
+        return self.forms[start:start + self.PAGE_SIZE]
+
+    def _update_page(self) -> None:
+        for item in list(self.children):
+            if isinstance(item, ApplicationServiceButton):
+                self.remove_item(item)
+        for form in self._page_forms():
+            self.add_item(ApplicationServiceButton(form))
+        self.previous.disabled = self.page == 0
+        self.next_page.disabled = self.page == self.page_count - 1
+
+    def embed(self) -> discord.Embed:
+        embed = discord.Embed(
+            title="مركز خدمات برايم",
+            description=(
+                "اختر خدمة من الأزرار لفتح نموذجها."
+                if self.forms else "لا توجد خدمات متاحة حالياً."
+            ),
+            color=discord.Color.blurple(),
+        )
+        for form in self._page_forms():
+            name = discord.utils.escape_markdown(str(form["name"]))
+            description = discord.utils.escape_markdown(str(form.get("description") or "نموذج طلب"))
+            embed.add_field(name=f"📋 {name[:240]}", value=description[:650], inline=False)
+        if self.page_count > 1:
+            embed.set_footer(text=f"صفحة {self.page + 1} من {self.page_count}")
+        return embed
+
+    @discord.ui.button(label="السابق", style=discord.ButtonStyle.secondary, row=1)
+    async def previous(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.page = max(0, self.page - 1)
+        self._update_page()
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
+    @discord.ui.button(label="التالي", style=discord.ButtonStyle.secondary, row=1)
+    async def next_page(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.page = min(self.page_count - 1, self.page + 1)
+        self._update_page()
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
+    @discord.ui.button(label="طلباتي", emoji="📬", style=discord.ButtonStyle.secondary, row=1)
+    async def my_requests(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        requests = await list_community_applications(
+            self.guild_id, status="all", limit=10, user_id=interaction.user.id,
+        )
+        embed = discord.Embed(
+            title="أحدث طلباتي",
+            description="لا توجد طلبات لهذا السيرفر حتى الآن." if not requests else None,
+            color=discord.Color.blurple(),
+        )
+        for request in requests:
+            name = discord.utils.escape_markdown(request["form_name"])
+            embed.add_field(
+                name=f"#{request['id']} · {name[:220]}",
+                value=self.STATUS_LABELS[request["status"]],
+                inline=False,
+            )
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
 
 class ApplicationReviewView(discord.ui.View):
@@ -559,25 +628,15 @@ class Applications(commands.Cog):
             content=f"تم {'قبول' if decision == 'approved' else 'رفض'} الطلب #{application_id}."
         )
 
-    @app_commands.command(name="apply", description="عرض نماذج التقديم المتاحة وإرسال طلب")
+    @app_commands.command(name="apply", description="افتح مركز خدمات برايم وتابع طلباتك")
     @app_commands.guild_only()
     async def apply(self, interaction: discord.Interaction) -> None:
         forms = await get_application_forms(interaction.guild.id, enabled_only=True)
-        if not forms:
-            return await interaction.response.send_message("لا توجد نماذج تقديم متاحة حالياً.", ephemeral=True)
-        if len(forms) == 1:
-            form = forms[0]
-            if len(form["questions"]) > 5:
-                return await interaction.response.send_message(
-                    f"هذا النموذج يتكون من {len(form['questions'])} سؤالاً موزعة على خطوات. اضغط للبدء.",
-                    view=ApplicationSubmissionWizardView(form),
-                    ephemeral=True,
-                )
-            return await interaction.response.send_modal(ApplicationSubmissionModal(form))
+        catalog = ApplicationFormsView(
+            forms, guild_id=interaction.guild.id, user_id=interaction.user.id,
+        )
         await interaction.response.send_message(
-            "اختر النموذج الذي تريد التقديم عليه:",
-            view=ApplicationFormsView(forms),
-            ephemeral=True,
+            embed=catalog.embed(), view=catalog, ephemeral=True,
         )
 
     @app_commands.command(name="application_form_create", description="إنشاء نموذج تقديم جديد")

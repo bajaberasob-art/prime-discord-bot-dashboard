@@ -516,6 +516,8 @@ async def list_community_applications(
     guild_id: int,
     status: str = "pending",
     limit: int = 25,
+    *,
+    user_id: int | None = None,
 ) -> list[dict[str, Any]]:
     allowed = {"pending", "reviewing", "approved", "rejected", "all"}
     normalized_status = str(status or "pending").lower()
@@ -530,6 +532,9 @@ async def list_community_applications(
         WHERE a.guild_id = ?
     """
     params: list[Any] = [int(guild_id)]
+    if user_id is not None:
+        query += " AND a.user_id = ?"
+        params.append(int(user_id))
     if normalized_status != "all":
         query += " AND a.status = ?"
         params.append(normalized_status)
