@@ -8,7 +8,7 @@
   };
   const number = value => Number(value || 0).toLocaleString("ar");
 
-  async function mount(host, { guildId, api, writeApi, readJson, toast }) {
+  function mount(host, { guildId, api, writeApi, readJson, toast }) {
     let disposed = false;
     const abort = new AbortController();
     const base = "api/guild/" + encodeURIComponent(String(guildId));
@@ -194,7 +194,7 @@
       }
     };
     refresh.addEventListener("click", load);
-    await load();
+    void load();
     return () => { disposed = true; abort.abort(); };
   }
   window.PrimeAdminCenter = { mount };
