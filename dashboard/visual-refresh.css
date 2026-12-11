@@ -931,3 +931,49 @@ html.dashboard-theme-enabled :is(.card, .panel, .overview-panel, .overview-pro-c
 @media (max-width: 480px) {
   .lv-template-art { min-height: 3.8rem; }
 }
+
+/* PRIME navigation and interaction details */
+#app .nav-icon svg { display: block; flex: none; pointer-events: none; }
+#app .nav-item.active .nav-icon {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 13%, transparent),
+              0 4px 14px color-mix(in srgb, var(--blue) 18%, transparent);
+}
+#app .section-intro h1::after {
+  background: linear-gradient(90deg, transparent, var(--blurple) 40%, var(--blue));
+}
+#app .field:focus-within > label { color: var(--blue); }
+@media (prefers-reduced-motion: no-preference) {
+  #app .nav-icon, #app .nav-icon svg, #app .btn, #app .picker-button, #app .select-button {
+    transition: scale 150ms ease, translate 220ms ease, rotate 220ms ease,
+      box-shadow 200ms ease, background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+  }
+  #app .field > label { transition: color 160ms ease; }
+  #app .nav-item.active .nav-icon svg { animation: prime-glyph-in 340ms ease-out; }
+  #app .topbar::after {
+    background: linear-gradient(100deg, transparent, var(--blurple), var(--blue), transparent);
+    background-size: 200% 100%;
+    animation: prime-light 1.2s ease-out;
+  }
+  #app :is(.btn, .picker-button, .select-button):enabled:active,
+  #app .nav-item:active .nav-icon { scale: .96; transition-duration: 70ms; }
+  @media (hover: hover) and (pointer: fine) {
+    #app .workspace-nav .nav-item:not(.active):hover .nav-icon svg {
+      rotate: -7deg;
+      scale: 1.1;
+    }
+    #app .workspace-nav .nav-item:hover .nav-icon { translate: -2px 0; }
+    #app :is(.card, .overview-panel, .prime-ai-card) {
+      transition: border-color 220ms ease, box-shadow 220ms ease;
+    }
+    #app :is(.card, .overview-panel, .prime-ai-card):hover {
+      border-color: var(--vr-edge);
+      box-shadow: 0 8px 26px color-mix(in srgb, var(--blue) 8%, transparent);
+    }
+  }
+}
+@keyframes prime-glyph-in {
+  0% { scale: .82; rotate: -8deg; }
+  60% { scale: 1.09; rotate: 2deg; }
+  100% { scale: 1; rotate: 0deg; }
+}
+@keyframes prime-light { from { background-position: 100% 0; } to { background-position: 0 0; } }
