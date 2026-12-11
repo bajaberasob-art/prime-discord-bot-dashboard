@@ -12,6 +12,21 @@ This release extends the existing PRIME community modules rather than creating p
 - `/event_reward`: after the event, pay the same configured PRIME economy currency to confirmed attendees. Payout is recorded in a unique event ledger and performed in one database transaction; the same event cannot be paid twice.
 - Event records and RSVP state are isolated by guild ID. Persistent views are restored after bot restart.
 
+## Ticket idle auto-close
+
+- The existing ticket CRM keeps its category-specific intake fields, claim/transfer,
+  member management, priority/escalation, internal notes, HTML/TXT transcripts,
+  staff metrics, and member ratings.
+- The existing `auto_close_minutes` setting is now enforced by a five-minute worker.
+  It only targets tickets explicitly waiting for the member; active tickets and tickets
+  waiting for staff are never selected.
+- Before closing, PRIME builds the transcript and performs an atomic database update
+  that rechecks the waiting status and idle cutoff. If a member replies during transcript
+  generation, the close loses the race and the ticket stays open.
+- Successful auto-close saves HTML/TXT transcripts, records an audit event, sends the
+  transcript to the member when DMs are available, and exposes the existing rating view.
+- A value of zero disables automatic closure. The supported range is 1–10,080 minutes.
+
 ## Private member reports
 
 - `/report_member`: members can report another member with a reason and optional HTTP(S) evidence link.
