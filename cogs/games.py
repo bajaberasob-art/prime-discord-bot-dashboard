@@ -23,6 +23,7 @@ from prime_games.engine import (
 )
 from prime_games.registry import registry
 from prime_games.classic_renderer import render_classic_game
+from prime_games.portal import ArcadePortalView, build_portal_embed, render_arcade_banner
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
 
@@ -796,6 +797,34 @@ class Games(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    async def _send_arcade_portal(self, interaction: discord.Interaction) -> None:
+        """Open the new visual arcade hub without removing legacy /game commands."""
+        if interaction.guild is None:
+            await interaction.response.send_message(
+                "مركز الألعاب متاح داخل السيرفرات فقط.", ephemeral=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            banner = await asyncio.to_thread(render_arcade_banner)
+            await interaction.followup.send(
+                embed=build_portal_embed(),
+                file=banner,
+                view=ArcadePortalView(self._start_duel),
+                ephemeral=True,
+            )
+        except Exception:
+            logger.exception("Failed to render PRIME ARCADE portal for guild %s", interaction.guild_id)
+            await interaction.followup.send(
+                "تعذر فتح مركز الألعاب الآن. حاول مرة أخرى بعد قليل.",
+                ephemeral=True,
+            )
+
+    @app_commands.command(name="arcade", description="افتح منصة PRIME ARCADE التفاعلية")
+    @app_commands.guild_only()
+    async def arcade(self, interaction: discord.Interaction) -> None:
+        await self._send_arcade_portal(interaction)
+
     async def cog_load(self) -> None:
         await ensure_game_schema()
 
@@ -939,25 +968,11 @@ class Games(commands.Cog):
     async def word(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "word")
 
-    @game.command(name="list", description="عرض قائمة ألعاب PRIME بصورة منظمة وتصنيفات")
+    @game.command(name="list", description="فتح منصة ألعاب PRIME التفاعلية")
     async def list_games(self, interaction: discord.Interaction) -> None:
-        # Acknowledge before generating/encoding the Pillow asset. This keeps
-        # the Discord 3-second interaction deadline independent of image work.
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        try:
-            banner = await asyncio.to_thread(_game_catalog_banner)
-            await interaction.followup.send(
-                embed=_game_catalog_embed("all"),
-                file=banner,
-                view=GameCatalogView(),
-                ephemeral=True,
-            )
-        except Exception:
-            logger.exception("Failed to render /game list for guild %s", interaction.guild_id)
-            await interaction.followup.send(
-                "تعذر تجهيز قائمة الألعاب المصوّرة الآن. حاول مرة أخرى بعد قليل.",
-                ephemeral=True,
-            )
+        # Keep the old /game list entry point working, but route it to the new
+        # visual portal so existing server guides and shortcuts do not break.
+        await self._send_arcade_portal(interaction)
 
 
 async def setup(bot: commands.Bot) -> None:
