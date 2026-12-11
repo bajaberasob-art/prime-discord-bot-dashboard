@@ -103,6 +103,18 @@ class Connect4RulesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "power_already_used"):
             apply_move(state, 1, 0, power="heavy_anvil", used_powers=used)
 
+    def test_freeze_cannot_block_last_legal_column(self):
+        state = Connect4State()
+        for row in range(ROWS):
+            for col in range(COLS-1):
+                state.board[row][col] = 1+(row+col)%2
+        used = set()
+        with self.assertRaisesRegex(ValueError, "no_freeze_targets"):
+            apply_move(state, 1, COLS-1, power="freeze_column", used_powers=used)
+        self.assertEqual(used, set())
+        self.assertIsNone(state.frozen_column)
+        self.assertEqual(state.current_player, 1)
+
     def test_freeze_power_is_consumed(self):
         state = Connect4State()
         used = set()
