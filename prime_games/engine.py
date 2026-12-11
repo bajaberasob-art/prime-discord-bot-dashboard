@@ -10,6 +10,7 @@ import aiosqlite
 from database import connect
 from prime_games.registry import GameTransition, registry
 from prime_games.arcade_settings import ensure_settings_table, is_enabled
+from prime_games.cosmetics import ensure_cosmetics_schema
 
 logger = logging.getLogger("PrimeGames")
 
@@ -21,6 +22,7 @@ async def ensure_game_schema() -> None:
     """Create additive game tables in PRIME's existing SQLite database."""
     async with connect() as db:
         await ensure_settings_table(db)
+        await ensure_cosmetics_schema(db)
         await db.execute("""
             CREATE TABLE IF NOT EXISTS prime_game_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

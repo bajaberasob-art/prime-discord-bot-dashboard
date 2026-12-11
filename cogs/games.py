@@ -29,6 +29,8 @@ from prime_games.lobby_ui import ArcadeLobbyView, lobby_embed, room_file, room_l
 from prime_games.stats import player_stats, leaderboard
 from prime_games.practice_ui import open_practice
 from prime_games.arcade_art import render_game_cover
+from prime_games.cosmetics import equipped_cosmetic
+from prime_games.shop_ui import open_shop
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
 
@@ -850,7 +852,7 @@ class Games(commands.Cog):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room)
+            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop)
             banner=await asyncio.to_thread(render_game_cover,view.selected_game)
             await interaction.followup.send(
                 embed=build_portal_embed(game_key=view.selected_game),
@@ -914,7 +916,10 @@ class Games(commands.Cog):
             return await interaction.response.send_message("الإحصائيات متاحة داخل السيرفر.",ephemeral=True)
         await interaction.response.defer(ephemeral=True,thinking=True)
         stats=await player_stats(interaction.guild.id,interaction.user.id)
-        embed=discord.Embed(title="PRIME ARCADE | ملف اللاعب",color=0x7459EF)
+        cosmetic=await equipped_cosmetic(interaction.guild.id,interaction.user.id)
+        embed=discord.Embed(title="PRIME ARCADE | ملف اللاعب",color=cosmetic["color"] if cosmetic else 0x7459EF)
+        if cosmetic:
+            embed.description=f"**{cosmetic['name']}**"
         embed.set_author(name=interaction.user.display_name,icon_url=interaction.user.display_avatar.url)
         for key,label in (("matches","المباريات"),("wins","الانتصارات"),("losses","الخسائر"),("draws","التعادل"),("coins","مكافآت اللعب")):
             embed.add_field(name=label,value=str(stats[key]))
@@ -1121,6 +1126,11 @@ class Games(commands.Cog):
     @app_commands.guild_only()
     async def word(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "word")
+
+    @game.command(name="shop",description="متجر ألقاب ومظاهر PRIME ARCADE")
+    @app_commands.guild_only()
+    async def shop(self,interaction:discord.Interaction) -> None:
+        await open_shop(interaction)
 
     @game.command(name="practice",description="تدرب على XO ضد خصم آلي بثلاثة مستويات")
     async def practice(self,interaction:discord.Interaction) -> None:

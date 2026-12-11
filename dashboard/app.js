@@ -67,6 +67,7 @@
     gameSessions: [],
     arcadeRooms: [],
     arcadeSettings: [],
+    arcadeShop: [],
     arcadeLeaderboard: [],
     clanOps: {
       applications: [],
@@ -6671,12 +6672,28 @@
         el("h3",{text:game.name}),
         el("p",{class:"muted",text:`${game.min_players}–${game.max_players} لاعب · ${game.reward_coins} عملة · ${game.enabled?"مفعلة":"معطلة"}`}),toggle));
     });
+    const shop=el("div",{class:"gaming-list"});
+    state.arcadeShop.forEach(item=>{
+      const price=el("input",{type:"number",min:0,max:10000,value:item.price});
+      const enabled=el("input",{type:"checkbox",checked:item.enabled});
+      const save=el("button",{class:"btn",type:"button",text:"حفظ المنتج",onClick:async()=>{
+        try{
+          const amount=Number(price.value);
+          if(!Number.isInteger(amount)||amount<0||amount>10000) return toast("السعر غير صالح");
+          const result=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/shop`,{sku:item.sku,price:amount,enabled:enabled.checked});
+          if(!result.ok) return toast("تعذر حفظ المنتج");
+          await refreshGaming();
+        }catch(error){toast("تعذر حفظ المنتج");}
+      }});
+      shop.append(el("article",{class:"overview-panel gaming-card"},el("h3",{text:item.name}),el("label",{},el("span",{text:"السعر"}),price),el("label",{},enabled,el("span",{text:"متاح للشراء"})),save));
+    });
     const ranks=el("div",{class:"gaming-list"});
     if(!state.arcadeLeaderboard.length) ranks.append(el("p",{class:"muted",text:"لا توجد نتائج مكتملة بعد"}));
     state.arcadeLeaderboard.forEach((player,i)=>ranks.append(el("p",{text:`#${i+1} · ${player.user_id} · ${player.wins} انتصار`})));
     return el("section", { id: "view-gaming", class: "gaming-view" },
       card("PRIME ARCADE · غرف الانتظار", rooms),
       card("مكتبة الألعاب · التحكم بالتفعيل", controls),
+      card("متجر مظاهر PRIME ARCADE",shop),
       card("المتصدرون · محرك الألعاب المحفوظ", ranks),
       el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / GAMING OPS` }), el("h1", { text: "Gaming, Scrims & Esports" }), el("p", { text: "أنشئ لوحات سكريم تفاعلية، راقب الحجوزات، وأرسل بيانات الغرف من مكان واحد." })),
       card("نشر لوحة جديدة", form),
@@ -6696,6 +6713,7 @@
         state.gameSessions = payload.games || [];
         state.arcadeRooms = payload.arcade_rooms || [];
         state.arcadeSettings = payload.arcade_settings || [];
+        state.arcadeShop = payload.arcade_shop || [];
         state.arcadeLeaderboard = payload.arcade_leaderboard || [];
         if (state.activeView === "gaming") renderPage();
       }
@@ -11506,6 +11524,7 @@
     state.gameSessions = [];
     state.arcadeRooms = [];
     state.arcadeSettings = [];
+    state.arcadeShop = [];
     state.arcadeLeaderboard = [];
     state.clanOps = { applications: [], roster: [], scrims: [], dropdown: { config: {}, categories: [] } };
     state.broadcast = {
@@ -11684,6 +11703,7 @@
       state.gameSessions = gaming.games || [];
       state.arcadeRooms = gaming.arcade_rooms || [];
       state.arcadeSettings = gaming.arcade_settings || [];
+      state.arcadeShop = gaming.arcade_shop || [];
       state.arcadeLeaderboard = gaming.arcade_leaderboard || [];
       state.clanOps = {
         applications: clanApplications.applications || [],

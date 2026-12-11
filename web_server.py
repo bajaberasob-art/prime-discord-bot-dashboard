@@ -2619,6 +2619,7 @@ async def api_guild_gaming(req):
     from prime_games.lobbies import list_lobbies
     from prime_games.arcade_settings import game_settings
     from prime_games.stats import leaderboard
+    from prime_games.cosmetics import shop_catalog
 
     sessions = await list_active_sessions(guild.id)
     games = [
@@ -2643,6 +2644,7 @@ async def api_guild_gaming(req):
             for room in await list_lobbies(guild.id)
         ],
         "arcade_settings": await game_settings(guild.id),
+        "arcade_shop":await shop_catalog(guild.id),
         "arcade_leaderboard": [{**row,"user_id":str(row["user_id"])} for row in await leaderboard(guild.id)],
     })
 
@@ -2656,6 +2658,18 @@ async def api_arcade_settings(req):
         await set_game_enabled(guild.id,str(body.get("game_key","")),body.get("enabled"))
     except ValueError:
         return json_error(400,"invalid_game_settings")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/shop')
+async def api_arcade_shop(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.cosmetics import set_cosmetic
+    body=await read_json_body(req)
+    try:
+        await set_cosmetic(guild.id,str(body.get("sku","")),body.get("price"),body.get("enabled"))
+    except ValueError:
+        return json_error(400,"invalid_cosmetic")
     return web.json_response({"ok":True})
 
 
