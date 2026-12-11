@@ -100,7 +100,7 @@ class TrainingMatch:
         elif k=="memory":
             result=[(f"بطاقة {i+1}",{"index":i}) for i in range(16) if i not in s["matched"] and i!=s.get("pending_index")]
             power("boost",{"arena_power":"boost"},s.get("arena_v2") and s.get("pending_index") is None)
-            power("trap",{"trap":True},not s.get("trap_used",{}).get(uid) and s.get("pending_index") is None and len(result)>=2)
+            power("trap",{"trap":True},not s.get("trap_used",{}).get(uid) and s.get("pending_index") is None and sum(i not in s["matched"] and i not in s.get("revealed",[]) for i in range(16))>=2)
         elif k in {"rps","dice"}:
             used=s.get("abilities_used",{}).get(uid,[])
             if k=="rps":
@@ -146,11 +146,11 @@ class TrainingMatch:
             apply_move(s,actor,action["column"],power=action.get("power"),used_powers=self.power_players[actor-1].used_powers)
             self.current=s.current_player;self.finished=bool(s.winner or s.draw);self.winner=s.winner
         else:
-            # Record only publicly turned cards, never inspect unknown card faces.
+            # Record only successfully turned cards, never inspect unknown faces.
+            result=registry.get(k).reduce_action(s,self.players,actor,action)
             if k=="memory":
                 if action.get("trap"):self.memory.clear()
                 elif "index" in action:self.memory[action["index"]]=s["cards"][action["index"]]
-            result=registry.get(k).reduce_action(s,self.players,actor,action)
             self.state=result.state;self.current=result.next_player_id
             self.finished=self.current is None or result.winner_id is not None or result.is_draw
             self.winner=result.winner_id
