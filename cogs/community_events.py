@@ -51,6 +51,17 @@ async def ensure_community_events_schema() -> None:
                 FOREIGN KEY(event_id) REFERENCES prime_community_events(id) ON DELETE CASCADE
             )
         """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS prime_event_reward_payouts (
+                event_id INTEGER PRIMARY KEY,
+                guild_id INTEGER NOT NULL,
+                amount INTEGER NOT NULL CHECK(amount > 0),
+                paid_by INTEGER NOT NULL,
+                recipient_count INTEGER NOT NULL,
+                paid_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(event_id) REFERENCES prime_community_events(id) ON DELETE CASCADE
+            )
+        """)
         await db.commit()
 
 
@@ -217,6 +228,61 @@ async def cancel_event(guild_id: int, event_id: int) -> bool:
     return changed
 
 
+async def payout_event_rewards(guild_id: int, event_id: int, amount: int, actor_id: int) -> int:
+    reward = int(amount)
+    if not 1 <= reward <= 1000000:
+        raise ValueError("المكافأة يجب أن تكون بين 1 و1,000,000 عملة.")
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            async with db.execute(
+                "SELECT status FROM prime_community_events WHERE guild_id = ? AND id = ?",
+                (int(guild_id), int(event_id)),
+            ) as cursor:
+                event = await cursor.fetchone()
+            if not event or event["status"] != "scheduled":
+                raise ValueError("الفعالية غير موجودة أو تم إنهاؤها مسبقاً.")
+            async with db.execute(
+                """SELECT user_id FROM prime_community_event_rsvps
+                   WHERE guild_id = ? AND event_id = ? AND status = 'going'
+                   ORDER BY created_at ASC""",
+                (int(guild_id), int(event_id)),
+            ) as cursor:
+                recipients = [int(row["user_id"]) for row in await cursor.fetchall()]
+            if not recipients:
+                raise ValueError("لا يوجد حضور مسجل لصرف المكافآت.")
+            await db.execute(
+                """INSERT INTO prime_event_reward_payouts
+                   (event_id, guild_id, amount, paid_by, recipient_count)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (int(event_id), int(guild_id), reward, int(actor_id), len(recipients)),
+            )
+            for user_id in recipients:
+                await db.execute(
+                    "INSERT OR IGNORE INTO users (user_id, guild_id) VALUES (?, ?)",
+                    (user_id, int(guild_id)),
+                )
+                await db.execute(
+                    "UPDATE users SET balance = balance + ? WHERE user_id = ? AND guild_id = ?",
+                    (reward, user_id, int(guild_id)),
+                )
+                await db.execute(
+                    """INSERT INTO economy_audit_logs
+                       (guild_id, user_id, actor_id, action, wallet_delta, details)
+                       VALUES (?, ?, ?, 'event_reward', ?, ?)""",
+                    (int(guild_id), user_id, int(actor_id), reward, f"Event #{int(event_id)}"),
+                )
+            await db.execute(
+                "UPDATE prime_community_events SET status = 'completed' WHERE guild_id = ? AND id = ?",
+                (int(guild_id), int(event_id)),
+            )
+            await db.commit()
+            return len(recipients)
+        except Exception:
+            await db.rollback()
+            raise
+
+
 async def get_persistent_event_messages() -> list[dict[str, int]]:
     async with connect(aiosqlite.Row) as db:
         async with db.execute(
@@ -311,6 +377,27 @@ class CommunityEvents(commands.Cog):
             for item in items[:15]
         ]
         await interaction.response.send_message("\n".join(lines), ephemeral=True)
+
+    @app_commands.command(name="event_reward", description="صرف مكافأة للمشاركين المسجلين وإنهاء الفعالية")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def event_reward(
+        self, interaction: discord.Interaction, event_id: int,
+        amount: app_commands.Range[int, 1, 1000000],
+    ):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            count = await payout_event_rewards(
+                interaction.guild.id, event_id, amount, interaction.user.id,
+            )
+            await interaction.edit_original_response(
+                content=f"تم صرف {amount:,} عملة لكل مشارك من {count} مشاركاً في الفعالية #{event_id}. لا يمكن تكرار الصرف."
+            )
+        except ValueError as error:
+            await interaction.edit_original_response(content=str(error))
+        except Exception:
+            logger.exception("Event reward payout failed for event %s", event_id)
+            await interaction.edit_original_response(content="تعذر صرف المكافآت. لم يتم اعتماد عملية الصرف.")
 
     @app_commands.command(name="event_cancel", description="إلغاء فعالية مجدولة")
     @app_commands.guild_only()
