@@ -40,6 +40,8 @@
       { key: "q2", label: "ما خبرتك السابقة؟", style: "paragraph", required: true },
     ];
     let questionSequence = 3;
+    let editingFormId = null;
+    let formEditor = {};
 
     const roleNames = new Map(roles.map((role) => [String(role.id), role.name]));
     const channelNames = new Map(channels.map((channel) => [String(channel.id), channel.name]));
@@ -75,6 +77,10 @@
         const title = el("strong", { class: "prime-app-question-index", text: "السؤال " + (index + 1) });
         const labelInput = textInput("اكتب السؤال هنا", { maxlength: "45", value: question.label });
         labelInput.addEventListener("input", () => { question.label = labelInput.value; });
+        const placeholderInput = textInput("نص مساعد يظهر للعضو (اختياري)", {
+          maxlength: "100", value: question.placeholder || "",
+        });
+        placeholderInput.addEventListener("input", () => { question.placeholder = placeholderInput.value; });
         const style = el("select", { class: "prime-app-select", "aria-label": "نوع الإجابة" },
           el("option", { value: "paragraph", text: "إجابة طويلة" }),
           el("option", { value: "short", text: "إجابة قصيرة" }),
@@ -131,6 +137,7 @@
         questionWrap.append(el("div", { class: "prime-app-question-row" },
           el("div", { class: "prime-app-question-head" }, title, remove),
           labelInput,
+          placeholderInput,
           el("div", { class: "prime-app-question-options" },
             style,
             optionsInput,
@@ -169,8 +176,39 @@
           el("span", { text: "رتبة القبول: " + roleName }),
           el("span", { text: "منع إعادة التقديم: " + form.cooldown_hours + " ساعة" }),
         ),
-        actionButton(form.enabled ? "إيقاف النموذج" : "تفعيل النموذج", "secondary", () => toggleForm(form)),
+        el("div", { class: "prime-app-actions" },
+          actionButton("تعديل النموذج", "secondary", () => editForm(form)),
+          actionButton(form.enabled ? "إيقاف النموذج" : "تفعيل النموذج", "secondary", () => toggleForm(form)),
+        ),
       );
+    }
+
+    function editForm(form) {
+      if (!formEditor.name || !formEditor.submit) return;
+      editingFormId = Number(form.id);
+      questionDraft = (form.questions || []).map((question, index) => ({
+        ...question,
+        key: question.key || ("q" + (index + 1)),
+        label: String(question.label || ""),
+        placeholder: String(question.placeholder || ""),
+        options: Array.isArray(question.options) ? [...question.options] : [],
+        depends_on: question.depends_on || null,
+        depends_value: String(question.depends_value || ""),
+      }));
+      if (!questionDraft.length) {
+        questionDraft = [{ key: "q1", label: "", style: "paragraph", required: true }];
+      }
+      questionSequence = questionDraft.length + 1;
+      formEditor.name.value = form.name || "";
+      formEditor.description.value = form.description || "";
+      formEditor.channel.value = String(form.review_channel_id || "");
+      formEditor.role.value = form.accepted_role_id ? String(form.accepted_role_id) : "";
+      formEditor.cooldown.value = String(form.cooldown_hours ?? 72);
+      renderQuestionRows();
+      formEditor.submit.textContent = "حفظ تعديلات النموذج";
+      formEditor.builder?.querySelector("h2")?.replaceChildren(document.createTextNode("تعديل نموذج التقديم"));
+      formEditor.builder?.scrollIntoView({ behavior: "smooth", block: "start" });
+      formEditor.name.focus();
     }
 
     function buildApplicationCard(application) {
@@ -364,14 +402,18 @@
         questionDraft.push({ key: "q" + questionSequence++, label: "", style: "paragraph", required: true });
         renderQuestionRows();
       });
-      const createButton = actionButton(saving ? "جارٍ الإنشاء…" : "إنشاء نموذج التقديم", "primary", async () => {
+      const createButton = actionButton(
+        saving ? "جارٍ الحفظ…" : (editingFormId ? "حفظ تعديلات النموذج" : "إنشاء نموذج التقديم"),
+        "primary",
+        async () => {
         if (saving) return;
         const questions = questionDraft.map((item) => ({
           key: item.key,
           label: item.label.trim(),
           style: item.style,
           required: Boolean(item.required),
-          max_length: item.style === "paragraph" ? 1000 : item.style === "attachment_url" ? 500 : 200,
+          max_length: Number(item.max_length) || (item.style === "paragraph" ? 1000 : item.style === "attachment_url" ? 500 : 200),
+          placeholder: String(item.placeholder || "").trim().slice(0, 100),
           options: item.style === "choice" ? (item.options || []) : [],
           depends_on: item.depends_on || null,
           depends_value: item.depends_on ? String(item.depends_value || "").trim() : "",
@@ -384,24 +426,43 @@
         if (Number(cooldown.value) < 0 || Number(cooldown.value) > 720) return toast("مدة الانتظار يجب أن تكون بين 0 و720 ساعة");
         saving = true;
         createButton.disabled = true;
-        createButton.textContent = "جارٍ الإنشاء…";
+        createButton.textContent = "جارٍ الحفظ…";
+        const payload = {
+          name: name.value.trim(),
+          description: description.value.trim(),
+          review_channel_id: channel.value,
+          accepted_role_id: role.value || null,
+          cooldown_hours: Number(cooldown.value),
+          questions,
+        };
         try {
-          const response = await writeApi(endpoint + "/forms", {
-            name: name.value.trim(),
-            description: description.value.trim(),
-            review_channel_id: channel.value,
-            accepted_role_id: role.value || null,
-            cooldown_hours: Number(cooldown.value),
-            questions,
-          });
+          const target = editingFormId
+            ? endpoint + "/forms/" + editingFormId + "/update"
+            : endpoint + "/forms";
+          const response = await writeApi(target, payload);
           const data = await readJson(response, {});
           if (!response.ok) {
             toast(data.fields ? Object.values(data.fields)[0] : "تعذر إنشاء النموذج", "warn");
             return;
           }
-          toast("تم إنشاء نموذج التقديم", "success");
+          toast(
+            editingFormId
+              ? "تم تحديث النموذج مع الحفاظ على إجابات الطلبات السابقة"
+              : "تم إنشاء نموذج التقديم",
+            "success",
+          );
           name.value = "";
           description.value = "";
+          channel.value = "";
+          role.value = "";
+          cooldown.value = "72";
+          editingFormId = null;
+          questionDraft = [
+            { key: "q1", label: "لماذا ترغب بالانضمام؟", style: "paragraph", required: true },
+            { key: "q2", label: "ما خبرتك السابقة؟", style: "paragraph", required: true },
+          ];
+          questionSequence = 3;
+          renderQuestionRows();
           saving = false;
           await refresh(true);
         } catch (error) {
@@ -409,14 +470,14 @@
         } finally {
           saving = false;
           createButton.disabled = false;
-          createButton.textContent = "إنشاء نموذج التقديم";
+          createButton.textContent = editingFormId ? "حفظ تعديلات النموذج" : "إنشاء نموذج التقديم";
         }
       });
 
       renderQuestionRows();
-      const builder = el("section", { class: "prime-app-panel" },
+      const builder = el("section", { class: "prime-app-panel prime-app-form-editor" },
         el("div", { class: "prime-app-panel-head" },
-          el("div", {}, el("span", { class: "prime-app-kicker", text: "FORM BUILDER" }), el("h2", { text: "إنشاء نموذج جديد" })),
+          el("div", {}, el("span", { class: "prime-app-kicker", text: "FORM BUILDER" }), el("h2", { text: editingFormId ? "تعديل نموذج التقديم" : "إنشاء نموذج جديد" })),
           questionCounter,
         ),
         field("اسم النموذج", name),
@@ -427,12 +488,14 @@
           field("مدة منع إعادة التقديم (ساعة)", cooldown, "من 0 إلى 720 ساعة"),
         ),
         el("div", { class: "prime-app-section-line" },
-          el("div", {}, el("h3", { text: "أسئلة النموذج" }), el("p", { text: "أضف من سؤال واحد إلى خمسة أسئلة نصية." })),
+          el("div", {}, el("h3", { text: "أسئلة النموذج" }), el("p", { text: "أضف من سؤال واحد إلى 25 سؤالاً. ستظهر الأسئلة للأعضاء على خطوات من خمسة أسئلة." })),
           addQuestion,
         ),
         questionWrap,
         createButton,
       );
+
+      formEditor = { name, description, channel, role, cooldown, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),
