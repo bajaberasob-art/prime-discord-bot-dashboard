@@ -48,8 +48,9 @@
     const grid = make("div", "prime-control-grid");
     const activity = make("div", "prime-control-activity");
     const staffPanel = make("section", "prime-control-staff");
+    const automationPanel = make("section", "prime-control-templates");
     const templatesPanel = make("section", "prime-control-templates");
-    panel.append(heading, health, alertsPanel, grid, activity, staffPanel, templatesPanel);
+    panel.append(heading, health, alertsPanel, grid, activity, staffPanel, automationPanel, templatesPanel);
     host.replaceChildren(panel);
 
     const card = (label, value, detail) => {
@@ -139,6 +140,42 @@
         templatesPanel.append(row);
       });
     };
+    const renderAutomation = async canManage => {
+      automationPanel.replaceChildren();
+      if (!canManage) return;
+      automationPanel.append(make("h2", "", "أتمتة الإدارة"));
+      try {
+        const response = await api(base + "/operations-config", {cache:"no-store", signal:abort.signal});
+        if (!response.ok) throw new Error("تعذر تحميل إعدادات الأتمتة");
+        const data = await readJson(response, {});
+        if (disposed) return;
+        const config = data.config;
+        const form = make("form", "prime-control-template-form");
+        const enabled = make("input", ""); enabled.type = "checkbox"; enabled.checked = Boolean(config.enabled);
+        const toggle = make("label", ""); toggle.append(enabled, make("span", "", "تشغيل التنبيهات والتقارير"));
+        const field = (label, values, selected) => {
+          const wrapper = make("label", "", label);
+          const select = make("select", "");
+          values.forEach(([value, title]) => { const option = make("option", "", title); option.value = String(value); select.append(option); });
+          select.value = String(selected); wrapper.append(select); form.append(wrapper); return select;
+        };
+        form.append(toggle);
+        const channel = field("قناة الإدارة الخاصة", [["0","اختر قناة"], ...(data.channels || []).map(ch => [ch.id,ch.name])], config.channel_id);
+        const sla = field("مهلة أول رد", [15,30,60,120,240].map(n=>[n,n+" دقيقة"]),config.sla_minutes);
+        const alert = field("الفاصل بين التنبيهات", [30,60,120,240,1440].map(n=>[n,n+" دقيقة"]),config.alert_minutes);
+        const report = field("دورية التقرير", [[24,"يومي"],[168,"أسبوعي"]],config.report_hours);
+        const submit = make("button", "prime-control-refresh", "حفظ إعدادات الأتمتة"); submit.type="submit"; form.append(submit);
+        form.addEventListener("submit", async event => {
+          event.preventDefault(); submit.disabled=true;
+          try {
+            const res = await writeApi(base+"/operations-config",{enabled:enabled.checked,channel_id:channel.value,sla_minutes:Number(sla.value),alert_minutes:Number(alert.value),report_hours:Number(report.value)});
+            if (!res.ok) throw new Error("تعذر الحفظ. اختر قناة خاصة يستطيع البوت الإرسال إليها.");
+            toast?.("تم حفظ إعدادات الأتمتة","success");
+          } catch(error) { toast?.(error.message); } finally { submit.disabled=false; }
+        });
+        automationPanel.append(form);
+      } catch(error) { if (!disposed) automationPanel.append(make("p","",error.message)); }
+    };
     const load = async () => {
       if (refresh.disabled || disposed) return;
       refresh.disabled = true;
@@ -217,6 +254,7 @@
           }
           staffPanel.append(line);
         });
+        await renderAutomation(Boolean(data.can_manage_templates));
         renderTemplates(templatesData.templates || [], data.settings_revision, Boolean(data.can_manage_templates));
       } catch (error) {
         if (!disposed && error.name !== "AbortError") {
