@@ -167,6 +167,31 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
             created_by=100,
         )
 
+    async def test_draft_survives_reload_and_is_isolated_by_guild_and_user(self) -> None:
+        from community_applications_store import (
+            save_application_draft, get_application_draft, delete_application_draft,
+        )
+        form = await self.create_form()
+        await save_application_draft(700, form["id"], 123, {"experience": "خبرة طويلة"})
+        await ensure_community_application_schema()  # repeated migration is safe
+        self.assertEqual(
+            await get_application_draft(700, form["id"], 123),
+            {"experience": "خبرة طويلة"},
+        )
+        self.assertEqual(await get_application_draft(700, form["id"], 124), {})
+        self.assertEqual(await get_application_draft(701, form["id"], 123), {})
+        await delete_application_draft(700, form["id"], 123)
+        self.assertEqual(await get_application_draft(700, form["id"], 123), {})
+
+    async def test_disabled_form_hides_draft_and_blocks_new_saves(self) -> None:
+        from community_applications_store import save_application_draft, get_application_draft
+        form = await self.create_form()
+        await save_application_draft(700, form["id"], 123, {"experience": "saved"})
+        await set_application_form_enabled(700, form["id"], False)
+        self.assertEqual(await get_application_draft(700, form["id"], 123), {})
+        with self.assertRaises(ApplicationStoreError):
+            await save_application_draft(700, form["id"], 123, {"experience": "new"})
+
     async def test_form_creation_is_scoped_to_guild_and_persists_questions(self) -> None:
         form = await self.create_form()
         self.assertEqual(form["name"], "الإدارة")

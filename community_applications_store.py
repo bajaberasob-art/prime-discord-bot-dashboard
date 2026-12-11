@@ -228,6 +228,17 @@ async def ensure_community_application_schema() -> None:
             ON community_application_audit(guild_id, application_id, created_at DESC)
         """)
         await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_application_drafts (
+                guild_id INTEGER NOT NULL,
+                form_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                answers_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (guild_id, form_id, user_id),
+                FOREIGN KEY(form_id) REFERENCES community_application_forms(id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("""
             CREATE TABLE IF NOT EXISTS community_application_reviewer_assignments (
                 guild_id INTEGER NOT NULL,
                 application_id INTEGER NOT NULL,
@@ -376,6 +387,58 @@ async def set_application_form_enabled(guild_id: int, form_id: int, enabled: boo
         await cursor.close()
         await db.commit()
     return changed
+
+
+async def save_application_draft(
+    guild_id: int, form_id: int, user_id: int, answers: dict[str, str]
+) -> None:
+    """Persist in-progress answers without exposing them to staff or another guild."""
+    if not isinstance(answers, dict) or len(answers) > 25:
+        raise ApplicationStoreError("بيانات المسودة غير صالحة.")
+    clean = {str(key)[:40]: str(value)[:4000] for key, value in answers.items()}
+    async with connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute(
+            "SELECT 1 FROM community_application_forms WHERE guild_id = ? AND id = ? AND enabled = 1",
+            (int(guild_id), int(form_id)),
+        ) as cursor:
+            if not await cursor.fetchone():
+                raise ApplicationStoreError("هذه الخدمة لم تعد متاحة.")
+        await db.execute(
+            """INSERT INTO community_application_drafts (guild_id, form_id, user_id, answers_json)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(guild_id, form_id, user_id) DO UPDATE SET
+                 answers_json = excluded.answers_json, updated_at = CURRENT_TIMESTAMP""",
+            (int(guild_id), int(form_id), int(user_id), json.dumps(clean, ensure_ascii=False)),
+        )
+        await db.commit()
+
+
+async def get_application_draft(guild_id: int, form_id: int, user_id: int) -> dict[str, str]:
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT d.answers_json FROM community_application_drafts d
+               JOIN community_application_forms f ON f.id = d.form_id AND f.guild_id = d.guild_id
+               WHERE d.guild_id = ? AND d.form_id = ? AND d.user_id = ? AND f.enabled = 1""",
+            (int(guild_id), int(form_id), int(user_id)),
+        ) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return {}
+    try:
+        values = json.loads(row["answers_json"])
+        return {str(k): str(v) for k, v in values.items()} if isinstance(values, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+async def delete_application_draft(guild_id: int, form_id: int, user_id: int) -> None:
+    async with connect() as db:
+        await db.execute(
+            "DELETE FROM community_application_drafts WHERE guild_id = ? AND form_id = ? AND user_id = ?",
+            (int(guild_id), int(form_id), int(user_id)),
+        )
+        await db.commit()
 
 
 async def submit_community_application(

@@ -19,6 +19,9 @@ from community_applications_store import (
     ensure_community_application_schema,
     finish_application_review,
     get_application_form,
+    get_application_draft,
+    save_application_draft,
+    delete_application_draft,
     get_application_forms,
     get_community_application,
     get_recoverable_application_reviews,
@@ -282,6 +285,10 @@ class ApplicationSubmissionModal(discord.ui.Modal):
                 answers=merged_answers,
                 page=self.page + 1,
             )
+            try:
+                await save_application_draft(interaction.guild.id, self.form["id"], interaction.user.id, merged_answers)
+            except ApplicationStoreError as error:
+                return await interaction.response.send_message(f"تعذر حفظ المسودة: {error}", ephemeral=True)
             if next_wizard.page < next_wizard.total_pages:
                 return await interaction.response.send_message(
                     f"تم حفظ الخطوة {self.page + 1}. أكمل الخطوة التالية لإرسال الطلب.",
@@ -309,6 +316,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
         await interaction.edit_original_response(
             content=f"تم استلام طلبك رقم #{application['id']}. ستصلك نتيجة المراجعة عبر رسالة خاصة."
         )
+        await delete_application_draft(interaction.guild.id, self.form["id"], interaction.user.id)
         published = await cog.publish_application_for_review(interaction, self.form, application)
         if not published:
             await interaction.followup.send(
@@ -333,6 +341,12 @@ class ApplicationServiceButton(discord.ui.Button):
         if not form or not form["enabled"]:
             return await interaction.response.send_message(
                 "هذه الخدمة لم تعد متاحة.", ephemeral=True,
+            )
+        draft = await get_application_draft(interaction.guild_id, self.form_id, interaction.user.id)
+        if draft:
+            return await interaction.response.send_message(
+                "عندك مسودة محفوظة. أكملها من حيث توقفت.",
+                view=ApplicationSubmissionWizardView(form, answers=draft), ephemeral=True,
             )
         if len(form["questions"]) > 5:
             return await interaction.response.send_message(
