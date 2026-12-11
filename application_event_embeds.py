@@ -42,7 +42,7 @@ def build_service_event_embed(config, application, event, *, score=None, guild=N
     if guild is not None:
         icon = getattr(guild, "icon", None)
         icon_url = str(icon.url) if icon else None
-        author = {"name": str(guild.name)[:256]}
+        author = {"name": str(getattr(guild, "name", "PRIME"))[:256]}
         if icon_url:
             author["icon_url"] = icon_url
             if not config.get("thumbnail"):
@@ -86,6 +86,11 @@ async def deliver_service_event(guild, delivery_id):
                 if kind == "dm_rating":
                     from application_service_rating import service_rating_view
                     options["view"] = service_rating_view(guild.id, application["id"])
+                    if application.get("ticket_action_status") == "done" and application.get("ticket_action_id"):
+                        from database import get_ticket
+                        ticket = await get_ticket(guild.id, int(application["ticket_action_id"]))
+                        if ticket and ticket.get("channel_id"):
+                            embed.add_field(name="تذكرة متابعة الخدمة", value=f"[فتح التذكرة](https://discord.com/channels/{guild.id}/{int(ticket['channel_id'])})", inline=False)
                 await recipient.send(embed=embed,files=files,allowed_mentions=discord.AllowedMentions.none(),**options)
             except (discord.Forbidden,discord.NotFound):
                 status,error="skipped","dm_unavailable"
