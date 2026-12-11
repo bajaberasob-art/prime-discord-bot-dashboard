@@ -1753,7 +1753,7 @@ async def queue_overdue_service_alerts():
                 VALUES(?,?,'operations','تجاوز الوقت المستهدف للمراجعة')""", (row["guild_id"],row["id"]))
             await db.execute("UPDATE community_applications SET sla_alerted_at=CURRENT_TIMESTAMP WHERE guild_id=? AND id=?", (row["guild_id"],row["id"]))
         await db.commit()
-    return changed_steps if application_id is not None else len(rows)
+    return len(rows)
 
 
 async def cancel_free_application(guild_id, application_id, user_id):
@@ -2037,4 +2037,4 @@ async def advance_approval_automation(guild_id=None, application_id=None):
             WHERE a.guild_id=community_service_automation_steps.guild_id AND a.id=community_service_automation_steps.application_id)
             WHERE kind='ticket' AND status='failed' AND EXISTS(SELECT 1 FROM community_applications a WHERE a.guild_id=community_service_automation_steps.guild_id AND a.id=community_service_automation_steps.application_id AND a.ticket_action_status IN ('done','uncertain'))""")
         await db.commit()
-    return len(rows)
+    return changed_steps if application_id is not None else len(rows)
