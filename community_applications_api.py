@@ -95,6 +95,42 @@ def register_community_application_routes(
             logger.exception("Application forms read failed in guild %s", guild.id)
             return json_error(500, "application_forms_unavailable")
 
+    @routes.post("/api/guild/{guild_id}/applications/panel")
+    @routes.post("/api/guilds/{guild_id}/applications/panel")
+    async def applications_panel_publish(req: web.Request) -> web.Response:
+        session, guild = await authorize(req, write=True)
+        try:
+            body = await read_json_body(req)
+        except (ValueError, web.HTTPBadRequest):
+            return json_error(400, "invalid_json")
+        if not isinstance(body, dict):
+            return json_error(400, "validation")
+        channel_id, error = _snowflake(body.get("channel_id"), "قناة النشر")
+        channel = guild.get_channel(channel_id) if channel_id else None
+        if error or not isinstance(channel, discord.TextChannel):
+            return json_error(400, "invalid_channel")
+        member = guild.get_member(int(session["id"]))
+        if member is None:
+            try:
+                member = await guild.fetch_member(int(session["id"]))
+            except (discord.HTTPException, TimeoutError):
+                return json_error(403, "member_unavailable")
+        if not channel.permissions_for(member).send_messages:
+            return json_error(403, "channel_forbidden")
+        bot_member = guild.me
+        if bot_member is None:
+            return json_error(503, "bot_member_unavailable")
+        permissions = channel.permissions_for(bot_member)
+        if not (permissions.view_channel and permissions.send_messages and permissions.embed_links):
+            return json_error(400, "bot_channel_forbidden")
+        from cogs.applications import ApplicationCatalogPanel, build_catalog_panel_embed
+        try:
+            message = await channel.send(embed=build_catalog_panel_embed(), view=ApplicationCatalogPanel(),
+                                         allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            return json_error(503, "panel_publish_failed")
+        return web.json_response({"ok": True, "channel_id": str(channel.id), "message_id": str(message.id)}, status=201)
+
     @routes.post("/api/guild/{guild_id}/applications/forms")
     @routes.post("/api/guilds/{guild_id}/applications/forms")
     async def applications_form_create(req: web.Request) -> web.Response:

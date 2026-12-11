@@ -467,6 +467,14 @@ class ApplicationFormsView(discord.ui.View):
         await interaction.followup.send(embed=embed, ephemeral=True)
 
 
+def build_catalog_panel_embed() -> discord.Embed:
+    return discord.Embed(
+        title="مركز خدمات برايم",
+        description="تصفح الخدمات المتاحة وقدّم طلباتك وتابع حالتها بشكل خاص.",
+        color=discord.Color.blurple(),
+    )
+
+
 class ApplicationCatalogPanel(discord.ui.View):
     """A restart-safe public launcher; the catalog itself is always private."""
 
@@ -717,11 +725,7 @@ class Applications(commands.Cog):
         if not channel.permissions_for(interaction.user).send_messages:
             return await interaction.response.send_message("لا تملك صلاحية الإرسال في القناة.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
-        embed = discord.Embed(
-            title="مركز خدمات برايم",
-            description="تصفح الخدمات المتاحة وقدّم طلباتك وتابع حالتها بشكل خاص.",
-            color=discord.Color.blurple(),
-        )
+        embed = build_catalog_panel_embed()
         try:
             await channel.send(embed=embed, view=ApplicationCatalogPanel(),
                                allowed_mentions=discord.AllowedMentions.none())

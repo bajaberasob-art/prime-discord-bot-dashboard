@@ -216,6 +216,7 @@
       formEditor.currency.value = payment.currency || "";
       formEditor.instructions.value = payment.instructions || "";
       formEditor.paymentUrl.value = payment.url || "";
+      formEditor.updatePreview();
       renderQuestionRows();
       formEditor.submit.textContent = "حفظ تعديلات النموذج";
       formEditor.builder?.querySelector("h2")?.replaceChildren(document.createTextNode("تعديل نموذج التقديم"));
@@ -374,9 +375,10 @@
     function render() {
       if (disposed) return;
       host.replaceChildren();
+      host.dir = "rtl";
       const intro = el("header", { class: "prime-app-intro" },
         el("div", { class: "prime-app-kicker", text: "PRIME / COMMUNITY OPERATIONS" }),
-        el("h1", { text: "إدارة التقديمات" }),
+        el("h1", { text: "مركز خدمات برايم" }),
         el("p", { text: "أنشئ نماذج التقديم، راجع إجابات الأعضاء، واتخذ قرارات القبول والرفض من لوحة PRIME." }),
       );
       if (loading && !loaded) {
@@ -506,6 +508,22 @@
       });
 
       renderQuestionRows();
+      const preview = el("div", { class: "prime-app-card", "aria-live": "polite" });
+      const updatePreview = () => {
+        preview.replaceChildren(
+          el("span", { class: "prime-app-kicker", text: "معاينة بطاقة الخدمة" }),
+          el("h3", { text: icon.value + " " + (name.value || "اسم الخدمة") }),
+          el("p", { text: category.value || "عام" }),
+          el("p", { text: description.value || "وصف الخدمة" }),
+          conditions.value ? el("p", { text: "الشروط: " + conditions.value }) : null,
+          el("strong", { text: method.value === "free" ? "مجانية" : (amount.value || "—") + " " + currency.value.toUpperCase() }),
+        );
+      };
+      [icon, name, category, description, conditions, method, amount, currency].forEach(control => {
+        control.addEventListener("input", updatePreview);
+        control.addEventListener("change", updatePreview);
+      });
+      updatePreview();
       const builder = el("section", { class: "prime-app-panel prime-app-form-editor" },
         el("div", { class: "prime-app-panel-head" },
           el("div", {}, el("span", { class: "prime-app-kicker", text: "FORM BUILDER" }), el("h2", { text: editingFormId ? "تعديل نموذج التقديم" : "إنشاء نموذج جديد" })),
@@ -532,19 +550,37 @@
           addQuestion,
         ),
         questionWrap,
+        preview,
         createButton,
       );
 
-      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, submit: createButton, builder };
+      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, updatePreview, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),
       );
+      const publishChannel = el("select", { class: "prime-app-select", "aria-label": "قناة نشر مركز الخدمات" },
+        el("option", { value: "", text: "اختر قناة النشر" }),
+        ...channels.map(item => el("option", { value: item.id, text: "#" + item.name })),
+      );
+      const publishPanel = actionButton("نشر لوحة الخدمات", "primary", async () => {
+        if (!publishChannel.value) return toast("اختر قناة النشر");
+        if (!confirm("نشر لوحة مركز الخدمات في القناة المحددة؟")) return;
+        publishPanel.disabled = true;
+        try {
+          const response = await writeApi(endpoint + "/panel", { channel_id: publishChannel.value });
+          if (!response.ok) return toast("تعذر النشر؛ تحقق من صلاحيات القناة", "warn");
+          toast("تم نشر لوحة الخدمات", "success");
+        } catch (_) { toast("تعذر نشر اللوحة", "warn"); }
+        finally { publishPanel.disabled = false; }
+      });
       const formPanel = el("section", { class: "prime-app-panel" },
         el("div", { class: "prime-app-panel-head" },
           el("div", {}, el("span", { class: "prime-app-kicker", text: "YOUR FORMS" }), el("h2", { text: "نماذج السيرفر" })),
           actionButton("تحديث", "quiet", () => refresh(true)),
         ),
+        field("نشر لوحة Discord", publishChannel),
+        publishPanel,
         formList,
       );
 
