@@ -1,5 +1,6 @@
 """Power-Up Connect 4: neon 7x6 Connect Four with tactical abilities."""
 from __future__ import annotations
+from prime_games.studio import studio_method
 
 import asyncio
 import logging
@@ -242,6 +243,7 @@ class Connect4PowerGame:
         self.finished = False
         self.lock = asyncio.Lock()
 
+    @studio_method
     def file(self):
         from prime_games.eclipse_multiplayer import frame_file
         return frame_file(render_connect4_board(self.players,self.state,self.avatars),"prime-connect4-power.png",victory=self.state.winner is not None)
@@ -361,6 +363,8 @@ class Connect4Power(commands.Cog):
                 await lobby_interaction.followup.send("تحتاج المباراة إلى لاعبين اثنين بالضبط.", ephemeral=True)
                 return
             game = Connect4PowerGame(self, members)
+            from prime_games.studio import profile as load_studio
+            game.studio_profile=await load_studio(guild_id,"connect4_power")
             async with self.lock:
                 if guild_id in self.games:
                     await lobby_interaction.followup.send("توجد مباراة نشطة بالفعل.", ephemeral=True)
