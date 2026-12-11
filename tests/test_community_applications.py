@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import database
 import web_server
-from cogs.applications import parse_question_lines
+from cogs.applications import ApplicationSubmissionWizardView, parse_question_lines
 from community_applications_api import _safe_csv_cell, _snowflake
 from community_applications_store import (
     ApplicationStoreError,
@@ -86,6 +86,38 @@ class CommunityApplicationQuestionParserTests(unittest.TestCase):
             parse_question_lines("اسمك؟ | dropdown | required")
 
 
+    def test_multi_step_wizard_splits_questions_into_five_field_pages(self) -> None:
+        questions = [
+            {"key": f"q{index}", "label": f"سؤال {index}", "style": "short", "required": True}
+            for index in range(1, 13)
+        ]
+        view = ApplicationSubmissionWizardView({"id": 1, "name": "نموذج", "questions": questions})
+        self.assertEqual(view.total_pages, 3)
+        self.assertEqual(len(view._page_questions()), 5)
+        next_view = ApplicationSubmissionWizardView(
+            {"id": 1, "name": "نموذج", "questions": questions},
+            answers={},
+            page=1,
+        )
+        self.assertEqual(len(next_view._page_questions()), 5)
+
+    def test_multi_step_wizard_skips_pages_hidden_by_previous_answers(self) -> None:
+        questions = [
+            {"key": f"q{index}", "label": f"سؤال {index}", "style": "short", "required": True}
+            for index in range(1, 6)
+        ]
+        questions.append({
+            "key": "q6", "label": "سؤال مشروط", "style": "short", "required": True,
+            "depends_on": "q1", "depends_value": "نعم",
+        })
+        view = ApplicationSubmissionWizardView(
+            {"id": 1, "name": "نموذج", "questions": questions},
+            answers={"q1": "لا"},
+            page=1,
+        )
+        self.assertEqual(view.page, 2)
+        self.assertEqual(view._page_questions(), [])
+
 class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.original_db_name = database.DB_NAME
@@ -126,6 +158,22 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(form["questions"]), 2)
         self.assertEqual((await get_application_form(700, form["id"]))["review_channel_id"], 800)
         self.assertEqual(await get_application_forms(701), [])
+
+    async def test_form_supports_up_to_25_questions_for_multi_step_submission(self) -> None:
+        questions = [
+            {"key": f"q{index}", "label": f"سؤال {index}", "style": "short", "required": True}
+            for index in range(1, 26)
+        ]
+        form = await create_application_form(
+            700, "نموذج متعدد الخطوات", "", 800, None, 0, questions, 100,
+        )
+        self.assertEqual(len(form["questions"]), 25)
+        with self.assertRaises(ApplicationStoreError):
+            await create_application_form(
+                700, "نموذج كبير جداً", "", 800, None, 0,
+                questions + [{"key": "q26", "label": "سؤال 26", "style": "short"}],
+                100,
+            )
 
     async def test_duplicate_form_name_is_rejected_case_insensitively(self) -> None:
         await self.create_form()
