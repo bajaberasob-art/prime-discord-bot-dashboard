@@ -59,6 +59,17 @@ def parse_question_lines(raw: str) -> list[dict[str, Any]]:
                 raise ApplicationStoreError(
                     f"سؤال الاختيار «{label[:35]}» يحتاج خيارين إلى عشرة بعد علامة | الرابعة."
                 )
+        depends_on = None
+        depends_value = ""
+        if len(parts) > 4 and parts[4]:
+            condition = parts[4]
+            if not condition.startswith("depends_on=") or ":" not in condition:
+                raise ApplicationStoreError(
+                    f"شرط السؤال «{label[:35]}» غير صحيح. استخدم depends_on=q1:نعم."
+                )
+            depends_on, depends_value = condition[len("depends_on="):].split(":", 1)
+            depends_on = depends_on.strip()
+            depends_value = depends_value.strip()
         questions.append({
             "key": f"q{len(questions) + 1}",
             "label": label,
@@ -66,6 +77,8 @@ def parse_question_lines(raw: str) -> list[dict[str, Any]]:
             "required": required_token == "required",
             "max_length": 200 if style in {"short", "choice", "yes_no"} else 1000,
             "options": options,
+            "depends_on": depends_on,
+            "depends_value": depends_value,
         })
     return questions
 
