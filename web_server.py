@@ -3716,6 +3716,7 @@ async def api_guild_gaming(req):
     from prime_games.game_catalog import catalog as arcade_catalog
     from prime_games.geo_settings import geo_settings
     from prime_games.stats import leaderboard
+    from prime_games.ranked import standings as ranked_standings,season as ranked_season
     from prime_games.cosmetics import shop_catalog
     from prime_games.world import world_enabled
     from prime_games.tournament_bridge import scheduled_brackets
@@ -3745,6 +3746,7 @@ async def api_guild_gaming(req):
         "arcade_settings": await game_settings(guild.id),
         "arcade_studio": await studio_profiles(guild.id),
         "arcade_ai": await ai_policies(guild.id),
+        "arcade_ranked":{"season":ranked_season(),"rows":[{**row,"user_id":str(row["user_id"])} for row in await ranked_standings(guild.id)]},
         "arcade_missions":await get_mission_policy(guild.id),
         "arcade_party":await party_settings(guild.id),
         "arcade_geo":await geo_settings(guild.id),
