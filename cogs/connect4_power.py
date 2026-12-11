@@ -382,7 +382,8 @@ class Connect4Power(commands.Cog):
                 self.games[guild_id] = game
             board_file = game.file()
             try:
-                message = await lobby_interaction.followup.send("⚡ بدأت مواجهة Power-Up Connect 4!", embed=game.embed(), file=board_file, view=game.view, wait=True)
+                embed=game.embed();embed.set_image(url=f"attachment://{board_file.filename}")
+                message = await lobby_interaction.followup.send("⚡ بدأت مواجهة Power-Up Connect 4!", embed=embed, file=board_file, view=game.view, wait=True)
             finally:
                 board_file.close()
             await game.start(message)
