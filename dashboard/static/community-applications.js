@@ -30,6 +30,7 @@
     let loaded = false;
     let forms = [];
     let applications = [];
+    let insights = null;
     let status = "pending";
     let saving = false;
     let questionWrap = null;
@@ -254,11 +255,13 @@
         return;
       }
 
+      const counts = insights?.counts || {};
       const metrics = el("div", { class: "prime-app-metrics" },
         metric("النماذج", forms.length),
-        metric("طلبات معلقة", applications.filter((item) => item.status === "pending").length),
-        metric("قيد المراجعة", applications.filter((item) => item.status === "reviewing").length),
-        metric("طلبات معروضة", applications.length),
+        metric("طلبات معلقة", counts.pending ?? applications.filter((item) => item.status === "pending").length),
+        metric("قيد المراجعة", counts.reviewing ?? applications.filter((item) => item.status === "reviewing").length),
+        metric("إجمالي الطلبات", insights?.total ?? applications.length),
+        metric("نسبة القبول", insights?.approval_rate == null ? "—" : insights.approval_rate + "%"),
       );
 
       const name = textInput("مثال: التقديم للإدارة", { maxlength: "80", required: true });
@@ -401,11 +404,13 @@
         const responses = await Promise.all([
           api(endpoint + "/forms", { cache: "no-store" }),
           api(endpoint + "?status=" + encodeURIComponent(status), { cache: "no-store" }),
+          api(endpoint + "/insights", { cache: "no-store" }),
         ]);
         const data = await Promise.all(responses.map((response) => readJson(response, {})));
         if (!responses[0].ok || !responses[1].ok) throw new Error("applications_load_failed");
         forms = Array.isArray(data[0].forms) ? data[0].forms : [];
         applications = Array.isArray(data[1].applications) ? data[1].applications : [];
+        insights = responses[2].ok ? data[2] : null;
         loaded = true;
       } catch (error) {
         if (error.message !== "unauth") toast("تعذر تحميل إدارة التقديمات", "warn");
