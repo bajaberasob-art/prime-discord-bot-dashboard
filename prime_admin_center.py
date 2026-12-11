@@ -7,7 +7,7 @@ import logging
 from aiohttp import web
 
 import prime_ai_knowledge
-from database import get_recent_warnings, get_ticket_overview_metrics
+from database import get_guild_settings, get_recent_warnings, get_ticket_overview_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,8 @@ def register_routes(routes, *, authorize, json_error):
         async def knowledge():
             return await prime_ai_knowledge.list_sources(guild.id)
 
-        apps, open_reports, ticket_data, sources, warnings = await asyncio.gather(
+        settings_snapshot, apps, open_reports, ticket_data, sources, warnings = await asyncio.gather(
+            _safe("settings", get_guild_settings(guild.id), {"revision": 0}),
             _safe("applications", applications(), {}),
             _safe("reports", reports(), []),
             _safe("tickets", tickets(), {}),
@@ -48,6 +49,7 @@ def register_routes(routes, *, authorize, json_error):
         )
         latency = getattr(getattr(req.app, "bot", None), "latency", None)
         return web.json_response({
+            "settings_revision": int(settings_snapshot.get("revision", 0) or 0),
             "guild": {
                 "id": str(guild.id),
                 "name": guild.name,
