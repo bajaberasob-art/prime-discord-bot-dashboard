@@ -10,7 +10,7 @@ module adds reusable, server-scoped application forms without replacing those sy
   review channel, optional acceptance role, and cooldown. A follow-up modal accepts
   one question per line.
 - Question format: Question label | paragraph | required. Supported answer types are
-  short, paragraph, choice, and yes_no; the final token can be required or optional.
+  short, paragraph, choice, yes_no, and attachment_url (a validated HTTP(S) file link); the final token can be required or optional.
   Choice questions add a fourth token with 2–10 semicolon-separated options, e.g.
   `Preferred role | choice | required | Moderator; Helper; Event Host`. Conditional questions add a fifth token such as `depends_on=q1:نعم`; the referenced question must appear earlier in the form. A conditional required answer is enforced only when the parent answer matches.
 - /application_forms: list the server's forms.
