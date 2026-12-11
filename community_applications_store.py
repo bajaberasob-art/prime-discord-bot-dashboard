@@ -318,9 +318,13 @@ async def submit_community_application(
             for question in form["questions"]:
                 value = str(answers.get(question["key"], "") or "").strip()
                 dependency = question.get("depends_on")
-                if dependency and clean_answers.get(dependency, "") != question.get("depends_value"):
+                condition_matches = (
+                    not dependency
+                    or clean_answers.get(dependency, "") == question.get("depends_value")
+                )
+                if not condition_matches:
                     value = ""
-                if question["required"] and not value:
+                if question["required"] and condition_matches and not value:
                     raise ApplicationStoreError(f"الإجابة عن «{question['label']}» مطلوبة.")
                 if len(value) > question["max_length"]:
                     raise ApplicationStoreError(f"الإجابة عن «{question['label']}» أطول من الحد المسموح.")
