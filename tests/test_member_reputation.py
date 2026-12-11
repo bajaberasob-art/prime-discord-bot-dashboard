@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import unittest
 
@@ -42,6 +43,27 @@ class MemberReputationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["score"], 15)
         self.assertEqual(len(result["history"]), 1)
         self.assertEqual(result["history"][0]["reason"], "مساعدة الأعضاء في تنظيم الفعالية")
+
+    async def test_concurrent_retry_counts_once(self):
+        calls = [
+            member_reputation.adjust_reputation(
+                700, 123456789012345, 987654321098765, 25,
+                "مساعدة متزامنة", "rep-event-00009",
+            )
+            for _ in range(8)
+        ]
+        results = await asyncio.gather(*calls)
+        self.assertEqual(sum(1 for item in results if not item["duplicate"]), 1)
+        result = await member_reputation.get_reputation(700, 123456789012345)
+        self.assertEqual(result["score"], 25)
+        self.assertEqual(len(result["history"]), 1)
+
+    async def test_fractional_delta_is_rejected(self):
+        with self.assertRaises(member_reputation.ReputationError):
+            await member_reputation.adjust_reputation(
+                700, 123456789012345, 987654321098765, 1.5,
+                "سبب واضح", "rep-event-00010",
+            )
 
     async def test_same_idempotency_key_cannot_change_target_or_delta(self):
         await member_reputation.adjust_reputation(
