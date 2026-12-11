@@ -211,6 +211,7 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(new_application["form_name"], "الإدارة الجديدة")
         self.assertEqual(new_application["questions"][0]["label"], "ما خطتك؟")
+        self.assertIsNone(new_application["accepted_role_id"])
 
     async def test_duplicate_form_name_is_rejected_case_insensitively(self) -> None:
         await self.create_form()
