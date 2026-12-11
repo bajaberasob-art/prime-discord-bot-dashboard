@@ -127,6 +127,7 @@
         const apps = data.applications || {};
         const reports = data.reports || {};
         const knowledge = data.knowledge || {};
+        const sla = data.ticket_sla || {};
         const guild = data.guild || {};
         const avgResponse = Number(tickets.average_response_seconds || 0);
         grid.replaceChildren(
@@ -137,12 +138,14 @@
           card("مصادر قاعدة المعرفة", number(knowledge.enabled), number(knowledge.total) + " مصدر محفوظ"),
           card("متوسط تقييم التذاكر", tickets.average_rating == null ? "—" : Number(tickets.average_rating).toFixed(2) + " / 5", "تقييمات الأعضاء"),
           card("متوسط أول رد", avgResponse ? Math.round(avgResponse / 60).toLocaleString("ar") + " دقيقة" : "—", "من بيانات التذاكر المسجلة"),
+          card("تذاكر تجاوزت SLA", number(sla.overdue_count), "بانتظار أول رد لأكثر من " + number(sla.threshold_minutes || 60) + " دقيقة"),
           card("استجابة PRIME", data.runtime?.latency_ms == null ? "—" : number(data.runtime.latency_ms) + " ms", "اتصال البوت"),
         );
         activity.replaceChildren(make("h2", "", "آخر النشاطات"));
         const lists = [
           ["بلاغات حديثة", reports.recent || [], item => "بلاغ #" + item.id + " • العضو " + item.target_id + " • " + item.reason],
           ["تحذيرات حديثة", data.warnings?.items || [], item => "تحذير للعضو " + (item.user_id || item.member_id || "—") + " • " + (item.reason || "بدون سبب")],
+          ["تذاكر تنتظر أول رد", sla.items || [], item => "تذكرة #" + item.id + " • " + (item.priority || "normal") + " • " + (item.subject || "بدون عنوان")],
         ];
         lists.forEach(([title, rows, format]) => {
           const section = make("section", "prime-control-list");
