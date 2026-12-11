@@ -2023,7 +2023,7 @@ async def advance_approval_automation(guild_id=None, application_id=None):
                 if not delivery or (delivery["status"]=="retry" and delivery["attempts"]>=5):
                     status="failed"
                 else:
-                    status={"sent":"done","skipped":"skipped","uncertain":"uncertain"}.get(delivery["status"],"waiting")
+                    status={"sent":"done","skipped":"skipped","uncertain":"uncertain","retry":"retrying"}.get(delivery["status"],"waiting")
             if status!=row["status"] or delivery_id!=row["delivery_id"]:
                 changed_steps += 1
                 await db.execute("""UPDATE community_service_automation_steps SET status=?,delivery_id=?,updated_at=CURRENT_TIMESTAMP
@@ -2032,7 +2032,8 @@ async def advance_approval_automation(guild_id=None, application_id=None):
         await db.execute("""UPDATE community_service_automation_steps SET status=CASE
             WHEN (SELECT status FROM community_service_deliveries d WHERE d.id=delivery_id)='sent' THEN 'done'
             WHEN (SELECT status FROM community_service_deliveries d WHERE d.id=delivery_id)='skipped' THEN 'skipped' ELSE 'uncertain' END
-            WHERE status='failed' AND delivery_id IN (SELECT id FROM community_service_deliveries WHERE status IN ('sent','skipped','uncertain'))""")
+            WHERE status IN ('failed','retrying') AND delivery_id IN (SELECT id FROM community_service_deliveries WHERE status IN ('sent','skipped','uncertain'))""")
+        await db.execute("""UPDATE community_service_automation_steps SET status='failed' WHERE status='retrying' AND delivery_id IN (SELECT id FROM community_service_deliveries WHERE status='retry' AND attempts>=5)""")
         await db.execute("""UPDATE community_service_automation_steps SET status=(SELECT ticket_action_status FROM community_applications a
             WHERE a.guild_id=community_service_automation_steps.guild_id AND a.id=community_service_automation_steps.application_id)
             WHERE kind='ticket' AND status='failed' AND EXISTS(SELECT 1 FROM community_applications a WHERE a.guild_id=community_service_automation_steps.guild_id AND a.id=community_service_automation_steps.application_id AND a.ticket_action_status IN ('done','uncertain'))""")
