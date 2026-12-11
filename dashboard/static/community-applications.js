@@ -228,6 +228,7 @@
       const reviewRoles = new Set(form.service?.reviewer_roles || []);
       for (const option of formEditor.reviewerRoles.options) option.selected=reviewRoles.has(option.value);
       formEditor.notifyMember.checked=form.service?.notify_member!==false;
+      formEditor.autoAssign.checked=Boolean(form.service?.auto_assign);
       formEditor.loadTicketCategories(form.service?.ticket_category || "");
       const promotion = form.service?.promotion || {};
       formEditor.discount.value = String(promotion.percent || 0);
@@ -259,6 +260,7 @@
         el("div", { class: "prime-app-meta" },
           el("span", { text: "Discord ID: " + application.user_id }),
           el("span", { text: "تاريخ التقديم: " + (application.created_at || "—") }),
+          application.assigned_reviewer_id ? el("span", { text: "المراجع المعين: " + application.assigned_reviewer_id }) : null,
           application.reviewed_by ? el("span", { text: "المراجع: " + application.reviewed_by }) : null,
         ),
         application.payment_reference ? el("div", { class: "prime-app-answer" }, el("strong", { text: "دفع خارجي: " + application.payment.amount + " " + application.payment.currency }), el("p", { text: "مرجع العملية: " + application.payment_reference }), el("p", { text: application.payment_confirmed_by ? "تم التحقق يدوياً" : "بانتظار التحقق" })) : null,
@@ -520,6 +522,7 @@
       const banner = textInput("رابط بانر الخدمة HTTPS", { maxlength: "500" });
       const reviewerRoles=el("select",{multiple:true,size:"5",class:"prime-app-select"},...roles.map(item=>el("option",{value:item.id,text:item.name})));
       const notifyMember=el("input",{type:"checkbox",checked:true});
+      const autoAssign=el("input",{type:"checkbox"});
       const durationDays = el("input", {type:"number",min:"0",max:"3650",value:"0",class:"prime-app-input"});
       const approvalsRequired = el("input", { type: "number", min: "1", max: "5", value: "1", class: "prime-app-input" });
       const ticketCategory = el("select", { class: "prime-app-select" }, el("option", {value:"",text:"بدون تذكرة"}));
@@ -649,7 +652,7 @@
           accepted_role_id: role.value || null,
           cooldown_hours: Number(cooldown.value),
           questions,
-          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), promotion: {percent:Number(discount.value),code:coupon.value,ends_at:offerEnd.value?new Date(offerEnd.value+"Z").toISOString():""}, reviewer_roles:Array.from(reviewerRoles.selectedOptions).map(option=>option.value), notify_member:notifyMember.checked, duration_days: Number(durationDays.value), ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
+          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), promotion: {percent:Number(discount.value),code:coupon.value,ends_at:offerEnd.value?new Date(offerEnd.value+"Z").toISOString():""}, auto_assign:autoAssign.checked, reviewer_roles:Array.from(reviewerRoles.selectedOptions).map(option=>option.value), notify_member:notifyMember.checked, duration_days: Number(durationDays.value), ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
         };
         try {
           const target = editingFormId
@@ -731,6 +734,7 @@
           field("قناة استقبال الطلبات", channel, "يجب أن تكون القناة خاصة بفريق المراجعة"),
           el("h3",{text:"فريق المراجعة والإجراءات التلقائية"}),
           field("رتب فريق المراجعة (اختيارات متعددة)",reviewerRoles,"بدون اختيار: إدارة السيرفر. مالك السيرفر والإداريون يحتفظون بالوصول."),
+          field("التوزيع التلقائي حسب أقل عدد طلبات نشطة",autoAssign,"يستخدم رتب المراجعة المختارة ويترك الطلب دون تعيين إذا لم يتوفر مراجع مؤهل."),
           field("إرسال نتيجة الطلب إلى الخاص",notifyMember),
           field("عدد الموافقات المستقلة المطلوبة", approvalsRequired),
           field("مدة الاشتراك بالأيام (0 = دائم)", durationDays, "استخدم رتبة اشتراك مخصصة لا تمنح يدوياً أو من أنظمة أخرى. الرتب الموجودة سابقاً لا تُسحب."),
@@ -747,7 +751,7 @@
         createButton,
       );
 
-      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, durationDays, reviewerRoles, notifyMember, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
+      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, durationDays, reviewerRoles, notifyMember, autoAssign, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),
@@ -856,7 +860,16 @@
         await loadBlocks();
       }), blockList);
       blacklist.addEventListener("toggle", () => { if (blacklist.open) loadBlocks().catch(() => toast("تعذر تحميل قائمة المنع","warn")); });
-      host.append(intro, metrics, deliveryPanel, blacklist, el("div", { class: "prime-app-workspace" }, builder, formPanel), queuePanel);
+      const settingsAudit=el("details",{class:"prime-app-panel"},el("summary",{text:"سجل تغييرات إعدادات الخدمات"}));
+      const auditList=el("div",{class:"prime-app-list"});
+      async function loadSettingsAudit(){
+        try{const response=await api(endpoint+"/settings-audit",{cache:"no-store"});const data=await readJson(response,{});if(!response.ok)throw Error("audit");
+          auditList.replaceChildren(...(data.events||[]).map(item=>{const before=item.before||{},after=item.after||{};const keys=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(key=>JSON.stringify(before[key])!==JSON.stringify(after[key]));return el("details",{class:"prime-app-card"},el("summary",{text:"#"+item.form_id+" · "+item.action+" · "+item.created_at+" UTC · "+(item.actor_id||"غير محدد")}),...keys.map(key=>el("div",{},el("strong",{text:key}),el("pre",{text:"قبل: "+JSON.stringify(before[key]??null,null,2)+"\nبعد: "+JSON.stringify(after[key]??null,null,2),style:"white-space:pre-wrap;overflow-wrap:anywhere"}))));}));
+        }catch(_){auditList.textContent="تعذر تحميل السجل أو لا تملك الصلاحية";}
+      }
+      settingsAudit.append(actionButton("تحديث السجل","secondary",loadSettingsAudit),auditList);
+      settingsAudit.addEventListener("toggle",()=>{if(settingsAudit.open)loadSettingsAudit();});
+      host.append(intro, metrics, deliveryPanel, blacklist, settingsAudit, el("div", { class: "prime-app-workspace" }, builder, formPanel), queuePanel);
     }
 
     async function refresh(force = false) {

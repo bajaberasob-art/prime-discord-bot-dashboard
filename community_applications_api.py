@@ -43,6 +43,7 @@ from community_applications_store import (
     get_application_statistics,
     update_application_form,
     normalize_service_metadata,
+    list_service_settings_audit,
     register_approval_vote,
     retry_ticket_action,
     retry_role_expiry,
@@ -205,6 +206,16 @@ def register_community_application_routes(
         _, guild = await authorize(req)
         return web.json_response({"categories": [{"key": item["key"], "label": item["label"]} for item in await configured_ticket_categories(guild.id)]})
 
+    @routes.get("/api/guild/{guild_id}/applications/settings-audit")
+    @routes.get("/api/guilds/{guild_id}/applications/settings-audit")
+    async def applications_settings_audit(req):
+        _,guild=await authorize(req,management_tier="admin")
+        try:
+            form_id=int(req.query["form_id"]) if req.query.get("form_id") else None
+        except ValueError:
+            return json_error(400,"validation")
+        return web.json_response({"events":await list_service_settings_audit(guild.id,form_id)})
+
     @routes.get("/api/guild/{guild_id}/applications/forms")
     @routes.get("/api/guilds/{guild_id}/applications/forms")
     async def applications_forms_get(req: web.Request) -> web.Response:
@@ -333,7 +344,7 @@ def register_community_application_routes(
     @routes.post("/api/guild/{guild_id}/applications/forms/{form_id}/update")
     @routes.post("/api/guilds/{guild_id}/applications/forms/{form_id}/update")
     async def applications_form_update(req: web.Request) -> web.Response:
-        _, guild = await authorize(req, write=True, management_tier="admin")
+        session, guild = await authorize(req, write=True, management_tier="admin")
         try:
             form_id = int(req.match_info["form_id"])
             body = await read_json_body(req)
@@ -398,6 +409,7 @@ def register_community_application_routes(
                 cooldown_hours=int(body.get("cooldown_hours", 72)),
                 questions=body.get("questions"),
                 service=body.get("service"),
+                actor_id=int(session["id"]),
             )
             return web.json_response({"ok": True, "form": _serialize_service_form(form)})
         except (TypeError, ValueError, ApplicationStoreError) as error:
@@ -412,7 +424,7 @@ def register_community_application_routes(
     @routes.post("/api/guild/{guild_id}/applications/forms/{form_id}/toggle")
     @routes.post("/api/guilds/{guild_id}/applications/forms/{form_id}/toggle")
     async def applications_form_toggle(req: web.Request) -> web.Response:
-        _, guild = await authorize(req, write=True, management_tier="admin")
+        session, guild = await authorize(req, write=True, management_tier="admin")
         try:
             form_id = int(req.match_info["form_id"])
             body = await read_json_body(req)
@@ -420,7 +432,7 @@ def register_community_application_routes(
             return json_error(400, "validation")
         if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
             return json_error(400, "validation", fields={"enabled": "حدد حالة التفعيل"})
-        changed = await set_application_form_enabled(guild.id, form_id, body["enabled"])
+        changed = await set_application_form_enabled(guild.id, form_id, body["enabled"],actor_id=int(session["id"]))
         if not changed:
             return json_error(404, "application_form_not_found")
         form = await get_application_form(guild.id, form_id)

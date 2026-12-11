@@ -320,6 +320,24 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await claim_application_for_reviewer(700, app["id"], 100))
         self.assertFalse(await claim_application_for_reviewer(700, app["id"], 101))
 
+    async def test_settings_audit_and_least_loaded_assignment(self) -> None:
+        from community_applications_store import list_service_settings_audit,auto_assign_service_request
+        form=await create_application_form(700,"Auto assign","",800,None,0,[{"key":"q","label":"Question"}],100,
+            service={"reviewer_roles":["123456789012345678"],"auto_assign":True})
+        first=await submit_community_application(700,form["id"],123,"member",{"q":"yes"})
+        second=await submit_community_application(700,form["id"],124,"member",{"q":"yes"})
+        self.assertEqual(await auto_assign_service_request(700,first["id"],[100,101]),100)
+        self.assertEqual(await auto_assign_service_request(700,second["id"],[100,101]),101)
+        self.assertIsNone(await auto_assign_service_request(700,first["id"],[101]))
+        await update_application_form(700,form["id"],"Changed","",800,None,0,form["questions"],actor_id=101)
+        await set_application_form_enabled(700,form["id"],False,actor_id=102)
+        audit=await list_service_settings_audit(700,form["id"])
+        self.assertEqual([item["action"] for item in audit],["disabled","updated","created"])
+        self.assertEqual(audit[1]["before"]["name"],"Auto assign")
+        self.assertEqual(audit[1]["after"]["name"],"Changed")
+        self.assertEqual(audit[0]["actor_id"],"102")
+        self.assertEqual(await list_service_settings_audit(701),[])
+
     async def test_service_media_is_guild_scoped_and_attached(self) -> None:
         import io
         import discord

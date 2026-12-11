@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from application_auto_assignment import assign_service_request, process_auto_assignments
 from application_review_permissions import may_review_application
 from application_role_expiry import safe_subscription_role, process_role_expiries
 from application_ticket_actions import process_ticket_actions
@@ -336,6 +337,12 @@ class ApplicationSubmissionModal(discord.ui.Modal):
         await interaction.edit_original_response(
             content=f"تم استلام طلبك رقم #{application['id']}. ستصلك نتيجة المراجعة عبر رسالة خاصة."
         )
+        try:
+            reviewer=await assign_service_request(interaction.guild,application)
+            if reviewer:
+                application["assigned_reviewer_id"]=reviewer
+        except Exception:
+            logger.exception("Automatic assignment failed for request %s",application["id"])
         published = await cog.publish_application_for_review(interaction, self.form, application)
         await publish_service_event(interaction.guild, application, "operations", "استلام طلب جديد")
         if not published:
@@ -618,6 +625,7 @@ class Applications(commands.Cog):
     @tasks.loop(minutes=2)
     async def service_delivery_worker(self):
         try:
+            await process_auto_assignments(self.bot)
             await queue_overdue_service_alerts()
             await retry_due_service_events(self.bot)
             await process_ticket_actions(self.bot)
@@ -694,6 +702,8 @@ class Applications(commands.Cog):
         if application.get("payment_reference") and len(embed.fields) < 25:
             payment = application["payment"]
             embed.add_field(name="دفع خارجي · يحتاج تحققاً", value=f"{payment['amount']} {payment['currency']}\nمرجع العملية: {discord.utils.escape_markdown(application['payment_reference'])}", inline=False)
+        if application.get("assigned_reviewer_id") and len(embed.fields)<25:
+            embed.add_field(name="المراجع المعين",value=f"<@{application['assigned_reviewer_id']}>",inline=False)
         embed.set_footer(text=f"PRIME Applications • Pending • ID {application['id']}")
         return embed
 
@@ -999,7 +1009,7 @@ class Applications(commands.Cog):
         form_id: int,
         enabled: bool,
     ) -> None:
-        changed = await set_application_form_enabled(interaction.guild.id, form_id, enabled)
+        changed = await set_application_form_enabled(interaction.guild.id, form_id, enabled,actor_id=interaction.user.id)
         if not changed:
             return await interaction.response.send_message("لم يتم العثور على النموذج.", ephemeral=True)
         await interaction.response.send_message(

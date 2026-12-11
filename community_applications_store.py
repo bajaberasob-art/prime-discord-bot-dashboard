@@ -228,7 +228,10 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
     notify_member = raw.get("notify_member", True)
     if not isinstance(notify_member, bool):
         raise ApplicationStoreError("إعداد إرسال رسالة العضو غير صالح.")
-    return {"reviewer_roles": reviewer_roles, "notify_member": notify_member, "duration_days": duration_days, "promotion": promotion, "ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
+    auto_assign = raw.get("auto_assign", False)
+    if not isinstance(auto_assign, bool) or (auto_assign and not reviewer_roles):
+        raise ApplicationStoreError("التوزيع التلقائي يتطلب تحديد رتب فريق المراجعة.")
+    return {"auto_assign": auto_assign, "reviewer_roles": reviewer_roles, "notify_member": notify_member, "duration_days": duration_days, "promotion": promotion, "ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
             "capacity": capacity, "banner": banner, "icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
             "payment": normalized_payment, "notifications": normalize_event_notifications(raw.get("notifications"))}
 
@@ -471,6 +474,14 @@ async def ensure_community_application_schema() -> None:
                 PRIMARY KEY(guild_id,asset_id)
             )
         """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_service_settings_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER NOT NULL,
+                form_id INTEGER NOT NULL, actor_id INTEGER, action TEXT NOT NULL,
+                before_json TEXT, after_json TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_service_settings_audit ON community_service_settings_audit(guild_id,id DESC)")
         # Additive reviewer workflow tables. Existing application rows remain intact.
         await db.execute("""
             CREATE TABLE IF NOT EXISTS community_application_scores (
@@ -587,6 +598,7 @@ async def create_application_form(
             )
             form_id = int(cursor.lastrowid)
             await cursor.close()
+            await _append_settings_audit(db,guild_id,form_id,created_by,"created",None)
             await db.commit()
         except aiosqlite.IntegrityError as error:
             await db.rollback()
@@ -607,6 +619,7 @@ async def update_application_form(
     cooldown_hours: int,
     questions: list[dict[str, Any]],
     service: dict[str, Any] | None = None,
+    *, actor_id: int | None = None,
 ) -> dict[str, Any]:
     """Update a form without rewriting the question/name snapshots on old submissions."""
     clean_name = str(name or "").strip()
@@ -622,6 +635,7 @@ async def update_application_form(
     async with connect() as db:
         try:
             await db.execute("BEGIN IMMEDIATE")
+            before = await _settings_snapshot(db,guild_id,form_id)
             async with db.execute("SELECT service_json FROM community_application_forms WHERE guild_id = ? AND id = ?", (int(guild_id), int(form_id))) as cur:
                 existing = await cur.fetchone()
             if existing is None:
@@ -654,6 +668,7 @@ async def update_application_form(
             if not changed:
                 await db.rollback()
                 raise ApplicationStoreError("نموذج التقديم غير موجود.")
+            await _append_settings_audit(db,guild_id,form_id,actor_id,"updated",before)
             await db.commit()
         except aiosqlite.IntegrityError as error:
             await db.rollback()
@@ -687,8 +702,10 @@ async def get_application_forms(guild_id: int, enabled_only: bool = False) -> li
     return sorted(forms, key=lambda item: not item["service"]["featured"])
 
 
-async def set_application_form_enabled(guild_id: int, form_id: int, enabled: bool) -> bool:
+async def set_application_form_enabled(guild_id: int, form_id: int, enabled: bool, *, actor_id: int | None = None) -> bool:
     async with connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        before = await _settings_snapshot(db,guild_id,form_id)
         cursor = await db.execute(
             """
             UPDATE community_application_forms
@@ -699,6 +716,8 @@ async def set_application_form_enabled(guild_id: int, form_id: int, enabled: boo
         )
         changed = cursor.rowcount > 0
         await cursor.close()
+        if changed:
+            await _append_settings_audit(db,guild_id,form_id,actor_id,"enabled" if enabled else "disabled",before)
         await db.commit()
     return changed
 
@@ -891,6 +910,7 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
                         ELSE f.accepted_role_id
                    END AS accepted_role_id,
                    COALESCE(a.review_channel_id, f.review_channel_id) AS form_review_channel_id,
+                   (SELECT reviewer_id FROM community_application_reviewer_assignments r WHERE r.guild_id=a.guild_id AND r.application_id=a.id) AS assigned_reviewer_id,
                    (SELECT status FROM community_service_appeals p WHERE p.guild_id=a.guild_id AND p.application_id=a.id) AS appeal_status,
                    (SELECT reason FROM community_service_appeals p WHERE p.guild_id=a.guild_id AND p.application_id=a.id) AS appeal_reason,
                    (SELECT COUNT(*) FROM community_service_approval_votes v WHERE v.guild_id=a.guild_id AND v.application_id=a.id) AS approval_count,
@@ -1766,3 +1786,82 @@ async def load_service_media(guild_id, asset_id):
         async with db.execute("SELECT mime,data FROM community_service_media WHERE guild_id=? AND asset_id=?", (guild_id,asset_id)) as cursor:
             row = await cursor.fetchone()
     return dict(row) if row else None
+
+
+async def _settings_snapshot(db,guild_id,form_id):
+    async with db.execute("""SELECT name,description,review_channel_id,accepted_role_id,cooldown_hours,
+        questions_json,service_json,enabled FROM community_application_forms WHERE guild_id=? AND id=?""",
+        (guild_id,form_id)) as cursor:
+        row=await cursor.fetchone()
+    if row is None:
+        return None
+    return {"name":row[0],"description":row[1],"review_channel_id":str(row[2]),
+            "accepted_role_id":str(row[3]) if row[3] is not None else None,"cooldown_hours":row[4],
+            "questions":json.loads(row[5]),"service":json.loads(row[6] or "{}"),"enabled":bool(row[7])}
+
+
+async def _append_settings_audit(db,guild_id,form_id,actor_id,action,before):
+    after=await _settings_snapshot(db,guild_id,form_id)
+    if before==after:
+        return
+    await db.execute("""INSERT INTO community_service_settings_audit(guild_id,form_id,actor_id,action,before_json,after_json)
+        VALUES(?,?,?,?,?,?)""",(guild_id,form_id,actor_id,action,json.dumps(before,ensure_ascii=False),json.dumps(after,ensure_ascii=False)))
+
+
+async def list_service_settings_audit(guild_id,form_id=None):
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute("""SELECT * FROM community_service_settings_audit WHERE guild_id=?
+            AND (? IS NULL OR form_id=?) ORDER BY id DESC LIMIT 50""",(guild_id,form_id,form_id)) as cursor:
+            rows=await cursor.fetchall()
+    result=[]
+    for row in rows:
+        item=dict(row)
+        item["actor_id"]=str(item["actor_id"]) if item["actor_id"] is not None else None
+        item["before"]=json.loads(item.pop("before_json"))
+        item["after"]=json.loads(item.pop("after_json"))
+        result.append(item)
+    return result
+
+
+async def list_unassigned_service_requests():
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute("""SELECT a.guild_id,a.id FROM community_applications a
+            JOIN community_application_forms f ON f.guild_id=a.guild_id AND f.id=a.form_id
+            WHERE a.status='pending' AND f.enabled=1 AND json_extract(f.service_json,'$.auto_assign')=1
+            AND NOT EXISTS(SELECT 1 FROM community_application_reviewer_assignments r WHERE r.guild_id=a.guild_id AND r.application_id=a.id)
+            ORDER BY a.id LIMIT 100""") as cursor:
+            return [dict(row) for row in await cursor.fetchall()]
+
+
+async def auto_assign_service_request(guild_id, application_id, candidates):
+    ids=sorted(set(int(value) for value in candidates))
+    if not ids:
+        return None
+    async with connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("""SELECT a.user_id FROM community_applications a
+            JOIN community_application_forms f ON f.guild_id=a.guild_id AND f.id=a.form_id
+            WHERE a.guild_id=? AND a.id=? AND a.status='pending' AND f.enabled=1
+            AND json_extract(f.service_json,'$.auto_assign')=1
+            AND NOT EXISTS(SELECT 1 FROM community_application_reviewer_assignments r WHERE r.guild_id=a.guild_id AND r.application_id=a.id)""",(guild_id,application_id)) as cursor:
+            row=await cursor.fetchone()
+        if not row:
+            await db.rollback()
+            return None
+        ids=[value for value in ids if value!=int(row[0])]
+        if not ids:
+            await db.rollback()
+            return None
+        async with db.execute("""SELECT r.reviewer_id,
+            SUM(CASE WHEN a.status IN ('pending','reviewing') THEN 1 ELSE 0 END),MAX(r.assigned_at)
+            FROM community_application_reviewer_assignments r
+            JOIN community_applications a ON a.guild_id=r.guild_id AND a.id=r.application_id
+            WHERE r.guild_id=? GROUP BY r.reviewer_id""",(guild_id,)) as cursor:
+            loads={int(r[0]):(int(r[1]),r[2] or "") for r in await cursor.fetchall()}
+        reviewer=min(ids,key=lambda value:(*loads.get(value,(0,"")),value))
+        await db.execute("""INSERT INTO community_application_reviewer_assignments
+            (guild_id,application_id,reviewer_id,assigned_by) VALUES(?,?,?,?)""",(guild_id,application_id,reviewer,0))
+        await db.execute("""INSERT INTO community_application_audit(guild_id,application_id,actor_id,action,details_json)
+            VALUES(?,?,0,'reviewer_auto_assigned',?)""",(guild_id,application_id,json.dumps({"reviewer_id":str(reviewer)})))
+        await db.commit()
+    return reviewer
