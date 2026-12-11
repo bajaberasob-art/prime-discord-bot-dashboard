@@ -182,92 +182,10 @@ def apply_move(
     return {"player": player, "column": column, "row": row, "power": power, "removed": removed}
 
 
-def render_connect4_board(
-    players: Sequence[Connect4Player],
-    state: Connect4State,
-    avatars: dict[int, Image.Image] | None = None,
-) -> Image.Image:
-    """Render a 7x6 glassy neon board, avatar disks, freeze and victory effects."""
-    width, height = 1200, 850
-    accent = GREEN if state.winner else (PLAYER_COLORS[state.current_player] if not state.draw else PURPLE)
-    image = create_luxury_canvas(width, height, "POWER-UP CONNECT 4", "توصيل 4 بالقدرات الخارقة • شبكة 7 × 6", accent=accent).convert("RGBA")
-    draw_radial_glow(image, (600, 430), 340, color=accent, max_alpha=45, blur=28)
-    draw = ImageDraw.Draw(image)
-    draw_glow_panel(image, (175, 155, 1025, 745), fill=(9, 20, 39, 235), outline="#34466a", radius=28, glow=accent, width=3)
-    draw = ImageDraw.Draw(image)
-    board_x, board_y, cell = 285, 190, 90
-    # Soft outer neon edge and individual transparent-glass cells.
-    glow_layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow_layer)
-    gd.rounded_rectangle((board_x - 9, board_y - 9, board_x + COLS * cell + 9, board_y + ROWS * cell + 9),
-                         radius=22, outline=(54, 224, 208, 180), width=7)
-    image.alpha_composite(glow_layer.filter(ImageFilter.GaussianBlur(14)))
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((board_x, board_y, board_x + COLS * cell, board_y + ROWS * cell),
-                           radius=18, fill=(13, 28, 51, 225), outline="#36e0d0", width=3)
-    avatars = avatars or {}
-    for r in range(ROWS):
-        for c in range(COLS):
-            x, y = board_x + c * cell, board_y + r * cell
-            cx, cy = x + cell // 2, y + cell // 2
-            if state.board[r][c] == EMPTY:
-                fill = (4, 9, 21, 220)
-                draw.ellipse((cx - 42, cy - 42, cx + 42, cy + 42), fill=fill, outline="#34435d", width=3)
-            else:
-                player = state.board[r][c]
-                color = PLAYER_COLORS[player]
-                halo = Image.new("RGBA", image.size, (0, 0, 0, 0))
-                ImageDraw.Draw(halo).ellipse((cx - 43, cy - 43, cx + 43, cy + 43),
-                                             outline=color, width=8)
-                image.alpha_composite(halo.filter(ImageFilter.GaussianBlur(8)))
-                draw = ImageDraw.Draw(image)
-                draw.ellipse((cx - 42, cy - 42, cx + 42, cy + 42), fill="#111827", outline=color, width=5)
-                avatar = avatars.get(player)
-                if avatar is not None:
-                    avatar = avatar.convert("RGBA").resize((72, 72))
-                    mask = Image.new("L", (72, 72), 0)
-                    ImageDraw.Draw(mask).ellipse((0, 0, 71, 71), fill=255)
-                    image.paste(avatar, (cx - 36, cy - 36), mask)
-                    draw = ImageDraw.Draw(image)
-                    draw.ellipse((cx - 37, cy - 37, cx + 37, cy + 37), outline=color, width=3)
-                else:
-                    draw.ellipse((cx - 27, cy - 27, cx + 27, cy + 27), fill=color)
-                    draw_arabic_text(draw, (cx, cy), str(player), font=_font(24, True), fill="#07111f", anchor="mm")
-            if state.frozen_column == c:
-                frost = Image.new("RGBA", image.size, (0, 0, 0, 0))
-                fd = ImageDraw.Draw(frost)
-                fd.rectangle((x + 4, board_y + 4, x + cell - 4, board_y + ROWS * cell - 4),
-                             fill=(115, 211, 255, 30), outline=(170, 235, 255, 210), width=4)
-                for k in range(1, 5):
-                    fx, fy = x + 12 + k * 17, board_y + 24 + k * 80
-                    fd.line((fx - 7, fy, fx + 7, fy), fill=(200, 245, 255, 180), width=2)
-                    fd.line((fx, fy - 7, fx, fy + 7), fill=(200, 245, 255, 180), width=2)
-                image.alpha_composite(frost)
-                draw = ImageDraw.Draw(image)
-    if state.winning_cells:
-        centers = [(board_x + c * cell + cell // 2, board_y + r * cell + cell // 2) for r, c in state.winning_cells]
-        line = Image.new("RGBA", image.size, (0, 0, 0, 0))
-        ld = ImageDraw.Draw(line)
-        ld.line(centers, fill=(255, 255, 255, 255), width=12, joint="curve")
-        image.alpha_composite(line.filter(ImageFilter.GaussianBlur(13)))
-        image.alpha_composite(line)
-        draw = ImageDraw.Draw(image)
-        for cx, cy in centers:
-            draw.ellipse((cx - 9, cy - 9, cx + 9, cy + 9), fill="#ffffff", outline=GREEN, width=4)
-    draw = ImageDraw.Draw(image)
-    status = "تعادل" if state.draw else f"الفائز: اللاعب {state.winner}" if state.winner else f"الدور الحالي: اللاعب {state.current_player}"
-    draw_arabic_text(draw, (600, 125), status, font=_font(24, True), fill=GREEN if state.winner else accent, anchor="mm")
-    draw_arabic_text(draw, (600, 790), state.last_action[:90], font=_font(17, True), fill=WHITE, anchor="mm")
-    for player in players:
-        x = 190 if player.player_no == 1 else 770
-        color = PLAYER_COLORS[player.player_no]
-        draw_glow_panel(image, (x, 70, x + 240, 130), outline=color, glow=color, radius=16)
-        draw = ImageDraw.Draw(image)
-        draw_arabic_text(draw, (x + 120, 100), f"P{player.player_no}: {player.name[:16]}", font=_font(16, True), fill=WHITE, anchor="mm")
-        powers_left = sum(power not in player.used_powers for power in POWERS)
-        draw_arabic_text(draw, (x + 120, 145), f"القدرات المتبقية: {powers_left}/{len(POWERS)}", font=_font(13), fill=color, anchor="mm")
-    return image
-
+def render_connect4_board(players: Sequence[Connect4Player], state: Connect4State,
+                          avatars: dict[int, Image.Image] | None = None) -> Image.Image:
+    from prime_games.eclipse_phase4 import connect_power
+    return connect_power(players,state,avatars)
 
 class Connect4PowerView(discord.ui.View):
     def __init__(self, game: "Connect4PowerGame") -> None:
@@ -325,7 +243,8 @@ class Connect4PowerGame:
         self.lock = asyncio.Lock()
 
     def file(self):
-        return image_to_file(render_connect4_board(self.players, self.state, self.avatars), "prime-connect4-power.png")
+        from prime_games.eclipse_multiplayer import frame_file
+        return frame_file(render_connect4_board(self.players,self.state,self.avatars),"prime-connect4-power.png",victory=self.state.winner is not None)
 
     def embed(self) -> discord.Embed:
         state = self.state
@@ -374,9 +293,10 @@ class Connect4PowerGame:
                 return
             self.state.selected_power[player.player_no] = None
             self.finished = self.state.winner is not None or self.state.draw
-            file = self.file()
+            file = await asyncio.to_thread(self.file)
+            embed=self.embed();embed.set_image(url=f"attachment://{file.filename}")
             try:
-                await interaction.response.edit_message(embed=self.embed(), attachments=[file], view=None if self.finished else self.view)
+                await interaction.response.edit_message(embed=embed, attachments=[file], view=None if self.finished else self.view)
             finally:
                 file.close()
             if self.finished:
@@ -392,9 +312,10 @@ class Connect4PowerGame:
         for p, avatar in zip(self.players, images):
             if isinstance(avatar, Image.Image):
                 self.avatars[p.player_no] = avatar
-        file = self.file()
+        file = await asyncio.to_thread(self.file)
+        embed=self.embed();embed.set_image(url=f"attachment://{file.filename}")
         try:
-            await message.edit(embed=self.embed(), attachments=[file], view=self.view)
+            await message.edit(embed=embed, attachments=[file], view=self.view)
         finally:
             file.close()
 
