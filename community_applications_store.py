@@ -142,6 +142,17 @@ def normalize_event_notifications(raw: Any = None) -> dict[str, Any]:
     return result
 
 
+APPROVAL_ACTIONS = ("announce", "operations", "dm", "ticket")
+
+
+def normalize_approval_actions(raw):
+    if raw is None:
+        return list(APPROVAL_ACTIONS)
+    if not isinstance(raw,list) or len(raw)>4 or any(not isinstance(item,str) or item not in APPROVAL_ACTIONS for item in raw) or len(set(raw))!=len(raw):
+        raise ApplicationStoreError("ترتيب إجراءات القبول غير صالح.")
+    return list(raw)
+
+
 def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
     if raw is None:
         raw = {}
@@ -231,7 +242,7 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
     auto_assign = raw.get("auto_assign", False)
     if not isinstance(auto_assign, bool) or (auto_assign and not reviewer_roles):
         raise ApplicationStoreError("التوزيع التلقائي يتطلب تحديد رتب فريق المراجعة.")
-    return {"auto_assign": auto_assign, "reviewer_roles": reviewer_roles, "notify_member": notify_member, "duration_days": duration_days, "promotion": promotion, "ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
+    return {"approval_actions": normalize_approval_actions(raw.get("approval_actions")), "auto_assign": auto_assign, "reviewer_roles": reviewer_roles, "notify_member": notify_member, "duration_days": duration_days, "promotion": promotion, "ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
             "capacity": capacity, "banner": banner, "icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
             "payment": normalized_payment, "notifications": normalize_event_notifications(raw.get("notifications"))}
 
@@ -374,6 +385,8 @@ async def ensure_community_application_schema() -> None:
             ("duration_days_snapshot", "INTEGER NOT NULL DEFAULT 0"),
             ("role_expires_at", "TEXT DEFAULT NULL"),
             ("role_expiry_status", "TEXT NOT NULL DEFAULT 'disabled'"),
+            ("approval_actions_json", "TEXT DEFAULT NULL"),
+            ("ticket_action_started_at", "TEXT DEFAULT NULL"),
             ("ticket_category_snapshot", "TEXT NOT NULL DEFAULT ''"),
             ("ticket_action_status", "TEXT NOT NULL DEFAULT 'disabled'"),
             ("ticket_action_id", "INTEGER DEFAULT NULL"),
@@ -482,6 +495,17 @@ async def ensure_community_application_schema() -> None:
             )
         """)
         await db.execute("CREATE INDEX IF NOT EXISTS idx_service_settings_audit ON community_service_settings_audit(guild_id,id DESC)")
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_service_automation_steps (
+                guild_id INTEGER NOT NULL, application_id INTEGER NOT NULL,
+                position INTEGER NOT NULL, kind TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending', delivery_id INTEGER,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(guild_id,application_id,position),
+                FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_service_automation_queue ON community_service_automation_steps(status,application_id)")
         # Additive reviewer workflow tables. Existing application rows remain intact.
         await db.execute("""
             CREATE TABLE IF NOT EXISTS community_application_scores (
@@ -871,8 +895,8 @@ async def submit_community_application(
                 INSERT INTO community_applications
                     (guild_id, form_id, user_id, username, answers_json,
                      questions_snapshot_json, form_name_snapshot, accepted_role_id_snapshot,
-                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, sla_hours_snapshot, approvals_required, ticket_category_snapshot, duration_days_snapshot, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, sla_hours_snapshot, approvals_required, ticket_category_snapshot, duration_days_snapshot, approval_actions_json, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
                 """,
                 (
                     int(guild_id), int(form_id), int(user_id), str(username)[:100],
@@ -882,7 +906,7 @@ async def submit_community_application(
                     int(form["accepted_role_id"]) if form.get("accepted_role_id") else None,
                     1,
                     int(form["review_channel_id"]),
-                    json.dumps(payment, ensure_ascii=False), reference if paid else "", form["service"]["sla_hours"], form["service"]["approvals_required"], form["service"]["ticket_category"], form["service"]["duration_days"],
+                    json.dumps(payment, ensure_ascii=False), reference if paid else "", form["service"]["sla_hours"], form["service"]["approvals_required"], form["service"]["ticket_category"], form["service"]["duration_days"], json.dumps(form["service"]["approval_actions"]),
                 ),
             )
             application_id = int(cursor.lastrowid)
@@ -910,6 +934,7 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
                         ELSE f.accepted_role_id
                    END AS accepted_role_id,
                    COALESCE(a.review_channel_id, f.review_channel_id) AS form_review_channel_id,
+                   (SELECT json_group_array(json_object('position',x.position,'kind',x.kind,'status',x.status)) FROM (SELECT position,kind,status FROM community_service_automation_steps p WHERE p.guild_id=a.guild_id AND p.application_id=a.id ORDER BY p.position) x) AS automation_steps_json,
                    (SELECT reviewer_id FROM community_application_reviewer_assignments r WHERE r.guild_id=a.guild_id AND r.application_id=a.id) AS assigned_reviewer_id,
                    (SELECT status FROM community_service_appeals p WHERE p.guild_id=a.guild_id AND p.application_id=a.id) AS appeal_status,
                    (SELECT reason FROM community_service_appeals p WHERE p.guild_id=a.guild_id AND p.application_id=a.id) AS appeal_reason,
@@ -934,6 +959,7 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
         )
     except (json.JSONDecodeError, ApplicationStoreError):
         item["answers"], item["questions"] = {}, []
+    item["automation_steps"] = json.loads(item.pop("automation_steps_json","[]") or "[]")
     item["payment"] = json.loads(item.pop("payment_snapshot_json", "{}") or "{}")
     item["accepted_role_id"] = int(item["accepted_role_id"]) if item.get("accepted_role_id") is not None else None
     return item
@@ -1148,6 +1174,16 @@ async def finish_application_review(
         )
         changed = cursor.rowcount == 1
         await cursor.close()
+        if changed and normalized=="approved":
+            async with db.execute("SELECT approval_actions_json,ticket_category_snapshot FROM community_applications WHERE guild_id=? AND id=?", (guild_id,application_id)) as cur:
+                actions_raw,ticket_category=await cur.fetchone()
+            actions=normalize_approval_actions(json.loads(actions_raw) if actions_raw else None)
+            for position,kind in enumerate(actions):
+                if kind=="ticket" and not ticket_category:
+                    continue
+                await db.execute("INSERT INTO community_service_automation_steps(guild_id,application_id,position,kind) VALUES(?,?,?,?)",(guild_id,application_id,position,kind))
+            if "ticket" not in actions:
+                await db.execute("UPDATE community_applications SET ticket_action_status='disabled' WHERE guild_id=? AND id=?",(guild_id,application_id))
         await db.commit()
     if changed:
         await record_application_audit(
@@ -1575,13 +1611,13 @@ async def list_service_blocks(guild_id):
 
 async def list_pending_ticket_actions():
     async with connect(aiosqlite.Row) as db:
-        async with db.execute("SELECT id, guild_id FROM community_applications WHERE status='approved' AND ticket_action_status='pending' ORDER BY id LIMIT 50") as cursor:
+        async with db.execute("SELECT id, guild_id FROM community_applications WHERE status='approved' AND ticket_action_status='pending' AND (NOT EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id) OR EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id AND x.kind='ticket' AND x.status IN ('waiting','failed'))) ORDER BY id LIMIT 50") as cursor:
             return [dict(row) for row in await cursor.fetchall()]
 
 
 async def claim_ticket_action(guild_id, application_id):
     async with connect() as db:
-        cursor = await db.execute("UPDATE community_applications SET ticket_action_status='running' WHERE guild_id=? AND id=? AND status='approved' AND ticket_action_status='pending'", (guild_id, application_id))
+        cursor = await db.execute("UPDATE community_applications SET ticket_action_status='running',ticket_action_started_at=CURRENT_TIMESTAMP WHERE guild_id=? AND id=? AND status='approved' AND ticket_action_status='pending' AND (NOT EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id) OR EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id AND x.kind='ticket' AND x.status IN ('waiting','failed')))", (guild_id, application_id))
         changed = cursor.rowcount == 1
         await cursor.close()
         await db.commit()
@@ -1865,3 +1901,52 @@ async def auto_assign_service_request(guild_id, application_id, candidates):
             VALUES(?,?,0,'reviewer_auto_assigned',?)""",(guild_id,application_id,json.dumps({"reviewer_id":str(reviewer)})))
         await db.commit()
     return reviewer
+
+
+async def advance_approval_automation():
+    """Persist the next step and its delivery together; never replay ambiguous sends."""
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        await db.execute("""UPDATE community_service_deliveries SET status='uncertain',error='stale_send',updated_at=CURRENT_TIMESTAMP
+            WHERE status='sending' AND updated_at<datetime('now','-10 minutes')""")
+        await db.execute("""UPDATE community_applications SET ticket_action_status='uncertain',ticket_action_error='stale_ticket_action'
+            WHERE ticket_action_status='running' AND ticket_action_started_at<datetime('now','-10 minutes')""")
+        async with db.execute("""SELECT p.*,a.ticket_action_status FROM community_service_automation_steps p
+            JOIN community_applications a ON a.guild_id=p.guild_id AND a.id=p.application_id
+            WHERE a.status='approved' AND p.status IN ('pending','waiting')
+              AND NOT EXISTS(SELECT 1 FROM community_service_automation_steps q WHERE q.guild_id=p.guild_id AND q.application_id=p.application_id
+                AND q.position<p.position AND q.status IN ('pending','waiting'))
+            ORDER BY p.updated_at,p.application_id LIMIT 100""") as cursor:
+            rows=await cursor.fetchall()
+        for row in rows:
+            status,delivery_id=row["status"],row["delivery_id"]
+            if row["kind"]=="ticket":
+                status={"done":"done","failed":"failed","uncertain":"uncertain","disabled":"skipped"}.get(row["ticket_action_status"],"waiting")
+            elif status=="pending":
+                kind={"announce":"approved","operations":"operations","dm":"dm_approved"}[row["kind"]]
+                cur=await db.execute("INSERT INTO community_service_deliveries(guild_id,application_id,kind,event) VALUES(?,?,?,'قبول الطلب')",
+                                    (row["guild_id"],row["application_id"],kind))
+                delivery_id=cur.lastrowid
+                await cur.close()
+                status="waiting"
+            else:
+                async with db.execute("SELECT status,attempts FROM community_service_deliveries WHERE id=? AND guild_id=? AND application_id=?",
+                                      (delivery_id,row["guild_id"],row["application_id"])) as cur:
+                    delivery=await cur.fetchone()
+                if not delivery or (delivery["status"]=="retry" and delivery["attempts"]>=5):
+                    status="failed"
+                else:
+                    status={"sent":"done","skipped":"skipped","uncertain":"uncertain"}.get(delivery["status"],"waiting")
+            if status!=row["status"] or delivery_id!=row["delivery_id"]:
+                await db.execute("""UPDATE community_service_automation_steps SET status=?,delivery_id=?,updated_at=CURRENT_TIMESTAMP
+                    WHERE guild_id=? AND application_id=? AND position=?""",(status,delivery_id,row["guild_id"],row["application_id"],row["position"]))
+        # Manual retries do not replay other steps, but their eventual outcome is reflected.
+        await db.execute("""UPDATE community_service_automation_steps SET status=CASE
+            WHEN (SELECT status FROM community_service_deliveries d WHERE d.id=delivery_id)='sent' THEN 'done'
+            WHEN (SELECT status FROM community_service_deliveries d WHERE d.id=delivery_id)='skipped' THEN 'skipped' ELSE 'uncertain' END
+            WHERE status='failed' AND delivery_id IN (SELECT id FROM community_service_deliveries WHERE status IN ('sent','skipped','uncertain'))""")
+        await db.execute("""UPDATE community_service_automation_steps SET status=(SELECT ticket_action_status FROM community_applications a
+            WHERE a.guild_id=community_service_automation_steps.guild_id AND a.id=community_service_automation_steps.application_id)
+            WHERE kind='ticket' AND status='failed' AND EXISTS(SELECT 1 FROM community_applications a WHERE a.guild_id=community_service_automation_steps.guild_id AND a.id=community_service_automation_steps.application_id AND a.ticket_action_status IN ('done','uncertain'))""")
+        await db.commit()
+    return len(rows)

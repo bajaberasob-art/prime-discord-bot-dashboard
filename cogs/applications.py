@@ -17,6 +17,7 @@ from application_ticket_actions import process_ticket_actions
 from application_event_embeds import publish_service_event, retry_due_service_events, send_service_decision_dm
 
 from community_applications_store import (
+    advance_approval_automation,
     ApplicationStoreError,
     abort_application_review,
     attach_application_review_message,
@@ -627,8 +628,10 @@ class Applications(commands.Cog):
         try:
             await process_auto_assignments(self.bot)
             await queue_overdue_service_alerts()
-            await retry_due_service_events(self.bot)
-            await process_ticket_actions(self.bot)
+            for _ in range(5):
+                await advance_approval_automation()
+                await retry_due_service_events(self.bot)
+                await process_ticket_actions(self.bot)
             await process_role_expiries(self.bot)
         except Exception:
             logger.exception("Service delivery worker failed")
@@ -791,8 +794,9 @@ class Applications(commands.Cog):
             )
 
         event = "قبول الطلب" if decision == "approved" else "رفض الطلب"
-        await publish_service_event(guild, application, decision, event)
-        await publish_service_event(guild, application, "operations", event)
+        if decision=="rejected":
+            await publish_service_event(guild, application, decision, event)
+            await publish_service_event(guild, application, "operations", event)
         if interaction.message is not None:
             embed = interaction.message.embeds[0] if interaction.message.embeds else discord.Embed()
             embed.color = discord.Color.green() if decision == "approved" else discord.Color.red()
@@ -807,7 +811,8 @@ class Applications(commands.Cog):
             applicant = target_member or guild.get_member(int(application["user_id"]))
             if applicant is None:
                 applicant = await guild.fetch_member(int(application["user_id"]))
-            await send_service_decision_dm(guild, application, applicant, decision)
+            if decision=="rejected":
+                await send_service_decision_dm(guild, application, applicant, decision)
         except (discord.Forbidden, discord.NotFound, discord.HTTPException):
             pass
         await interaction.edit_original_response(

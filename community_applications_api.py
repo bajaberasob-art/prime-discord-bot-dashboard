@@ -597,8 +597,9 @@ def register_community_application_routes(
         reviewed = await get_community_application(guild.id, application_id)
         if reviewed:
             event = "قبول الطلب" if decision == "approved" else "رفض الطلب"
-            await publish_service_event(guild, reviewed, decision, event)
-            await publish_service_event(guild, reviewed, "operations", event)
+            if decision=="rejected":
+                await publish_service_event(guild, reviewed, decision, event)
+                await publish_service_event(guild, reviewed, "operations", event)
             channel_id = reviewed.get("review_channel_id")
             message_id = reviewed.get("review_message_id")
             channel = guild.get_channel(int(channel_id)) if channel_id else None
@@ -615,7 +616,8 @@ def register_community_application_routes(
                 applicant = member or guild.get_member(int(reviewed["user_id"]))
                 if applicant is None:
                     applicant = await guild.fetch_member(int(reviewed["user_id"]))
-                await send_service_decision_dm(guild, reviewed, applicant, decision)
+                if decision=="rejected":
+                    await send_service_decision_dm(guild, reviewed, applicant, decision)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 pass
         return web.json_response({"ok": True, "application": reviewed})

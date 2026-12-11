@@ -58,6 +58,25 @@ async def deliver_service_event(guild, delivery_id):
             return False
         kind = row["kind"]
         config = form.get("service", {}).get("notifications", {}).get(kind, {})
+        if kind=="dm_approved":
+            if not form["service"].get("notify_member",True):
+                status="skipped"
+                return True
+            try:
+                recipient=await guild.fetch_member(int(application["user_id"]))
+            except discord.NotFound:
+                status,error="skipped","member_left"
+                return False
+            embed=build_service_event_embed(config,application,row["event"],score=row["score"])
+            files=await attach_service_images(guild.id,config,embed)
+            status="uncertain"
+            try:
+                await recipient.send(embed=embed,files=files,allowed_mentions=discord.AllowedMentions.none())
+            except (discord.Forbidden,discord.NotFound):
+                status,error="skipped","dm_unavailable"
+                return False
+            status="sent"
+            return True
         channel_id = config.get("channel_id")
         if not channel_id:
             status = "skipped"

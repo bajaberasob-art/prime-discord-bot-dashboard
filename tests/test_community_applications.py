@@ -320,6 +320,30 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await claim_application_for_reviewer(700, app["id"], 100))
         self.assertFalse(await claim_application_for_reviewer(700, app["id"], 101))
 
+    async def test_ordered_approval_automation_is_persistent_and_not_duplicated(self) -> None:
+        from community_applications_store import advance_approval_automation, list_service_deliveries, claim_service_delivery, finish_service_delivery
+        form=await create_application_form(700,"Ordered","",800,None,0,[{"key":"q","label":"Question"}],100,
+            service={"approval_actions":["operations","announce"]})
+        app=await submit_community_application(700,form["id"],123,"member",{"q":"yes"})
+        self.assertTrue(await begin_application_review(700,app["id"],100))
+        self.assertTrue(await finish_application_review(700,app["id"],100,"approved"))
+        await advance_approval_automation()
+        await advance_approval_automation()
+        deliveries=await list_service_deliveries(700)
+        self.assertEqual(len(deliveries),1)
+        self.assertEqual(deliveries[0]["kind"],"operations")
+        await claim_service_delivery(deliveries[0]["id"])
+        await finish_service_delivery(deliveries[0]["id"],"sent")
+        await ensure_community_application_schema()
+        await advance_approval_automation()
+        await advance_approval_automation()
+        deliveries=await list_service_deliveries(700)
+        self.assertEqual(len(deliveries),2)
+        self.assertEqual(deliveries[0]["kind"],"approved")
+        steps=(await get_community_application(700,app["id"]))["automation_steps"]
+        self.assertEqual([step["kind"] for step in steps],["operations","announce"])
+        self.assertEqual(steps[0]["status"],"done")
+
     async def test_settings_audit_and_least_loaded_assignment(self) -> None:
         from community_applications_store import list_service_settings_audit,auto_assign_service_request
         form=await create_application_form(700,"Auto assign","",800,None,0,[{"key":"q","label":"Question"}],100,

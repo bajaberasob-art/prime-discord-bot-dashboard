@@ -229,6 +229,7 @@
       for (const option of formEditor.reviewerRoles.options) option.selected=reviewRoles.has(option.value);
       formEditor.notifyMember.checked=form.service?.notify_member!==false;
       formEditor.autoAssign.checked=Boolean(form.service?.auto_assign);
+      formEditor.setAutomation(form.service?.approval_actions);
       formEditor.loadTicketCategories(form.service?.ticket_category || "");
       const promotion = form.service?.promotion || {};
       formEditor.discount.value = String(promotion.percent || 0);
@@ -270,6 +271,7 @@
         card.append(el("p",{text:"اعتراض العضو: "+application.appeal_reason}));
         for(const [action,label] of [["appeal_reopen","قبول الاعتراض وإعادة فتح الطلب"],["appeal_deny","رفض الاعتراض"]]) card.append(actionButton(label,"secondary",async()=>{if(!confirm(label+"؟"))return;const response=await writeApi(endpoint+"/"+application.id+"/action",{action});if(!response.ok)return toast("تعذر معالجة الاعتراض","warn");await refresh(true);}));
       }
+      if (application.automation_steps?.length) card.append(el("div",{class:"prime-app-card"},el("strong",{text:"نتائج أتمتة القبول"}),...application.automation_steps.map(step=>el("p",{text:({announce:"إعلان القبول",operations:"سجل العمليات",dm:"الرسالة الخاصة",ticket:"التذكرة"}[step.kind]||step.kind)+" · "+({pending:"بانتظار التنفيذ",waiting:"قيد التنفيذ",done:"اكتمل",skipped:"تم التخطي",failed:"فشل",uncertain:"نتيجة غير مؤكدة"}[step.status]||step.status)}))));
       if (application.role_expires_at) {
         card.append(el("p",{text:"انتهاء الاشتراك: "+application.role_expires_at+" UTC · "+application.role_expiry_status}));
         if(application.role_expiry_status==="failed") card.append(actionButton("إعادة محاولة إنهاء الاشتراك","secondary",async()=>{const result=await writeApi(endpoint+"/"+application.id+"/action",{action:"retry_expiry"});if(!result.ok)return toast("تعذرت إعادة المحاولة","warn");await refresh(true);}));
@@ -523,6 +525,25 @@
       const reviewerRoles=el("select",{multiple:true,size:"5",class:"prime-app-select"},...roles.map(item=>el("option",{value:item.id,text:item.name})));
       const notifyMember=el("input",{type:"checkbox",checked:true});
       const autoAssign=el("input",{type:"checkbox"});
+      const automationLabels={announce:"إعلان القبول",operations:"سجل العمليات",dm:"إشعار العضو في الخاص",ticket:"فتح تذكرة"};
+      let automationOrder=Object.keys(automationLabels);
+      let draggedAction=null;
+      const automationList=el("div",{class:"prime-app-list","aria-live":"polite"});
+      const automationAdd=el("select",{class:"prime-app-select","aria-label":"إضافة إجراء"});
+      function renderAutomation(){
+        automationList.replaceChildren(...automationOrder.map((kind,index)=>{
+          const move=offset=>{const target=index+offset;if(target<0||target>=automationOrder.length)return;[automationOrder[index],automationOrder[target]]=[automationOrder[target],automationOrder[index]];renderAutomation();};
+          const card=el("div",{class:"prime-app-card",draggable:"true",style:"cursor:grab"},el("strong",{text:(index+1)+". "+automationLabels[kind]}),el("div",{class:"prime-app-actions"},actionButton("↑","quiet",()=>move(-1),{disabled:index===0}),actionButton("↓","quiet",()=>move(1),{disabled:index===automationOrder.length-1}),actionButton("إزالة","danger",()=>{automationOrder=automationOrder.filter(item=>item!==kind);renderAutomation();})));
+          card.addEventListener("dragstart",event=>{draggedAction=kind;event.dataTransfer.setData("text/plain",kind);});
+          card.addEventListener("dragover",event=>event.preventDefault());
+          card.addEventListener("drop",event=>{event.preventDefault();if(!automationOrder.includes(draggedAction)||draggedAction===kind)return;automationOrder=automationOrder.filter(item=>item!==draggedAction);automationOrder.splice(automationOrder.indexOf(kind),0,draggedAction);draggedAction=null;renderAutomation();});
+          card.addEventListener("dragend",()=>{draggedAction=null;});return card;
+        }));
+        automationAdd.replaceChildren(el("option",{value:"",text:"اختر إجراءً"}),...Object.entries(automationLabels).filter(([kind])=>!automationOrder.includes(kind)).map(([value,text])=>el("option",{value,text})));
+      }
+      function setAutomation(order){automationOrder=Array.isArray(order)?order.filter(kind=>Object.hasOwn(automationLabels,kind)):Object.keys(automationLabels);renderAutomation();}
+      renderAutomation();
+      const automationPanel=el("div",{class:"prime-app-panel"},el("h3",{text:"محرر إجراءات القبول"}),el("p",{text:"التحقق من الدفع والموافقات ومنح الرتبة تسبق هذه الإجراءات. اسحب البطاقات أو استخدم الأسهم. الإجراءات الاختيارية تعتمد على إعدادات القنوات والتذاكر. الفشل يظهر في الطلب ولا يلغي القرار."}),automationList,automationAdd,actionButton("إضافة إجراء","secondary",()=>{if(automationAdd.value&&!automationOrder.includes(automationAdd.value)){automationOrder.push(automationAdd.value);renderAutomation();}}));
       const durationDays = el("input", {type:"number",min:"0",max:"3650",value:"0",class:"prime-app-input"});
       const approvalsRequired = el("input", { type: "number", min: "1", max: "5", value: "1", class: "prime-app-input" });
       const ticketCategory = el("select", { class: "prime-app-select" }, el("option", {value:"",text:"بدون تذكرة"}));
@@ -652,7 +673,7 @@
           accepted_role_id: role.value || null,
           cooldown_hours: Number(cooldown.value),
           questions,
-          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), promotion: {percent:Number(discount.value),code:coupon.value,ends_at:offerEnd.value?new Date(offerEnd.value+"Z").toISOString():""}, auto_assign:autoAssign.checked, reviewer_roles:Array.from(reviewerRoles.selectedOptions).map(option=>option.value), notify_member:notifyMember.checked, duration_days: Number(durationDays.value), ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
+          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), promotion: {percent:Number(discount.value),code:coupon.value,ends_at:offerEnd.value?new Date(offerEnd.value+"Z").toISOString():""}, approval_actions:automationOrder.slice(), auto_assign:autoAssign.checked, reviewer_roles:Array.from(reviewerRoles.selectedOptions).map(option=>option.value), notify_member:notifyMember.checked, duration_days: Number(durationDays.value), ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
         };
         try {
           const target = editingFormId
@@ -730,6 +751,7 @@
         field("رابط الدفع الخارجي", paymentUrl),
         field("نسبة الخصم %", discount), field("رمز الكوبون", coupon), field("انتهاء العرض (UTC)", offerEnd),
         eventPanel,
+        automationPanel,
         el("div", { class: "prime-app-form-grid" },
           field("قناة استقبال الطلبات", channel, "يجب أن تكون القناة خاصة بفريق المراجعة"),
           el("h3",{text:"فريق المراجعة والإجراءات التلقائية"}),
@@ -751,7 +773,7 @@
         createButton,
       );
 
-      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, durationDays, reviewerRoles, notifyMember, autoAssign, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
+      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, durationDays, reviewerRoles, notifyMember, autoAssign, setAutomation, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),
