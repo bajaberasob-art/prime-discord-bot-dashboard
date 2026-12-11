@@ -36,6 +36,10 @@ from prime_games.shop_ui import open_shop
 from prime_games.world_ui import open_world
 from prime_games.legacy_ui import open_legacy_library
 from prime_games.party_ui import PartyRuntime,open_party_menu
+from prime_games.launch_context import LaunchContext
+from prime_games.shortcuts import resolve_shortcut,shortcut_sections
+from prime_games.legacy_library import LEGACY_GAMES
+from command_policy_service import ensure_command_policy,CommandPolicyDenied
 from prime_games.tournament_bridge import create_bracket_session,pending_auto_matches
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
@@ -848,6 +852,7 @@ class Games(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.party=PartyRuntime()
+        self._shortcut_active=set()
 
     async def _send_arcade_portal(self, interaction: discord.Interaction) -> None:
         """Open the new visual arcade hub without removing legacy /game commands."""
@@ -1016,9 +1021,12 @@ class Games(commands.Cog):
         await self._open_room(interaction,game_key,private=True)
 
     async def _open_room(self, interaction: discord.Interaction, game_key: str, *, private=False) -> None:
+        interaction=LaunchContext.from_origin(interaction)
         if interaction.guild is None or interaction.channel is None:
-            return await interaction.response.send_message("الغرف متاحة داخل السيرفر فقط.", ephemeral=True)
-        await interaction.response.defer(ephemeral=True, thinking=True)
+            return await interaction.notify("الغرف متاحة داخل السيرفر فقط.")
+        await interaction.ack()
+        if private and interaction.interaction is None:
+            return await interaction.notify("الغرف الخاصة متاحة من القائمة التفاعلية فقط.")
         lobby = None
         message = None
         try:
@@ -1042,7 +1050,7 @@ class Games(commands.Cog):
             info=f"تم إنشاء غرفة {game.name} بنجاح. {message.jump_url}"
             if code:
                 info+=f"\nرمز الدعوة: `{code}`\nأرسله فقط لمن تريد دعوته. اللوحة مرئية لأعضاء القناة، لكن الانضمام مقفل بالرمز."
-            await interaction.followup.send(info, ephemeral=True)
+            await interaction.notify(info)
         except Exception:
             logger.exception("Room publication failed")
             if lobby:
@@ -1052,7 +1060,7 @@ class Games(commands.Cog):
                     await message.edit(view=None)
                 except discord.HTTPException:
                     pass
-            await interaction.followup.send("تعذر نشر الغرفة.", ephemeral=True)
+            await interaction.notify("تعذر نشر الغرفة.")
 
     async def _publish_room_match(self, interaction: discord.Interaction, session: dict) -> None:
         embed, artwork = await _game_presentation(session, interaction)
@@ -1239,9 +1247,59 @@ class Games(commands.Cog):
     async def _open_party(self,interaction):
         await open_party_menu(interaction,self.party)
 
+    async def handle_shortcut(self,message):
+        target=resolve_shortcut(message.content)
+        if target is None or message.guild is None or message.author.bot or message.webhook_id is not None:
+            return False
+        group,key=target
+        context=LaunchContext(message=message)
+        # The shortcut is an alternate entry point, not a policy bypass.
+        policy_names=([key] if group=="live" else
+                      ["game party","game geo"] if group=="party" and key=="geo" else
+                      ["game party",f"game {key}"] if group=="party" else
+                      ["arcade","game list",f"game {key}"] if group=="room" else
+                      ["game party_stop"] if key=="stop" else ["arcade","game list"])
+        lock_key=(context.guild_id,context.channel_id)
+        if key!="stop" and lock_key in self._shortcut_active:
+            await context.notify("هناك أمر لعبة قيد التنفيذ. حاول بعد قليل.")
+            return True
+        if key!="stop":self._shortcut_active.add(lock_key)
+        try:
+            for name in policy_names:
+                await ensure_command_policy(context.guild_id,name,context.user,context.channel_id)
+            if group=="live":
+                cog=self.bot.get_cog(LEGACY_GAMES[key][1])
+                if cog is None:
+                    await context.notify("هذه اللعبة غير محملة حالياً.")
+                else:
+                    await cog.launch_arcade(context)
+            elif group=="room":
+                await self._open_room(context,key)
+            elif group=="party":
+                await self.party.open(context,key)
+            elif key=="stop":
+                await self.party.stop(context)
+            else:
+                embed=discord.Embed(title="PRIME ARCADE | اختصارات الألعاب",description="اكتب الاختصار في الروم مباشرة. ألعاب الغرف تفتح لوبي، وألعاب الروم تبدأ فوراً (Geo Hunt يفتح لوبي).",color=0x7893AD)
+                for label,lines in shortcut_sections():
+                    embed.add_field(name=label,value=lines,inline=False)
+                await context.publish(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+        except CommandPolicyDenied:
+            await context.notify("هذا الأمر معطل أو غير مسموح لك في هذه القناة.")
+        except discord.HTTPException:
+            logger.warning("Arcade shortcut could not send Discord message",exc_info=True)
+        except Exception:
+            logger.exception("Arcade shortcut failed")
+            try:await context.notify("تعذر تشغيل اللعبة الآن.")
+            except discord.HTTPException:pass
+        finally:
+            if key!="stop":self._shortcut_active.discard(lock_key)
+        return True
+
     @commands.Cog.listener()
     async def on_message(self,message):
-        await self.party.on_message(message)
+        if resolve_shortcut(message.content) is None:
+            await self.party.on_message(message)
 
     @game.command(name="party",description="ألعاب الروم السريعة والخرائط والأعلام")
     @app_commands.guild_only()

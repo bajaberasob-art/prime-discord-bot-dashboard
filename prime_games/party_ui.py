@@ -10,6 +10,7 @@ from prime_games.party_data import GAMES,puzzles_for
 from prime_games.party_core import Round,record_round,party_ranks,settings
 from prime_games.party_media import load_puzzle_image,prompt_art,reveal_map,world_geometry
 from command_policy_service import ensure_command_policy,CommandPolicyDenied
+from prime_games.launch_context import LaunchContext
 
 logger=logging.getLogger(__name__)
 
@@ -31,40 +32,42 @@ class PartyRuntime:
             if event.task:event.task.cancel()
 
     async def open(self,interaction,game):
+        interaction=LaunchContext.from_origin(interaction)
         if interaction.guild is None or interaction.channel is None:
-            return await interaction.response.send_message("داخل السيرفر فقط.",ephemeral=True)
-        if game not in GAMES:return await interaction.response.send_message("اللعبة غير متاحة.",ephemeral=True)
-        await interaction.response.defer(ephemeral=True,thinking=True)
+            return await interaction.notify("داخل السيرفر فقط.")
+        if game not in GAMES:return await interaction.notify("اللعبة غير متاحة.")
+        await interaction.ack()
         try:
             await ensure_command_policy(interaction.guild_id,"game party",interaction.user,interaction.channel_id)
         except CommandPolicyDenied:
-            return await interaction.followup.send("لا تملك صلاحية تشغيل ألعاب الروم هنا.",ephemeral=True)
+            return await interaction.notify("لا تملك صلاحية تشغيل ألعاب الروم هنا.")
         policy=await settings(interaction.guild_id)
         key=(interaction.guild_id,interaction.channel_id)
         if not policy["enabled"]:
-            return await interaction.followup.send("ألعاب الروم معطلة من الإدارة.",ephemeral=True)
+            return await interaction.notify("ألعاب الروم معطلة من الإدارة.")
         if key in self.events:
-            return await interaction.followup.send("توجد فعالية قائمة في هذه القناة.",ephemeral=True)
+            return await interaction.notify("توجد فعالية قائمة في هذه القناة.")
         if sum(guild==key[0] for guild,_ in self.events)>=3 or len(self.events)>=50:
-            return await interaction.followup.send("وصلت الفعاليات إلى حد التشغيل.",ephemeral=True)
+            return await interaction.notify("وصلت الفعاليات إلى حد التشغيل.")
         event=Event(interaction.user.id,game)
         self.events[key]=event
         event.task=asyncio.create_task(self.run(key,event,interaction.channel,policy))
         def release(_task):
             if self.events.get(key) is event:self.events.pop(key,None)
         event.task.add_done_callback(release)
-        await interaction.followup.send("فتحت غرفة Geo Hunt في القناة." if game=="geo" else "بدأت الفعالية في القناة. جميع الأعضاء يستطيعون المشاركة.",ephemeral=True)
+        await interaction.notify("فتحت غرفة Geo Hunt في القناة." if game=="geo" else "بدأت الفعالية في القناة. جميع الأعضاء يستطيعون المشاركة.")
 
     async def stop(self,interaction):
+        interaction=LaunchContext.from_origin(interaction)
         key=(interaction.guild_id,interaction.channel_id)
         event=self.events.get(key)
         if not event:
-            return await interaction.response.send_message("لا توجد فعالية نشطة.",ephemeral=True)
+            return await interaction.notify("لا توجد فعالية نشطة.")
         if interaction.user.id!=event.host and not interaction.permissions.manage_messages:
-            return await interaction.response.send_message("الإيقاف متاح للمضيف أو المشرف.",ephemeral=True)
+            return await interaction.notify("الإيقاف متاح للمضيف أو المشرف.")
         if event.current:event.current.closed=True
         event.task.cancel()
-        await interaction.response.send_message("تم إيقاف الفعالية.",ephemeral=True)
+        await interaction.notify("تم إيقاف الفعالية.")
 
     async def on_message(self,message):
         if message.guild is None or message.author.bot or not message.content or len(message.content)>160:return
@@ -112,7 +115,7 @@ class PartyRuntime:
                     description=puzzle.prompt+f"\n\nالوقت: **{policy['seconds']} ثانية**"+("\nتخمين الدولة يمثل موقع عاصمتها تقريباً." if puzzle.location else "\nأول إجابة صحيحة فقط تحصل على 100 نقطة."),
                     color=0x64748B)
                 if credit:embed.set_footer(text="مصدر الصورة في السطر المخصص أسفل السؤال")
-                art=await asyncio.to_thread(prompt_art,event.game.upper(),puzzle.prompt,photo)
+                art=await asyncio.to_thread(prompt_art,event.game.upper(),puzzle.image_text or puzzle.prompt,photo)
                 embed.set_image(url="attachment://prime-party.png")
                 message=await channel.send(content=f"مصدر الصورة: ||{credit}||" if credit else None,embed=embed,file=art,allowed_mentions=discord.AllowedMentions.none())
                 round_=Round(puzzle,time.monotonic()+policy["seconds"],message.id)

@@ -53,6 +53,10 @@ class Round:
             value=text.strip().replace("−","-")
             if not re.fullmatch(r"-?\d+",value) or int(value) not in {int(a) for a in answers}:
                 return False
+        elif self.puzzle.image_text and len(answers)==1 and all(len(part)==1 for part in answers[0].split()):
+            # Split requires separated letters, not punctuation or the joined word.
+            if " ".join(normalize(part) for part in text.split())!=normalize(answers[0]):
+                return False
         elif normalize(text) not in {normalize(a) for a in answers}:
             return False
         self.winner=user_id

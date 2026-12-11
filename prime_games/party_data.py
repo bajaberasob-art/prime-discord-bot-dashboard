@@ -15,6 +15,7 @@ GAMES={
     "cipher":"Secret Code · فك الشفرة",
     "sequence":"Next Up · أكمل المتتالية",
     "type":"Type Race · سباق الكتابة",
+    "split":"Letter Split · فكك",
     "memory":"Flash Memory · ذاكرة خاطفة",
     "spot":"Spot the Difference · اكتشف الاختلاف",
     "count":"Shape Count · عد الأشكال",
@@ -158,6 +159,7 @@ class Puzzle:
     location:tuple=()
     flash:str=""
     visual:tuple=()
+    image_text:str=""
 
 
 def puzzles_for(game,count,rng=None):
@@ -171,7 +173,9 @@ def puzzles_for(game,count,rng=None):
     if game=="odd":
         return [Puzzle("اختر المختلف: "+q,(a,)) for q,a in rng.sample(ODD,min(count,len(ODD)))]
     if game=="type":
-        return [Puzzle("اكتب النص التالي كما هو: "+s,(s,)) for s in rng.sample(TYPE,min(count,len(TYPE)))]
+        return [Puzzle("اكتب العبارة الظاهرة في الصورة.",(s,),image_text=s) for s in rng.sample(TYPE,min(count,len(TYPE)))]
+    if game=="split":
+        return [Puzzle("اكتب حروف الكلمة في الصورة مفصولة بمسافات وبالترتيب.",(" ".join(word),),image_text=word) for word in rng.sample(WORDS,count)]
     if game in {"scramble","reverse","cipher"}:
         result=[]
         for word in rng.sample(WORDS,count):

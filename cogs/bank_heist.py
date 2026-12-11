@@ -232,13 +232,15 @@ class BankHeist(commands.Cog):
 
     async def launch_arcade(self, interaction: discord.Interaction):
         from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        from prime_games.launch_context import LaunchContext
+        interaction=LaunchContext.from_origin(interaction)
         if not await allowed(interaction,"bank_heist"):
             return
         if interaction.guild is None or not isinstance(interaction.user,discord.Member):
-            await interaction.response.send_message("هذه اللعبة متاحة داخل السيرفر فقط.",ephemeral=True);return
+            await interaction.notify("هذه اللعبة متاحة داخل السيرفر فقط.");return
         gid=int(interaction.guild.id)
         async with self._game_lock:
-            if gid in self.active_games:await interaction.response.send_message("توجد عملية سرقة نشطة في هذا السيرفر.",ephemeral=True);return
+            if gid in self.active_games:await interaction.notify("توجد عملية سرقة نشطة في هذا السيرفر.");return
         async def on_start(start_interaction:discord.Interaction,members:list[discord.Member]):
             game=BankHeistGame(self,members)
             async with self._game_lock:

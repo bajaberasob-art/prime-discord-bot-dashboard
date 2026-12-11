@@ -397,15 +397,17 @@ class Connect4Power(commands.Cog):
 
     async def launch_arcade(self, interaction: discord.Interaction):
         from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        from prime_games.launch_context import LaunchContext
+        interaction=LaunchContext.from_origin(interaction)
         if not await allowed(interaction,"connect4_power"):
             return
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message("اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
+            await interaction.notify("اللعبة متاحة داخل السيرفر فقط.")
             return
         guild_id = int(interaction.guild.id)
         async with self.lock:
             if guild_id in self.games:
-                await interaction.response.send_message("توجد مباراة توصيل 4 نشطة في هذا السيرفر.", ephemeral=True)
+                await interaction.notify("توجد مباراة توصيل 4 نشطة في هذا السيرفر.")
                 return
 
         async def on_start(lobby_interaction: discord.Interaction, members: Sequence[object]) -> None:

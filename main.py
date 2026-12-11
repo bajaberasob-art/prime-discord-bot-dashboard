@@ -467,6 +467,9 @@ class EnterpriseBot(commands.Bot):
                 "user_id": author.id,
                 "timestamp": time.time(),
             })
+        games=self.get_cog("Games")
+        if games is not None and await games.handle_shortcut(message):
+            return
         await self.process_commands(message)
 
     def _queue_analytics_event(self, event: dict) -> bool:

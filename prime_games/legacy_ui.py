@@ -8,9 +8,12 @@ from game_engine import create_luxury_canvas,draw_arabic_text,_font,image_to_fil
 from prime_games.arcade_settings import is_enabled
 from prime_games.legacy_library import LEGACY_GAMES
 from prime_games.banner_assets import banner_file
+from prime_games.launch_context import LaunchContext
 
 
 async def allowed(interaction,key):
+    context=LaunchContext.from_origin(interaction)
+    interaction=context
     if interaction.guild_id is None or not isinstance(interaction.user,discord.Member) or interaction.user.bot:
         error="اللعبة متاحة داخل السيرفر فقط."
     else:
@@ -23,18 +26,15 @@ async def allowed(interaction,key):
             except CommandPolicyDenied:
                 error="ليس لديك صلاحية تشغيل هذه اللعبة في القناة."
     if error:
-        if interaction.response.is_done():
-            await interaction.followup.send(error,ephemeral=True)
-        else:
-            await interaction.response.send_message(error,ephemeral=True)
+        await context.notify(error)
         return False
     return True
 
 
 async def publish_legacy_lobby(interaction,lobby,key):
     """One rendering/ACK path for slash entry and the Arcade launcher."""
-    if not interaction.response.is_done():
-        await interaction.response.defer(thinking=True,ephemeral=False)
+    context=LaunchContext.from_origin(interaction)
+    await context.ack(public=True)
     original=lobby.on_start_callback
     async def guarded(start_interaction,players):
         if not await allowed(start_interaction,key):
@@ -43,7 +43,7 @@ async def publish_legacy_lobby(interaction,lobby,key):
     lobby.on_start_callback=guarded
     art=await lobby.render_lobby_file()
     try:
-        message=await interaction.followup.send(embed=lobby.lobby_embed(),file=art,view=lobby,wait=True,ephemeral=False)
+        message=await context.publish(embed=lobby.lobby_embed(),file=art,view=lobby)
     finally:
         art.close()
     await lobby.bind_message(message)

@@ -810,10 +810,12 @@ class RouletteRoyale(commands.Cog):
 
     async def launch_arcade(self, interaction: discord.Interaction):
         from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        from prime_games.launch_context import LaunchContext
+        interaction=LaunchContext.from_origin(interaction)
         if not await allowed(interaction,"roulette_royale"):
             return
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message("هذه اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
+            await interaction.notify("هذه اللعبة متاحة داخل السيرفر فقط.")
             return
 
         async def on_start(start_interaction: discord.Interaction, members: list[discord.Member]) -> None:

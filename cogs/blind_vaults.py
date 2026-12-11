@@ -195,12 +195,14 @@ class BlindVaults(commands.Cog):
 
     async def launch_arcade(self, i: discord.Interaction):
         from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        from prime_games.launch_context import LaunchContext
+        i=LaunchContext.from_origin(i)
         if not await allowed(i,"blind_vaults"):
             return
-        if i.guild is None or not isinstance(i.user,discord.Member):await i.response.send_message("اللعبة داخل السيرفر فقط.",ephemeral=True);return
+        if i.guild is None or not isinstance(i.user,discord.Member):await i.notify("اللعبة داخل السيرفر فقط.");return
         gid=int(i.guild.id)
         async with self.lock:
-            if gid in self.games:await i.response.send_message("يوجد مزاد نشط.",ephemeral=True);return
+            if gid in self.games:await i.notify("يوجد مزاد نشط.");return
         async def on_start(si,members):
             g=BlindVaultsGame(self,members)
             async with self.lock:
