@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 
 def parse_question_lines(raw: str) -> list[dict[str, Any]]:
-    """Parse one question per line: Label | short/paragraph | required/optional."""
+    """Parse text, choice, yes/no, attachment-link and conditional application questions."""
     questions: list[dict[str, Any]] = []
     for line in str(raw or "").splitlines():
         line = line.strip()
@@ -158,7 +158,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
                     if question["style"] == "paragraph"
                     else discord.TextStyle.short
                 ),
-                required=bool(question["required"]),
+                required=bool(question["required"] and not question.get("depends_on")),
                 max_length=int(question["max_length"]),
             )
             self.inputs.append((question["key"], field))
