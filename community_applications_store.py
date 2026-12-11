@@ -152,30 +152,31 @@ async def ensure_community_application_schema() -> None:
             ("questions_snapshot_json", "TEXT DEFAULT NULL"),
             ("form_name_snapshot", "TEXT DEFAULT NULL"),
             ("accepted_role_id_snapshot", "INTEGER DEFAULT NULL"),
+            ("form_snapshot_version", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if column not in application_columns:
                 await db.execute(
                     f"ALTER TABLE community_applications ADD COLUMN {column} {definition}"
                 )
-        # Backfill snapshots for submissions created before the snapshot columns
-        # existed, before administrators can edit their forms.
+        # Backfill legacy submissions exactly once. The version marker preserves an
+        # intentional NULL acceptance role instead of inheriting a later form edit.
         await db.execute(
             """
             UPDATE community_applications
-            SET questions_snapshot_json = COALESCE(
-                    questions_snapshot_json,
-                    (SELECT questions_json FROM community_application_forms f WHERE f.id = community_applications.form_id)
+            SET questions_snapshot_json = (
+                    SELECT questions_json FROM community_application_forms f
+                    WHERE f.id = community_applications.form_id
                 ),
-                form_name_snapshot = COALESCE(
-                    form_name_snapshot,
-                    (SELECT name FROM community_application_forms f WHERE f.id = community_applications.form_id)
+                form_name_snapshot = (
+                    SELECT name FROM community_application_forms f
+                    WHERE f.id = community_applications.form_id
                 ),
-                accepted_role_id_snapshot = COALESCE(
-                    accepted_role_id_snapshot,
-                    (SELECT accepted_role_id FROM community_application_forms f WHERE f.id = community_applications.form_id)
-                )
-            WHERE questions_snapshot_json IS NULL OR form_name_snapshot IS NULL
-               OR accepted_role_id_snapshot IS NULL
+                accepted_role_id_snapshot = (
+                    SELECT accepted_role_id FROM community_application_forms f
+                    WHERE f.id = community_applications.form_id
+                ),
+                form_snapshot_version = 1
+            WHERE form_snapshot_version = 0
             """
         )
         # Additive reviewer workflow tables. Existing application rows remain intact.
@@ -451,8 +452,8 @@ async def submit_community_application(
                 INSERT INTO community_applications
                     (guild_id, form_id, user_id, username, answers_json,
                      questions_snapshot_json, form_name_snapshot, accepted_role_id_snapshot,
-                     review_channel_id, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                     form_snapshot_version, review_channel_id, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
                 """,
                 (
                     int(guild_id), int(form_id), int(user_id), str(username)[:100],
@@ -460,6 +461,7 @@ async def submit_community_application(
                     json.dumps(form["questions"], ensure_ascii=False),
                     str(form["name"])[:80],
                     int(form["accepted_role_id"]) if form.get("accepted_role_id") else None,
+                    1,
                     int(form["review_channel_id"]),
                 ),
             )
@@ -482,7 +484,10 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
             SELECT a.*,
                    COALESCE(NULLIF(a.form_name_snapshot, ''), f.name) AS form_name,
                    f.questions_json,
-                   COALESCE(a.accepted_role_id_snapshot, f.accepted_role_id) AS accepted_role_id,
+                   CASE WHEN a.form_snapshot_version >= 1
+                        THEN a.accepted_role_id_snapshot
+                        ELSE f.accepted_role_id
+                   END AS accepted_role_id,
                    COALESCE(a.review_channel_id, f.review_channel_id) AS form_review_channel_id
             FROM community_applications a
             JOIN community_application_forms f ON f.id = a.form_id
