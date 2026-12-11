@@ -798,12 +798,15 @@
             questionDraft = [...required,...questionDraft.filter(q=>!required.some(item=>item.key===q.key))].slice(0,25);
             renderQuestionRows();
           }
-        } else if (addQuestions && kind.value==="role_sale" && !editingFormId) {
+        } else if (addQuestions && kind.value==="role_sale" && !editingFormId && questionDraft.length===2 && questionDraft[0].key==="q1" && questionDraft[0].label==="لماذا ترغب بالانضمام؟" && questionDraft[1].label==="ما خبرتك السابقة؟") {
           questionDraft = [{key:"q1",label:"ملاحظات إضافية (اختياري)",style:"paragraph",required:false,max_length:500}];
           questionSequence=2; renderQuestionRows();
         }
       };
-      kind.addEventListener("change",()=>updateKind(true));
+      kind.addEventListener("change",()=>{
+        updateKind(true);
+        if(kind.value==="role_sale" && method.value==="free"){method.value="manual";method.dispatchEvent(new Event("change"));}
+      });
       const resetEditor = () => {
         if (saving || !confirm("بدء خدمة جديدة؟ ستُفقد التعديلات التي لم تحفظها.")) return;
         editingFormId = null;
@@ -819,7 +822,7 @@
         ),
         el("p", { class: "prime-app-description", text: "ابدأ بالمعلومات والأسئلة وقناة المراجعة. افتح الأقسام الاختيارية إذا احتجت إلى الدفع أو التخصيص." }),
         editorSection("١ · معلومات الخدمة", "ما الذي سيظهر للعضو؟", true,
-          field("نوع الخدمة", kind, "حدد نوع الخدمة أولاً حتى تظهر خياراتها المناسبة."), personalHint,
+          field("نوع الخدمة", kind, "حدد نوع الخدمة أولاً حتى تظهر خياراتها المناسبة."), personalHint, roleDelivery,
           field("اسم الخدمة", name), field("وصف الخدمة", description),
           el("div", { class: "prime-app-form-grid" }, field("أيقونة الخدمة", icon), field("تصنيف الخدمة", category)),
           field("الشروط (اختياري)", conditions),
@@ -842,7 +845,6 @@
           field("طريقة الدفع", method), paymentFields,
         ),
         editorSection("٥ · ما بعد القبول", "الرتب والتذاكر والإجراءات التلقائية", false,
-          roleDelivery,
           field("مدة الاشتراك بالأيام (0 = دائم)", durationDays, "استخدم رتبة مخصصة للاشتراك. الرتب الموجودة مسبقاً لا تُسحب."),
           field("فتح تذكرة بعد القبول", ticketCategory), field("إرسال نتيجة الطلب إلى الخاص", notifyMember),
           automationPanel,
@@ -883,8 +885,15 @@
       };
       [panelTitle,panelDescription,panelColor].forEach(item=>item.addEventListener("input",refreshPanelPreview));
       refreshPanelPreview();
+      let panelMessages = new Map();
+      panelMessage.addEventListener("change",()=>{
+        const item=panelMessages.get(panelMessage.value);
+        if(!item)return;
+        panelTitle.value=item.title;panelDescription.value=item.description||"";panelColor.value=item.color||"#5865f2";refreshPanelPreview();
+      });
       const loadPanelMessages = async () => {
         const selectedChannel = publishChannel.value;
+        panelMessages = new Map();
         panelMessage.replaceChildren(el("option",{value:"",text:"إنشاء رسالة جديدة"}));
         if (!selectedChannel) return;
         try {
@@ -892,7 +901,7 @@
           const data = await readJson(response,{});
           if (publishChannel.value!==selectedChannel) return;
           if (!response.ok) return toast("تعذر قراءة رسائل اللوحة؛ يمكنك نشر رسالة جديدة","warn");
-          for (const item of data.messages||[]) panelMessage.append(el("option",{value:item.id,text:item.title+" · "+item.id}));
+          for (const item of data.messages||[]) { panelMessages.set(item.id,item); panelMessage.append(el("option",{value:item.id,text:item.title+" · "+item.id})); }
         } catch (_) { if(publishChannel.value===selectedChannel) toast("تعذر تحميل الرسائل","warn"); }
       };
       publishChannel.addEventListener("change",loadPanelMessages);
