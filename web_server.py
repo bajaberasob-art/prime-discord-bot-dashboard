@@ -2620,6 +2620,7 @@ async def api_guild_gaming(req):
     from prime_games.arcade_settings import game_settings
     from prime_games.stats import leaderboard
     from prime_games.cosmetics import shop_catalog
+    from prime_games.world import world_enabled
 
     sessions = await list_active_sessions(guild.id)
     games = [
@@ -2645,6 +2646,7 @@ async def api_guild_gaming(req):
         ],
         "arcade_settings": await game_settings(guild.id),
         "arcade_shop":await shop_catalog(guild.id),
+        "arcade_world_enabled":await world_enabled(guild.id),
         "arcade_leaderboard": [{**row,"user_id":str(row["user_id"])} for row in await leaderboard(guild.id)],
     })
 
@@ -2658,6 +2660,18 @@ async def api_arcade_settings(req):
         await set_game_enabled(guild.id,str(body.get("game_key","")),body.get("enabled"))
     except ValueError:
         return json_error(400,"invalid_game_settings")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/world')
+async def api_arcade_world(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.world import set_world_enabled
+    body=await read_json_body(req)
+    try:
+        await set_world_enabled(guild.id,body.get("enabled"))
+    except ValueError:
+        return json_error(400,"invalid_world_policy")
     return web.json_response({"ok":True})
 
 

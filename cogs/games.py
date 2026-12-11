@@ -31,6 +31,7 @@ from prime_games.practice_ui import open_practice
 from prime_games.arcade_art import render_game_cover
 from prime_games.cosmetics import equipped_cosmetic
 from prime_games.shop_ui import open_shop
+from prime_games.world_ui import open_world
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
 
@@ -852,7 +853,7 @@ class Games(commands.Cog):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop)
+            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop,on_world=open_world)
             banner=await asyncio.to_thread(render_game_cover,view.selected_game)
             await interaction.followup.send(
                 embed=build_portal_embed(game_key=view.selected_game),
@@ -1126,6 +1127,11 @@ class Games(commands.Cog):
     @app_commands.guild_only()
     async def word(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "word")
+
+    @game.command(name="world",description="مواجهة عالمية خاصة مع لاعب من سيرفر آخر")
+    @app_commands.guild_only()
+    async def world(self,interaction:discord.Interaction) -> None:
+        await open_world(interaction)
 
     @game.command(name="shop",description="متجر ألقاب ومظاهر PRIME ARCADE")
     @app_commands.guild_only()

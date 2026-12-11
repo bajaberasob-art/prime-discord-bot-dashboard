@@ -68,6 +68,7 @@
     arcadeRooms: [],
     arcadeSettings: [],
     arcadeShop: [],
+    arcadeWorldEnabled: false,
     arcadeLeaderboard: [],
     clanOps: {
       applications: [],
@@ -6694,6 +6695,7 @@
       card("PRIME ARCADE · غرف الانتظار", rooms),
       card("مكتبة الألعاب · التحكم بالتفعيل", controls),
       card("متجر مظاهر PRIME ARCADE",shop),
+      card("المنافسات العالمية",el("p",{class:"muted",text:"معطل افتراضياً. المواجهات خاصة بلا شات أو كشف للسيرفرات."}),el("button",{class:"btn",type:"button",text:state.arcadeWorldEnabled?"تعطيل البحث العالمي":"تفعيل البحث العالمي",onClick:async()=>{try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/world`,{enabled:!state.arcadeWorldEnabled});if(!response.ok)return toast("تعذر حفظ السياسة");await refreshGaming();}catch(error){toast("تعذر حفظ السياسة");}}})),
       card("المتصدرون · محرك الألعاب المحفوظ", ranks),
       el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / GAMING OPS` }), el("h1", { text: "Gaming, Scrims & Esports" }), el("p", { text: "أنشئ لوحات سكريم تفاعلية، راقب الحجوزات، وأرسل بيانات الغرف من مكان واحد." })),
       card("نشر لوحة جديدة", form),
@@ -6714,6 +6716,7 @@
         state.arcadeRooms = payload.arcade_rooms || [];
         state.arcadeSettings = payload.arcade_settings || [];
         state.arcadeShop = payload.arcade_shop || [];
+        state.arcadeWorldEnabled = Boolean(payload.arcade_world_enabled);
         state.arcadeLeaderboard = payload.arcade_leaderboard || [];
         if (state.activeView === "gaming") renderPage();
       }
@@ -11525,6 +11528,7 @@
     state.arcadeRooms = [];
     state.arcadeSettings = [];
     state.arcadeShop = [];
+    state.arcadeWorldEnabled = false;
     state.arcadeLeaderboard = [];
     state.clanOps = { applications: [], roster: [], scrims: [], dropdown: { config: {}, categories: [] } };
     state.broadcast = {
@@ -11704,6 +11708,7 @@
       state.arcadeRooms = gaming.arcade_rooms || [];
       state.arcadeSettings = gaming.arcade_settings || [];
       state.arcadeShop = gaming.arcade_shop || [];
+      state.arcadeWorldEnabled = Boolean(gaming.arcade_world_enabled);
       state.arcadeLeaderboard = gaming.arcade_leaderboard || [];
       state.clanOps = {
         applications: clanApplications.applications || [],
