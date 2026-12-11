@@ -234,10 +234,12 @@
         el("div", { class: "prime-app-answers" }, ...answers),
       );
       if (application.status === "pending" || application.status === "reviewing") {
+        const aiReview = el("div", { class: "prime-app-ai-review", role: "status" });
         card.append(el("div", { class: "prime-app-actions" },
+          actionButton("مساعدة PRIME AI", "secondary", () => assistApplication(application, aiReview)),
           actionButton("قبول الطلب", "success", () => reviewApplication(application, "approve")),
           actionButton("رفض الطلب", "danger", () => reviewApplication(application, "reject")),
-        ));
+        ), aiReview);
       }
 
       const workflow = el("details", { class: "prime-app-workflow" },
@@ -568,6 +570,32 @@
         await refresh(true);
       } catch (error) {
         toast("تعذر تحديث النموذج", "warn");
+      }
+    }
+
+    async function assistApplication(application, target) {
+      target.textContent = "جارٍ إعداد تحليل مساعد…";
+      target.classList.add("is-loading");
+      try {
+        const response = await writeApi(endpoint + "/" + application.id + "/assist", {});
+        const data = await readJson(response, {});
+        if (!response.ok) {
+          const messages = {
+            ai_session_unavailable: "جلسة الذكاء الاصطناعي غير متاحة حالياً.",
+            ai_review_assistance_unavailable: "تعذر إنشاء التحليل. تحقق من إعدادات PRIME AI.",
+            application_already_decided: "هذا الطلب حُسم بالفعل.",
+          };
+          throw new Error(messages[data.error] || "تعذر إنشاء المساعدة.");
+        }
+        target.replaceChildren(
+          el("strong", { text: "تحليل PRIME AI — مساعدة للمراجع فقط" }),
+          el("p", { text: data.assistant_review || "لا يوجد تحليل متاح." }),
+          el("small", { text: data.disclaimer || "القرار النهائي للمراجع البشري." }),
+        );
+      } catch (error) {
+        target.textContent = error.message || "تعذر إنشاء المساعدة.";
+      } finally {
+        target.classList.remove("is-loading");
       }
     }
 
