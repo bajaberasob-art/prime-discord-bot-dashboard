@@ -6731,8 +6731,7 @@
       const secondary=el("input",{type:"color",value:p.secondary||"#fa77aa"});
       const motion=el("input",{type:"checkbox",checked:p.motion!==false});
       const mode=el("select",{},...(p.game_key==="xo"?[["tactical","Neon Battle 3×3"],["grand","Grand Arena 5×5"],["classic","Classic"]]:[["modern","Eclipse — القدرات الجديدة"],["classic","القواعد الكلاسيكية"]]).map(([value,text])=>el("option",{value,text,selected:p.mode===value})));
-      const upload=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp"});
-      const remove=el("input",{type:"checkbox"});
+      const roundMotion=el("input",{type:"checkbox",checked:p.round_motion===true});
       const preview=el("div",{style:"padding:24px;border:1px solid #53667f;border-radius:16px;min-height:100px;background:#101d32;color:white"},el("strong",{text:"PRIME ECLIPSE"}),el("p",{text:"معاينة الألوان التقريبية"}));
       const paint=()=>{preview.style.borderColor=useAccent.checked?accent.value:"#53667f";preview.style.background="linear-gradient(135deg,"+(useAccent.checked?accent.value+"55":"#101d32")+","+(useSecondary.checked?secondary.value+"44":"#151d31")+")";};
       for(const input of [useAccent,useSecondary,accent,secondary])input.addEventListener("input",paint);
@@ -6747,23 +6746,49 @@
         ruleBox.append(el("label",{},ruleLabels[key]||key,input));
       });
       ruleBox.append(el("button",{class:"btn",type:"button",text:"استعادة القواعد الافتراضية",onClick:()=>{Object.values(ruleControls).forEach(({input,spec})=>{if(spec.type==="bool")input.checked=spec.default;else input.value=spec.default;});}}));
+      const actualPreview=el("img",{alt:"معاينة محرك ECLIPSE",style:"width:100%;height:auto;border-radius:14px;display:none"});
+      const selectedVisuals=()=>({game_key:p.game_key,accent:useAccent.checked?accent.value:null,secondary:useSecondary.checked?secondary.value:null,motion:motion.checked,round_motion:roundMotion.checked,mode:p.mode===null?null:mode.value});
+      const previewButton=el("button",{class:"btn",type:"button",text:"معاينة فعلية للوحة اللعبة",onClick:async()=>{
+        previewButton.disabled=true;
+        try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/preview`,selectedVisuals());
+          if(!response.ok)return toast("تعذر إنشاء المعاينة");
+          const result=await readJson(response,{});
+          if(!["image/jpeg","image/gif"].includes(result.mime)||typeof result.data!=="string")return toast("تعذر قراءة المعاينة");
+          actualPreview.src="data:"+result.mime+";base64,"+result.data;actualPreview.style.display="block";
+        }catch(error){toast("تعذر إنشاء المعاينة");}finally{previewButton.disabled=false;}
+      }});
+      const assetBox=el("div",{class:"overview-panel"},el("h3",{text:"PRIME ASSET STUDIO"}),el("p",{class:"muted",text:"رفع حتى 4MiB. الغلاف ثابت، والخلفية المتحركة تُختصر إلى ستة إطارات. تحفظ الأصول مباشرة لهذا السيرفر."}));
+      for(const [kind,label] of [["background","خلفية لوحة اللعب"],["cover","غلاف اللعبة"]]){
+        const meta=p.assets?.[kind];
+        const picker=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp,image/gif"});
+        const status=el("p",{class:"muted",text:meta?Math.ceil(meta.size/1024)+" KiB · "+meta.frames+" إطار":kind==="background"&&p.has_background?"خلفية قديمة محفوظة":"التصميم الأصلي"});
+        const thumbnail=meta?el("img",{src:`api/guild/${state.guild.id}/gaming/arcade/assets/${p.game_key}/${kind}`,alt:label,loading:"lazy",style:"width:100%;max-width:320px;height:auto;border-radius:10px"}):null;
+        const uploadAsset=el("button",{class:"btn",type:"button",text:"رفع "+label,onClick:async()=>{
+          const file=picker.files?.[0];if(!file)return toast("اختر ملفًا");
+          if(file.size>4*1024*1024)return toast("الحد الأقصى 4MiB");
+          uploadAsset.disabled=true;
+          try{const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});
+            const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/assets`,{action:"upload",game_key:p.game_key,kind,data:String(data).split(",")[1]});
+            if(!response.ok)return toast("تعذر رفع الأصل: تحقق من حجم الصورة أو حصة التخزين");
+            await refreshGaming();
+          }catch(error){toast("تعذر رفع الأصل");}finally{uploadAsset.disabled=false;}
+        }});
+        const removeAsset=el("button",{class:"btn",type:"button",text:"استعادة الأصل الافتراضي",onClick:async()=>{
+          try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/assets`,{action:"remove",game_key:p.game_key,kind});if(!response.ok)return toast("تعذر الحذف");await refreshGaming();}catch(error){toast("تعذر الحذف");}
+        }});
+        assetBox.append(el("div",{},el("h4",{text:label}),status,thumbnail,picker,uploadAsset,removeAsset));
+      }
       const saveStudio=el("button",{class:"btn",type:"button",text:"حفظ إعدادات Game Studio",onClick:async()=>{
-        const body={game_key:p.game_key,accent:useAccent.checked?accent.value:null,secondary:useSecondary.checked?secondary.value:null,motion:motion.checked,mode:p.mode===null?null:mode.value,remove_background:remove.checked};
+        const body=selectedVisuals();
         body.rules={};
         for(const [key,{input,spec}] of Object.entries(ruleControls)){
           const value=spec.type==="bool"?input.checked:Number(input.value);
           if(spec.type!=="bool"&&(input.value.trim()===""||!Number.isInteger(value)||value<spec.min||value>spec.max||(value-spec.min)%spec.step!==0))return toast("تحقق من "+(ruleLabels[key]||key));
           body.rules[key]=value;
         }
-        const file=upload.files?.[0];
-        if(file){
-          if(remove.checked)return toast("اختر رفع صورة أو حذفها، لا الاثنين");
-          if(file.size>150*1024)return toast("الحد الحالي للصورة 150KB");
-          try{const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});body.background=String(data).split(",")[1];}catch(error){return toast("تعذر قراءة الصورة");}
-        }
         try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/studio`,body);if(!response.ok)return toast("تعذر الحفظ: تحقق من الألوان والصورة");await refreshGaming();}catch(error){toast("تعذر حفظ Game Studio");}
       }});
-      studioFields.append(preview,el("label",{},useAccent," لون أساسي مخصص",accent),el("label",{},useSecondary," لون ثانوي مخصص",secondary),el("label",{},motion," تفعيل GIF للانتصار"),p.mode===null?null:el("label",{},"نمط اللعب الافتراضي للمباريات الجديدة",mode),ruleBox,el("label",{},"خلفية PNG/JPEG/WebP — حتى 150KB",upload),el("p",{class:"muted",text:p.has_background?"خلفية محفوظة":"لا توجد خلفية مخصصة"}),el("label",{},remove," حذف الخلفية المحفوظة"),saveStudio);
+      studioFields.append(preview,el("label",{},useAccent," لون أساسي مخصص",accent),el("label",{},useSecondary," لون ثانوي مخصص",secondary),el("label",{},motion," تفعيل GIF للانتصار والحركة"),el("label",{},roundMotion," حركة اللوحة أثناء اللعب (اختياري)"),previewButton,actualPreview,p.mode===null?null:el("label",{},"نمط اللعب الافتراضي للمباريات الجديدة",mode),ruleBox,saveStudio,assetBox);
     };
     studioSelect.addEventListener("change",loadStudio);
     studio.append(el("p",{class:"muted",text:"الألوان والخلفية تخص هذا السيرفر فقط. الجماعية تطبقها في المباراة الجديدة؛ الكلاسيكية عند تحديث اللوحة. قواعد البطولات والعالم لا تتغير."}),studioSelect,studioFields);
