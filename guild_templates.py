@@ -24,14 +24,23 @@ from database import (
 logger = logging.getLogger(__name__)
 PORTABLE_SETTING_KEYS = frozenset({
     "prefix",
-    "welcome_enabled", "leave_enabled",
-    "welcome_message", "welcome_dm_message",
+    "welcome_enabled", "leave_enabled", "welcome_dm_enabled",
+    "welcome_message", "welcome_dm_message", "leave_message",
     "welcome_embed_enabled", "welcome_embed_color", "welcome_embed_title",
     "welcome_embed_description", "welcome_embed_footer", "welcome_embed_show_avatar",
-    "anti_nuke", "anti_alt_days", "anti_spam", "anti_links", "anti_invites",
-    "anti_caps", "anti_mention_spam", "anti_duplicate", "anti_raid",
-    "suggestions_enabled", "suggestions_anonymous",
-    "auto_responder_enabled",
+    "leave_embed_enabled", "leave_embed_color", "leave_embed_title",
+    "leave_embed_description", "leave_embed_footer", "leave_embed_show_avatar",
+    "welcome_dm_embed_enabled", "welcome_dm_embed_color", "welcome_dm_embed_title",
+    "welcome_dm_embed_description", "welcome_dm_embed_footer", "welcome_dm_embed_show_avatar",
+    "welcome_generated_image_enabled", "captcha_enabled",
+    "anti_nuke", "anti_alt_days", "anti_spam_enabled", "anti_link_enabled",
+    "anti_spam", "anti_links", "anti_invites", "anti_mass_mention",
+    "anti_spam_max_messages", "anti_spam_time_window_seconds", "anti_spam_action",
+    "anti_spam_timeout_duration_minutes", "anti_mention_max_per_message",
+    "anti_mention_target_enabled", "anti_mention_target_max_repeats",
+    "anti_mention_target_time_window_seconds", "anti_mention_action",
+    "anti_mention_timeout_duration_minutes", "banned_words_list",
+    "commands_enabled", "economy_tax", "daily_amount", "daily_base_amount",
 })
 
 
