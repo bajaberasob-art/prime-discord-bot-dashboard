@@ -30,7 +30,7 @@ def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
         if not label or len(label) > 45:
             raise ApplicationStoreError("يجب أن يكون نص كل سؤال بين حرف واحد و45 حرفاً.")
         style = str(raw.get("style") or "paragraph").strip().lower()
-        if style not in {"short", "paragraph", "choice", "yes_no"}:
+        if style not in {"short", "paragraph", "choice", "yes_no", "attachment_url"}:
             raise ApplicationStoreError("نوع السؤال يجب أن يكون short أو paragraph أو choice أو yes_no.")
         key = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(raw.get("key") or f"q{index}")).strip("_")
         key = key[:40] or f"q{index}"
@@ -40,7 +40,7 @@ def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
             suffix += 1
         used_keys.add(key)
         try:
-            max_length = int(raw.get("max_length", 1000 if style == "paragraph" else 200))
+            max_length = int(raw.get("max_length", 1000 if style == "paragraph" else 500 if style == "attachment_url" else 200))
         except (TypeError, ValueError):
             raise ApplicationStoreError("الحد الأقصى لطول الإجابة غير صالح.") from None
         if not 1 <= max_length <= 4000:
@@ -328,6 +328,8 @@ async def submit_community_application(
                     raise ApplicationStoreError(f"اختر إجابة من الخيارات المحددة للسؤال «{question['label']}».")
                 if value and question["style"] == "yes_no" and value.casefold() not in {"نعم", "لا", "yes", "no"}:
                     raise ApplicationStoreError(f"إجابة السؤال «{question['label']}» يجب أن تكون نعم أو لا.")
+                if value and question["style"] == "attachment_url" and not value.startswith(("https://", "http://")):
+                    raise ApplicationStoreError(f"أدخل رابط مرفق يبدأ بـ https:// أو http:// للسؤال «{question['label']}».")
                 clean_answers[question["key"]] = value
             async with db.execute(
                 """
