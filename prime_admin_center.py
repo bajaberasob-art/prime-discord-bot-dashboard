@@ -49,10 +49,13 @@ async def _ticket_sla_watch(guild_id: int, threshold_minutes: int = 60):
     return {"threshold_minutes": int(threshold_minutes), "overdue_count": count, "items": rows}
 
 
-def register_routes(routes, *, authorize, json_error):
+def register_routes(routes, *, authorize, json_error, management_check=None):
     @routes.get("/api/guild/{guild_id}/control-center")
     async def control_center(req: web.Request):
-        _, guild = await authorize(req, management_tier="staff")
+        session, guild = await authorize(req, management_tier="staff")
+        can_manage_templates = bool(
+            await management_check(session, guild, "admin")
+        ) if management_check else False
 
         async def applications():
             from community_applications_store import get_application_statistics
@@ -80,6 +83,7 @@ def register_routes(routes, *, authorize, json_error):
         latency = getattr(req.app.get("bot"), "latency", None)
         return web.json_response({
             "settings_revision": int(settings_snapshot.get("revision", 0) or 0),
+            "can_manage_templates": can_manage_templates,
             "guild": {
                 "id": str(guild.id),
                 "name": guild.name,
