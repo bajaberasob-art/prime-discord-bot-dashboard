@@ -596,4 +596,4 @@ def register_community_application_routes(
                 guild.id, application_id,
             )
             return json_error(503, "ai_review_assistance_unavailable")
-\n
+
