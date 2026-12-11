@@ -12,7 +12,7 @@ module adds reusable, server-scoped application forms without replacing those sy
 - Question format: Question label | paragraph | required. Supported answer types are
   short, paragraph, choice, and yes_no; the final token can be required or optional.
   Choice questions add a fourth token with 2–10 semicolon-separated options, e.g.
-  `Preferred role | choice | required | Moderator; Helper; Event Host`.
+  `Preferred role | choice | required | Moderator; Helper; Event Host`. Conditional questions add a fifth token such as `depends_on=q1:نعم`; the referenced question must appear earlier in the form. A conditional required answer is enforced only when the parent answer matches.
 - /application_forms: list the server's forms.
 - /application_form_toggle: enable or disable a form without deleting its history.
 - /apply: members choose an active form and answer it inside Discord.
