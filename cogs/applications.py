@@ -351,6 +351,8 @@ class ApplicationServiceButton(discord.ui.Button):
             return await interaction.response.send_message(
                 "هذه الخدمة لم تعد متاحة.", ephemeral=True,
             )
+        if form.get("service", {}).get("availability") == "paused":
+            return await interaction.response.send_message("الخدمة متوقفة مؤقتاً.", ephemeral=True)
         draft = await get_application_draft(interaction.guild_id, self.form_id, interaction.user.id)
         payment = form.get("service", {}).get("payment", {"method": "free"})
         if payment["method"] != "free":
@@ -391,12 +393,25 @@ class ApplicationFormsView(discord.ui.View):
         self, forms: list[dict[str, Any]], *, guild_id: int, user_id: int,
     ):
         super().__init__(timeout=600)
+        self.all_forms = forms
         self.forms = forms
         self.guild_id = guild_id
         self.user_id = user_id
         self.page = 0
         self.page_count = max(1, (len(forms) + self.PAGE_SIZE - 1) // self.PAGE_SIZE)
         self._update_page()
+        categories = sorted({f.get("service", {}).get("category", "عام") for f in forms})
+        if categories:
+            select = discord.ui.Select(placeholder="تصفية التصنيف", row=2, options=[discord.SelectOption(label="كل الخدمات", value="0")] + [discord.SelectOption(label=category[:100], value=str(i+1)) for i, category in enumerate(categories[:24])])
+            async def choose(interaction):
+                index = int(select.values[0])
+                self.forms = self.all_forms if index == 0 else [f for f in self.all_forms if f.get("service", {}).get("category", "عام") == categories[index-1]]
+                self.page = 0
+                self.page_count = max(1, (len(self.forms) + self.PAGE_SIZE - 1) // self.PAGE_SIZE)
+                self._update_page()
+                await interaction.response.edit_message(embed=self.embed(), view=self)
+            select.callback = choose
+            self.add_item(select)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         return interaction.guild_id == self.guild_id and interaction.user.id == self.user_id
@@ -429,12 +444,23 @@ class ApplicationFormsView(discord.ui.View):
             service = form.get("service", {})
             category = discord.utils.escape_markdown(service.get("category", "عام"))
             conditions = discord.utils.escape_markdown(service.get("conditions", ""))
-            details = f"**{category}**\n{description}"
+            details = f"**{category}**\n{description[:450]}"
+            if service.get("featured"):
+                details += "\n⭐ خدمة مميزة"
+            if service.get("availability") == "paused":
+                details += "\nمتوقفة مؤقتاً"
+            if service.get("hours"):
+                details += "\nساعات العمل: " + discord.utils.escape_markdown(service["hours"])
+            if service.get("sla_hours"):
+                details += f"\nالهدف الزمني للمراجعة: {service['sla_hours']} ساعة"
             if conditions:
                 details += f"\nالشروط: {conditions}"
             payment = service.get("payment", {"method": "free"})
             details += "\nمجانية" if payment["method"] == "free" else f"\nالسعر: {payment['amount']} {payment['currency']}"
             embed.add_field(name=f"{service.get('icon', '📋')} {name[:240]}", value=details[:1000], inline=False)
+        page_forms = self._page_forms()
+        if len(page_forms) == 1 and page_forms[0].get("service", {}).get("banner"):
+            embed.set_image(url=page_forms[0]["service"]["banner"])
         if self.page_count > 1:
             embed.set_footer(text=f"صفحة {self.page + 1} من {self.page_count}")
         return embed

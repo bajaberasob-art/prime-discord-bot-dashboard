@@ -253,6 +253,17 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["payment_confirmed_by"], 100)
         self.assertEqual(saved["status"], "approved")
 
+    async def test_service_capacity_and_pause_are_enforced(self) -> None:
+        form = await self.create_form()
+        args = (700, form["id"], form["name"], "", 800, None, 0, form["questions"])
+        await update_application_form(*args, service={"availability": "paused"})
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(700, form["id"], 1, "member", {"experience": "yes"})
+        await update_application_form(*args, service={"capacity": 1, "featured": True})
+        await submit_community_application(700, form["id"], 1, "member", {"experience": "yes"})
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(700, form["id"], 2, "member2", {"experience": "yes"})
+
     async def test_catalog_metadata_order_and_legacy_update(self) -> None:
         form = await self.create_form()
         service = {"icon": "🤝", "category": "شراكات", "conditions": "شرط", "position": 10}

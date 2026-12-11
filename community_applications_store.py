@@ -165,7 +165,22 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
             url = ""
         normalized_payment.update(amount=format(Decimal(amount).normalize(), "f"), currency=currency,
                                   instructions=instructions, url=url)
-    return {"icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
+    featured = bool(raw.get("featured", False))
+    availability = str(raw.get("availability") or "open")
+    if availability not in {"open", "paused"}:
+        raise ApplicationStoreError("حالة توفر الخدمة غير صالحة.")
+    hours = str(raw.get("hours") or "").strip()
+    sla_hours = int(raw.get("sla_hours") or 0)
+    capacity = int(raw.get("capacity") or 0)
+    banner = str(raw.get("banner") or "").strip()
+    if len(hours) > 100 or not 0 <= sla_hours <= 720 or not 0 <= capacity <= 100000:
+        raise ApplicationStoreError("إعدادات ساعات العمل أو السعة غير صالحة.")
+    if banner:
+        parsed = urlsplit(banner)
+        if len(banner) > 500 or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ApplicationStoreError("رابط البانر يجب أن يكون HTTPS.")
+    return {"featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
+            "capacity": capacity, "banner": banner, "icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
             "payment": normalized_payment, "notifications": normalize_event_notifications(raw.get("notifications"))}
 
 
@@ -526,7 +541,8 @@ async def get_application_forms(guild_id: int, enabled_only: bool = False) -> li
     async with connect(aiosqlite.Row) as db:
         async with db.execute(query, tuple(params)) as cursor:
             rows = await cursor.fetchall()
-    return [item for row in rows if (item := _decode_form(row)) is not None]
+    forms = [item for row in rows if (item := _decode_form(row)) is not None]
+    return sorted(forms, key=lambda item: not item["service"]["featured"])
 
 
 async def set_application_form_enabled(guild_id: int, form_id: int, enabled: bool) -> bool:
@@ -620,6 +636,14 @@ async def submit_community_application(
             form = _decode_form(form_row)
             if not form:
                 raise ApplicationStoreError("نموذج التقديم غير متاح حالياً.")
+            if form["service"]["availability"] != "open":
+                raise ApplicationStoreError("الخدمة متوقفة مؤقتاً.")
+            if form["service"]["capacity"]:
+                async with db.execute("SELECT COUNT(*) FROM community_applications WHERE guild_id=? AND form_id=? AND status IN ('pending','reviewing','approved')",
+                                      (int(guild_id), int(form_id))) as cursor:
+                    count = int((await cursor.fetchone())[0])
+                if count >= form["service"]["capacity"]:
+                    raise ApplicationStoreError("نفدت الكمية المتاحة لهذه الخدمة.")
             if expected_questions is not None and expected_questions != form["questions"]:
                 raise ApplicationStoreError("تم تعديل الأسئلة. افتح الخدمة من جديد.")
             payment = form["service"]["payment"]

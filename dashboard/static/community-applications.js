@@ -217,6 +217,12 @@
       formEditor.instructions.value = payment.instructions || "";
       formEditor.paymentUrl.value = payment.url || "";
       formEditor.loadNotifications(form.service?.notifications || {});
+      formEditor.featured.checked = Boolean(form.service?.featured);
+      formEditor.availability.value = form.service?.availability || "open";
+      formEditor.hours.value = form.service?.hours || "";
+      formEditor.sla.value = String(form.service?.sla_hours || 0);
+      formEditor.capacity.value = String(form.service?.capacity || 0);
+      formEditor.banner.value = form.service?.banner || "";
       formEditor.updatePreview();
       renderQuestionRows();
       formEditor.submit.textContent = "حفظ تعديلات النموذج";
@@ -442,6 +448,12 @@
       const currency = textInput("SAR / USD / YER", { maxlength: "3" });
       const instructions = el("textarea", { class: "prime-app-input", maxlength: "500" });
       const paymentUrl = textInput("https://", { maxlength: "500", type: "url" });
+      const featured = el("input", { type: "checkbox" });
+      const availability = el("select", { class: "prime-app-select" }, el("option", { value: "open", text: "متاحة" }), el("option", { value: "paused", text: "متوقفة مؤقتاً" }));
+      const hours = textInput("مثال: يومياً 4–10 مساءً", { maxlength: "100" });
+      const sla = el("input", { type: "number", min: "0", max: "720", value: "0", class: "prime-app-input" });
+      const capacity = el("input", { type: "number", min: "0", max: "100000", value: "0", class: "prime-app-input" });
+      const banner = textInput("رابط بانر الخدمة HTTPS", { maxlength: "500" });
       const eventDefaults = {
         score: ["التقييم", "⭐ تقييم جديد", "تم تقييم الطلب #{request_id} · {service}\nالتقييم: {score}/5", "#F5B942"],
         approved: ["المقبولون", "✦ تم قبول الطلب", "تهانينا {member}! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "#2ECC71"],
@@ -527,7 +539,7 @@
           accepted_role_id: role.value || null,
           cooldown_hours: Number(cooldown.value),
           questions,
-          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
+          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
         };
         try {
           const target = editingFormId
@@ -596,6 +608,8 @@
         field("تصنيف الخدمة", category),
         field("شروط الخدمة", conditions),
         field("ترتيب العرض (الأصغر أولاً)", position),
+        field("خدمة مميزة", featured), field("حالة التوفر", availability), field("ساعات العمل", hours),
+        field("هدف المراجعة بالساعات (0 بلا حد)", sla), field("الكمية المتاحة (0 بلا حد)", capacity), field("بانر الخدمة", banner),
         field("طريقة الدفع", method),
         field("السعر (للمدفوعة)", amount),
         field("رمز العملة", currency),
@@ -616,7 +630,7 @@
         createButton,
       );
 
-      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, loadNotifications, updatePreview, submit: createButton, builder };
+      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, loadNotifications, updatePreview, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),
