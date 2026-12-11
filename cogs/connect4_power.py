@@ -309,13 +309,32 @@ class Connect4PowerGame:
                 available=[col for col in range(COLS) if landing_row(self.state.board,col,self.state.gravity) is not None and (self.state.frozen_column!=col or self.state.freeze_owner==p.player_no)]
                 if not available:self.state.draw=True;break
                 import copy
-                wins=[]
-                for col in available:
+                options=[(col,None) for col in available]
+                if p.member.difficulty=="hard":
+                    for power in POWERS:
+                        if power in p.used_powers or not rule_setting(self,power,True):continue
+                        if power=="freeze_column" and (self.state.frozen_column is not None or len(available)<2):continue
+                        options.extend((col,power) for col in available)
+                scored=[]
+                for col,power in options:
                     probe=copy.deepcopy(self.state)
-                    apply_move(probe,p.player_no,col)
-                    if probe.winner==p.player_no:wins.append(col)
-                col=choose(p.member,available,preferred=wins[0] if wins else min(available,key=lambda n:abs(n-3)))
-                apply_move(self.state,p.player_no,col,used_powers=p.used_powers)
+                    try:apply_move(probe,p.player_no,col,power=power,used_powers=set(p.used_powers))
+                    except ValueError:continue
+                    if probe.winner==p.player_no:score=1000
+                    elif probe.winner:score=-1000
+                    else:
+                        score=5-abs(col-3)-(2 if power else 0)
+                        if not probe.draw:
+                            for opponent_col in range(COLS):
+                                other=copy.deepcopy(probe)
+                                try:apply_move(other,3-p.player_no,opponent_col)
+                                except ValueError:continue
+                                if other.winner==3-p.player_no:score-=100
+                    scored.append((score,col,power))
+                if not scored:self.state.draw=True;break
+                best=max(scored,key=lambda item:item[0])
+                col,power=choose(p.member,[(c,pw) for _,c,pw in scored],preferred=(best[1],best[2]))
+                apply_move(self.state,p.player_no,col,power=power,used_powers=p.used_powers)
             self.finished = self.state.winner is not None or self.state.draw
             file = await asyncio.to_thread(self.file)
             embed=self.embed();embed.set_image(url=f"attachment://{file.filename}")
