@@ -171,4 +171,6 @@ def memory(session,names,avatars):
     return footer(image,t,session,names,s.get("arena_event") or "اكشف الأزواج واجمع نقاط الكومبو")
 
 
-RENDERERS={"xo":xo,"connect4":connect4,"memory":memory}
+from prime_games.eclipse_phase2 import RENDERERS as PHASE_TWO_RENDERERS
+
+RENDERERS={"xo":xo,"connect4":connect4,"memory":memory,**PHASE_TWO_RENDERERS}
