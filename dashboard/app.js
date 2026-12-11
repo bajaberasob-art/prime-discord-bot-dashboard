@@ -71,6 +71,7 @@
       scrims: [],
       dropdown: { config: {}, categories: [] },
     },
+    communityApplicationsCleanup: null,
     broadcast: {
       history: [],
       draft: {
@@ -728,6 +729,7 @@
     leveling: { label: "المستويات", icon: "✦", hint: "Levels" },
     economy: { label: "الاقتصاد", icon: "◌", hint: "Economy" },
     community: { label: "المجتمع", icon: "◎", hint: "Community" },
+    applications: { label: "التقديمات", icon: "▤", hint: "Applications" },
     ai: { label: "الذكاء الاصطناعي", icon: "✧", hint: "AI Tools" },
     talk: { label: "Talk", icon: "◉", hint: "محادثة PRIME" },
     appearance: { label: "المظهر الشخصي", icon: "◐", hint: "Personal Theme" },
@@ -908,6 +910,7 @@
       navButton("leveling"),
       navButton("economy"),
       navButton("community"),
+      navButton("applications"),
       navButton("ai"),
       navButton("talk"),
       navButton("appearance"),
@@ -919,7 +922,7 @@
     const moreButton = el(
       "button",
       {
-         class: `nav-item ${["onboarding", "gaming", "subscriptions", "clan", "security", "moderation", "analytics", "leveling", "economy", "community", "ai", "talk", "appearance", "settings", "backup", "system", "tempVoice", "interactiveInfo"].includes(state.activeView) ? "active" : ""}`,
+         class: `nav-item ${["onboarding", "gaming", "subscriptions", "clan", "security", "moderation", "analytics", "leveling", "economy", "community", "applications", "ai", "talk", "appearance", "settings", "backup", "system", "tempVoice", "interactiveInfo"].includes(state.activeView) ? "active" : ""}`,
         type: "button",
         "aria-expanded": "false",
         onClick: () => {
@@ -10874,6 +10877,10 @@
       state.aiControlCleanup();
       state.aiControlCleanup = null;
     }
+    if (typeof state.communityApplicationsCleanup === "function") {
+      state.communityApplicationsCleanup();
+      state.communityApplicationsCleanup = null;
+    }
     main.replaceChildren();
     if (state.newer) {
       const n = el("div", {
@@ -10942,6 +10949,25 @@
         });
       } else {
         host.append(el("p", { class: "notice", text: "اختر سيرفرًا لفتح إعدادات الرومات المؤقتة." }));
+      }
+    }
+    else if (view === "applications") {
+      const host = el("section", { id: "view-community-applications", class: "prime-applications-view" });
+      main.append(host);
+      if (!state.guild) {
+        host.append(el("div", { class: "notice", role: "status", text: "اختر سيرفرًا أولًا حتى تتمكن من إدارة التقديمات." }));
+      } else if (!window.PrimeCommunityApplications?.mount) {
+        host.append(el("div", { class: "notice", role: "alert", text: "تعذّر تحميل وحدة إدارة التقديمات. حدّث الصفحة وحاول مجدداً." }));
+      } else {
+        state.communityApplicationsCleanup = window.PrimeCommunityApplications.mount(host, {
+          guildId: String(state.guild.id),
+          api,
+          writeApi,
+          readJson,
+          toast,
+          channels: Object.values(window.guildChannels),
+          roles: Object.values(window.guildRoles),
+        });
       }
     }
     else if (view === "onboarding") main.append(onboardingView());

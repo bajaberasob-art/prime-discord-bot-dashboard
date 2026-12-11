@@ -1,0 +1,389 @@
+(() => {
+  "use strict";
+
+  const el = (tag, attrs = {}, ...children) => {
+    const node = document.createElement(tag);
+    Object.entries(attrs).forEach(([key, value]) => {
+      if (key === "class") node.className = value;
+      else if (key === "text") node.textContent = value;
+      else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2).toLowerCase(), value);
+      else if (value !== false && value != null) node.setAttribute(key, value === true ? "" : String(value));
+    });
+    children.flat().forEach((child) => {
+      if (child == null || child === false) return;
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    });
+    return node;
+  };
+
+  const STATUS_LABELS = {
+    pending: "بانتظار المراجعة",
+    reviewing: "قيد المراجعة",
+    approved: "مقبول",
+    rejected: "مرفوض",
+  };
+
+  function mount(host, options) {
+    const { guildId, api, writeApi, readJson, toast, channels = [], roles = [] } = options;
+    let disposed = false;
+    let loading = false;
+    let loaded = false;
+    let forms = [];
+    let applications = [];
+    let status = "pending";
+    let saving = false;
+    let questionWrap = null;
+    let questionCounter = null;
+    let questionDraft = [
+      { label: "لماذا ترغب بالانضمام؟", style: "paragraph", required: true },
+      { label: "ما خبرتك السابقة؟", style: "paragraph", required: true },
+    ];
+
+    const roleNames = new Map(roles.map((role) => [String(role.id), role.name]));
+    const channelNames = new Map(channels.map((channel) => [String(channel.id), channel.name]));
+    const endpoint = "api/guild/" + encodeURIComponent(guildId) + "/applications";
+
+    const field = (label, control, hint = "") => el(
+      "label",
+      { class: "prime-app-field" },
+      el("span", { class: "prime-app-field-label", text: label }),
+      control,
+      hint ? el("small", { class: "prime-app-hint", text: hint }) : null,
+    );
+
+    const textInput = (placeholder, attrs = {}) => el("input", {
+      class: "prime-app-input",
+      type: "text",
+      placeholder,
+      ...attrs,
+    });
+
+    const actionButton = (label, variant, onClick, attrs = {}) => el(
+      "button",
+      { class: "prime-app-button " + (variant || ""), type: "button", onClick, ...attrs },
+      label,
+    );
+
+    function renderQuestionRows() {
+      if (!questionWrap) return;
+      questionWrap.replaceChildren();
+      if (questionCounter) questionCounter.textContent = questionDraft.length + "/5 أسئلة";
+      questionDraft.forEach((question, index) => {
+        const title = el("strong", { class: "prime-app-question-index", text: "السؤال " + (index + 1) });
+        const labelInput = textInput("اكتب السؤال هنا", { maxlength: "45", value: question.label });
+        labelInput.addEventListener("input", () => { question.label = labelInput.value; });
+        const style = el("select", { class: "prime-app-select", "aria-label": "نوع الإجابة" },
+          el("option", { value: "paragraph", text: "إجابة طويلة" }),
+          el("option", { value: "short", text: "إجابة قصيرة" }),
+        );
+        style.value = question.style;
+        style.addEventListener("change", () => { question.style = style.value; });
+        const required = el("input", { type: "checkbox", checked: question.required });
+        required.addEventListener("change", () => { question.required = required.checked; });
+        const remove = actionButton("حذف", "quiet danger", () => {
+          questionDraft.splice(index, 1);
+          renderQuestionRows();
+        }, { disabled: questionDraft.length <= 1 });
+        questionWrap.append(el("div", { class: "prime-app-question-row" },
+          el("div", { class: "prime-app-question-head" }, title, remove),
+          labelInput,
+          el("div", { class: "prime-app-question-options" },
+            style,
+            el("label", { class: "prime-app-check" }, required, "إجابة إلزامية"),
+          ),
+        ));
+      });
+    }
+
+    function metric(label, value) {
+      return el("div", { class: "prime-app-metric" },
+        el("span", { text: label }),
+        el("strong", { text: value }),
+      );
+    }
+
+    function buildFormCard(form) {
+      const channelName = channelNames.get(String(form.review_channel_id)) || String(form.review_channel_id);
+      const roleName = form.accepted_role_id
+        ? roleNames.get(String(form.accepted_role_id)) || String(form.accepted_role_id)
+        : "بدون رتبة تلقائية";
+      return el("article", { class: "prime-app-card" },
+        el("div", { class: "prime-app-card-head" },
+          el("div", {},
+            el("span", { class: "prime-app-kicker", text: "FORM #" + form.id }),
+            el("h3", { text: form.name }),
+          ),
+          el("span", { class: "prime-app-status " + (form.enabled ? "enabled" : "disabled"), text: form.enabled ? "مفعّل" : "متوقف" }),
+        ),
+        form.description ? el("p", { class: "prime-app-description", text: form.description }) : null,
+        el("div", { class: "prime-app-meta" },
+          el("span", { text: (form.questions?.length || 0) + " أسئلة" }),
+          el("span", { text: "قناة المراجعة: #" + channelName }),
+          el("span", { text: "رتبة القبول: " + roleName }),
+          el("span", { text: "منع إعادة التقديم: " + form.cooldown_hours + " ساعة" }),
+        ),
+        actionButton(form.enabled ? "إيقاف النموذج" : "تفعيل النموذج", "secondary", () => toggleForm(form)),
+      );
+    }
+
+    function buildApplicationCard(application) {
+      const answers = (application.questions || []).map((question) => el(
+        "div",
+        { class: "prime-app-answer" },
+        el("strong", { text: question.label }),
+        el("p", { text: application.answers?.[question.key] || "—" }),
+      ));
+      const card = el("article", { class: "prime-app-card prime-app-submission" },
+        el("div", { class: "prime-app-card-head" },
+          el("div", {},
+            el("span", { class: "prime-app-kicker", text: "APPLICATION #" + application.id + " · " + application.form_name }),
+            el("h3", { text: application.username || "عضو " + application.user_id }),
+          ),
+          el("span", { class: "prime-app-status " + application.status, text: STATUS_LABELS[application.status] || application.status }),
+        ),
+        el("div", { class: "prime-app-meta" },
+          el("span", { text: "Discord ID: " + application.user_id }),
+          el("span", { text: "تاريخ التقديم: " + (application.created_at || "—") }),
+          application.reviewed_by ? el("span", { text: "المراجع: " + application.reviewed_by }) : null,
+        ),
+        el("div", { class: "prime-app-answers" }, ...answers),
+      );
+      if (application.status === "pending") {
+        card.append(el("div", { class: "prime-app-actions" },
+          actionButton("قبول الطلب", "success", () => reviewApplication(application, "approve")),
+          actionButton("رفض الطلب", "danger", () => reviewApplication(application, "reject")),
+        ));
+      }
+      return card;
+    }
+
+    function render() {
+      if (disposed) return;
+      host.replaceChildren();
+      const intro = el("header", { class: "prime-app-intro" },
+        el("div", { class: "prime-app-kicker", text: "PRIME / COMMUNITY OPERATIONS" }),
+        el("h1", { text: "إدارة التقديمات" }),
+        el("p", { text: "أنشئ نماذج التقديم، راجع إجابات الأعضاء، واتخذ قرارات القبول والرفض من لوحة PRIME." }),
+      );
+      if (loading && !loaded) {
+        host.append(intro, el("div", { class: "prime-app-empty", text: "جارٍ تحميل نماذج وطلبات السيرفر…" }));
+        return;
+      }
+
+      const metrics = el("div", { class: "prime-app-metrics" },
+        metric("النماذج", forms.length),
+        metric("طلبات معلقة", applications.filter((item) => item.status === "pending").length),
+        metric("قيد المراجعة", applications.filter((item) => item.status === "reviewing").length),
+        metric("طلبات معروضة", applications.length),
+      );
+
+      const name = textInput("مثال: التقديم للإدارة", { maxlength: "80", required: true });
+      name.id = "prime-app-form-name";
+      const description = el("textarea", {
+        class: "prime-app-textarea",
+        rows: "2",
+        maxlength: "1000",
+        placeholder: "اشرح للمتقدم هدف هذا النموذج وشروطه…",
+      });
+      const channel = el("select", { class: "prime-app-select", required: true },
+        el("option", { value: "", text: "اختر قناة المراجعة الخاصة" }),
+        ...channels.map((item) => el("option", { value: item.id, text: "#" + item.name })),
+      );
+      const role = el("select", { class: "prime-app-select" },
+        el("option", { value: "", text: "لا تمنح رتبة تلقائياً" }),
+        ...roles.map((item) => el("option", { value: item.id, text: item.name })),
+      );
+      const cooldown = el("input", {
+        class: "prime-app-input",
+        type: "number",
+        min: "0",
+        max: "720",
+        value: "72",
+      });
+      questionWrap = el("div", { id: "prime-app-questions", class: "prime-app-question-list" });
+      questionCounter = el("span", { class: "prime-app-counter", text: questionDraft.length + "/5 أسئلة" });
+      const addQuestion = actionButton("إضافة سؤال", "secondary", () => {
+        if (questionDraft.length >= 5) return toast("الحد الأقصى خمسة أسئلة لكل نموذج");
+        questionDraft.push({ label: "", style: "paragraph", required: true });
+        renderQuestionRows();
+      });
+      const createButton = actionButton(saving ? "جارٍ الإنشاء…" : "إنشاء نموذج التقديم", "primary", async () => {
+        if (saving) return;
+        const questions = questionDraft.map((item) => ({
+          label: item.label.trim(),
+          style: item.style,
+          required: Boolean(item.required),
+          max_length: item.style === "short" ? 200 : 1000,
+        }));
+        if (!name.value.trim()) return toast("اكتب اسم النموذج");
+        if (!channel.value) return toast("اختر قناة المراجعة");
+        if (questions.some((item) => !item.label)) return toast("أكمل نصوص الأسئلة أولاً");
+        if (Number(cooldown.value) < 0 || Number(cooldown.value) > 720) return toast("مدة الانتظار يجب أن تكون بين 0 و720 ساعة");
+        saving = true;
+        createButton.disabled = true;
+        createButton.textContent = "جارٍ الإنشاء…";
+        try {
+          const response = await writeApi(endpoint + "/forms", {
+            name: name.value.trim(),
+            description: description.value.trim(),
+            review_channel_id: channel.value,
+            accepted_role_id: role.value || null,
+            cooldown_hours: Number(cooldown.value),
+            questions,
+          });
+          const data = await readJson(response, {});
+          if (!response.ok) {
+            toast(data.fields ? Object.values(data.fields)[0] : "تعذر إنشاء النموذج", "warn");
+            return;
+          }
+          toast("تم إنشاء نموذج التقديم", "success");
+          name.value = "";
+          description.value = "";
+          saving = false;
+          await refresh(true);
+        } catch (error) {
+          toast("تعذر الاتصال أثناء إنشاء النموذج", "warn");
+        } finally {
+          saving = false;
+          createButton.disabled = false;
+          createButton.textContent = "إنشاء نموذج التقديم";
+        }
+      });
+
+      renderQuestionRows();
+      const builder = el("section", { class: "prime-app-panel" },
+        el("div", { class: "prime-app-panel-head" },
+          el("div", {}, el("span", { class: "prime-app-kicker", text: "FORM BUILDER" }), el("h2", { text: "إنشاء نموذج جديد" })),
+          questionCounter,
+        ),
+        field("اسم النموذج", name),
+        field("وصف النموذج", description),
+        el("div", { class: "prime-app-form-grid" },
+          field("قناة استقبال الطلبات", channel, "يجب أن تكون القناة خاصة بفريق المراجعة"),
+          field("رتبة القبول التلقائي", role, "تُمنح بعد قبول الطلب فقط، مع احترام ترتيب رتب Discord"),
+          field("مدة منع إعادة التقديم (ساعة)", cooldown, "من 0 إلى 720 ساعة"),
+        ),
+        el("div", { class: "prime-app-section-line" },
+          el("div", {}, el("h3", { text: "أسئلة النموذج" }), el("p", { text: "أضف من سؤال واحد إلى خمسة أسئلة نصية." })),
+          addQuestion,
+        ),
+        questionWrap,
+        createButton,
+      );
+
+      const formList = el("div", { class: "prime-app-list" },
+        ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),
+      );
+      const formPanel = el("section", { class: "prime-app-panel" },
+        el("div", { class: "prime-app-panel-head" },
+          el("div", {}, el("span", { class: "prime-app-kicker", text: "YOUR FORMS" }), el("h2", { text: "نماذج السيرفر" })),
+          actionButton("تحديث", "quiet", () => refresh(true)),
+        ),
+        formList,
+      );
+
+      const filter = el("select", { class: "prime-app-select prime-app-filter", "aria-label": "فلترة الطلبات" },
+        el("option", { value: "pending", text: "بانتظار المراجعة" }),
+        el("option", { value: "reviewing", text: "قيد المراجعة" }),
+        el("option", { value: "approved", text: "مقبولة" }),
+        el("option", { value: "rejected", text: "مرفوضة" }),
+        el("option", { value: "all", text: "كل الطلبات" }),
+      );
+      filter.value = status;
+      filter.addEventListener("change", async () => {
+        status = filter.value;
+        await refresh(true);
+      });
+      const exportButton = actionButton("تصدير CSV", "secondary", exportCsv);
+      const queue = el("div", { class: "prime-app-list" },
+        ...(applications.length ? applications.map(buildApplicationCard) : [el("div", { class: "prime-app-empty", text: "لا توجد طلبات في هذه القائمة." })]),
+      );
+      const queuePanel = el("section", { class: "prime-app-panel prime-app-queue-panel" },
+        el("div", { class: "prime-app-panel-head" },
+          el("div", {}, el("span", { class: "prime-app-kicker", text: "REVIEW QUEUE" }), el("h2", { text: "طلبات الأعضاء" })),
+          el("div", { class: "prime-app-toolbar" }, filter, exportButton),
+        ),
+        queue,
+      );
+
+      host.append(intro, metrics, el("div", { class: "prime-app-workspace" }, builder, formPanel), queuePanel);
+    }
+
+    async function refresh(force = false) {
+      if (disposed || loading || (loaded && !force)) return;
+      loading = true;
+      if (!loaded) render();
+      try {
+        const responses = await Promise.all([
+          api(endpoint + "/forms", { cache: "no-store" }),
+          api(endpoint + "?status=" + encodeURIComponent(status), { cache: "no-store" }),
+        ]);
+        const data = await Promise.all(responses.map((response) => readJson(response, {})));
+        if (!responses[0].ok || !responses[1].ok) throw new Error("applications_load_failed");
+        forms = Array.isArray(data[0].forms) ? data[0].forms : [];
+        applications = Array.isArray(data[1].applications) ? data[1].applications : [];
+        loaded = true;
+      } catch (error) {
+        if (error.message !== "unauth") toast("تعذر تحميل إدارة التقديمات", "warn");
+      } finally {
+        loading = false;
+        if (!disposed) render();
+      }
+    }
+
+    async function toggleForm(form) {
+      const enabled = !form.enabled;
+      try {
+        const response = await writeApi(endpoint + "/forms/" + form.id + "/toggle", { enabled });
+        if (!response.ok) return toast("تعذر تغيير حالة النموذج", "warn");
+        toast(enabled ? "تم تفعيل النموذج" : "تم إيقاف النموذج", "success");
+        await refresh(true);
+      } catch (error) {
+        toast("تعذر تحديث النموذج", "warn");
+      }
+    }
+
+    async function reviewApplication(application, action) {
+      const approving = action === "approve";
+      const message = approving
+        ? "تأكيد قبول طلب " + application.username + "؟ قد يمنح ذلك العضو رتبة تلقائية."
+        : "تأكيد رفض طلب " + application.username + "؟";
+      if (!confirm(message)) return;
+      try {
+        const response = await writeApi(endpoint + "/" + application.id + "/action", { action });
+        const data = await readJson(response, {});
+        if (!response.ok) return toast(data.error === "application_already_reviewed_or_claimed" ? "الطلب قيد المراجعة أو تم اتخاذ قرار بشأنه" : "تعذر تحديث الطلب", "warn");
+        toast(approving ? "تم قبول الطلب" : "تم رفض الطلب", "success");
+        await refresh(true);
+      } catch (error) {
+        toast("تعذر تنفيذ قرار الطلب", "warn");
+      }
+    }
+
+    async function exportCsv() {
+      try {
+        const response = await api(endpoint + "/export?status=" + encodeURIComponent(status), { cache: "no-store" });
+        if (!response.ok) return toast("تعذر تصدير الطلبات", "warn");
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = el("a", { href: url, download: "prime-applications-" + guildId + "-" + status + ".csv" });
+        document.body.append(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        toast("تم تجهيز ملف CSV", "success");
+      } catch (error) {
+        if (error.message !== "unauth") toast("تعذر تنزيل ملف الطلبات", "warn");
+      }
+    }
+
+    render();
+    refresh();
+    return () => {
+      disposed = true;
+      host.replaceChildren();
+    };
+  }
+
+  window.PrimeCommunityApplications = { mount };
+})();

@@ -5,6 +5,7 @@ import unittest
 
 import database
 from cogs.applications import parse_question_lines
+from community_applications_api import _safe_csv_cell, _snowflake
 from community_applications_store import (
     ApplicationStoreError,
     abort_application_review,
@@ -19,6 +20,20 @@ from community_applications_store import (
     set_application_form_enabled,
     submit_community_application,
 )
+
+
+class CommunityApplicationApiValidationTests(unittest.TestCase):
+    def test_csv_cells_escape_formula_injection(self) -> None:
+        self.assertEqual(_safe_csv_cell("=HYPERLINK(\"x\")"), "'=HYPERLINK(\"x\")")
+        self.assertEqual(_safe_csv_cell("  @SUM(A1:A2)"), "'  @SUM(A1:A2)")
+        self.assertEqual(_safe_csv_cell("normal answer"), "normal answer")
+
+    def test_snowflake_validation_accepts_discord_ids_only(self) -> None:
+        value = "123456789012345678"
+        self.assertEqual(_snowflake(value, "ID"), (int(value), None))
+        self.assertEqual(_snowflake("abc", "ID")[0], None)
+        self.assertIsNotNone(_snowflake("123", "ID")[1])
+        self.assertEqual(_snowflake("", "ID", optional=True), (None, None))
 
 
 class CommunityApplicationQuestionParserTests(unittest.TestCase):

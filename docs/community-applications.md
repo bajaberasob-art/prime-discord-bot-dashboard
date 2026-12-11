@@ -18,6 +18,8 @@ module adds reusable, server-scoped application forms without replacing those sy
 - /applications_export: export up to 100 submissions in the selected status to UTF-8 CSV (spreadsheet formula cells are escaped).
 - /application_view: reopen a saved pending request in a private review interaction
   when the configured review-channel message could not be delivered.
+- The PRIME web dashboard includes a form builder, per-status review queue,
+  approve/reject controls, form activation controls, and CSV export.
 - A private review-channel message contains the answers and persistent Accept/Reject
   controls. A successful acceptance can grant the configured role automatically.
 
@@ -36,6 +38,14 @@ requests in this first release.
 
 Review channels should be private to the responsible reviewers. Application answers
 may contain personal information; do not expose review messages to ordinary members.
+
+## Dashboard API and permissions
+
+The dashboard uses the existing authenticated guild session, live administrator
+authorization, same-origin checks, and CSRF protection for every write operation.
+Review-channel and acceptance-role IDs are validated against the selected Discord
+guild, and bot role hierarchy is checked before an acceptance role can be configured
+or assigned. CSV is generated server-side and spreadsheet formula cells are escaped.
 
 ## Data and compatibility
 

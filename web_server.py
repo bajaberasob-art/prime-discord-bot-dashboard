@@ -7300,6 +7300,14 @@ register_public_leaderboard_routes(
 async def start_web_server(bot):
     global bot_ref
     bot_ref = bot
+    from community_applications_api import register_community_application_routes
+    register_community_application_routes(
+        routes,
+        authorize=authorize,
+        read_json_body=read_json_body,
+        json_error=json_error,
+        logger=logger,
+    )
     from profile_store_admin import register_profile_store_admin_routes
     register_profile_store_admin_routes(routes, authorize, read_json_body)
     from profile_store_public import register_profile_store_public_routes

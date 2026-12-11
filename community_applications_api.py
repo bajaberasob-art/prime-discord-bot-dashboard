@@ -1,0 +1,302 @@
+"""Authenticated dashboard API for PRIME community application forms."""
+from __future__ import annotations
+
+import csv
+import io
+import logging
+from typing import Any, Callable
+
+import discord
+from aiohttp import web
+
+from community_applications_store import (
+    ApplicationStoreError,
+    abort_application_review,
+    begin_application_review,
+    create_application_form,
+    get_application_form,
+    get_application_forms,
+    get_community_application,
+    list_community_applications,
+    set_application_form_enabled,
+    finish_application_review,
+)
+
+
+def _snowflake(value: Any, label: str, *, optional: bool = False) -> tuple[int | None, str | None]:
+    if value in (None, "") and optional:
+        return None, None
+    raw = str(value or "").strip()
+    if not raw.isdigit() or not 15 <= len(raw) <= 22:
+        return None, f"{label} غير صالح"
+    return int(raw), None
+
+
+def _safe_csv_cell(value: Any) -> str:
+    text = "" if value is None else str(value)
+    if text.lstrip(" \t\r\n")[:1] in {"=", "+", "-", "@"}:
+        return "'" + text
+    return text
+
+
+def register_community_application_routes(
+    routes: web.RouteTableDef,
+    *,
+    authorize: Callable[..., Any],
+    read_json_body: Callable[..., Any],
+    json_error: Callable[..., Any],
+    logger: logging.Logger,
+) -> None:
+    @routes.get("/api/guild/{guild_id}/applications/forms")
+    @routes.get("/api/guilds/{guild_id}/applications/forms")
+    async def applications_forms_get(req: web.Request) -> web.Response:
+        _, guild = await authorize(req)
+        try:
+            forms = await get_application_forms(guild.id)
+            return web.json_response({"forms": forms})
+        except Exception:
+            logger.exception("Application forms read failed in guild %s", guild.id)
+            return json_error(500, "application_forms_unavailable")
+
+    @routes.post("/api/guild/{guild_id}/applications/forms")
+    @routes.post("/api/guilds/{guild_id}/applications/forms")
+    async def applications_form_create(req: web.Request) -> web.Response:
+        session, guild = await authorize(req, write=True)
+        try:
+            body = await read_json_body(req)
+        except (ValueError, web.HTTPBadRequest):
+            return json_error(400, "invalid_json")
+        if not isinstance(body, dict):
+            return json_error(400, "validation", fields={"_": "صيغة النموذج غير صالحة"})
+
+        channel_id, error = _snowflake(body.get("review_channel_id"), "قناة المراجعة")
+        if error or channel_id is None:
+            return json_error(400, "validation", fields={"review_channel_id": error or "اختر قناة المراجعة"})
+        channel = guild.get_channel(channel_id)
+        if not isinstance(channel, discord.TextChannel):
+            return json_error(400, "validation", fields={"review_channel_id": "قناة المراجعة غير موجودة أو ليست قناة نصية"})
+
+        bot_member = getattr(guild, "me", None)
+        if bot_member is None:
+            return json_error(503, "bot_member_unavailable")
+        permissions = channel.permissions_for(bot_member)
+        if not (permissions.view_channel and permissions.send_messages and permissions.embed_links):
+            return json_error(
+                400,
+                "validation",
+                fields={"review_channel_id": "يحتاج PRIME إلى View Channel وSend Messages وEmbed Links"},
+            )
+
+        role_id, error = _snowflake(body.get("accepted_role_id"), "رتبة القبول", optional=True)
+        if error:
+            return json_error(400, "validation", fields={"accepted_role_id": error})
+        role = guild.get_role(role_id) if role_id is not None else None
+        if role_id is not None and (
+            role is None or role.is_default() or role.managed
+            or not bot_member.guild_permissions.manage_roles
+            or role >= bot_member.top_role
+        ):
+            return json_error(
+                400,
+                "validation",
+                fields={"accepted_role_id": "رتبة القبول غير قابلة للإدارة بواسطة PRIME؛ تحقق من Manage Roles وترتيب الرتب"},
+            )
+
+        try:
+            cooldown_hours = int(body.get("cooldown_hours", 72))
+            form = await create_application_form(
+                guild_id=guild.id,
+                name=str(body.get("name") or ""),
+                description=str(body.get("description") or ""),
+                review_channel_id=channel_id,
+                accepted_role_id=role_id,
+                cooldown_hours=cooldown_hours,
+                questions=body.get("questions"),
+                created_by=int(session["id"]),
+            )
+            return web.json_response({"ok": True, "form": form}, status=201)
+        except (TypeError, ValueError, ApplicationStoreError) as error:
+            return json_error(400, "validation", fields={"form": str(error)})
+        except Exception:
+            logger.exception("Application form creation failed in guild %s", guild.id)
+            return json_error(500, "application_form_create_failed")
+
+    @routes.post("/api/guild/{guild_id}/applications/forms/{form_id}/toggle")
+    @routes.post("/api/guilds/{guild_id}/applications/forms/{form_id}/toggle")
+    async def applications_form_toggle(req: web.Request) -> web.Response:
+        _, guild = await authorize(req, write=True)
+        try:
+            form_id = int(req.match_info["form_id"])
+            body = await read_json_body(req)
+        except (KeyError, TypeError, ValueError, web.HTTPBadRequest):
+            return json_error(400, "validation")
+        if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+            return json_error(400, "validation", fields={"enabled": "حدد حالة التفعيل"})
+        changed = await set_application_form_enabled(guild.id, form_id, body["enabled"])
+        if not changed:
+            return json_error(404, "application_form_not_found")
+        form = await get_application_form(guild.id, form_id)
+        return web.json_response({"ok": True, "form": form})
+
+    @routes.get("/api/guild/{guild_id}/applications")
+    @routes.get("/api/guilds/{guild_id}/applications")
+    async def applications_list(req: web.Request) -> web.Response:
+        _, guild = await authorize(req)
+        status = str(req.query.get("status", "pending")).strip().lower()
+        if status not in {"pending", "reviewing", "approved", "rejected", "all"}:
+            return json_error(400, "validation", fields={"status": "حالة الطلب غير صالحة"})
+        try:
+            summaries = await list_community_applications(guild.id, status, 75)
+            applications = []
+            for summary in summaries:
+                item = await get_community_application(guild.id, int(summary["id"]))
+                if item is not None:
+                    applications.append(item)
+            return web.json_response({"applications": applications, "status": status})
+        except Exception:
+            logger.exception("Application queue read failed in guild %s", guild.id)
+            return json_error(500, "applications_unavailable")
+
+    @routes.post("/api/guild/{guild_id}/applications/{application_id}/action")
+    @routes.post("/api/guilds/{guild_id}/applications/{application_id}/action")
+    async def applications_action(req: web.Request) -> web.Response:
+        session, guild = await authorize(req, write=True)
+        try:
+            application_id = int(req.match_info["application_id"])
+            body = await read_json_body(req)
+        except (KeyError, TypeError, ValueError, web.HTTPBadRequest):
+            return json_error(400, "validation")
+        if not isinstance(body, dict):
+            return json_error(400, "validation")
+        action = str(body.get("action") or "").strip().lower()
+        if action not in {"approve", "reject"}:
+            return json_error(400, "validation", fields={"action": "الإجراء يجب أن يكون approve أو reject"})
+        application = await get_community_application(guild.id, application_id)
+        if not application:
+            return json_error(404, "application_not_found")
+        decision = "approved" if action == "approve" else "rejected"
+
+        role = None
+        member = None
+        if decision == "approved" and application.get("accepted_role_id"):
+            role = guild.get_role(int(application["accepted_role_id"]))
+            bot_member = getattr(guild, "me", None)
+            if (
+                role is None or role.is_default() or role.managed or bot_member is None
+                or not bot_member.guild_permissions.manage_roles
+                or role >= bot_member.top_role
+            ):
+                return json_error(400, "application_role_unavailable")
+            member = guild.get_member(int(application["user_id"]))
+            if member is None:
+                try:
+                    member = await guild.fetch_member(int(application["user_id"]))
+                except discord.NotFound:
+                    return json_error(404, "member_not_found")
+                except (discord.Forbidden, discord.HTTPException, TimeoutError):
+                    return json_error(503, "member_lookup_unavailable")
+
+        try:
+            claimed = await begin_application_review(guild.id, application_id, int(session["id"]))
+            if not claimed:
+                return json_error(409, "application_already_reviewed_or_claimed")
+            role_added = False
+            try:
+                if role is not None and member is not None and role not in member.roles:
+                    await member.add_roles(role, reason=f"PRIME application #{application_id} approved via dashboard")
+                    role_added = True
+                saved = await finish_application_review(
+                    guild.id, application_id, int(session["id"]), decision
+                )
+                if not saved:
+                    raise RuntimeError("application state changed during review")
+            except Exception:
+                if role_added and role is not None and member is not None:
+                    try:
+                        await member.remove_roles(role, reason=f"Rollback failed PRIME application #{application_id}")
+                    except (discord.Forbidden, discord.HTTPException):
+                        logger.exception("Application role rollback failed for %s", application_id)
+                await abort_application_review(guild.id, application_id, int(session["id"]))
+                raise
+        except (discord.Forbidden, discord.HTTPException):
+            logger.exception("Application role action failed for %s", application_id)
+            return json_error(503, "application_role_assignment_failed")
+        except Exception:
+            logger.exception("Application review failed for %s in guild %s", application_id, guild.id)
+            return json_error(500, "application_review_failed")
+
+        reviewed = await get_community_application(guild.id, application_id)
+        if reviewed:
+            channel_id = reviewed.get("review_channel_id")
+            message_id = reviewed.get("review_message_id")
+            channel = guild.get_channel(int(channel_id)) if channel_id else None
+            if isinstance(channel, discord.TextChannel) and message_id:
+                try:
+                    message = await channel.fetch_message(int(message_id))
+                    embed = message.embeds[0] if message.embeds else discord.Embed()
+                    embed.color = discord.Color.green() if decision == "approved" else discord.Color.red()
+                    embed.set_footer(text=f"PRIME Applications • {decision} via dashboard • ID {application_id}")
+                    await message.edit(embed=embed, view=None)
+                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                    logger.warning("Could not update review message for application %s", application_id)
+            try:
+                applicant = member or guild.get_member(int(reviewed["user_id"]))
+                if applicant is None:
+                    applicant = await guild.fetch_member(int(reviewed["user_id"]))
+                await applicant.send(
+                    f"نتيجة طلبك في {reviewed['form_name']} داخل {guild.name}: "
+                    f"{'تم قبول طلبك' if decision == 'approved' else 'نعتذر، لم يتم قبول طلبك'}."
+                )
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                pass
+        return web.json_response({"ok": True, "application": reviewed})
+
+    @routes.get("/api/guild/{guild_id}/applications/export")
+    @routes.get("/api/guilds/{guild_id}/applications/export")
+    async def applications_export(req: web.Request) -> web.Response:
+        _, guild = await authorize(req)
+        status = str(req.query.get("status", "all")).strip().lower()
+        if status not in {"pending", "reviewing", "approved", "rejected", "all"}:
+            return json_error(400, "validation", fields={"status": "حالة الطلب غير صالحة"})
+        try:
+            summaries = await list_community_applications(guild.id, status, 100)
+            details = []
+            for summary in summaries:
+                item = await get_community_application(guild.id, int(summary["id"]))
+                if item is not None:
+                    details.append(item)
+            columns: list[str] = []
+            for item in details:
+                for question in item["questions"]:
+                    label = str(question["label"])
+                    if label not in columns:
+                        columns.append(label)
+            output = io.StringIO(newline="")
+            writer = csv.writer(output)
+            writer.writerow([
+                "application_id", "form_name", "user_id", "username", "status",
+                "created_at", "reviewed_by", "reviewed_at", "review_note", *columns,
+            ])
+            for item in details:
+                labels = {question["key"]: str(question["label"]) for question in item["questions"]}
+                answers = {labels.get(key, key): value for key, value in item["answers"].items()}
+                writer.writerow([
+                    item["id"], item["form_name"], item["user_id"], item["username"],
+                    item["status"], item["created_at"], item.get("reviewed_by") or "",
+                    item.get("reviewed_at") or "", item.get("review_note") or "",
+                    *[answers.get(label, "") for label in columns],
+                ])
+            safe = io.StringIO(newline="")
+            safe_writer = csv.writer(safe)
+            for row in csv.reader(io.StringIO(output.getvalue())):
+                safe_writer.writerow([_safe_csv_cell(cell) for cell in row])
+            filename = f"prime-applications-{guild.id}-{status}.csv"
+            return web.Response(
+                body=safe.getvalue().encode("utf-8-sig"),
+                content_type="text/csv",
+                charset="utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+        except Exception:
+            logger.exception("Application export failed in guild %s", guild.id)
+            return json_error(500, "application_export_failed")
