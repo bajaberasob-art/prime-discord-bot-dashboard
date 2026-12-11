@@ -17,17 +17,20 @@ async def ensure_schema(db):
         enabled INTEGER NOT NULL,max_bots INTEGER NOT NULL,default_bots INTEGER NOT NULL,level TEXT NOT NULL,
         PRIMARY KEY(guild_id,family,game_key))""")
 
-async def policy(guild_id,family,key):
+async def policy_in(db,guild_id,family,key):
     limit=max_bots(family,key)
-    async with connect() as db:
-        async with db.execute("SELECT enabled,max_bots,default_bots,level FROM prime_arcade_ai_policy WHERE guild_id=? AND family=? AND game_key=?",(guild_id,family,key)) as cur:row=await cur.fetchone()
+    async with db.execute("SELECT enabled,max_bots,default_bots,level FROM prime_arcade_ai_policy WHERE guild_id=? AND family=? AND game_key=?",(guild_id,family,key)) as cur:row=await cur.fetchone()
     return {"enabled":bool(row[0]),"max_bots":row[1],"default_bots":row[2],"level":row[3]} if row else {"enabled":True,"max_bots":limit,"default_bots":0,"level":"mixed"}
+
+async def policy(guild_id,family,key):
+    async with connect() as db:return await policy_in(db,guild_id,family,key)
 
 async def all_policies(guild_id):
     result=[]
-    for family,keys in (("live",LEGACY_GAMES),("room",[g.key for g in registry.all()]),("party",GAMES)):
-        for key in keys:
-            result.append({"family":family,"key":key,"capacity":max_bots(family,key),**await policy(guild_id,family,key)})
+    async with connect() as db:
+        for family,keys in (("live",LEGACY_GAMES),("room",[g.key for g in registry.all()]),("party",GAMES)):
+            for key in keys:
+                result.append({"family":family,"key":key,"capacity":max_bots(family,key),**await policy_in(db,guild_id,family,key)})
     return result
 
 async def save(guild_id,family,key,body):
