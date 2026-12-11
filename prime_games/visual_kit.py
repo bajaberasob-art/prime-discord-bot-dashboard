@@ -27,6 +27,11 @@ class Theme:
 
 
 THEMES = {
+    "mafia": Theme("MAFIA ROYALE","CITY / DEDUCTION","#B9A0F5","#D9BA7E","#1A1C30"),
+    "roulette": Theme("ROULETTE ROYALE","ROYAL WHEEL","#D9BB79","#AB93ED","#211B34"),
+    "heist": Theme("THE HEIST","TEAM STRATEGY","#79D3D1","#E7B76B","#172A35"),
+    "vaults": Theme("BLIND VAULTS","AUCTION HALL","#B5A0EB","#7BD9D2","#242239"),
+    "connect4_power": Theme("CONNECT 4 POWER","POWER ARENA","#5AE4D7","#F980A3","#14283C"),
     "uno": Theme("UNO TACTICAL", "CARD TABLE / STRATEGY", "#F9CF65", "#60D4BA", "#14252D"),
     "chairs": Theme("DANCE FLOOR", "RHYTHM / REACTION", "#B699FF", "#68E9DC", "#211B39"),
     "buckshot": Theme("BUCKSHOT / SURVIVAL", "TACTICAL / SURVIVAL", "#FF758C", "#9BD8E6", "#261D2E"),
