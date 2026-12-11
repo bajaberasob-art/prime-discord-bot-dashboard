@@ -116,7 +116,8 @@ async def list_events(guild_id: int, limit: int = 15) -> list[dict[str, Any]]:
                LEFT JOIN prime_community_event_rsvps r
                  ON r.guild_id = e.guild_id AND r.event_id = e.id
                WHERE e.guild_id = ? AND e.status = 'scheduled'
-               GROUP BY e.id ORDER BY e.starts_at ASC LIMIT ?""",
+                 AND datetime(e.starts_at) >= datetime('now')
+               GROUP BY e.id ORDER BY datetime(e.starts_at) ASC LIMIT ?""",
             (int(guild_id), max(1, min(int(limit), 50))),
         ) as cursor:
             rows = await cursor.fetchall()
@@ -390,9 +391,21 @@ class CommunityEvents(commands.Cog):
     ):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
+            event = await get_event(interaction.guild.id, event_id)
             count = await payout_event_rewards(
                 interaction.guild.id, event_id, amount, interaction.user.id,
             )
+            if event and event.get("channel_id") and event.get("message_id"):
+                channel = interaction.guild.get_channel(int(event["channel_id"]))
+                if isinstance(channel, discord.TextChannel):
+                    try:
+                        message = await channel.fetch_message(int(event["message_id"]))
+                        embed = event_embed(event)
+                        embed.description = "تم إنهاء الفعالية وصرف المكافآت للمشاركين."
+                        embed.color = discord.Color.green()
+                        await message.edit(embed=embed, view=None)
+                    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                        logger.warning("Could not close completed event message %s", event_id)
             await interaction.edit_original_response(
                 content=f"تم صرف {amount:,} عملة لكل مشارك من {count} مشاركاً في الفعالية #{event_id}. لا يمكن تكرار الصرف."
             )
