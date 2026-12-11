@@ -111,7 +111,9 @@ class _ResponseProxy:
         return self._deferred
 
     async def defer(self, **kwargs: Any) -> None:
-        self._deferred = True
+        if not self._deferred:
+            await self._interaction.response.defer(**kwargs)
+            self._deferred = True
 
     async def send_message(self, content: str | None = None, **kwargs: Any) -> Any:
         kwargs.pop("ephemeral", None) if getattr(self._interaction, "_shortcut_adapter", False) else None
@@ -135,7 +137,7 @@ class _ResponseProxy:
             return await self._interaction.response.edit_message(*args, **kwargs)
 
         message = getattr(self._interaction, "message", None)
-        if message is not None and not getattr(getattr(message, "flags", None), "ephemeral", False) is True:
+        if message is not None and getattr(getattr(message, "flags", None), "ephemeral", False) is not True:
             return await message.edit(*args, **kwargs)
         return await self._interaction.edit_original_response(*args, **kwargs)
 
@@ -166,7 +168,7 @@ def mark_manual_response(callback: Callable[..., Any]) -> Callable[..., Any]:
 
 def _callback_manages_response(callback: Callable[..., Any]) -> bool:
     nested = getattr(callback, "callback", None)
-    return any(getattr(candidate, _MANUAL_RESPONSE, False) for candidate in (callback, nested)) or _callback_opens_modal(callback)
+    return any(getattr(candidate, _MANUAL_RESPONSE, False) is True for candidate in (callback, nested)) or _callback_opens_modal(callback)
 
 
 def _callback_opens_modal(callback: Callable[..., Any]) -> bool:
@@ -175,7 +177,7 @@ def _callback_opens_modal(callback: Callable[..., Any]) -> bool:
     nested_callback = getattr(callback, "callback", None)
     if nested_callback is not None:
         candidates.append(nested_callback)
-    if any(getattr(candidate, _OPENS_MODAL, False) for candidate in candidates):
+    if any(getattr(candidate, _OPENS_MODAL, False) is True for candidate in candidates):
         return True
     sources: list[str] = []
     for candidate in candidates:
