@@ -14,7 +14,8 @@ MIN_PLAYERS,MAX_PLAYERS=3,8
 STAGE_NAMES=("تجاوز الكاميرات والحراس","تفجير باب الخزنة","حزم سبائك الذهب","ركوب سيارة الهروب")
 STAGE_HEAT=(14,20,24,28)
 STAGE_LOOT=(1000,1800,2600,3600)
-DECISIONS=("cooperate","withdraw","betray")
+DECISIONS=("cooperate","withdraw","betray","support")
+ROLE_LABELS={"crew":"عضو الفريق","strategist":"المخطط","support":"الداعم","specialist":"المختص"}
 
 @dataclass
 class HeistPlayer:
@@ -22,6 +23,7 @@ class HeistPlayer:
     status:str="active"
     payout:int=0
     decision:str|None=None
+    role:str="crew"
     @property
     def user_id(self)->int:return int(getattr(self.member,"id"))
     @property
@@ -61,12 +63,16 @@ def resolve_heist_stage(state:HeistState,decisions:Mapping[int,str],*,rng:random
     final=state.stage==3
     choices={p.user_id:normalize_decision(decisions.get(p.user_id,"cooperate"),final_stage=final) for p in active}
     coop=sum(v=="cooperate" for v in choices.values())
-    heat=min(100,state.heat+STAGE_HEAT[state.stage]+max(0,coop-1)*5)
-    chance=max(.15,min(.92,.86-state.heat/150+coop*.025))
+    support=sum((12 if p.role=="support" else 7) for p in active if choices[p.user_id]=="support")
+    strategist=any(p.role=="strategist" and choices[p.user_id]=="cooperate" for p in active)
+    heat=max(0,min(100,state.heat+STAGE_HEAT[state.stage]+max(0,coop-1)*5-support))
+    chance=max(.15,min(.92,.86-state.heat/150+coop*.025+(.08 if strategist else 0)))
     success=(rng.random()<chance) if stage_success is None else bool(stage_success)
     if heat>=100:success=False
     state.heat=heat
-    if success:state.loot+=STAGE_LOOT[state.stage]*(1+coop)
+    if success:
+        specialist=any(p.role=="specialist" and choices[p.user_id]=="cooperate" for p in active)
+        state.loot+=STAGE_LOOT[state.stage]*(1+coop)+(500 if specialist else 0)
     withdrawn=[]
     for p in active:
         p.decision=choices[p.user_id]
@@ -142,16 +148,18 @@ def render_heist_board(players:Sequence[HeistPlayer],*,stage:int,loot:int,heat:i
 
 class HeistDecisionView(discord.ui.View):
     """Ephemeral choice buttons only visible to the player making the choice."""
-    def __init__(self,game:"BankHeistGame",user_id:int):super().__init__(timeout=50);self.game=game;self.user_id=int(user_id)
+    def __init__(self,game:"BankHeistGame",user_id:int):super().__init__(timeout=50);self.game=game;self.user_id=int(user_id);self.stage=game.state.stage
     async def _choose(self,interaction:discord.Interaction,decision:str):
         if int(interaction.user.id)!=self.user_id:
             await interaction.response.send_message("هذه الأزرار ليست مخصصة لك.",ephemeral=True);return
-        try:await self.game.submit_decision(self.user_id,decision)
+        try:await self.game.submit_decision(self.user_id,decision,expected_stage=self.stage)
         except ValueError as exc:await interaction.response.send_message(str(exc),ephemeral=True);return
         for item in self.children:item.disabled=True
         await interaction.response.edit_message(content="🔒 تم تسجيل قرارك بسرية.",view=self);self.stop()
     @discord.ui.button(label="🤝 تعاون تام",style=discord.ButtonStyle.success,row=0)
     async def cooperate(self,interaction:discord.Interaction,button:discord.ui.Button):await self._choose(interaction,"cooperate")
+    @discord.ui.button(label="خفض الإنذار",style=discord.ButtonStyle.primary,row=0)
+    async def support(self,interaction:discord.Interaction,button:discord.ui.Button):await self._choose(interaction,"support")
     @discord.ui.button(label="🏃 انسحاب آمن",style=discord.ButtonStyle.secondary,row=0)
     async def withdraw(self,interaction:discord.Interaction,button:discord.ui.Button):await self._choose(interaction,"withdraw")
     @discord.ui.button(label="🗡️ خيانة وسرقة كبرى",style=discord.ButtonStyle.danger,row=1)
@@ -168,15 +176,18 @@ class HeistBoardView(discord.ui.View):
         if p.decision is not None:await interaction.response.send_message("تم تسجيل قرارك بالفعل لهذه المرحلة.",ephemeral=True);return
         view=HeistDecisionView(self.game,p.user_id)
         if self.game.state.stage!=3:view.betray.disabled=True
-        await interaction.response.send_message("المرحلة {}/4: اختر سرًا. الغنيمة الحالية $".format(self.game.state.stage+1)+format(self.game.state.loot,",")+" والإنذار {}%.".format(self.game.state.heat),view=view,ephemeral=True)
+        await interaction.response.send_message("دورك: "+ROLE_LABELS[p.role]+" | المخطط يرفع النجاح، الداعم يخفض الإنذار، والمختص يزيد الغنيمة.\n"+"المرحلة {}/4: اختر سرًا. الغنيمة الحالية $".format(self.game.state.stage+1)+format(self.game.state.loot,",")+" والإنذار {}%.".format(self.game.state.heat),view=view,ephemeral=True)
 
 class BankHeistGame:
     def __init__(self,cog:"BankHeist",members:Sequence[object]):
         self.cog=cog;self.state=HeistState([HeistPlayer(m) for m in members]);self.message:discord.Message|None=None;self.avatars:dict[int,Image.Image]={}
+        roles=["strategist","support","specialist"]+["crew"]*max(0,len(self.state.players)-3)
+        random.shuffle(roles)
+        for p,role in zip(self.state.players,roles):p.role=role
         self._decision_event=asyncio.Event();self._decision_lock=asyncio.Lock();self._runner:asyncio.Task|None=None;self.closed=False;self.control_view=HeistBoardView(self)
-    async def submit_decision(self,user_id:int,decision:str):
+    async def submit_decision(self,user_id:int,decision:str,*,expected_stage=None):
         async with self._decision_lock:
-            if self.state.finished or self.state.phase!="planning":raise ValueError("انتهى وقت القرار لهذه المرحلة.")
+            if (expected_stage is not None and expected_stage!=self.state.stage) or self.state.finished or self.state.phase!="planning":raise ValueError("انتهى وقت القرار لهذه المرحلة.")
             p=next((p for p in self.state.active_players if p.user_id==int(user_id)),None)
             if p is None:raise ValueError("لم تعد مشاركًا داخل البنك.")
             if p.decision is not None:raise ValueError("سجلت قرارك لهذه المرحلة بالفعل.")
@@ -210,7 +221,10 @@ class BankHeistGame:
                 except asyncio.TimeoutError:
                     for p in self.state.active_players:
                         if p.decision is None:p.decision="cooperate"
-                resolve_heist_stage(self.state,{p.user_id:p.decision or "cooperate" for p in self.state.active_players});await self.refresh()
+                async with self._decision_lock:
+                    resolve_heist_stage(self.state,{p.user_id:p.decision or "cooperate" for p in self.state.active_players})
+                    if not self.state.finished:self.state.phase="result"
+                await self.refresh()
                 if not self.state.finished:await asyncio.sleep(2.5)
             self.state.finished=True;self.state.phase="finished";self.closed=True;await self.refresh()
         except asyncio.CancelledError:raise
