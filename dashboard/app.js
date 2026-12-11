@@ -68,6 +68,7 @@
     arcadeRooms: [],
     arcadeSettings: [],
     arcadeStudio: [],
+    arcadeAI: [],
     arcadeMissions: {},
     arcadeParty: {},
     arcadeGeo: {},
@@ -6793,6 +6794,27 @@
     studioSelect.addEventListener("change",loadStudio);
     studio.append(el("p",{class:"muted",text:"الألوان والخلفية تخص هذا السيرفر فقط. الجماعية تطبقها في المباراة الجديدة؛ الكلاسيكية عند تحديث اللوحة. قواعد البطولات والعالم لا تتغير."}),studioSelect,studioFields);
     loadStudio();
+    const aiBox=el("div",{class:"gaming-list"});
+    const aiSelect=el("select",{},...state.arcadeAI.map((p,i)=>el("option",{value:String(i),text:({room:"غرف",live:"جماعية",party:"روم"}[p.family])+" · "+(p.family==="party"?state.arcadePartyGames.find(g=>g.key===p.key)?.name:state.arcadeSettings.find(g=>g.key===p.key)?.name||p.key)})));
+    const aiFields=el("div",{});
+    const showAI=()=>{
+      aiFields.replaceChildren();
+      const p=state.arcadeAI[Number(aiSelect.value)];if(!p)return;
+      const enabled=el("input",{type:"checkbox",checked:p.enabled});
+      const maximum=el("input",{type:"number",min:0,max:p.capacity,step:1,value:p.max_bots});
+      const count=el("input",{type:"number",min:0,max:p.capacity,step:1,value:p.default_bots});
+      const level=el("select",{},...([["easy","سهل"],["medium","متوسط"],["hard","صعب"],["mixed","مختلط"]].map(([value,text])=>el("option",{value,text,selected:p.level===value}))));
+      const save=el("button",{class:"btn",type:"button",text:"حفظ سياسة الكمبيوتر",onClick:async()=>{
+        const max=Number(maximum.value),n=Number(count.value);
+        if(!Number.isInteger(max)||!Number.isInteger(n)||n<0||n>max||max>p.capacity)return toast("تحقق من عدد المقاعد");
+        try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/ai`,{family:p.family,key:p.key,enabled:enabled.checked,max_bots:max,default_bots:n,level:level.value});
+          if(!response.ok)return toast("تعذر حفظ الإعدادات");await refreshGaming();
+        }catch(error){toast("تعذر حفظ السياسة");}
+      }});
+      aiFields.append(el("label",{},enabled," السماح بالكمبيوتر"),el("label",{},"أقصى عدد ("+p.capacity+")",maximum),el("label",{},"العدد الافتراضي",count),el("label",{},"الصعوبة",level),save);
+    };
+    aiSelect.addEventListener("change",showAI);
+    aiBox.append(el("p",{class:"muted",text:"الكمبيوتر محلي وشخصياته متنوعة. المباريات معه ودية ولا تمنح تصنيفًا أو عملات. عدد افتراضي صفر يحافظ على المباريات العادية. /game smart للغرف المختلطة، /game party_ai للروم."}),aiSelect,aiFields);showAI();
     const partyEnabled=el("input",{type:"checkbox",checked:state.arcadeParty.enabled!==false});
     const partySeconds=el("input",{type:"number",min:10,max:90,step:1,value:state.arcadeParty.seconds??30});
     const partyRounds=el("input",{type:"number",min:1,max:10,step:1,value:state.arcadeParty.rounds??5});
@@ -6898,6 +6920,7 @@
       card("PRIME ARCADE · غرف الانتظار", rooms),
       card("إدارة مكتبة الألعاب · الأسماء والاختصارات والتفعيل", controls),
       card("PRIME GAME STUDIO · تصميم الألعاب",studio),
+      card("PRIME AI · إدارة الكمبيوتر",aiBox),
       card("PRIME PARTY · ألعاب الروم",party),
       card("GEO HUNT · تخمين الدول",geo),
       card("التحديات اليومية",missions),
@@ -6924,6 +6947,7 @@
         state.arcadeRooms = payload.arcade_rooms || [];
         state.arcadeSettings = payload.arcade_settings || [];
         state.arcadeStudio = payload.arcade_studio || [];
+        state.arcadeAI = payload.arcade_ai || [];
         state.arcadeMissions = payload.arcade_missions || {};
         state.arcadeParty = payload.arcade_party || {};
         state.arcadeGeo = payload.arcade_geo || {};
@@ -11743,6 +11767,7 @@
     state.arcadeRooms = [];
     state.arcadeSettings = [];
     state.arcadeStudio = [];
+    state.arcadeAI = [];
     state.arcadeMissions = {};
     state.arcadeParty = {};
     state.arcadeGeo = {};
@@ -11930,6 +11955,7 @@
       state.arcadeRooms = gaming.arcade_rooms || [];
       state.arcadeSettings = gaming.arcade_settings || [];
       state.arcadeStudio = gaming.arcade_studio || [];
+      state.arcadeAI = gaming.arcade_ai || [];
       state.arcadeMissions = gaming.arcade_missions || {};
       state.arcadeParty = gaming.arcade_party || {};
       state.arcadeGeo = gaming.arcade_geo || {};
