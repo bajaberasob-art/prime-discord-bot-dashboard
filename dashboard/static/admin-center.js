@@ -188,10 +188,10 @@
           const rating = item.average_rating ?? item.avg_rating ?? item.rating;
           line.append(make("strong", "", "عضو " + who),
             make("span", "", number(count) + " تذكرة مغلقة"),
-            make("span", "", rating == null ? "لا يوجد تقييم" : "تقييم " + Number(rating).toFixed(2) + " / 5"),
-            count >= 5 && rating != null && Number(rating) < 3
-              ? make("em", "prime-control-review-flag", "يستحق مراجعة التقييمات")
-              : null);
+            make("span", "", rating == null ? "لا يوجد تقييم" : "تقييم " + Number(rating).toFixed(2) + " / 5"));
+          if (count >= 5 && rating != null && Number(rating) < 3) {
+            line.append(make("em", "prime-control-review-flag", "يستحق مراجعة التقييمات"));
+          }
           staffPanel.append(line);
         });
         renderTemplates(templatesData.templates || [], data.settings_revision);
