@@ -538,10 +538,11 @@ class MusicalChairs(commands.Cog):
             game_message = None
             try:
                 game_file = view._render_file()
+                embed=view._embed();embed.set_image(url=f"attachment://{game_file.filename}")
                 try:
                     game_message = await start_interaction.followup.send(
                         "🎵 بدأت الكراسي الموسيقية! راقب اللوحة وانتظر توقف الموسيقى.",
-                        embed=view._embed(),
+                        embed=embed,
                         file=game_file,
                         view=view,
                         wait=True,
