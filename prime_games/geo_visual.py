@@ -92,7 +92,7 @@ def map_art(location,rows,features,avatars):
     return image_to_file(image,"prime-geo-map.png")
 
 
-def score_art(players,totals,gains,names,avatars,index,count):
+def score_art(players,totals,gains,names,avatars,index,count,*,unanswered=()):
     image=Image.new("RGB",(1200,760),"#15212D");d=ImageDraw.Draw(image)
     d.text((600,45),f"GEO HUNT  /  ROUND {index:02d} OF {count:02d}",font=_font(29,True),fill="#D9E5F1",anchor="mm")
     for i,uid in enumerate(sorted(players,key=lambda u:(-totals[u],u))):
@@ -102,6 +102,9 @@ def score_art(players,totals,gains,names,avatars,index,count):
         avatar_at(image,avatars.get(uid),x+135,y+75,color,92)
         draw_arabic_text(d,(x+135,y+145),names.get(uid,"Player")[:15],font=_font(22,True),fill="#F0F5FA",anchor="mm")
         d.text((x+135,y+195),f"{totals[uid]:,}",font=_font(40,True),fill="#F0F5FA",anchor="mm")
-        d.text((x+135,y+240),f"+{gains.get(uid,0):,}",font=_font(23,True),fill=color,anchor="mm")
+        if uid in unanswered:
+            draw_arabic_text(d,(x+135,y+240),"+0 · لم يجب",font=_font(20,True),fill="#A9B9C9",anchor="mm")
+        else:
+            d.text((x+135,y+240),f"+{gains.get(uid,0):,}",font=_font(23,True),fill=color,anchor="mm")
     d.text((600,727),"TOTAL SCORE  /  ROUND GAIN",font=_font(19),fill="#A9B9C9",anchor="mm")
     return image_to_file(image,"prime-geo-scores.png")

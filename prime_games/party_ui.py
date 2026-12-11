@@ -177,5 +177,5 @@ class PartyMenu(discord.ui.View):
 
 async def open_party_menu(interaction,runtime):
     if interaction.guild_id is None:return await interaction.response.send_message("داخل السيرفر فقط.",ephemeral=True)
-    embed=discord.Embed(title="PRIME PARTY",description="ألعاب مباشرة لكل أعضاء الروم. اختر لعبة للبدء؛ لا يلزم تسجيل مسبق. النقاط مستقلة عن العملات.\n\nGeo Hunt: غرفة من 2–8 لاعبين، تخمين واحد ثم خريطة تكشف المسافات.\nبقية الألعاب: أول إجابة صحيحة تفوز.",color=0x64748B)
+    embed=discord.Embed(title="PRIME PARTY",description="ألعاب مباشرة لكل أعضاء الروم. اختر لعبة للبدء؛ لا يلزم تسجيل مسبق. النقاط مستقلة عن العملات.\n\nGeo Hunt: غرفة من 1–8 لاعبين، تخمين واحد ثم خريطة تكشف المسافات.\nبقية الألعاب: أول إجابة صحيحة تفوز.",color=0x64748B)
     await interaction.response.send_message(embed=embed,view=PartyMenu(runtime,interaction.user.id),ephemeral=True)

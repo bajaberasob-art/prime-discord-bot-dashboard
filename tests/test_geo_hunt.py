@@ -85,3 +85,46 @@ class GeoTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("example",credit)
         self.assertNotIn("test-token",credit)
         self.assertEqual(seen,{"1234"})
+
+
+    async def test_timeout_persists_zero_for_every_unanswered_player(self):
+        from prime_games.party_core import record_round
+        puzzle=Puzzle("?",(),location=("fr","Paris",48.86,2.35,"x"))
+        r=Round(puzzle,100,10,eligible=frozenset({1,2,3}))
+        self.assertTrue(r.accept(1,"فرنسا",11,now=99))
+        self.assertFalse(r.accept(2,"فرنسا",12,now=100))
+        rows=r.results()
+        self.assertEqual(rows[0][:2],(1,1000))
+        self.assertEqual(rows[1:],[(2,0,None,"لم يجب",None,None),(3,0,None,"لم يجب",None,None)])
+        await record_round("timeout",1,1,"geo",rows)
+        async with database.connect() as db:
+            async with db.execute("SELECT user_id,points FROM prime_arcade_party_scores WHERE event_id='timeout' ORDER BY user_id") as cur:
+                self.assertEqual([tuple(row) for row in await cur.fetchall()],[(1,1000),(2,0),(3,0)])
+
+    async def test_solo_lobby_start_and_empty_round_timeout(self):
+        import time
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        import discord
+        from prime_games.geo_runtime import GeoLobby,MIN_PLAYERS,MAX_PLAYERS,wait_for_geo_round
+        self.assertEqual((MIN_PLAYERS,MAX_PLAYERS),(1,8))
+        lobby=GeoLobby(SimpleNamespace(host=42),await geo_settings(1))
+        interaction=SimpleNamespace(response=SimpleNamespace(defer=AsyncMock()),user=SimpleNamespace(id=42,bot=False),message=SimpleNamespace(edit=AsyncMock()))
+        await lobby.change(interaction,"start")
+        self.assertTrue(lobby.ready.is_set())
+        self.assertEqual(lobby.players,[42])
+        lobby.stop()
+        puzzle=Puzzle("?",(),location=("fr","Paris",48.86,2.35,"x"))
+        r=Round(puzzle,time.monotonic()+0.01,10,eligible=frozenset({42}))
+        e=discord.Embed()
+        e.add_field(name="time",value="30")
+        e.add_field(name="guesses",value="0/1")
+        message=SimpleNamespace(edit=AsyncMock())
+        await asyncio.wait_for(wait_for_geo_round(r,message,e),timeout=1)
+        self.assertEqual(r.results(),[(42,0,None,"لم يجب",None,None)])
+
+    async def test_solo_answer_finishes_round_early(self):
+        r=Round(Puzzle("?",(),location=("fr","Paris",48.86,2.35,"x")),100,10,eligible=frozenset({42}))
+        self.assertTrue(r.accept(42,"فرنسا",11,now=1))
+        self.assertTrue(r.event.is_set())
+        self.assertEqual(r.results()[0][:2],(42,1000))

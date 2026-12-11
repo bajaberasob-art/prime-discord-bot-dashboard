@@ -6723,7 +6723,7 @@
     }
     const hints=el("input",{type:"checkbox",checked:state.arcadeGeo.hints!==false});
     const source=el("select",{},el("option",{value:"auto",text:"Mapillary عند توفر المفتاح + Wikimedia احتياطي",selected:state.arcadeGeo.source!=="commons"}),el("option",{value:"commons",text:"Wikimedia Commons فقط",selected:state.arcadeGeo.source==="commons"}));
-    geo.append(el("label",{},hints," السماح بالتلميحات (خصم 25%)"),el("label",{},"مصدر الصور",source),el("p",{class:"muted",text:"2–8 لاعبين · النقاط منفصلة عن العملات · Mapillary يحتاج MAPILLARY_ACCESS_TOKEN في بيئة الاستضافة."}),el("button",{class:"btn",type:"button",text:"حفظ Geo Hunt",onClick:async()=>{
+    geo.append(el("label",{},hints," السماح بالتلميحات (خصم 25%)"),el("label",{},"مصدر الصور",source),el("p",{class:"muted",text:"1–8 لاعبين · يبدأ حتى بلاعب واحد · عدم الإجابة = صفر · النقاط منفصلة عن العملات · Mapillary يحتاج MAPILLARY_ACCESS_TOKEN في بيئة الاستضافة."}),el("button",{class:"btn",type:"button",text:"حفظ Geo Hunt",onClick:async()=>{
       const body={hints:hints.checked,source:source.value};
       for(const [key,{input,min,max}] of Object.entries(geoFields)){
         const value=Number(input.value);

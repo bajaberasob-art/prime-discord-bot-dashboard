@@ -70,7 +70,13 @@ class Round:
                 points=max(0,round(self.geo_max*(1-dist/self.geo_cutoff)))
                 if user in self.hints_used:points=round(points*0.75)
                 rows.append((user,points,dist,label,glat,glon))
-            return sorted(rows,key=lambda row:row[2])
+            rows.sort(key=lambda row:row[2])
+            if self.eligible is not None:
+                # Missing guesses have no real coordinates or distance.
+                # Persist zero explicitly; never place a fake marker at (0,0).
+                rows.extend((uid,0,None,"لم يجب",None,None)
+                            for uid in sorted(self.eligible-self.guesses.keys()))
+            return rows
         return [(self.winner,100,0,"",0,0)] if self.winner is not None else []
 
 
