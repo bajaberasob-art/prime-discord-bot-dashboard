@@ -8,7 +8,7 @@ module adds reusable, server-scoped application forms without replacing those sy
 
 - /application_form_create: administrators choose a name, description, private
   review channel, optional acceptance role, and cooldown. A follow-up modal accepts
-  one question per line.
+  one question per line; longer forms are completed through a multi-step wizard.
 - Question format: Question label | paragraph | required. Supported answer types are
   short, paragraph, choice, yes_no, and attachment_url (a validated HTTP(S) file link); the final token can be required or optional.
   Choice questions add a fourth token with 2–10 semicolon-separated options, e.g.
@@ -25,7 +25,7 @@ module adds reusable, server-scoped application forms without replacing those sy
 - A private review-channel message contains the answers and persistent Accept/Reject
   controls. A successful acceptance can grant the configured role automatically.
 
-Each form supports 1–5 questions because Discord modals have a five-input limit.
+Each form supports 1–25 questions. Discord's five-input modal limit is handled by a multi-step wizard, with no more than five questions shown in each step. Conditional questions whose parent answer was given in an earlier step are shown only when their condition matches. The wizard keeps answers while the interaction is active; if it times out, the member can restart /apply.
 Short/paragraph text, validated choice answers, and yes/no answers are supported. Each server's forms and submissions
 are isolated by guild ID. Submissions are protected against duplicate pending
 requests and optional re-application cooldowns.
