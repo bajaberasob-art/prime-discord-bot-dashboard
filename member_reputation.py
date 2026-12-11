@@ -93,14 +93,19 @@ async def adjust_reputation(guild_id: int, user_id: int, actor_id: int, delta: i
         await db.execute("BEGIN IMMEDIATE")
         try:
             async with db.execute(
-                """SELECT id, user_id, delta, score_after, reason, created_at
+                """SELECT id, user_id, actor_id, delta, score_after, reason, created_at
                    FROM prime_member_reputation_events
                    WHERE guild_id = ? AND idempotency_key = ?""",
                 (gid, key),
             ) as cursor:
                 previous = await cursor.fetchone()
             if previous:
-                if int(previous["user_id"]) != uid or int(previous["delta"]) != change:
+                if (
+                    int(previous["user_id"]) != uid
+                    or int(previous["actor_id"]) != aid
+                    or int(previous["delta"]) != change
+                    or str(previous["reason"]) != clean_reason
+                ):
                     raise ReputationError("مفتاح العملية مستخدم لعملية مختلفة.")
                 await db.commit()
                 return {**dict(previous), "duplicate": True}
