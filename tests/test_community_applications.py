@@ -237,6 +237,25 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
             "pending": 0, "reviewing": 0, "approved": 0, "rejected": 0,
         })
 
+    async def test_conditional_required_question_is_only_required_when_condition_matches(self) -> None:
+        form = await create_application_form(
+            700, "نموذج مشروط", "", 800, None, 0,
+            [
+                {"key": "q1", "label": "هل لديك خبرة؟", "style": "yes_no", "required": True},
+                {"key": "q2", "label": "اشرح خبرتك", "style": "paragraph", "required": True,
+                 "depends_on": "q1", "depends_value": "نعم"},
+            ],
+            100,
+        )
+        skipped = await submit_community_application(
+            700, form["id"], 65, "Applicant", {"q1": "لا", "q2": ""},
+        )
+        self.assertEqual(skipped["answers"]["q2"], "")
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(
+                700, form["id"], 66, "Applicant", {"q1": "نعم", "q2": ""},
+            )
+
     async def test_choice_answers_must_match_configured_options(self) -> None:
         form = await create_application_form(
             700, "اختيار فريق", "", 800, None, 0,
