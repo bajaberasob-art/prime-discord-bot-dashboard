@@ -257,6 +257,7 @@ class Applications(commands.Cog):
             )
             return False
         embed = self.build_application_embed(form, application)
+        message = None
         try:
             message = await channel.send(
                 embed=embed,
@@ -268,10 +269,19 @@ class Applications(commands.Cog):
             )
             if not attached:
                 logger.error("Review message sent but could not persist its ID for application %s", application["id"])
+                try:
+                    await message.edit(view=None)
+                except discord.HTTPException:
+                    logger.exception("Could not disable orphaned review controls for application %s", application["id"])
                 return False
             return True
         except Exception:
             logger.exception("Application %s saved but its review message could not be published", application["id"])
+            if message is not None:
+                try:
+                    await message.edit(view=None)
+                except discord.HTTPException:
+                    logger.exception("Could not disable orphaned review controls for application %s", application["id"])
             return False
 
     @staticmethod
@@ -422,6 +432,11 @@ class Applications(commands.Cog):
         bot_member = interaction.guild.me
         if bot_member is None:
             return await interaction.response.send_message("تعذر التحقق من صلاحيات PRIME.", ephemeral=True)
+        if review_channel.permissions_for(interaction.guild.default_role).view_channel:
+            return await interaction.response.send_message(
+                "قناة المراجعة ظاهرة للجميع. اجعلها خاصة بفريق الإدارة قبل إنشاء النموذج لحماية إجابات المتقدمين.",
+                ephemeral=True,
+            )
         channel_permissions = review_channel.permissions_for(bot_member)
         if not (
             channel_permissions.view_channel

@@ -76,6 +76,12 @@ def register_community_application_routes(
         if not isinstance(channel, discord.TextChannel):
             return json_error(400, "validation", fields={"review_channel_id": "قناة المراجعة غير موجودة أو ليست قناة نصية"})
 
+        if channel.permissions_for(guild.default_role).view_channel:
+            return json_error(
+                400,
+                "validation",
+                fields={"review_channel_id": "قناة المراجعة ظاهرة للجميع؛ اجعلها خاصة بفريق الإدارة لحماية إجابات المتقدمين"},
+            )
         bot_member = getattr(guild, "me", None)
         if bot_member is None:
             return json_error(503, "bot_member_unavailable")
