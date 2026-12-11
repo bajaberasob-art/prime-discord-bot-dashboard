@@ -1,5 +1,6 @@
 """Roulette Royale: a visual, turn-based survival game for PRIME."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
 from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 
@@ -380,7 +381,7 @@ class RouletteRoyaleGame:
             angle = start_angle * (1.0 - eased) + final_angle * eased
             await self._update_board("تدور العجلة... لحظات ويُكشف المستهدف!", angle=angle)
             await asyncio.sleep(SPIN_FRAME_DELAY)
-        await self._update_board(f"توقفت العجلة على <@{target_id}>!", target_id=target_id)
+        await self._update_board(f"توقفت العجلة على {actor_label(target_id)}!", target_id=target_id)
 
     async def _reroll_target(self, target_id: int) -> None:
         if self.finished or target_id not in self.alive_ids:
@@ -389,7 +390,7 @@ class RouletteRoyaleGame:
         self.current_target = target_id
         view = RoyaleTurnView(self, target_id)
         self._turn_view = view
-        await self._update_board(f"الدور ينتقل إلى <@{target_id}>! أمامك {rule_setting(self,'turn_seconds',TURN_SECONDS)} ثانية.",
+        await self._update_board(f"الدور ينتقل إلى {actor_label(target_id)}! أمامك {rule_setting(self,'turn_seconds',TURN_SECONDS)} ثانية.",
                                  target_id=target_id, view=view)
         try:
             await asyncio.wait_for(self._wait_until_turn_resolved(view), timeout=rule_setting(self,'turn_seconds',TURN_SECONDS) + 1)
@@ -421,7 +422,7 @@ class RouletteRoyaleGame:
                 view = RoyaleTurnView(self, target_id)
                 self._turn_view = view
                 await self._update_board(
-                    f"دور <@{target_id}>! أمامك **{rule_setting(self,'turn_seconds',TURN_SECONDS)} ثانية** لاختيار قرارك. "
+                    f"دور {actor_label(target_id)}! أمامك **{rule_setting(self,'turn_seconds',TURN_SECONDS)} ثانية** لاختيار قرارك. "
                     "عدم اتخاذ قرار يعني الطرد تلقائيًا.",
                     target_id=target_id, view=view,
                 )
@@ -454,6 +455,18 @@ class RouletteRoyaleGame:
                 await self.cog._release_game(self)
 
     async def _wait_until_turn_resolved(self, view: RoyaleTurnView) -> None:
+        player=self.players[view.target_id]
+        if is_ai(player.member):
+            await asyncio.sleep(min(response_delay(player.member),rule_setting(self,"turn_seconds",TURN_SECONDS)/2))
+            if not view._claim_decision():return
+            opponents=[uid for uid in self.alive_ids if uid!=view.target_id]
+            shields=[uid for uid in opponents if self.players[uid].shield]
+            allowed=[a for a in ("eliminate","gamble","reverse","pass","shield","breaker") if a not in player.used_skills and (a!="breaker" or shields) and (a!="shield" or not player.shield)]
+            preferred="breaker" if shields and "breaker" in allowed else "shield" if player.member.style=="cautious" and "shield" in allowed else "eliminate"
+            action=choose(player.member,allowed,preferred=preferred) or "timeout"
+            if action=="shield":player.shield=True;player.used_skills.add("shield")
+            await self.resolve_turn(view.target_id,action=action,choice_id=random.choice(shields if action=="breaker" else opponents) if opponents else None)
+            return
         while not view.resolved and not self.finished:
             await asyncio.sleep(0.1)
 
@@ -469,15 +482,15 @@ class RouletteRoyaleGame:
             message = ""
             if action == "timeout":
                 eliminated, broken = apply_eliminations(self.players, [target_id])
-                message = f"⏰ انتهى الوقت! {'انكسر الدرع وأنقذ' if broken else 'تم طرد'} <@{target_id}>."
+                message = f"⏰ انتهى الوقت! {'انكسر الدرع وأنقذ' if broken else 'تم طرد'} {actor_label(target_id)}."
             elif action == "shield":
-                message = f"🛡️ <@{target_id}> فعّل الدرع، وسيصد محاولة طرد واحدة في الجولة القادمة."
+                message = f"🛡️ {actor_label(target_id)} فعّل الدرع، وسيصد محاولة طرد واحدة في الجولة القادمة."
             elif action == "pass":
                 actor.used_skills.add("pass")
                 candidates = [uid for uid in self.alive_ids if uid != target_id]
                 if candidates:
                     self._pending_pass_target = random.choice(candidates)
-                    message = f"تم تمرير العجلة؛ الدور ينتقل إلى <@{self._pending_pass_target}>."
+                    message = f"تم تمرير العجلة؛ الدور ينتقل إلى {actor_label(self._pending_pass_target)}."
                 else:
                     message = "لا يوجد لاعب آخر لإعادة تدوير العجلة."
             elif action == "eliminate":
@@ -487,7 +500,7 @@ class RouletteRoyaleGame:
                 else:
                     actor.used_skills.add("eliminate")
                     eliminated, broken = apply_eliminations(self.players, [choice_id])
-                    message = f"<@{target_id}> اختار إقصاء <@{choice_id}>."
+                    message = f"{actor_label(target_id)} اختار إقصاء {actor_label(choice_id)}."
             elif action == "breaker":
                 if choice_id is None or choice_id not in self.players or not self.players[choice_id].alive or not self.players[choice_id].shield:
                     eliminated, broken = apply_eliminations(self.players, [target_id])
@@ -497,7 +510,7 @@ class RouletteRoyaleGame:
                     self.players[choice_id].shield = False
                     self.players[choice_id].alive = False
                     eliminated = [choice_id]
-                    message = f"كاسر الدروع اخترق درع <@{choice_id}> وأقصاه."
+                    message = f"كاسر الدروع اخترق درع {actor_label(choice_id)} وأقصاه."
             elif action == "gamble":
                 if choice_id is None or choice_id not in self.players or not self.players[choice_id].alive or choice_id == target_id:
                     eliminated, broken = apply_eliminations(self.players, [target_id])
@@ -507,10 +520,10 @@ class RouletteRoyaleGame:
                     if random.random() < 0.5:
                         eliminated, broken = apply_eliminations(self.players, [choice_id])
                         actor.shield = True
-                        message = f"نجحت المقامرة: أُقصي <@{choice_id}> وحصلت على درع."
+                        message = f"نجحت المقامرة: أُقصي {actor_label(choice_id)} وحصلت على درع."
                     else:
                         eliminated, broken = apply_eliminations(self.players, [target_id])
-                        message = f"فشلت المقامرة؛ أُقصي <@{target_id}>."
+                        message = f"فشلت المقامرة؛ أُقصي {actor_label(target_id)}."
             elif action == "chain":
                 if len(self.alive_ids) < 3 or getattr(self, "_fate_pair", None) or choice_id is None or choice_id not in self.players or not self.players[choice_id].alive or choice_id == target_id:
                     message = "🔗 لم يعد هدف الربط متاحًا؛ لم تُستهلك المهارة."
@@ -520,7 +533,7 @@ class RouletteRoyaleGame:
                     actor.used_skills.add("_fate_link")
                     self._fate_pair = (target_id, choice_id)
                     self._fate_round = self.round_number
-                    message = f"🔗 ارتبط مصير <@{target_id}> و<@{choice_id}> في الجولة القادمة."
+                    message = f"🔗 ارتبط مصير {actor_label(target_id)} و{actor_label(choice_id)} في الجولة القادمة."
             elif action == "reverse":
                 actor.used_skills.add("reverse")
                 if random.random() < 0.5:
@@ -532,7 +545,7 @@ class RouletteRoyaleGame:
                     )
                 else:
                     eliminated, broken = apply_eliminations(self.players, [target_id])
-                    message = f"💥 فشلت المقامرة! {'انكسر درعك' if broken else f'تم طرد <@{target_id}>'}."
+                    message = f"💥 فشلت المقامرة! {'انكسر درعك' if broken else f'تم طرد {actor_label(target_id)}'}."
             else:
                 logger.warning("Unknown Roulette Royale action: %s", action)
                 eliminated, broken = apply_eliminations(self.players, [target_id])
