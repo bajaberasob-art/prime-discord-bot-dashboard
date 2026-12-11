@@ -46,7 +46,7 @@ def render_game_cover(key):
     draw_arabic_text(draw,(535,265),game.name,font=_font(28,True),fill=accent,anchor="ra")
     draw.line((100,320,535,320),fill="#35445F",width=2)
     draw.text((100,348),f"{game.min_players}-{game.max_players} PLAYERS",font=_font(20,True),fill="#C9D5ED")
-    draw.text((100,392),f"{game.reward_coins} COINS / WIN",font=_font(20,True),fill=accent)
+    draw.text((100,392),"SERVER REWARD POLICY",font=_font(20,True),fill=accent)
     # Game-specific geometrical artwork.
     if key in {"xo","connect4","memory","crystal"}:
         n=3 if key=="xo" else 4

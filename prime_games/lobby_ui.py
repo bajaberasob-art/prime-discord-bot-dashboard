@@ -41,7 +41,7 @@ def lobby_embed(lobby, *, with_image=True):
     embed = discord.Embed(title=f"PRIME ARCADE | {game.name}", description=f"**{status}** · {len(lobby['players'])}/{lobby['capacity']} لاعب", color=0x7459EF)
     embed.add_field(name="نوع الغرفة", value="بالدعوة · رمز مطلوب" if lobby.get("locked") else "عامة")
     embed.add_field(name="القائد", value=f"<@{lobby['host_id']}>")
-    embed.add_field(name="المكافأة", value=f"{game.reward_coins} عملة للفائز")
+    embed.add_field(name="المكافأة", value="حسب إعدادات السيرفر وقت انتهاء المباراة")
     embed.add_field(name="اللاعبون", value="\n".join(f"<@{uid}>" for uid in lobby["players"]), inline=False)
     embed.set_footer(text="PRIME ARCADE • الغرفة محفوظة • تنتهي بعد 24 ساعة من الخمول")
     if with_image:

@@ -63,7 +63,7 @@ def games_for_category(category: str = "all") -> tuple[GameDefinition, ...]:
     )
 
 
-def build_portal_embed(category: str = "all", game_key: str | None = None) -> discord.Embed:
+def build_portal_embed(category: str = "all", game_key: str | None = None, *, reward_coins=None) -> discord.Embed:
     """Build the portal's live selection summary from the real game registry."""
     games = games_for_category(category)
     if not games:
@@ -94,7 +94,7 @@ def build_portal_embed(category: str = "all", game_key: str | None = None) -> di
     embed.add_field(name="👥 اللاعبون", value=f"{player_count} لاعب", inline=True)
     embed.add_field(
         name="🪙 مكافأة الفوز",
-        value=f"{selected.reward_coins} عملة",
+        value=f"{selected.reward_coins if reward_coins is None else reward_coins} عملة",
         inline=True,
     )
     embed.add_field(
@@ -309,9 +309,11 @@ class ArcadePortalView(discord.ui.View):
 
     async def _refresh_cover(self, interaction):
         from prime_games.arcade_art import render_game_cover
+        from prime_games.rewards import get_reward
+        reward=await get_reward(interaction.guild_id,self.selected_game)
         cover=await asyncio.to_thread(render_game_cover,self.selected_game)
         await interaction.edit_original_response(
-            embed=build_portal_embed(self.category,self.selected_game),
+            embed=build_portal_embed(self.category,self.selected_game,reward_coins=reward),
             attachments=[cover],view=self)
 
     async def _select_opponent(self, interaction: discord.Interaction) -> None:

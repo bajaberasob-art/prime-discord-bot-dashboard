@@ -2618,6 +2618,7 @@ async def api_guild_gaming(req):
     from prime_games.engine import list_active_sessions
     from prime_games.lobbies import list_lobbies
     from prime_games.arcade_settings import game_settings
+    from prime_games.rewards import get_mission_policy
     from prime_games.stats import leaderboard
     from prime_games.cosmetics import shop_catalog
     from prime_games.world import world_enabled
@@ -2646,6 +2647,7 @@ async def api_guild_gaming(req):
             for room in await list_lobbies(guild.id)
         ],
         "arcade_settings": await game_settings(guild.id),
+        "arcade_missions":await get_mission_policy(guild.id),
         "arcade_shop":await shop_catalog(guild.id),
         "arcade_world_enabled":await world_enabled(guild.id),
         "arcade_brackets":[{**row,"player_one_id":str(row["player_one_id"]),"player_two_id":str(row["player_two_id"]),"channel_id":str(row["channel_id"])} for row in await scheduled_brackets(guild.id)],
@@ -2662,6 +2664,30 @@ async def api_arcade_settings(req):
         await set_game_enabled(guild.id,str(body.get("game_key","")),body.get("enabled"))
     except ValueError:
         return json_error(400,"invalid_game_settings")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/reward')
+async def api_arcade_reward(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.rewards import set_reward
+    body=await read_json_body(req)
+    try:
+        await set_reward(guild.id,str(body.get("game_key","")),body.get("coins"))
+    except ValueError:
+        return json_error(400,"invalid_reward")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/missions')
+async def api_arcade_missions(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.rewards import set_mission_policy
+    body=await read_json_body(req)
+    try:
+        await set_mission_policy(guild.id,body.get("match_target"),body.get("win_target"),body.get("match_reward"),body.get("win_reward"))
+    except ValueError:
+        return json_error(400,"invalid_mission_policy")
     return web.json_response({"ok":True})
 
 

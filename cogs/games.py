@@ -28,6 +28,7 @@ from prime_games.portal import ArcadePortalView, build_portal_embed, render_arca
 from prime_games.lobbies import ensure_lobby_schema, create_lobby, bind_lobby_message, list_lobbies, close_lobby_as_manager, quick_join, get_lobby, invite_code
 from prime_games.lobby_ui import ArcadeLobbyView, lobby_embed, room_file, room_lock
 from prime_games.stats import player_stats, leaderboard
+from prime_games.rewards import get_reward,claim_mission
 from prime_games.practice_ui import open_practice
 from prime_games.arcade_art import render_game_cover
 from prime_games.cosmetics import equipped_cosmetic
@@ -302,9 +303,8 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
         description=description,
         color=color,
     )
-    reward_value = registry.get(game_key).reward_coins
     embed.set_footer(
-        text=f"PRIME GAME #{session['id']} • مكافأة الفوز {reward_value} عملة قبل حد الـ24 ساعة"
+        text=f"PRIME GAME #{session['id']} • المكافأة حسب سياسة السيرفر وحد الـ24 ساعة"
     )
     return embed
 
@@ -859,7 +859,7 @@ class Games(commands.Cog):
             view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop,on_world=open_world,on_legacy=open_legacy_library)
             banner=await asyncio.to_thread(render_arcade_banner)
             await interaction.followup.send(
-                embed=build_portal_embed(game_key=view.selected_game),
+                embed=build_portal_embed(game_key=view.selected_game,reward_coins=await get_reward(interaction.guild.id,view.selected_game)),
                 file=banner,
                 view=view,
                 ephemeral=True,
@@ -928,9 +928,14 @@ class Games(commands.Cog):
         for key,label in (("matches","المباريات"),("wins","الانتصارات"),("losses","الخسائر"),("draws","التعادل"),("coins","مكافآت اللعب")):
             embed.add_field(name=label,value=str(stats[key]))
         daily=stats["daily"]
-        embed.add_field(name="تحديات اليوم (UTC)",value=f"أكمل 3 مباريات: {min(daily['matches'],3)}/3\\nحقق فوزاً: {min(daily['wins'],1)}/1".replace("\\n","\n"),inline=False)
+        lines=[]
+        for key,label,metric in (("match","إكمال المباريات","matches"),("win","تحقيق الانتصارات","wins")):
+            target=daily[key+"_target"]
+            status="تم الاستلام" if key in daily["claimed"] else f"{daily[key+'_reward']} عملة" if daily[key+"_reward"] else "دون مكافأة"
+            lines.append(f"{label}: {min(daily[metric],target)}/{target} · {status}")
+        embed.add_field(name="تحديات اليوم (UTC)",value="\n".join(lines)+"\nاستلم المكافآت عبر /game claim_mission",inline=False)
         embed.add_field(name="الإنجازات",value=" · ".join(stats["achievements"]) or "لم تحصل على إنجاز بعد",inline=False)
-        embed.set_footer(text="إحصائيات المحرك المحفوظ • تحديات اليوم بلا مكافأة إضافية")
+        embed.set_footer(text="تحديات المحرك المحفوظ • المكافآت ضمن حد 250 عملة كل 24 ساعة")
         await interaction.followup.send(embed=embed,ephemeral=True)
 
     async def _show_rank(self, interaction: discord.Interaction) -> None:
@@ -1187,6 +1192,18 @@ class Games(commands.Cog):
         if not session or session["guild_id"]!=interaction.guild_id or interaction.user.id not in session["players"] or session["status"]!="finished":
             return await interaction.response.send_message("لا توجد مباراة مكتملة تخصك بهذا الرقم.",ephemeral=True)
         await self._open_room(interaction,session["game_key"])
+
+    @game.command(name="claim_mission",description="استلام مكافأة تحدي PRIME ARCADE اليومي")
+    @app_commands.guild_only()
+    @app_commands.choices(mission=[app_commands.Choice(name="إكمال المباريات",value="match"),app_commands.Choice(name="تحقيق الانتصارات",value="win")])
+    async def claim_daily_mission(self,interaction:discord.Interaction,mission:str) -> None:
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        try:
+            amount=await claim_mission(interaction.guild_id,interaction.user.id,mission)
+            await interaction.followup.send(f"تم إيداع {amount} عملة في محفظتك.",ephemeral=True)
+        except ValueError as error:
+            messages={"already_claimed":"استلمت هذه المكافأة اليوم.","mission_disabled":"لا توجد مكافأة مفعلة لهذا التحدي.","mission_incomplete":"أكمل التحدي أولاً.","daily_cap":"وصلت إلى حد مكافآت اللعب خلال 24 ساعة."}
+            await interaction.followup.send(messages.get(str(error),"تعذر استلام المكافأة."),ephemeral=True)
 
     @game.command(name="world",description="مواجهة عالمية خاصة مع لاعب من سيرفر آخر")
     @app_commands.guild_only()

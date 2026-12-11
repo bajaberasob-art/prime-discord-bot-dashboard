@@ -2,6 +2,7 @@
 from database import connect
 from prime_games.registry import registry
 from prime_games.legacy_library import LEGACY_GAMES,catalog_rows
+from prime_games.rewards import reward_for
 
 
 async def ensure_settings_table(db):
@@ -23,8 +24,8 @@ async def game_settings(guild_id):
     async with connect() as db:
         async with db.execute("SELECT game_key,enabled FROM prime_arcade_game_settings WHERE guild_id=?",(guild_id,)) as cur:
             overrides={row[0]:bool(row[1]) for row in await cur.fetchall()}
-    durable=[{"key":game.key,"name":game.name,"enabled":overrides.get(game.key,True),
-             "min_players":game.min_players,"max_players":game.max_players,"reward_coins":game.reward_coins,"runtime":"durable"}
+        durable=[{"key":game.key,"name":game.name,"enabled":overrides.get(game.key,True),
+             "min_players":game.min_players,"max_players":game.max_players,"reward_coins":await reward_for(db,guild_id,game.key),"runtime":"durable"}
             for game in registry.all()]
     return durable+[{**row,"enabled":overrides.get(row["key"],True)} for row in catalog_rows()]
 

@@ -67,6 +67,7 @@
     gameSessions: [],
     arcadeRooms: [],
     arcadeSettings: [],
+    arcadeMissions: {},
     arcadeShop: [],
     arcadeWorldEnabled: false,
     arcadeBrackets: [],
@@ -6676,11 +6677,41 @@
           await refreshGaming();
         } catch(error) {toast("تعذر حفظ الإعداد");}
       }});
+      const rewardInput=el("input",{type:"number",min:0,max:100,step:1,value:game.reward_coins??0,"aria-label":"مكافأة الفوز"});
+      const rewardSave=el("button",{class:"btn",type:"button",text:"حفظ المكافأة",onClick:async()=>{
+        try{
+          const coins=Number(rewardInput.value);
+          if(rewardInput.value.trim()===""||!Number.isInteger(coins)||coins<0||coins>100)return toast("المكافأة من 0 إلى 100");
+          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/reward`,{game_key:game.key,coins});
+          if(!response.ok)return toast("تعذر حفظ المكافأة");
+          await refreshGaming();
+        }catch(error){toast("تعذر حفظ المكافأة");}
+      }});
       controls.append(el("article",{class:"overview-panel gaming-card"},
         arcadeBanner(game.key, game.name),
         el("h3",{text:game.name}),
-        el("p",{class:"muted",text:`${game.min_players}–${game.max_players} لاعب · ${game.runtime==="realtime"?"محرك لحظي":game.reward_coins+" عملة"} · ${game.enabled?"مفعلة":"معطلة"}`}),toggle));
+        el("p",{class:"muted",text:`${game.min_players}–${game.max_players} لاعب · ${game.runtime==="realtime"?"محرك لحظي":game.reward_coins+" عملة"} · ${game.enabled?"مفعلة":"معطلة"}`}),toggle,game.runtime==="durable"?el("div",{},el("label",{}, "مكافأة الفوز",rewardInput),rewardSave):null));
     });
+    const missions=el("div",{class:"gaming-list"});
+    const missionInputs={};
+    for(const [key,label,min,max,def] of [["match_target","عدد المباريات المطلوب",1,20,3],["win_target","عدد الانتصارات المطلوب",1,10,1],["match_reward","مكافأة تحدي المباريات",0,50,0],["win_reward","مكافأة تحدي الانتصارات",0,50,0]]){
+      const input=el("input",{type:"number",min,max,step:1,value:state.arcadeMissions[key]??def});
+      missionInputs[key]={input,min,max};
+      missions.append(el("label",{},el("span",{text:label}),input));
+    }
+    missions.append(el("p",{class:"muted",text:"الصفر يعطل المكافأة. التحديات تتجدد عند منتصف الليل UTC، والحد المشترك 250 عملة لكل لاعب خلال 24 ساعة. تسري سياسة المكافأة على نتيجة المباراة وقت انتهائها."}),el("button",{class:"btn",type:"button",text:"حفظ التحديات",onClick:async()=>{
+      const body={};
+      for(const [key,{input,min,max}] of Object.entries(missionInputs)){
+        const value=Number(input.value);
+        if(input.value.trim()===""||!Number.isInteger(value)||value<min||value>max)return toast("تحقق من قيم التحديات");
+        body[key]=value;
+      }
+      try{
+        const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/missions`,body);
+        if(!response.ok)return toast("تعذر حفظ التحديات");
+        await refreshGaming();
+      }catch(error){toast("تعذر حفظ التحديات");}
+    }}));
     const shop=el("div",{class:"gaming-list"});
     state.arcadeShop.forEach(item=>{
       const price=el("input",{type:"number",min:0,max:10000,value:item.price});
@@ -6715,7 +6746,8 @@
     return el("section", { id: "view-gaming", class: "gaming-view" },
       arcadeBanner("hero", "PRIME ARCADE"),
       card("PRIME ARCADE · غرف الانتظار", rooms),
-      card("مكتبة الألعاب · التحكم بالتفعيل", controls),
+      card("مكتبة الألعاب · التفعيل والمكافآت", controls),
+      card("التحديات اليومية",missions),
       card("متجر مظاهر PRIME ARCADE",shop),
       card("البطولات · التأهل الآلي",brackets),
       card("المنافسات العالمية",el("p",{class:"muted",text:"معطل افتراضياً. المواجهات خاصة بلا شات أو كشف للسيرفرات."}),el("button",{class:"btn",type:"button",text:state.arcadeWorldEnabled?"تعطيل البحث العالمي":"تفعيل البحث العالمي",onClick:async()=>{try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/world`,{enabled:!state.arcadeWorldEnabled});if(!response.ok)return toast("تعذر حفظ السياسة");await refreshGaming();}catch(error){toast("تعذر حفظ السياسة");}}})),
@@ -6738,6 +6770,7 @@
         state.gameSessions = payload.games || [];
         state.arcadeRooms = payload.arcade_rooms || [];
         state.arcadeSettings = payload.arcade_settings || [];
+        state.arcadeMissions = payload.arcade_missions || {};
         state.arcadeShop = payload.arcade_shop || [];
         state.arcadeWorldEnabled = Boolean(payload.arcade_world_enabled);
         state.arcadeBrackets = payload.arcade_brackets || [];
@@ -11551,6 +11584,7 @@
     state.gameSessions = [];
     state.arcadeRooms = [];
     state.arcadeSettings = [];
+    state.arcadeMissions = {};
     state.arcadeShop = [];
     state.arcadeWorldEnabled = false;
     state.arcadeBrackets = [];
@@ -11732,6 +11766,7 @@
       state.gameSessions = gaming.games || [];
       state.arcadeRooms = gaming.arcade_rooms || [];
       state.arcadeSettings = gaming.arcade_settings || [];
+      state.arcadeMissions = gaming.arcade_missions || {};
       state.arcadeShop = gaming.arcade_shop || [];
       state.arcadeWorldEnabled = Boolean(gaming.arcade_world_enabled);
       state.arcadeBrackets = gaming.arcade_brackets || [];

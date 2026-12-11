@@ -13,10 +13,10 @@ from prime_games.arcade_settings import ensure_settings_table, is_enabled
 from prime_games.cosmetics import ensure_cosmetics_schema
 from prime_games.world import ensure_world_schema
 from prime_games.tournament_bridge import ensure_tournament_link_schema,advance_linked_bracket
+from prime_games.rewards import ensure_reward_schema,reward_for,remaining_budget,MAX_DAILY_GAME_REWARD_COINS
 
 logger = logging.getLogger("PrimeGames")
 
-MAX_DAILY_GAME_REWARD_COINS = 250
 GAME_SESSION_MAX_IDLE_HOURS = 72
 
 
@@ -24,6 +24,7 @@ async def ensure_game_schema() -> None:
     """Create additive game tables in PRIME's existing SQLite database."""
     async with connect() as db:
         await ensure_settings_table(db)
+        await ensure_reward_schema(db)
         await ensure_cosmetics_schema(db)
         await ensure_world_schema(db)
         await ensure_tournament_link_schema(db)
@@ -352,22 +353,10 @@ async def apply_action(
 
         reward = 0
         reward_capped = False
-        if transition.winner_id is not None and game.reward_coins:
-            async with db.execute(
-                """
-                SELECT COALESCE(SUM(amount), 0)
-                FROM prime_game_reward_claims
-                WHERE guild_id = ? AND user_id = ?
-                  AND created_at >= datetime('now', '-24 hours')
-                """,
-                (session["guild_id"], int(transition.winner_id)),
-            ) as cur:
-                paid_last_24h = int((await cur.fetchone())[0] or 0)
-            remaining_daily_budget = max(
-                0,
-                MAX_DAILY_GAME_REWARD_COINS - paid_last_24h,
-            )
-            payout = min(int(game.reward_coins), remaining_daily_budget)
+        configured_reward=await reward_for(db,session["guild_id"],game.key)
+        if transition.winner_id is not None and configured_reward:
+            remaining_daily_budget=await remaining_budget(db,session["guild_id"],int(transition.winner_id))
+            payout=min(configured_reward,remaining_daily_budget)
             reward_cur = await db.execute(
                 """
                 INSERT OR IGNORE INTO prime_game_reward_claims
@@ -398,7 +387,7 @@ async def apply_action(
                     (session["guild_id"], int(transition.winner_id), payout),
                 )
                 reward = payout
-            reward_capped = payout < int(game.reward_coins)
+            reward_capped = payout < configured_reward
 
         bracket_advanced=False
         if finished and transition.winner_id is not None:
