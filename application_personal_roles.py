@@ -35,7 +35,10 @@ def safe_sale_role(role, bot_member):
 
 
 async def provision_personal_role(guild, application, reviewer_id):
-    from community_applications_store import ApplicationStoreError, record_personal_role
+    from community_applications_store import ApplicationStoreError, get_community_application, record_personal_role
+    application = await get_community_application(guild.id, application["id"])
+    if not application or application["status"] != "reviewing" or int(application["reviewed_by"]) != int(reviewer_id) or application["service_kind_snapshot"] != "personal_role":
+        raise ApplicationStoreError("الطلب لم يعد تحت مراجعتك.")
     name, color = validate_personal_role(application["answers"])
     bot_member = guild.me
     if bot_member is None or not bot_member.guild_permissions.manage_roles:
