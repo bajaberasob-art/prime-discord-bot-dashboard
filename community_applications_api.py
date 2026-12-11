@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import logging
+import re
 from typing import Any, Callable
 
 import discord
@@ -209,8 +210,10 @@ def register_community_application_routes(
                 if not any(getattr(child, "custom_id", None) == "prime:applications:catalog:v1"
                            for row in msg.components for child in row.children):
                     continue
-                title = msg.embeds[0].title if msg.embeds else ""
-                messages.append({"id": str(msg.id), "title": title or "لوحة الخدمات", "url": msg.jump_url})
+                embed = msg.embeds[0] if msg.embeds else None
+                messages.append({"id": str(msg.id), "title": (embed.title if embed else None) or "لوحة الخدمات",
+                                 "description": (embed.description if embed else None) or "",
+                                 "color": f"#{embed.colour.value:06x}" if embed and embed.colour else "#5865F2", "url": msg.jump_url})
             return web.json_response({"messages": messages})
         except discord.HTTPException:
             return json_error(503, "messages_unavailable")
@@ -329,7 +332,7 @@ def register_community_application_routes(
             title = str(body.get("title") or "").strip()
             description = str(body.get("description") or "").strip()
             color = str(body.get("color") or "#5865F2")
-            if len(title) > 256 or len(description) > 4096 or not __import__("re").fullmatch(r"#[0-9a-fA-F]{6}", color):
+            if len(title) > 256 or len(description) > 4096 or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
                 return json_error(400, "invalid_panel_design")
             if title:
                 embed.title = title
@@ -620,7 +623,7 @@ def register_community_application_routes(
                 return json_error(409, "information_request_unavailable")
             try:
                 member = guild.get_member(int(application["user_id"])) or await guild.fetch_member(int(application["user_id"]))
-                await member.send(f"مطلوب معلومات إضافية للطلب #{application_id} في {guild.name}:\n{str(body['message'])[:500]}\nرد من داخل السيرفر عبر /application_reply.",
+                await member.send(f"مطلوب معلومات إضافية للطلب #{application_id} في {guild.name}:\n{str(body['message'])[:500]}\nرد من داخل السيرفر عبر /services application_reply.",
                                   allowed_mentions=discord.AllowedMentions.none())
             except (discord.HTTPException, TimeoutError):
                 pass
