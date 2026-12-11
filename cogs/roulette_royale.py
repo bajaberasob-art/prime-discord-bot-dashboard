@@ -1,5 +1,6 @@
 """Roulette Royale: a visual, turn-based survival game for PRIME."""
 from __future__ import annotations
+from prime_games.studio import studio_method
 
 import asyncio
 import logging
@@ -313,6 +314,7 @@ class RouletteRoyaleGame:
             else:
                 self.avatars[result[0]] = result[1]
 
+    @studio_method
     def _render(self, target_id: int | None = None, angle: float = 0, obscure: bool = False) -> discord.File:
         if self.finished and len(self.alive_ids) == 1:
             image = render_royale_victory(
@@ -660,6 +662,8 @@ class RouletteRoyale(commands.Cog):
                     )
                     return
                 game = RouletteRoyaleGame(self, members)
+                from prime_games.studio import profile as load_studio
+                game.studio_profile=await load_studio(guild_id,"roulette_royale")
                 game.guild_id = guild_id
                 self.active_games[guild_id] = game
             game_message = None
