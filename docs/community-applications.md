@@ -58,3 +58,13 @@ and the PRIME dashboard's visual form builder and review queue.
 Existing tickets,
 welcome settings, CAPTCHA settings, roles, Profile, and Rank remain on their
 current implementations.
+
+
+## Reviewer workflow extensions
+
+- Reviewers can be assigned to an active application from the dashboard. The assigned reviewer must be a current guild member with Administrator or Manage Server permission.
+- Each authorized reviewer can save a private 1–5 score and internal feedback. Scores are stored per reviewer and never shown in the applicant-facing result message.
+- Staff can schedule an interview with an ISO-8601 date/time, location or meeting link, and private notes. Scheduled interviews can be marked completed or cancelled.
+- The workflow panel shows reviewer scores, interview entries, and a per-application audit trail.
+- Application statistics are calculated from the full guild-scoped table, not only the visible queue page. Approval rate is based on decided applications (approved + rejected).
+- The new workflow data is stored in additive tables; existing submissions and form history are preserved.
