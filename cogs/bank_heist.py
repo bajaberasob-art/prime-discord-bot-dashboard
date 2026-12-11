@@ -239,7 +239,8 @@ class BankHeist(commands.Cog):
                 self.active_games[gid]=game
             try:
                 f=game.render_file()
-                try:message=await start_interaction.followup.send("🏦 بدأت عملية السرقة! اتخذ قرارك السري في كل مرحلة.",embed=game.embed(),file=f,view=game.control_view,wait=True)
+                embed=game.embed();embed.set_image(url=f"attachment://{f.filename}")
+                try:message=await start_interaction.followup.send("🏦 بدأت عملية السرقة! اتخذ قرارك السري في كل مرحلة.",embed=embed,file=f,view=game.control_view,wait=True)
                 finally:f.close()
                 await game.start(message)
             except Exception:await self._release_game(game);raise
