@@ -1,5 +1,6 @@
 """Visual multiplayer UNO for PRIME Discord servers."""
 from __future__ import annotations
+from prime_games.studio_rules import setting as rule_setting
 
 import asyncio
 import logging
@@ -418,6 +419,9 @@ class UNOGameView(discord.ui.View):
         await interaction.response.send_message(f"**أوراقك الخاصة**\n{cards or 'لا توجد أوراق.'}\n\nالأخضر يعني ورقة قابلة للعب.", view=view, ephemeral=True)
 
     async def _swap_callback(self, interaction: discord.Interaction):
+        if not rule_setting(self,"swap",True):
+            await interaction.response.send_message("التبديل معطل في هذه المباراة.",ephemeral=True)
+            return
         try:
             self.state.swap_card(int(interaction.user.id))
         except ValueError:
@@ -589,6 +593,9 @@ class VisualUNO(commands.Cog):
             game = UNOGameView(self, state, {})
             from prime_games.studio import profile as load_studio
             game.studio_profile=await load_studio(guild_id,"uno_visual")
+            game.timeout=rule_setting(game,"idle_seconds",UNO_SECONDS*10)
+            for item in game.children:
+                if item.custom_id=="uno:swap":item.disabled=not rule_setting(game,"swap",True)
             async with self.lock:
                 if guild_id in self.games:
                     await lobby_interaction.followup.send("توجد مباراة UNO نشطة بالفعل.", ephemeral=True)
