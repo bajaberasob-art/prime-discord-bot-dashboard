@@ -157,6 +157,7 @@ async def create_session(
     channel_id: int,
     game_key: str,
     players: list[int],
+    xo_mode: str | None = None,
 ) -> dict[str, Any]:
     """Create a durable session; attach_message binds it to its Discord message."""
     game = registry.get(game_key)
@@ -168,7 +169,13 @@ async def create_session(
     if any(value <= 0 for value in clean_players):
         raise ValueError("invalid_player_id")
 
-    state = game.initial_state(clean_players)
+    if xo_mode is not None:
+        if game.key != "xo":
+            raise ValueError("invalid_xo_mode")
+        from prime_games.xo_tactical import initial_state
+        state = initial_state(xo_mode)
+    else:
+        state = game.initial_state(clean_players)
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
         if not await is_enabled(db, guild_id, game.key):
