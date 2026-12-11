@@ -1843,7 +1843,7 @@ class Community(commands.Cog):
                                                  intake_data, notify=itx.response.send_message)
 
     async def open_ticket_for_member(self, guild, member, source_channel, category, subject, details,
-                                     intake_data=None, *, notify, reuse_existing=False):
+                                     intake_data=None, *, notify, reuse_existing=False, service_request=None):
         if await is_ticket_user_blacklisted(guild.id, member.id):
             return await notify(
                 "⛔ لا يمكنك فتح تذكرة حالياً. تواصل مع إدارة السيرفر إذا كنت ترى أن هذا بالخطأ.",
@@ -1932,6 +1932,16 @@ class Community(commands.Cog):
                 ephemeral=True,
             )
         embed = self._ticket_embed(ticket)
+        if service_request is not None:
+            embed.title = "🎫 تذكرة متابعة الخدمة"
+            icon = getattr(guild, "icon", None)
+            if icon:
+                embed.set_author(name=guild.name, icon_url=str(icon.url))
+                embed.set_thumbnail(url=str(icon.url))
+            else:
+                embed.set_author(name=guild.name)
+            embed.add_field(name="طلب الخدمة", value=f"#{int(service_request)} · تم القبول", inline=False)
+            embed.set_footer(text="PRIME • مركز الخدمات")
         if category.get("welcome_msg"):
             embed.add_field(
                 name="رسالة القسم",
