@@ -556,7 +556,7 @@ class Applications(commands.Cog):
             ])
         def safe_csv_cell(value: Any) -> str:
             text = "" if value is None else str(value)
-            if text.startswith(("=", "+", "-", "@", "\\t", "\\r")):
+            if text.lstrip(" \t\r\n")[:1] in {"=", "+", "-", "@"}:
                 return "'" + text
             return text
 
