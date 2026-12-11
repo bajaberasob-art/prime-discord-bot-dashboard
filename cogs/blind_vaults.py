@@ -63,36 +63,8 @@ def resolve_auction_round(players,state,vault):
     return {"winner_id":p.user_id,"vault":vault,"content":kind,"bid":bid,"payout":gain,"multiplier":state.multiplier}
 
 def render_vault_board(players,*,round_number,current_bid,leader_id,seconds_left,result=None,avatars=None):
-    im=create_luxury_canvas(1200,790,"BLIND VAULTS AUCTION • مزاد الخزائن الغامضة","الجولة {}".format(round_number),accent=RED if seconds_left<=3 else PURPLE)
-    d=ImageDraw.Draw(im)
-    for v,(x,y) in zip(VAULTS,[(65,160),(455,160),(845,160)]):
-        glow=RED if result and result.get("vault")==v and result.get("content")=="trap" else "#d4af65" if result and result.get("vault")==v and result.get("content")=="legendary" else PURPLE
-        draw_glow_panel(im,(x,y,x+285,y+275),outline="#475569",glow=glow);d=ImageDraw.Draw(im)
-        d.rounded_rectangle((x+25,y+30,x+260,y+225),radius=18,fill="#1d2637",outline="#9aa8bf",width=6)
-        d.rounded_rectangle((x+45,y+48,x+240,y+207),radius=12,fill="#111827",outline="#4b5563",width=3)
-        d.ellipse((x+120,y+100,x+165,y+145),fill="#f7c76a",outline="#fff1b8",width=3)
-        d.rounded_rectangle((x+139,y+110,x+150,y+165),radius=4,fill="#f7c76a")
-        draw_arabic_text(d,(x+142,y+250),"الخزنة {}".format(v),font=_font(23,True),fill=WHITE,anchor="mm")
-        if result and result.get("vault")==v:
-            kind=result["content"];label="✨ ذهب متناثر!" if kind=="legendary" else "مكسب عادي" if kind=="normal" else "💥 انفجار ودخان!"
-            draw_arabic_text(d,(x+142,y+15),label,font=_font(17,True),fill=glow,anchor="mm")
-    draw_glow_panel(im,(45,470,1155,590),outline="#29324a",glow=RED if seconds_left<=3 else CYAN);d=ImageDraw.Draw(im)
-    draw_arabic_text(d,(1100,495),"⏱ وقت المزاد",font=_font(19,True),fill=WHITE,anchor="ra")
-    draw_progress_bar(d,(100,520,1080,553),seconds_left,maximum=10,track="#351c2b",fill=RED if seconds_left<=3 else CYAN,radius=12)
-    draw_arabic_text(d,(90,505),"{:.1f}s".format(max(0,seconds_left)),font=_font(17,True),fill=RED if seconds_left<=3 else CYAN)
-    leader=next((p for p in players if p.user_id==leader_id),None)
-    draw_glow_panel(im,(45,610,1155,750),outline="#6b542b",glow="#f7c76a");d=ImageDraw.Draw(im)
-    draw_arabic_text(d,(1100,640),"أعلى مزايدة",font=_font(19,True),fill="#f7c76a",anchor="ra")
-    draw_arabic_text(d,(820,690),"$"+format(current_bid,","),font=_font(32,True),fill=WHITE,anchor="mm")
-    if leader:
-        av=(avatars or {}).get(leader.user_id)
-        if av:draw_status_avatar(im,av,(90,650),60,status="alive");d=ImageDraw.Draw(im)
-        draw_arabic_text(d,(175,685),leader.name[:24],font=_font(20,True),fill=WHITE)
-    else:draw_arabic_text(d,(175,685),"لم تبدأ المزايدة",font=_font(19,True),fill=MUTED)
-    if result:
-        kind=result.get("content");label="كنز أسطوري ×{}".format(result.get("multiplier",3)) if kind=="legendary" else "خزنة آمنة +20%" if kind=="normal" else "فخ! خسرت المبلغ و3 نقاط"
-        draw_arabic_text(d,(600,780),label,font=_font(17,True),fill=RED if kind=="trap" else GREEN,anchor="mm")
-    return im
+    from prime_games.eclipse_phase4 import vaults
+    return vaults(players,round_number=round_number,current_bid=current_bid,leader_id=leader_id,seconds_left=seconds_left,result=result,avatars=avatars)
 
 class VaultAuctionView(discord.ui.View):
     def __init__(self,g):
@@ -153,7 +125,10 @@ class BlindVaultsGame:
             self.round.withdrawn.add(uid)
             if self.round.leader_id==uid:self.round.leader_id=None;self.round.current_bid=0;self.round.chosen_vault=None
             self.event.set()
-    def file(self,t=10):return image_to_file(render_vault_board(self.players,round_number=self.round_number,current_bid=self.round.current_bid,leader_id=self.round.leader_id,seconds_left=t,result=self.result,avatars=self.avatars),"prime-blind-vaults.png")
+    def file(self,t=10):
+        from prime_games.eclipse_multiplayer import frame_file
+        image=render_vault_board(self.players,round_number=self.round_number,current_bid=self.round.current_bid,leader_id=self.round.leader_id,seconds_left=t,result=self.result,avatars=self.avatars)
+        return frame_file(image,"prime-blind-vaults.png",victory=bool(self.round.resolved and self.result and self.result.get("content")=="legendary"))
     def embed(self):
         leader=next((p for p in self.players if p.user_id==self.round.leader_id),None)
         if self.round.resolved and self.result:
@@ -164,7 +139,8 @@ class BlindVaultsGame:
     async def refresh(self,t=10):
         if not self.message:return
         f=self.file(t)
-        try:await self.message.edit(embed=self.embed(),attachments=[f],view=None if self.round.resolved or self.finished else self.view)
+        embed=self.embed();embed.set_image(url=f"attachment://{f.filename}")
+        try:await self.message.edit(embed=embed,attachments=[f],view=None if self.round.resolved or self.finished else self.view)
         except discord.HTTPException:logger.warning("Could not refresh vault board",exc_info=True)
         finally:f.close()
     async def start(self,msg):
