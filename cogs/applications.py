@@ -12,7 +12,8 @@ from discord.ext import commands, tasks
 
 from application_auto_assignment import assign_service_request, process_auto_assignments
 from application_review_permissions import may_review_application
-from application_role_expiry import safe_subscription_role, process_role_expiries
+from application_role_expiry import safe_subscription_role
+from application_personal_roles import provision_personal_role, safe_sale_role, process_role_expiries
 from application_ticket_actions import process_ticket_actions
 from application_event_embeds import publish_service_event, retry_due_service_events, send_service_decision_dm
 
@@ -752,6 +753,8 @@ class Applications(commands.Cog):
                 return await interaction.edit_original_response(
                     content="تعذر القبول: رتبة القبول غير صالحة أو أعلى من رتبة PRIME أو تنقص البوت صلاحية إدارة الرتب."
                 )
+            if application.get("service_kind_snapshot") == "role_sale" and not safe_sale_role(role, bot_member):
+                return await interaction.edit_original_response(content="رتبة البيع غير آمنة أو غير قابلة للإدارة.")
             if application.get("duration_days_snapshot") and not safe_subscription_role(role, bot_member):
                 return await interaction.edit_original_response(content="رتبة الاشتراك غير مناسبة أو إدارية.")
             target_member = guild.get_member(int(application["user_id"]))
@@ -775,6 +778,8 @@ class Applications(commands.Cog):
 
         role_added = False
         try:
+            if decision == "approved" and application.get("service_kind_snapshot") == "personal_role":
+                role, target_member = await provision_personal_role(guild, application, member.id)
             if role is not None and target_member is not None and role not in target_member.roles:
                 await target_member.add_roles(role, reason=f"PRIME application #{application_id} approved")
                 role_added = True
