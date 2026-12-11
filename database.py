@@ -10074,6 +10074,67 @@ async def get_active_tickets(guild_id: int) -> list[dict[str, Any]]:
             return [_ticket_row(dict(row)) for row in await cur.fetchall()]
 
 
+async def get_tickets_due_auto_close(
+    guild_id: int,
+    idle_minutes: int,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """List tickets waiting for the member beyond the configured idle window."""
+    minutes = max(1, min(10080, int(idle_minutes)))
+    safe_limit = max(1, min(1000, int(limit)))
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """
+            SELECT * FROM tickets
+            WHERE guild_id = ?
+              AND status = 'waiting_user'
+              AND waiting_since IS NOT NULL
+              AND datetime(waiting_since) <= datetime('now', ?)
+            ORDER BY datetime(waiting_since) ASC, id ASC
+            LIMIT ?
+            """,
+            (int(guild_id), f"-{minutes} minutes", safe_limit),
+        ) as cur:
+            return [_ticket_row(dict(row)) for row in await cur.fetchall()]
+
+
+async def close_ticket_if_idle(
+    guild_id: int,
+    ticket_id: int,
+    closed_by: int,
+    idle_minutes: int,
+    reason: str,
+) -> dict[str, Any] | None:
+    """Atomically close only if the ticket is still waiting for its member."""
+    minutes = max(1, min(10080, int(idle_minutes)))
+    async with connect(aiosqlite.Row) as db:
+        cursor = await db.execute(
+            """
+            UPDATE tickets
+            SET status = 'closed',
+                closed_at = CURRENT_TIMESTAMP,
+                closed_by = ?,
+                close_reason = ?
+            WHERE guild_id = ? AND id = ?
+              AND status = 'waiting_user'
+              AND waiting_since IS NOT NULL
+              AND datetime(waiting_since) <= datetime('now', ?)
+            RETURNING *
+            """,
+            (
+                int(closed_by),
+                str(reason or "")[:1000],
+                int(guild_id),
+                int(ticket_id),
+                f"-{minutes} minutes",
+            ),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        await db.commit()
+    return _ticket_row(dict(row)) if row else None
+
+
 async def claim_ticket(
     guild_id: int,
     ticket_id: int,

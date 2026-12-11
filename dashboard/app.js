@@ -71,6 +71,7 @@
       scrims: [],
       dropdown: { config: {}, categories: [] },
     },
+    communityApplicationsCleanup: null,
     broadcast: {
       history: [],
       draft: {
@@ -396,13 +397,14 @@
   }
   async function writeApi(url, body, retry = true) {
     try {
+      const multipart = body instanceof FormData;
       const options = {
         method: "POST",
         headers: {
-          "Content-Type": "application/json",
+          ...(multipart ? {} : {"Content-Type": "application/json"}),
           "X-CSRF-Token": state.session.csrf,
         },
-        body: JSON.stringify(body),
+        body: multipart ? body : JSON.stringify(body),
       };
       let response = await api(url, options);
       if (response.status === 403 && retry) {
@@ -712,6 +714,8 @@
   }
   const viewLabels = {
     overview: { label: "نظرة عامة", icon: "⌂", hint: "مركز القيادة" },
+    controlCenter: { label: "مركز الإدارة", icon: "▦", hint: "PRIME Control Center" },
+    reputation: { label: "سمعة الأعضاء", icon: "✧", hint: "Member Reputation" },
     tickets: { label: "التذاكر", icon: "▣", hint: "Help Desk" },
     gaming: { label: "السكريمات", icon: "◉", hint: "Gaming Ops" },
     subscriptions: { label: "الاشتراكات", icon: "◈", hint: "Subscription Control" },
@@ -728,6 +732,7 @@
     leveling: { label: "المستويات", icon: "✦", hint: "Levels" },
     economy: { label: "الاقتصاد", icon: "◌", hint: "Economy" },
     community: { label: "المجتمع", icon: "◎", hint: "Community" },
+    applications: { label: "التقديمات", icon: "▤", hint: "Applications" },
     ai: { label: "الذكاء الاصطناعي", icon: "✧", hint: "AI Tools" },
     talk: { label: "Talk", icon: "◉", hint: "محادثة PRIME" },
     appearance: { label: "المظهر الشخصي", icon: "◐", hint: "Personal Theme" },
@@ -905,9 +910,12 @@
       navButton("security"),
       navButton("moderation"),
       navButton("analytics"),
+      navButton("controlCenter"),
+      navButton("reputation"),
       navButton("leveling"),
       navButton("economy"),
       navButton("community"),
+      navButton("applications"),
       navButton("ai"),
       navButton("talk"),
       navButton("appearance"),
@@ -919,7 +927,7 @@
     const moreButton = el(
       "button",
       {
-         class: `nav-item ${["onboarding", "gaming", "subscriptions", "clan", "security", "moderation", "analytics", "leveling", "economy", "community", "ai", "talk", "appearance", "settings", "backup", "system", "tempVoice", "interactiveInfo"].includes(state.activeView) ? "active" : ""}`,
+         class: `nav-item ${["onboarding", "gaming", "subscriptions", "clan", "security", "moderation", "analytics", "controlCenter", "reputation", "leveling", "economy", "community", "applications", "ai", "talk", "appearance", "settings", "backup", "system", "tempVoice", "interactiveInfo"].includes(state.activeView) ? "active" : ""}`,
         type: "button",
         "aria-expanded": "false",
         onClick: () => {
@@ -10874,6 +10882,18 @@
       state.aiControlCleanup();
       state.aiControlCleanup = null;
     }
+    if (typeof state.communityApplicationsCleanup === "function") {
+      state.communityApplicationsCleanup();
+      state.communityApplicationsCleanup = null;
+    }
+    if (typeof state.adminCenterCleanup === "function") {
+      state.adminCenterCleanup();
+      state.adminCenterCleanup = null;
+    }
+    if (typeof state.reputationCleanup === "function") {
+      state.reputationCleanup();
+      state.reputationCleanup = null;
+    }
     main.replaceChildren();
     if (state.newer) {
       const n = el("div", {
@@ -10896,6 +10916,20 @@
     const view = state.activeView;
     document.body.classList.toggle("leveling-route", view === "leveling");
     if (view === "overview") main.append(enhancedOverviewView());
+    else if (view === "controlCenter") {
+      const host = el("section", { id: "view-control-center" });
+      main.append(host);
+      if (!state.guild) host.append(el("div", { class: "notice", text: "اختر سيرفرًا لفتح مركز الإدارة." }));
+      else if (!window.PrimeAdminCenter?.mount) host.append(el("div", { class: "notice", text: "تعذر تحميل مركز الإدارة." }));
+      else state.adminCenterCleanup = window.PrimeAdminCenter.mount(host, { guildId: String(state.guild.id), api, writeApi, readJson, toast });
+    }
+    else if (view === "reputation") {
+      const host = el("section", { id: "view-member-reputation" });
+      main.append(host);
+      if (!state.guild) host.append(el("div", { class: "notice", text: "اختر سيرفرًا لإدارة سمعة الأعضاء." }));
+      else if (!window.PrimeMemberReputation?.mount) host.append(el("div", { class: "notice", text: "تعذر تحميل وحدة سمعة الأعضاء." }));
+      else state.reputationCleanup = window.PrimeMemberReputation.mount(host, { guildId: String(state.guild.id), api, writeApi, readJson, toast });
+    }
     else if (view === "tickets") main.append(ticketsViewNextGen());
     else if (view === "commands") main.append(commandsView());
     else if (view === "gaming") main.append(gamingView());
@@ -10942,6 +10976,25 @@
         });
       } else {
         host.append(el("p", { class: "notice", text: "اختر سيرفرًا لفتح إعدادات الرومات المؤقتة." }));
+      }
+    }
+    else if (view === "applications") {
+      const host = el("section", { id: "view-community-applications", class: "prime-applications-view" });
+      main.append(host);
+      if (!state.guild) {
+        host.append(el("div", { class: "notice", role: "status", text: "اختر سيرفرًا أولًا حتى تتمكن من إدارة التقديمات." }));
+      } else if (!window.PrimeCommunityApplications?.mount) {
+        host.append(el("div", { class: "notice", role: "alert", text: "تعذّر تحميل وحدة إدارة التقديمات. حدّث الصفحة وحاول مجدداً." }));
+      } else {
+        state.communityApplicationsCleanup = window.PrimeCommunityApplications.mount(host, {
+          guildId: String(state.guild.id),
+          api,
+          writeApi,
+          readJson,
+          toast,
+          channels: Array.isArray(state.meta?.channels) ? state.meta.channels : [],
+          roles: Array.isArray(state.meta?.roles) ? state.meta.roles : [],
+        });
       }
     }
     else if (view === "onboarding") main.append(onboardingView());

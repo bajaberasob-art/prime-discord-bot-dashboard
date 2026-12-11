@@ -1,0 +1,389 @@
+.prime-applications-view {
+  display: grid;
+  gap: 22px;
+  width: 100%;
+  color: var(--text, #e8edf6);
+}
+.prime-app-intro {
+  display: grid;
+  gap: 8px;
+  padding: 4px 2px 8px;
+}
+.prime-app-kicker {
+  color: var(--muted, #8a96ab);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+.prime-app-intro h1 {
+  margin: 0;
+  font-size: clamp(25px, 3vw, 34px);
+  letter-spacing: -.035em;
+}
+.prime-app-intro p,
+.prime-app-description,
+.prime-app-section-line p {
+  margin: 0;
+  color: var(--muted, #929db0);
+  line-height: 1.7;
+  font-size: 13px;
+}
+.prime-app-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.prime-app-metric,
+.prime-app-panel,
+.prime-app-card,
+.prime-app-empty {
+  border: 1px solid var(--border, rgba(148, 163, 184, .16));
+  border-radius: 17px;
+  background: var(--surface, rgba(15, 23, 42, .65));
+}
+.prime-app-metric {
+  display: grid;
+  gap: 8px;
+  padding: 17px 18px;
+}
+.prime-app-metric span {
+  color: var(--muted, #929db0);
+  font-size: 12px;
+}
+.prime-app-metric strong {
+  font-size: 25px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.prime-app-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(300px, .88fr);
+  align-items: start;
+  gap: 16px;
+}
+.prime-app-panel {
+  min-width: 0;
+  padding: 20px;
+}
+.prime-app-panel-head,
+.prime-app-card-head,
+.prime-app-section-line,
+.prime-app-question-head,
+.prime-app-toolbar,
+.prime-app-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.prime-app-panel-head {
+  margin-bottom: 18px;
+}
+.prime-app-panel-head h2,
+.prime-app-section-line h3 {
+  margin: 4px 0 0;
+  font-size: 17px;
+}
+.prime-app-counter {
+  color: var(--muted, #929db0);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.prime-app-field {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  margin-bottom: 13px;
+}
+.prime-app-field-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text, #e8edf6);
+}
+.prime-app-input,
+.prime-app-textarea,
+.prime-app-select {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  border: 1px solid var(--border, rgba(148, 163, 184, .2));
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--surfaceAlt, rgba(2, 6, 23, .55));
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.prime-app-textarea {
+  resize: vertical;
+  min-height: 68px;
+}
+.prime-app-input:focus,
+.prime-app-textarea:focus,
+.prime-app-select:focus {
+  border-color: var(--primary, #6ea8ff);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary, #6ea8ff) 16%, transparent);
+}
+.prime-app-hint {
+  color: var(--muted, #929db0);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.prime-app-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+}
+.prime-app-form-grid .prime-app-field:last-child {
+  grid-column: 1 / -1;
+}
+.prime-app-section-line {
+  margin: 10px 0 12px;
+}
+.prime-app-section-line p {
+  margin-top: 3px;
+  font-size: 11px;
+}
+.prime-app-question-list,
+.prime-app-list,
+.prime-app-answers {
+  display: grid;
+  gap: 10px;
+}
+.prime-app-question-row {
+  display: grid;
+  gap: 9px;
+  border: 1px solid var(--border, rgba(148, 163, 184, .15));
+  border-radius: 12px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--surfaceAlt, #111827) 60%, transparent);
+}
+.prime-app-question-index {
+  font-size: 12px;
+}
+.prime-app-question-options {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.prime-app-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted, #929db0);
+  font-size: 12px;
+}
+.prime-app-check input {
+  accent-color: var(--primary, #6ea8ff);
+}
+.prime-app-button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 8px 13px;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 750;
+  cursor: pointer;
+  transition: transform .16s ease, filter .16s ease, border-color .16s ease;
+}
+.prime-app-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+.prime-app-button:disabled {
+  opacity: .42;
+  cursor: not-allowed;
+}
+.prime-app-button.primary {
+  background: var(--primary, #426ee8);
+}
+.prime-app-button.secondary {
+  color: var(--text, #e8edf6);
+  background: var(--surfaceAlt, rgba(51, 65, 85, .45));
+  border-color: var(--border, rgba(148, 163, 184, .2));
+}
+.prime-app-button.success {
+  background: #167c55;
+}
+.prime-app-button.danger {
+  background: #a83343;
+}
+.prime-app-button.quiet {
+  min-height: 32px;
+  padding: 5px 9px;
+  color: var(--muted, #aab4c4);
+  background: transparent;
+  border-color: var(--border, rgba(148, 163, 184, .16));
+}
+.prime-app-button.quiet.danger {
+  color: #ff8f9c;
+}
+.prime-app-card {
+  display: grid;
+  gap: 12px;
+  padding: 15px;
+}
+.prime-app-card h3 {
+  margin: 4px 0 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.prime-app-description {
+  font-size: 12px;
+}
+.prime-app-status {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 5px 9px;
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, .12);
+  font-size: 10px;
+  font-weight: 800;
+}
+.prime-app-status.enabled,
+.prime-app-status.approved {
+  color: #8ce2ba;
+  background: rgba(22, 163, 74, .13);
+}
+.prime-app-status.disabled,
+.prime-app-status.rejected {
+  color: #ff9aa7;
+  background: rgba(220, 38, 38, .13);
+}
+.prime-app-status.pending {
+  color: #f2cf89;
+  background: rgba(217, 145, 32, .13);
+}
+.prime-app-status.reviewing {
+  color: #9ac9ff;
+  background: rgba(59, 130, 246, .13);
+}
+.prime-app-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 14px;
+  color: var(--muted, #929db0);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.prime-app-meta span {
+  overflow-wrap: anywhere;
+}
+.prime-app-queue-panel {
+  display: grid;
+  gap: 12px;
+}
+.prime-app-filter {
+  width: auto;
+  min-width: 145px;
+}
+.prime-app-answer {
+  border-inline-start: 2px solid var(--primary, #6ea8ff);
+  padding-inline-start: 10px;
+}
+.prime-app-answer strong {
+  font-size: 12px;
+}
+.prime-app-answer p {
+  margin: 4px 0 0;
+  color: var(--muted, #c1cbd9);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prime-app-actions {
+  justify-content: flex-start;
+  padding-top: 4px;
+  border-top: 1px solid var(--border, rgba(148, 163, 184, .12));
+}
+.prime-app-empty {
+  padding: 18px;
+  color: var(--muted, #929db0);
+  font-size: 12px;
+  text-align: center;
+}
+@media (max-width: 960px) {
+  .prime-app-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 620px) {
+  .prime-app-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .prime-app-panel {
+    padding: 14px;
+  }
+  .prime-app-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .prime-app-form-grid .prime-app-field:last-child {
+    grid-column: auto;
+  }
+  .prime-app-panel-head,
+  .prime-app-toolbar,
+  .prime-app-section-line {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .prime-app-filter {
+    width: 100%;
+  }
+  .prime-app-actions {
+    flex-direction: column;
+  }
+  .prime-app-actions .prime-app-button {
+    width: 100%;
+  }
+}
+
+.prime-app-workflow {
+  margin-top: 16px;
+  border-top: 1px solid var(--border, rgba(148,163,184,.2));
+  padding-top: 12px;
+}
+.prime-app-workflow > summary {
+  cursor: pointer;
+  color: var(--text, inherit);
+  font-weight: 700;
+  padding: 8px 0;
+}
+.prime-app-workflow-body { display: grid; gap: 14px; padding-top: 12px; }
+.prime-app-workflow-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.prime-app-workflow-history {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface-muted, rgba(148,163,184,.08));
+  overflow-wrap: anywhere;
+}
+.prime-app-workflow-history p,
+.prime-app-workflow-history small { margin: 0; color: var(--muted, #94a3b8); }
+@media (max-width: 640px) {
+  .prime-app-workflow-controls { grid-template-columns: 1fr; }
+}
+
+.prime-app-interview-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.prime-app-interview-row p { flex: 1 1 100%; }
+
+.prime-app-ai-review{margin-top:12px;padding:14px;border:1px solid rgba(125,211,252,.24);border-radius:14px;background:rgba(14,165,233,.07);white-space:pre-wrap;line-height:1.8}.prime-app-ai-review:empty{display:none}.prime-app-ai-review strong{display:block;color:#7dd3fc;margin-bottom:6px}.prime-app-ai-review p{margin:0;overflow-wrap:anywhere}.prime-app-ai-review small{display:block;margin-top:10px;color:var(--muted,#9baac0)}.prime-app-ai-review.is-loading{opacity:.7}

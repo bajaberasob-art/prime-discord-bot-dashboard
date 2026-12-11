@@ -20,6 +20,7 @@ from database import (
     wal_checkpoint_loop,
 )
 from profile_store_db import ensure_profile_store_schema
+from community_applications_store import ensure_community_application_schema
 from cogs.utilities import dynamic_prefix
 import prime_ai_intelligence
 import prime_ai_persistence
@@ -231,6 +232,7 @@ class EnterpriseBot(commands.Bot):
         try:
             await init_db()
             await ensure_profile_store_schema()
+            await ensure_community_application_schema()
             from prime_games.engine import ensure_game_schema
             await ensure_game_schema()
             await prime_ai_intelligence.ensure_schema()
@@ -291,6 +293,10 @@ class EnterpriseBot(commands.Bot):
             "cogs.uno_visual",
             "cogs.roulette_royale",
             "cogs.community",
+            "cogs.community_events",
+            "cogs.community_reports",
+            "prime_operations_automation",
+            "cogs.applications",
             "cogs.announcement_reactions",
             "cogs.interactive_info_panel",
             "cogs.ai_tools",
@@ -339,19 +345,27 @@ class EnterpriseBot(commands.Bot):
             from cogs.rank_commands import publish_rank_commands
             from cogs.profile import publish_profile_command
             from cogs.subscription_commands import publish_subscription_commands
-            from command_registration import publish_command_groups
+            from command_registration import (
+                PRIME_SELECTIVE_COMMANDS,
+                publish_command_groups,
+            )
 
             await publish_rank_commands(self, guild=self.sync_guild)
             await publish_profile_command(self, guild=self.sync_guild)
             await publish_subscription_commands(self, guild=self.sync_guild)
-            # Broad sync is intentionally disabled by default; explicitly upsert
-            # the new game/tournament groups and the standalone visual game command
-            # so unrelated Discord commands stay untouched.
-            await publish_command_groups(
+            # Broad sync stays disabled by default. Explicitly upsert every
+            # supported feature command while preserving unrelated remote
+            # commands already registered in Discord.
+            published = await publish_command_groups(
                 self,
-                ("game", "tournament", "mafia", "musical_chairs", "roulette_royale", "uno_visual", "buckshot", "bank_heist", "blind_vaults", "connect4_power"),
+                PRIME_SELECTIVE_COMMANDS,
                 guild=self.sync_guild,
             )
+            if not published:
+                logger.error(
+                    "[COMMAND_SYNC] One or more PRIME selective commands were not "
+                    "published; inspect the missing local command and registration logs."
+                )
 
         self.rotate_status.start()
         self._is_initialized = True

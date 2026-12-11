@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from command_registration import publish_command_groups
+from command_registration import PRIME_SELECTIVE_COMMANDS, publish_command_groups
 
 
 class FakeCommand:
@@ -62,6 +62,16 @@ def payload(name, description, *, options=None):
 
 
 class CommandRegistrationTests(unittest.IsolatedAsyncioTestCase):
+    def test_selective_allowlist_includes_community_application_event_and_report_commands(self):
+        expected = {
+            "apply", "application_form_create", "application_forms",
+            "application_form_toggle", "applications_pending", "application_view",
+            "applications_export", "event_create", "events", "event_cancel",
+            "event_reward", "report_member", "reports_pending", "report_view",
+        }
+        self.assertTrue(expected.issubset(set(PRIME_SELECTIVE_COMMANDS)))
+        self.assertEqual(len(PRIME_SELECTIVE_COMMANDS), len(set(PRIME_SELECTIVE_COMMANDS)))
+
     def make_bot(self, local, remote):
         bot = SimpleNamespace(application_id=12345, http=FakeHTTP())
         bot.tree = FakeTree(

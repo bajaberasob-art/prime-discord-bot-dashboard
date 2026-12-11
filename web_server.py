@@ -1024,7 +1024,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v70";
+    return """const CACHE = "prime-dashboard-shell-v74";
 const STATIC = [
   "./",
   "./static/app.css?v=level-card-media-upload-1",
@@ -1039,10 +1039,15 @@ const STATIC = [
   "./static/interactive-info-panel.js?v=iip-4",
   "./static/welcome-editor.css?v=welcome-editor-15",
   "./static/welcome-editor.js?v=welcome-editor-15",
+  "./static/community-applications.css?v=community-apps-3",
+  "./static/community-applications.js?v=community-apps-3",
+  "./static/admin-center.css?v=prime-control-center-3",
+  "./static/admin-center.js?v=prime-control-center-8",
+  "./static/member-reputation.js?v=prime-reputation-3",
   "./static/leveling-card-assets.css?v=phase7",
   "./static/ai-control.js?v=prime-ai-free-provider-1",
   "./static/ai-magic-island.js?v=prime-ai-usage-1",
-  "./static/app.js?v=prime-card-anime-cinematic-2",
+  "./static/app.js?v=prime-control-center-2",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -6676,12 +6681,20 @@ async def static_asset(req):
         "interactive-info-panel.js": "application/javascript",
         "welcome-editor.css": "text/css",
         "welcome-editor.js": "application/javascript",
+        "community-applications.css": "text/css",
+        "community-applications.js": "application/javascript",
+        "admin-center.css": "text/css",
+        "admin-center.js": "application/javascript",
+        "member-reputation.js": "application/javascript",
         "app.js": "application/javascript",
         "profile-store-admin.js": "application/javascript",
     }
     if name not in types:
         raise web.HTTPNotFound()
     asset = DASHBOARD_DIR / name
+    if not asset.is_file():
+        # New modular dashboard assets may be stored under dashboard/static/.
+        asset = DASHBOARD_DIR / "static" / name
     if not asset.is_file():
         raise web.HTTPNotFound()
     return web.Response(text=asset.read_text("utf-8"), content_type=types[name], charset="utf-8")
@@ -7300,6 +7313,40 @@ register_public_leaderboard_routes(
 async def start_web_server(bot):
     global bot_ref
     bot_ref = bot
+    from community_applications_api import register_community_application_routes
+    register_community_application_routes(
+        routes,
+        authorize=authorize,
+        read_json_body=read_json_body,
+        json_error=json_error,
+        logger=logger,
+        ai_session_getter=lambda: getattr(bot_ref, "session", None) if bot_ref else None,
+    )
+    import member_reputation
+    from member_reputation_api import register_routes as register_member_reputation_routes
+    from prime_admin_center import register_routes as register_admin_center_routes
+
+    await member_reputation.ensure_schema()
+    register_member_reputation_routes(
+        routes,
+        authorize=authorize,
+        read_json_body=read_json_body,
+        json_error=json_error,
+    )
+    register_admin_center_routes(
+        routes,
+        authorize=authorize,
+        json_error=json_error,
+        management_check=live_management_grant,
+    )
+    import guild_templates
+    guild_templates.register_routes(
+        routes,
+        authorize=authorize,
+        read_json_body=read_json_body,
+        json_error=json_error,
+    )
+    await guild_templates.ensure_schema()
     from profile_store_admin import register_profile_store_admin_routes
     register_profile_store_admin_routes(routes, authorize, read_json_body)
     from profile_store_public import register_profile_store_public_routes
