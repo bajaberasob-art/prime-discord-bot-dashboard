@@ -37,7 +37,7 @@ async def process_ticket_actions(bot, guild_id=None, application_id=None):
             ticket = await community.open_ticket_for_member(
                 guild, member, None, category, f"PRIME service #{app['id']}",
                 f"تم قبول طلب الخدمة {app['form_name']} (#{app['id']}).",
-                notify=notify, reuse_existing=True,
+                notify=notify, reuse_existing=True, service_request=app["id"],
             )
             if ticket:
                 status, ticket_id, error = "done", int(ticket["id"]), ""
