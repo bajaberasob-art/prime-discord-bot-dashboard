@@ -58,7 +58,7 @@ class PartyRuntime:
             return await interaction.notify("وصلت الفعاليات إلى حد التشغيل.")
         from prime_games.ai_policy import policy as ai_policy
         config=await ai_policy(interaction.guild_id,"party",game)
-        count=config["default_bots"] if bot_count is None else bot_count
+        count=(config["default_bots"] if config["enabled"] else 0) if bot_count is None else bot_count
         level=level or config["level"]
         from prime_games.computer_seats import LEVELS
         if type(count) is not int or not 0<=count<=config["max_bots"] or (count and not config["enabled"]) or level not in LEVELS:return await interaction.notify("عدد أو مستوى الكمبيوتر غير مسموح.")
