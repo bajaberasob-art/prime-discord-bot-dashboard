@@ -35,6 +35,7 @@ from community_applications_store import (
     confirm_application_payment,
     rate_service_experience,
     register_approval_vote,
+    service_payment_quote,
     queue_overdue_service_alerts,
     is_service_blocked,
     add_application_message,
@@ -317,7 +318,8 @@ class ApplicationSubmissionModal(discord.ui.Modal):
                 interaction.user.id,
                 interaction.user.display_name,
                 answers,
-                expected_payment=self.form.get("service", {}).get("payment", {"method": "free"}),
+                expected_payment=self.form.get("_payment_quote", self.form.get("service", {}).get("payment", {"method": "free"})),
+                coupon=self.form.get("_coupon", ""),
                 expected_questions=[q for q in self.form["questions"] if q["key"] != PAYMENT_REFERENCE_KEY],
             )
         except ApplicationStoreError as error:
@@ -361,30 +363,41 @@ class ApplicationServiceButton(discord.ui.Button):
         if await is_service_blocked(interaction.guild_id, interaction.user.id):
             return await interaction.response.send_message("لا يمكنك استخدام خدمات هذا السيرفر حالياً.", ephemeral=True)
         draft = await get_application_draft(interaction.guild_id, self.form_id, interaction.user.id)
-        payment = form.get("service", {}).get("payment", {"method": "free"})
-        if payment["method"] != "free":
-            form = {**form, "questions": submission_questions(form)}
-            draft.pop(PAYMENT_REFERENCE_KEY, None)  # Never reuse an old payment reference automatically.
-            details = f"السعر: {payment['amount']} {payment['currency']}\n{payment['instructions']}"
-            if payment.get("url"):
-                details += "\nرابط دفع خارجي يحدده مسؤول السيرفر: " + payment["url"]
-            details += "\nلا ترسل بيانات البطاقة أو كلمة المرور. يلزم تحقق الإدارة من رقم العملية."
-            return await interaction.response.send_message(
-                details, view=ApplicationSubmissionWizardView(form, answers=draft), ephemeral=True,
-                allowed_mentions=discord.AllowedMentions.none(), suppress_embeds=True,
-            )
-        if draft:
-            return await interaction.response.send_message(
-                "عندك مسودة محفوظة. أكملها من حيث توقفت.",
-                view=ApplicationSubmissionWizardView(form, answers=draft), ephemeral=True,
-            )
-        if len(form["questions"]) > 5:
-            return await interaction.response.send_message(
-                f"هذا النموذج يتكون من {len(form['questions'])} سؤالاً موزعة على خطوات. اضغط للبدء.",
-                view=ApplicationSubmissionWizardView(form),
-                ephemeral=True,
-            )
-        await interaction.response.send_modal(ApplicationSubmissionModal(form))
+        await open_service_submission(interaction, form, draft)
+
+
+async def open_service_submission(interaction, form, draft, coupon=""):
+    try:
+        payment = service_payment_quote(form, coupon)
+    except ApplicationStoreError as error:
+        return await interaction.response.send_message(str(error), ephemeral=True)
+    if payment["method"] != "free":
+        form = {**form, "questions": submission_questions(form), "_payment_quote": payment, "_coupon": coupon}
+        draft.pop(PAYMENT_REFERENCE_KEY, None)  # Never reuse an old payment reference automatically.
+        details = f"السعر: {payment['amount']} {payment['currency']}\n{payment['instructions']}"
+        if payment.get("discount_percent"):
+            details += f"\nخصم {payment['discount_percent']}% · السعر السابق {payment['original_amount']}"
+        elif form["service"].get("promotion", {}).get("code"):
+            details += f"\nإذا عندك كوبون استخدم /service_coupon مع رقم الخدمة {form['id']} قبل الدفع."
+        if payment.get("url"):
+            details += "\nرابط دفع خارجي يحدده مسؤول السيرفر: " + payment["url"]
+        details += "\nلا ترسل بيانات البطاقة أو كلمة المرور. يلزم تحقق الإدارة من رقم العملية."
+        return await interaction.response.send_message(
+            details, view=ApplicationSubmissionWizardView(form, answers=draft), ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(), suppress_embeds=True,
+        )
+    if draft:
+        return await interaction.response.send_message(
+            "عندك مسودة محفوظة. أكملها من حيث توقفت.",
+            view=ApplicationSubmissionWizardView(form, answers=draft), ephemeral=True,
+        )
+    if len(form["questions"]) > 5:
+        return await interaction.response.send_message(
+            f"هذا النموذج يتكون من {len(form['questions'])} سؤالاً موزعة على خطوات. اضغط للبدء.",
+            view=ApplicationSubmissionWizardView(form),
+            ephemeral=True,
+        )
+    await interaction.response.send_modal(ApplicationSubmissionModal(form))
 
 
 class ApplicationFormsView(discord.ui.View):
@@ -462,8 +475,11 @@ class ApplicationFormsView(discord.ui.View):
                 details += f"\nالهدف الزمني للمراجعة: {service['sla_hours']} ساعة"
             if conditions:
                 details += f"\nالشروط: {conditions}"
-            payment = service.get("payment", {"method": "free"})
+            payment = service_payment_quote(form)
             details += "\nمجانية" if payment["method"] == "free" else f"\nالسعر: {payment['amount']} {payment['currency']}"
+            if payment.get("discount_percent"):
+                details += f" · خصم {payment['discount_percent']}%"
+            details += f"\nمعرّف الخدمة: {form['id']}"
             embed.add_field(name=f"{service.get('icon', '📋')} {name[:240]}", value=details[:1000], inline=False)
         page_forms = self._page_forms()
         if len(page_forms) == 1 and page_forms[0].get("service", {}).get("banner"):
@@ -798,6 +814,17 @@ class Applications(commands.Cog):
         matches = [form for form in forms if search in " ".join([form["name"], form.get("description",""), form.get("service",{}).get("category","")]).casefold()]
         catalog = ApplicationFormsView(matches, guild_id=interaction.guild_id, user_id=interaction.user.id)
         await interaction.edit_original_response(embed=catalog.embed(), view=catalog)
+
+    @app_commands.command(name="service_coupon", description="فتح خدمة مدفوعة باستخدام كوبون قبل الدفع")
+    @app_commands.guild_only()
+    async def service_coupon(self, interaction: discord.Interaction, service_id: int, coupon: str) -> None:
+        form = await get_application_form(interaction.guild_id, service_id)
+        if not form or not form["enabled"] or form["service"]["availability"] != "open":
+            return await interaction.response.send_message("الخدمة غير متاحة.", ephemeral=True)
+        if await is_service_blocked(interaction.guild_id, interaction.user.id):
+            return await interaction.response.send_message("لا يمكنك استخدام خدمات هذا السيرفر حالياً.", ephemeral=True)
+        draft = await get_application_draft(interaction.guild_id, service_id, interaction.user.id)
+        await open_service_submission(interaction, form, draft, coupon)
 
     @app_commands.command(name="service_rate", description="تقييم تجربتك بعد إغلاق الطلب")
     @app_commands.guild_only()

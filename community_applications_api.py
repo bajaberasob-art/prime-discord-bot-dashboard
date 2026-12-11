@@ -77,6 +77,15 @@ def _validate_event_channels(guild, service, bot_member):
             raise ApplicationStoreError("تحقق من صلاحيات البوت في قناة الإشعار.")
 
 
+def _serialize_service_form(form):
+    """Preserve Discord snowflakes through JavaScript and JSON backups."""
+    result = dict(form)
+    for key in ("guild_id", "review_channel_id", "accepted_role_id", "created_by"):
+        if result.get(key) is not None:
+            result[key] = str(result[key])
+    return result
+
+
 def _safe_csv_cell(value: Any) -> str:
     text = "" if value is None else str(value)
     if text.lstrip(" \t\r\n")[:1] in {"=", "+", "-", "@"}:
@@ -148,7 +157,7 @@ def register_community_application_routes(
         _, guild = await authorize(req)
         try:
             forms = await get_application_forms(guild.id)
-            return web.json_response({"forms": forms})
+            return web.json_response({"forms": [_serialize_service_form(form) for form in forms]})
         except Exception:
             logger.exception("Application forms read failed in guild %s", guild.id)
             return json_error(500, "application_forms_unavailable")
@@ -257,7 +266,7 @@ def register_community_application_routes(
                 created_by=int(session["id"]),
                 enabled=body.get("enabled") is not False,
             )
-            return web.json_response({"ok": True, "form": form}, status=201)
+            return web.json_response({"ok": True, "form": _serialize_service_form(form)}, status=201)
         except (TypeError, ValueError, ApplicationStoreError) as error:
             return json_error(400, "validation", fields={"form": str(error)})
         except Exception:
@@ -330,7 +339,7 @@ def register_community_application_routes(
                 questions=body.get("questions"),
                 service=body.get("service"),
             )
-            return web.json_response({"ok": True, "form": form})
+            return web.json_response({"ok": True, "form": _serialize_service_form(form)})
         except (TypeError, ValueError, ApplicationStoreError) as error:
             return json_error(400, "validation", fields={"form": str(error)})
         except Exception:
@@ -355,7 +364,7 @@ def register_community_application_routes(
         if not changed:
             return json_error(404, "application_form_not_found")
         form = await get_application_form(guild.id, form_id)
-        return web.json_response({"ok": True, "form": form})
+        return web.json_response({"ok": True, "form": _serialize_service_form(form)})
 
     @routes.get("/api/guild/{guild_id}/applications")
     @routes.get("/api/guilds/{guild_id}/applications")

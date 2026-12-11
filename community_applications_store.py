@@ -179,6 +179,25 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
             url = ""
         normalized_payment.update(amount=format(Decimal(amount).normalize(), "f"), currency=currency,
                                   instructions=instructions, url=url)
+    promotion = raw.get("promotion") or {}
+    if not isinstance(promotion, dict):
+        raise ApplicationStoreError("إعدادات العرض غير صالحة.")
+    discount = int(promotion.get("percent") or 0)
+    code = str(promotion.get("code") or "").strip().upper()
+    ends_at = str(promotion.get("ends_at") or "").strip()
+    if not 0 <= discount <= 90 or (code and not re.fullmatch(r"[A-Z0-9_-]{1,30}", code)):
+        raise ApplicationStoreError("الخصم من صفر إلى 90% ورمز الكوبون أحرف إنجليزية أو أرقام.")
+    if discount and method == "free":
+        raise ApplicationStoreError("الخصم مخصص للخدمات المدفوعة.")
+    if ends_at:
+        try:
+            ends = datetime.fromisoformat(ends_at.replace("Z", "+00:00"))
+            if ends.tzinfo is None:
+                raise ValueError()
+            ends_at = ends.astimezone(timezone.utc).isoformat()
+        except ValueError:
+            raise ApplicationStoreError("حدد وقت انتهاء العرض مع المنطقة الزمنية.") from None
+    promotion = {"percent": discount, "code": code, "ends_at": ends_at}
     featured = bool(raw.get("featured", False))
     availability = str(raw.get("availability") or "open")
     if availability not in {"open", "paused"}:
@@ -199,9 +218,28 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
     ticket_category = str(raw.get("ticket_category") or "").strip()
     if ticket_category and not re.fullmatch(r"[a-zA-Z0-9_-]{1,60}", ticket_category):
         raise ApplicationStoreError("مفتاح تصنيف التذكرة غير صالح.")
-    return {"ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
+    return {"promotion": promotion, "ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
             "capacity": capacity, "banner": banner, "icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
             "payment": normalized_payment, "notifications": normalize_event_notifications(raw.get("notifications"))}
+
+
+def service_payment_quote(form: dict[str, Any], coupon: str = "", *, now=None) -> dict[str, Any]:
+    payment = dict(form["service"]["payment"])
+    promotion = form["service"].get("promotion") or {}
+    percent = int(promotion.get("percent") or 0)
+    expected_code = promotion.get("code") or ""
+    coupon = str(coupon or "").strip().upper()
+    active = percent > 0 and payment["method"] != "free"
+    if promotion.get("ends_at"):
+        active = active and (now or datetime.now(timezone.utc)) < datetime.fromisoformat(promotion["ends_at"])
+    if coupon and (not active or not expected_code or coupon != expected_code):
+        raise ApplicationStoreError("الكوبون غير صالح أو انتهى العرض.")
+    if active and (not expected_code or coupon == expected_code):
+        original = Decimal(payment["amount"])
+        discounted = max(Decimal("0.01"), (original * Decimal(100-percent) / Decimal(100)).quantize(Decimal("0.01")))
+        payment.update(amount=format(discounted.normalize(), "f"), original_amount=payment["amount"],
+                       discount_percent=percent, coupon=coupon)
+    return payment
 
 
 PAYMENT_REFERENCE_KEY = "prime_payment_reference"
@@ -688,6 +726,7 @@ async def submit_community_application(
     answers: dict[str, str],
     *, expected_payment: dict[str, Any] | None = None,
     expected_questions: list[dict[str, Any]] | None = None,
+    coupon: str = "",
 ) -> dict[str, Any]:
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
@@ -716,7 +755,7 @@ async def submit_community_application(
                     raise ApplicationStoreError("نفدت الكمية المتاحة لهذه الخدمة.")
             if expected_questions is not None and expected_questions != form["questions"]:
                 raise ApplicationStoreError("تم تعديل الأسئلة. افتح الخدمة من جديد.")
-            payment = form["service"]["payment"]
+            payment = service_payment_quote(form, coupon)
             if expected_payment is not None and expected_payment != payment:
                 raise ApplicationStoreError("تغيرت شروط الدفع. افتح الخدمة مجدداً وتواصل مع الإدارة إن كنت قد دفعت.")
             paid = payment["method"] != "free"

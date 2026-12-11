@@ -225,6 +225,10 @@
       formEditor.banner.value = form.service?.banner || "";
       formEditor.approvalsRequired.value = String(form.service?.approvals_required || 1);
       formEditor.loadTicketCategories(form.service?.ticket_category || "");
+      const promotion = form.service?.promotion || {};
+      formEditor.discount.value = String(promotion.percent || 0);
+      formEditor.coupon.value = promotion.code || "";
+      formEditor.offerEnd.value = promotion.ends_at ? new Date(promotion.ends_at).toISOString().slice(0,16) : "";
       formEditor.updatePreview();
       renderQuestionRows();
       formEditor.submit.textContent = "حفظ تعديلات النموذج";
@@ -516,6 +520,9 @@
         } catch (_) { if (selected) { ticketCategory.append(el("option",{value:selected,text:selected})); ticketCategory.value=selected; } }
       }
       loadTicketCategories();
+      const discount = el("input", {type:"number",min:"0",max:"90",value:"0",class:"prime-app-input"});
+      const coupon = textInput("رمز الخصم (فارغ = عرض للجميع)", {maxlength:"30"});
+      const offerEnd = el("input", {type:"datetime-local",class:"prime-app-input"});
       const eventDefaults = {
         customer_rating: ["رضا العملاء", "★ تقييم تجربة الخدمة", "الخدمة: {service} · {score}/5", "#E6B84E"],
         dm_approved: ["رسالة قبول خاصة", "✦ تم قبول طلبك", "تهانينا! تم قبول طلبك في {service}.", "#2ECC71"],
@@ -614,7 +621,7 @@
           accepted_role_id: role.value || null,
           cooldown_hours: Number(cooldown.value),
           questions,
-          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
+          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), promotion: {percent:Number(discount.value),code:coupon.value,ends_at:offerEnd.value?new Date(offerEnd.value+"Z").toISOString():""}, ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
         };
         try {
           const target = editingFormId
@@ -690,6 +697,7 @@
         field("رمز العملة", currency),
         field("تعليمات الدفع الخارجي", instructions),
         field("رابط الدفع الخارجي", paymentUrl),
+        field("نسبة الخصم %", discount), field("رمز الكوبون", coupon), field("انتهاء العرض (UTC)", offerEnd),
         eventPanel,
         el("div", { class: "prime-app-form-grid" },
           field("قناة استقبال الطلبات", channel, "يجب أن تكون القناة خاصة بفريق المراجعة"),
@@ -707,7 +715,7 @@
         createButton,
       );
 
-      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
+      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),

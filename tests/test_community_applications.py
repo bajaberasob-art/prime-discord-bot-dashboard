@@ -296,6 +296,17 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await claim_application_for_reviewer(700, app["id"], 100))
         self.assertFalse(await claim_application_for_reviewer(700, app["id"], 101))
 
+    async def test_coupon_price_is_quoted_before_submission_and_revalidated(self) -> None:
+        from community_applications_store import service_payment_quote, PAYMENT_REFERENCE_KEY
+        form = await create_application_form(700, "Coupon", "", 800, None, 0, [{"key":"q","label":"Question"}], 100, service={"payment":{"method":"manual","amount":"100","currency":"SAR","instructions":"Pay externally"},"promotion":{"percent":25,"code":"SAVE"}})
+        quote = service_payment_quote(form, "save")
+        self.assertEqual(quote["amount"], "75")
+        self.assertEqual(service_payment_quote(form)["amount"], "100")
+        with self.assertRaises(ApplicationStoreError):
+            service_payment_quote(form, "wrong")
+        app = await submit_community_application(700, form["id"], 123, "member", {"q":"yes", PAYMENT_REFERENCE_KEY:"ref"}, expected_payment=quote, coupon="save")
+        self.assertEqual(app["payment"]["amount"], "75")
+
     async def test_multiple_approvals_require_distinct_reviewers(self) -> None:
         from community_applications_store import register_approval_vote
         form = await self.create_form()
