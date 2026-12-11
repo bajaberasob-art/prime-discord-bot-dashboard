@@ -73,7 +73,7 @@ class OperationsAutomation(commands.Cog):
                 if not isinstance(channel, discord.TextChannel) or guild.me is None:
                     continue
                 perms = channel.permissions_for(guild.me)
-                if not (perms.view_channel and perms.send_messages):
+                if not (perms.view_channel and perms.send_messages) or channel.permissions_for(guild.default_role).view_channel:
                     continue
                 now = int(time.time())
                 alert_interval = config["alert_minutes"] * 60
