@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 import aiosqlite
@@ -165,7 +165,7 @@ async def toggle_event_rsvp(guild_id: int, event_id: int, user_id: int) -> tuple
                     async with db.execute(
                         """SELECT user_id FROM prime_community_event_rsvps
                            WHERE guild_id = ? AND event_id = ? AND status = 'waitlist'
-                           ORDER BY created_at ASC LIMIT 1""",
+                           ORDER BY created_at ASC, rowid ASC LIMIT 1""",
                         (int(guild_id), int(event_id)),
                     ) as cursor:
                         next_member = await cursor.fetchone()
@@ -237,12 +237,15 @@ async def payout_event_rewards(guild_id: int, event_id: int, amount: int, actor_
         await db.execute("BEGIN IMMEDIATE")
         try:
             async with db.execute(
-                "SELECT status FROM prime_community_events WHERE guild_id = ? AND id = ?",
+                "SELECT status, starts_at FROM prime_community_events WHERE guild_id = ? AND id = ?",
                 (int(guild_id), int(event_id)),
             ) as cursor:
                 event = await cursor.fetchone()
             if not event or event["status"] != "scheduled":
                 raise ValueError("الفعالية غير موجودة أو تم إنهاؤها مسبقاً.")
+            event_time = datetime.fromisoformat(str(event["starts_at"]))
+            if event_time > datetime.now(timezone.utc):
+                raise ValueError("لا يمكن صرف المكافآت قبل موعد الفعالية.")
             async with db.execute(
                 """SELECT user_id FROM prime_community_event_rsvps
                    WHERE guild_id = ? AND event_id = ? AND status = 'going'
