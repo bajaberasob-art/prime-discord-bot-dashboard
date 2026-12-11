@@ -1216,7 +1216,8 @@ class Games(commands.Cog):
                 "اللعب ضد البوت غير متاح في هذه النسخة.", ephemeral=True
             )
 
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True, thinking=True)
         session = None
         message = None
         game_name = registry.get(game_key).name
