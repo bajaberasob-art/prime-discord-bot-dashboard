@@ -27,6 +27,8 @@ from prime_games.portal import ArcadePortalView, build_portal_embed, render_arca
 from prime_games.lobbies import ensure_lobby_schema, create_lobby, bind_lobby_message, list_lobbies, close_lobby_as_manager
 from prime_games.lobby_ui import ArcadeLobbyView, lobby_embed, room_file
 from prime_games.stats import player_stats, leaderboard
+from prime_games.practice_ui import open_practice
+from prime_games.arcade_art import render_game_cover
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
 
@@ -827,11 +829,12 @@ class Games(commands.Cog):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            banner = await asyncio.to_thread(render_arcade_banner)
+            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice)
+            banner=await asyncio.to_thread(render_game_cover,view.selected_game)
             await interaction.followup.send(
-                embed=build_portal_embed(),
+                embed=build_portal_embed(game_key=view.selected_game),
                 file=banner,
-                view=ArcadePortalView(self._start_duel, on_room=self._open_room, on_stats=self._show_stats, on_rank=self._show_rank),
+                view=view,
                 ephemeral=True,
             )
         except Exception:
@@ -1053,6 +1056,36 @@ class Games(commands.Cog):
     @app_commands.guild_only()
     async def word(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "word")
+
+    @game.command(name="practice",description="تدرب على XO ضد خصم آلي بثلاثة مستويات")
+    async def practice(self,interaction:discord.Interaction) -> None:
+        await open_practice(interaction)
+
+    @game.command(name="resume",description="استعد لوحة مباراة محفوظة")
+    @app_commands.guild_only()
+    async def resume(self,interaction:discord.Interaction,session_id:str) -> None:
+        if not session_id.isdigit() or len(session_id)>18:
+            return await interaction.response.send_message("رقم المباراة غير صالح.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        session=await get_session(int(session_id))
+        if not session or session["guild_id"]!=interaction.guild_id or interaction.user.id not in session["players"] or not session["message_id"]:
+            return await interaction.followup.send("لا توجد مباراة متاحة لك بهذا الرقم.",ephemeral=True)
+        try:
+            channel=interaction.guild.get_channel_or_thread(session["channel_id"])
+            if channel is None:
+                channel=await interaction.client.fetch_channel(session["channel_id"])
+            permissions=channel.permissions_for(interaction.user)
+            if not permissions.view_channel or not permissions.read_message_history:
+                return await interaction.followup.send("لا تملك صلاحية الوصول إلى قناة المباراة.",ephemeral=True)
+            message=await channel.fetch_message(session["message_id"])
+            embed,artwork=await _game_presentation(session,interaction)
+            view=GameBoardView(session)
+            await message.edit(embed=embed,attachments=[artwork] if artwork else [],view=view)
+            if session["status"]=="active":
+                self.bot.add_view(view,message_id=message.id)
+            await interaction.followup.send(f"تم تحديث لوحة المباراة: {message.jump_url}",ephemeral=True)
+        except (discord.HTTPException,AttributeError):
+            await interaction.followup.send("تعذر استعادة لوحة المباراة.",ephemeral=True)
 
     @game.command(name="crystal", description="أنشئ غرفة صراع الكريستال حتى ستة لاعبين")
     @app_commands.guild_only()

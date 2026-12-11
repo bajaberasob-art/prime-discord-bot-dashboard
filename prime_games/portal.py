@@ -6,6 +6,7 @@ session engine. It does not create a second game database or reward wallet.
 from __future__ import annotations
 
 import io
+import asyncio
 from typing import Awaitable, Callable
 
 import discord
@@ -169,7 +170,7 @@ def render_arcade_banner() -> discord.File:
 class ArcadePortalView(discord.ui.View):
     """Interactive game/category/opponent picker for the new arcade entry point."""
 
-    def __init__(self, on_start: StartGameCallback, *, on_room=None, on_stats=None, on_rank=None):
+    def __init__(self, on_start: StartGameCallback, *, on_room=None, on_stats=None, on_rank=None, on_practice=None):
         super().__init__(timeout=300)
         self.on_start_game = on_start
         self.opponent_id = None
@@ -231,7 +232,7 @@ class ArcadePortalView(discord.ui.View):
                 await on_room(interaction,self.selected_game)
             room.callback = open_room
             self.add_item(room)
-        for key,label,callback in (("stats","ملف اللاعب",on_stats),("rank","المتصدرون",on_rank)):
+        for key,label,callback in (("stats","ملف اللاعب",on_stats),("rank","المتصدرون",on_rank),("practice","تدريب AI",on_practice)):
             if callback is not None:
                 button=discord.ui.Button(label=label,style=discord.ButtonStyle.secondary,row=4,custom_id=f"prime:arcade:{key}")
                 button.callback=callback
@@ -255,17 +256,19 @@ class ArcadePortalView(discord.ui.View):
         if self.selected_game not in allowed:
             self.selected_game = next(iter(games_for_category(self.category))).key
         self.game_select.options = self._game_options()
-        await interaction.response.edit_message(
-            embed=build_portal_embed(self.category, self.selected_game),
-            view=self,
-        )
+        await self._refresh_cover(interaction)
 
     async def _select_game(self, interaction: discord.Interaction) -> None:
         self.selected_game = self.game_select.values[0]
-        await interaction.response.edit_message(
-            embed=build_portal_embed(self.category, self.selected_game),
-            view=self,
-        )
+        await self._refresh_cover(interaction)
+
+    async def _refresh_cover(self, interaction):
+        from prime_games.arcade_art import render_game_cover
+        await interaction.response.defer()
+        cover=await asyncio.to_thread(render_game_cover,self.selected_game)
+        await interaction.edit_original_response(
+            embed=build_portal_embed(self.category,self.selected_game),
+            attachments=[cover],view=self)
 
     async def _select_opponent(self, interaction: discord.Interaction) -> None:
         self.opponent_id = self.opponent_select.values[0].id if self.opponent_select.values else None
