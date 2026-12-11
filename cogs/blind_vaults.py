@@ -33,6 +33,7 @@ class AuctionRound:
     leader_id:int|None=None
     withdrawn:set[int]|None=None
     resolved:bool=False
+    chosen_vault:int|None=None
     def __post_init__(self):
         if self.withdrawn is None:self.withdrawn=set()
     @classmethod
@@ -94,9 +95,16 @@ def render_vault_board(players,*,round_number,current_bid,leader_id,seconds_left
     return im
 
 class VaultAuctionView(discord.ui.View):
-    def __init__(self,g):super().__init__(timeout=None);self.g=g
+    def __init__(self,g):
+        super().__init__(timeout=None);self.g=g;self.round_number=g.round_number
+        select=discord.ui.Select(placeholder="اختر الخزنة إذا كنت المتصدر",row=2,options=[discord.SelectOption(label=f"الخزنة {n}",value=str(n)) for n in VAULTS])
+        async def choose(i):
+            try:await g.choose_vault(int(i.user.id),int(select.values[0]),expected_round=self.round_number)
+            except ValueError as e:await i.response.send_message(str(e),ephemeral=True);return
+            await i.response.send_message("تم حفظ اختيار خزنتك سرًا.",ephemeral=True)
+        select.callback=choose;self.add_item(select)
     async def bid(self,i,n):
-        try:await self.g.place_bid(int(i.user.id),n)
+        try:await self.g.place_bid(int(i.user.id),n,expected_round=self.round_number)
         except ValueError as e:await i.response.send_message(str(e),ephemeral=True);return
         await i.response.send_message("تمت المزايدة +$"+str(n)+". السعر الحالي $"+format(self.g.round.current_bid,","),ephemeral=True)
     @discord.ui.button(label="+100",style=discord.ButtonStyle.primary,row=0)
@@ -107,11 +115,12 @@ class VaultAuctionView(discord.ui.View):
     async def b500(self,i,b):await self.bid(i,500)
     @discord.ui.button(label="انسحاب",style=discord.ButtonStyle.secondary,row=0)
     async def leave(self,i,b):
-        try:await self.g.withdraw(int(i.user.id))
+        try:await self.g.withdraw(int(i.user.id),expected_round=self.round_number)
         except ValueError as e:await i.response.send_message(str(e),ephemeral=True);return
         await i.response.send_message("انسحبت من الجولة.",ephemeral=True)
     @discord.ui.button(label="المسبار السري",style=discord.ButtonStyle.success,row=1)
     async def probe(self,i,b):
+        if self.round_number!=self.g.round_number or self.g.round.resolved:await i.response.send_message("انتهت الجولة.",ephemeral=True);return
         if int(i.user.id)!=self.g.round.probe_user_id:await i.response.send_message("المسبار مخصص للاعب آخر.",ephemeral=True);return
         if self.g.probe_claimed:await i.response.send_message("استُخدم المسبار.",ephemeral=True);return
         self.g.probe_claimed=True;await i.response.send_message("🛰️ تلميح مؤكد: "+self.g.round.probe_hint,ephemeral=True)
@@ -121,22 +130,28 @@ class BlindVaultsGame:
         self.cog=cog;self.players=[VaultPlayer(m) for m in members];self.rng=rng or random.Random();self.round_number=1
         self.round=AuctionRound.create(1,self.players,self.rng);self.message=None;self.avatars={};self.probe_claimed=False;self.result=None
         self.event=asyncio.Event();self.lock=asyncio.Lock();self.view=VaultAuctionView(self);self.finished=False
-    async def place_bid(self,uid,n):
+    async def place_bid(self,uid,n,*,expected_round=None):
         async with self.lock:
             p=next((p for p in self.players if p.user_id==uid),None)
             if not p:raise ValueError("أنت لست لاعبًا.")
-            if self.finished or self.round.resolved:raise ValueError("انتهت الجولة.")
+            if (expected_round is not None and expected_round!=self.round_number) or self.finished or self.round.resolved:raise ValueError("انتهت الجولة.")
             if p.status!="active" or uid in self.round.withdrawn:raise ValueError("أنت منسحب أو خارج المزاد.")
             validate_bid(p,n,self.round.current_bid);bid=self.round.current_bid+n
             if bid>p.cash:raise ValueError("رصيدك لا يكفي.")
+            if self.round.leader_id!=uid:self.round.chosen_vault=None
             self.round.current_bid=bid;self.round.leader_id=uid;self.event.set()
-    async def withdraw(self,uid):
+    async def choose_vault(self,uid,vault,*,expected_round=None):
         async with self.lock:
-            if self.finished or self.round.resolved:raise ValueError("انتهت الجولة.")
+            if self.finished or self.round.resolved or (expected_round is not None and expected_round!=self.round_number):raise ValueError("انتهت الجولة.")
+            if uid!=self.round.leader_id or vault not in VAULTS:raise ValueError("اختيار الخزنة للمتصدر فقط.")
+            self.round.chosen_vault=vault
+    async def withdraw(self,uid,*,expected_round=None):
+        async with self.lock:
+            if (expected_round is not None and expected_round!=self.round_number) or self.finished or self.round.resolved:raise ValueError("انتهت الجولة.")
             p=next((p for p in self.players if p.user_id==uid),None)
             if not p or p.status!="active":raise ValueError("لا يمكنك الانسحاب.")
             self.round.withdrawn.add(uid)
-            if self.round.leader_id==uid:self.round.leader_id=None;self.round.current_bid=0
+            if self.round.leader_id==uid:self.round.leader_id=None;self.round.current_bid=0;self.round.chosen_vault=None
             self.event.set()
     def file(self,t=10):return image_to_file(render_vault_board(self.players,round_number=self.round_number,current_bid=self.round.current_bid,leader_id=self.round.leader_id,seconds_left=t,result=self.result,avatars=self.avatars),"prime-blind-vaults.png")
     def embed(self):
@@ -144,7 +159,7 @@ class BlindVaultsGame:
         if self.round.resolved and self.result:
             names={"legendary":"كنز أسطوري","normal":"مكسب عادي","trap":"فخ مفخخ"}
             text="الخزنة {}: **{}**. الفائز: {}".format(self.result["vault"],names[self.result["content"]],next((p.name for p in self.players if p.user_id==self.result.get("winner_id")),"لا أحد"))
-        else:text="الجولة {}/3 • أعلى مزايدة: {} • المتصدر: {}\n+100/+250/+500. المؤقت 10 ثوانٍ ويتجدد مع كل مزايدة.".format(self.round_number,"$"+format(self.round.current_bid,","),leader.name if leader else "لا أحد")
+        else:text="الجولة {}/3 • أعلى مزايدة: {} • المتصدر: {}\n+100/+250/+500. المؤقت 10 ثوانٍ ويتجدد بحد أقصى 30 ثانية. المتصدر يختار الخزنة سرًا.".format(self.round_number,"$"+format(self.round.current_bid,","),leader.name if leader else "لا أحد")
         return discord.Embed(title="🔐 Blind Vaults Auction",description=text,color=discord.Color.purple())
     async def refresh(self,t=10):
         if not self.message:return
@@ -160,19 +175,23 @@ class BlindVaultsGame:
         await self.refresh();asyncio.create_task(self.run_round())
     async def run_round(self):
         try:
-            left=10.0
-            while left>0 and not self.round.resolved:
-                self.event=asyncio.Event();await self.refresh(left)
-                try:await asyncio.wait_for(self.event.wait(),timeout=1)
-                except asyncio.TimeoutError:left-=1
-                else:left=10.0
-            if self.round.leader_id is None:
-                self.round.resolved=True;self.result={"winner_id":None,"vault":0,"content":"normal","payout":0,"multiplier":self.round.multiplier}
-            else:self.result=resolve_auction_round(self.players,self.round,self.rng.choice(VAULTS))
+            clock=asyncio.get_running_loop().time
+            hard_deadline=clock()+30
+            deadline=min(clock()+10,hard_deadline)
+            while clock()<deadline and not self.round.resolved:
+                self.event.clear();await self.refresh(max(0,deadline-clock()))
+                try:await asyncio.wait_for(self.event.wait(),timeout=max(.01,min(1,deadline-clock())))
+                except asyncio.TimeoutError:pass
+                else:deadline=min(clock()+10,hard_deadline)
+            async with self.lock:
+                if self.round.leader_id is None:
+                    self.round.resolved=True;self.result={"winner_id":None,"vault":0,"content":"normal","payout":0,"multiplier":self.round.multiplier}
+                else:self.result=resolve_auction_round(self.players,self.round,self.round.chosen_vault or self.rng.choice(VAULTS))
             await self.refresh(0);await asyncio.sleep(2);self.round_number+=1
             if self.round_number>3 or not any(p.status=="active" for p in self.players):
                 self.finished=True;await self.message.edit(embed=discord.Embed(title="انتهى المزاد",description=self.summary(),color=discord.Color.gold()),view=None);await self.cog.release(self);return
             self.round=AuctionRound.create(self.round_number,[p for p in self.players if p.status=="active"],self.rng)
+            self.view.stop();self.view=VaultAuctionView(self)
             self.probe_claimed=False;self.result=None;await self.refresh();asyncio.create_task(self.run_round())
         except asyncio.CancelledError:raise
         except Exception:
