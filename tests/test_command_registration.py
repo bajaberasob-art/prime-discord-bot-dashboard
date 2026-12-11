@@ -66,6 +66,16 @@ def payload(name, description, *, options=None):
 
 
 class CommandRegistrationTests(unittest.IsolatedAsyncioTestCase):
+    def test_application_children_are_published_through_services_only(self):
+        from routed_command_tree import SLASH_COMMAND_GROUPS
+
+        children = {
+            "application_form_create", "application_forms", "application_form_toggle",
+            "applications_pending", "application_view", "applications_export",
+        }
+        self.assertLessEqual(children, SLASH_COMMAND_GROUPS["Applications"]["services"])
+        self.assertFalse(children.intersection(PRIME_SELECTIVE_COMMANDS))
+
     def test_selective_allowlist_includes_community_application_event_and_report_commands(self):
         expected = {
             "apply", "services", "sanctions", "event_create", "events", "event_cancel",

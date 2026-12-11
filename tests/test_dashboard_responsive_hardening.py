@@ -51,7 +51,7 @@ class DashboardResponsiveHardeningTests(unittest.TestCase):
         self.assertIsNotNone(match)
         asset = f"./static/visual-refresh.css?v={match.group(1)}"
         self.assertIn(f'"{asset}"', worker)
-        self.assertEqual(match.group(1), "prime-card-anime-cinematic-1")
+        self.assertEqual(match.group(1), "prime-card-anime-cinematic-1-motion2")
         self.assertIn('const CACHE = "prime-dashboard-shell-v74";', worker)
 
     def test_level_card_preview_tools_and_cache_version_are_wired(self):
@@ -156,11 +156,11 @@ class DashboardResponsiveHardeningTests(unittest.TestCase):
         self.assertIn("100+", app)
         self.assertIn(".lv-evolution-track", styles)
         self.assertIn("@media (max-width: 480px)", styles)
-        self.assertIn("prime-card-anime-cinematic-1", html)
+        self.assertIn("prime-card-anime-cinematic-1-motion2", html)
         app_match = re.search(r'<script src="static/app\.js\?v=([^"]+)"', html)
         self.assertIsNotNone(app_match)
         self.assertIn(f'"./static/app.js?v={app_match.group(1)}"', worker)
-        self.assertIn("./static/visual-refresh.css?v=prime-card-anime-cinematic-1", worker)
+        self.assertIn("./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2", worker)
         self.assertIn('const CACHE = "prime-dashboard-shell-v74";', worker)
 
     def test_guild_recovery_script_is_cache_busted_in_html_and_worker(self):
