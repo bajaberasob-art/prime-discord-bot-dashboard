@@ -7331,6 +7331,7 @@ async def start_web_server(bot):
         routes,
         authorize=authorize,
         json_error=json_error,
+        management_check=live_management_grant,
     )
     import guild_templates
     guild_templates.register_routes(
