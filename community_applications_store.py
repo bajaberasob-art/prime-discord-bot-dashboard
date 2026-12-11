@@ -151,6 +151,7 @@ async def ensure_community_application_schema() -> None:
         for column, definition in (
             ("questions_snapshot_json", "TEXT DEFAULT NULL"),
             ("form_name_snapshot", "TEXT DEFAULT NULL"),
+            ("accepted_role_id_snapshot", "INTEGER DEFAULT NULL"),
         ):
             if column not in application_columns:
                 await db.execute(
@@ -428,14 +429,16 @@ async def submit_community_application(
                 """
                 INSERT INTO community_applications
                     (guild_id, form_id, user_id, username, answers_json,
-                     questions_snapshot_json, form_name_snapshot, review_channel_id, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                     questions_snapshot_json, form_name_snapshot, accepted_role_id_snapshot,
+                     review_channel_id, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
                 """,
                 (
                     int(guild_id), int(form_id), int(user_id), str(username)[:100],
                     json.dumps(clean_answers, ensure_ascii=False),
                     json.dumps(form["questions"], ensure_ascii=False),
                     str(form["name"])[:80],
+                    int(form["accepted_role_id"]) if form.get("accepted_role_id") else None,
                     int(form["review_channel_id"]),
                 ),
             )
@@ -457,8 +460,9 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
             """
             SELECT a.*,
                    COALESCE(NULLIF(a.form_name_snapshot, ''), f.name) AS form_name,
-                   f.questions_json, f.accepted_role_id,
-                   f.review_channel_id AS form_review_channel_id
+                   f.questions_json,
+                   COALESCE(a.accepted_role_id_snapshot, f.accepted_role_id) AS accepted_role_id,
+                   COALESCE(a.review_channel_id, f.review_channel_id) AS form_review_channel_id
             FROM community_applications a
             JOIN community_application_forms f ON f.id = a.form_id
             WHERE a.guild_id = ? AND a.id = ?
