@@ -28,6 +28,7 @@ from community_applications_store import (
     score_community_application,
     set_application_reviewer,
     update_application_interview_status,
+    get_application_statistics,
 )
 
 
@@ -291,10 +292,6 @@ def register_community_application_routes(
         changed = await set_application_reviewer(guild.id, application_id, reviewer_id, int(session["id"]))
         if not changed:
             return json_error(409, "application_not_assignable")
-        await record_application_audit(
-            guild.id, application_id, int(session["id"]), "reviewer_assignment_changed",
-            {"reviewer_id": reviewer_id},
-        )
         return web.json_response({"ok": True, "reviewer_id": reviewer_id})
 
     @routes.post("/api/guild/{guild_id}/applications/{application_id}/score")
@@ -366,17 +363,13 @@ def register_community_application_routes(
     async def applications_insights(req: web.Request) -> web.Response:
         _, guild = await authorize(req)
         try:
-            totals = await list_community_applications(guild.id, "all", 100)
-            counts = {key: 0 for key in ("pending", "reviewing", "approved", "rejected")}
-            for item in totals:
-                if item["status"] in counts:
-                    counts[item["status"]] += 1
+            counts = await get_application_statistics(guild.id)
+            total = sum(counts.values())
             decided = counts["approved"] + counts["rejected"]
             return web.json_response({
                 "counts": counts,
-                "total": len(totals),
+                "total": total,
                 "approval_rate": round(counts["approved"] / decided * 100, 1) if decided else None,
-                "sample_limit": 100,
             })
         except Exception:
             logger.exception("Application insights failed in guild %s", guild.id)
