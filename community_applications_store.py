@@ -357,6 +357,7 @@ async def ensure_community_application_schema() -> None:
             ("sla_hours_snapshot", "INTEGER NOT NULL DEFAULT 0"),
             ("approvals_required", "INTEGER NOT NULL DEFAULT 1"),
             ("sla_alerted_at", "TEXT DEFAULT NULL"),
+            ("cancelled_at", "TEXT DEFAULT NULL"),
             ("ticket_category_snapshot", "TEXT NOT NULL DEFAULT ''"),
             ("ticket_action_status", "TEXT NOT NULL DEFAULT 'disabled'"),
             ("ticket_action_id", "INTEGER DEFAULT NULL"),
@@ -436,6 +437,17 @@ async def ensure_community_application_schema() -> None:
                 guild_id INTEGER NOT NULL, application_id INTEGER NOT NULL,
                 reviewer_id INTEGER NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY(guild_id, application_id, reviewer_id),
+                FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_service_appeals (
+                guild_id INTEGER NOT NULL, application_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL, reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                resolved_by INTEGER, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                resolved_at TIMESTAMP,
+                PRIMARY KEY(guild_id, application_id),
                 FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
             )
         """)
@@ -854,6 +866,8 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
                         ELSE f.accepted_role_id
                    END AS accepted_role_id,
                    COALESCE(a.review_channel_id, f.review_channel_id) AS form_review_channel_id,
+                   (SELECT status FROM community_service_appeals p WHERE p.guild_id=a.guild_id AND p.application_id=a.id) AS appeal_status,
+                   (SELECT reason FROM community_service_appeals p WHERE p.guild_id=a.guild_id AND p.application_id=a.id) AS appeal_reason,
                    (SELECT COUNT(*) FROM community_service_approval_votes v WHERE v.guild_id=a.guild_id AND v.application_id=a.id) AS approval_count,
                    (SELECT kind FROM community_application_messages m WHERE m.guild_id=a.guild_id AND m.application_id=a.id ORDER BY m.id DESC LIMIT 1) AS latest_message_kind
             FROM community_applications a
@@ -897,7 +911,8 @@ async def list_community_applications(
                COALESCE(NULLIF(a.form_name_snapshot, ''), f.name) AS form_name,
                (SELECT kind FROM community_application_messages m WHERE m.guild_id=a.guild_id AND m.application_id=a.id ORDER BY m.id DESC LIMIT 1) AS latest_message_kind,
                (SELECT body FROM community_application_messages m WHERE m.guild_id=a.guild_id AND m.application_id=a.id ORDER BY m.id DESC LIMIT 1) AS latest_message,
-               a.priority, a.sla_hours_snapshot,
+               a.priority, a.sla_hours_snapshot, a.cancelled_at,
+               (SELECT status FROM community_service_appeals p WHERE p.guild_id=a.guild_id AND p.application_id=a.id) AS appeal_status,
                CASE WHEN a.refunded_at IS NOT NULL THEN 'refunded' WHEN a.payment_reference = '' THEN 'free' WHEN a.payment_confirmed_by IS NULL THEN 'awaiting_verification' ELSE 'verified' END AS payment_status
         FROM community_applications a
         JOIN community_application_forms f ON f.id = a.form_id
@@ -1567,3 +1582,79 @@ async def queue_overdue_service_alerts():
             await db.execute("UPDATE community_applications SET sla_alerted_at=CURRENT_TIMESTAMP WHERE guild_id=? AND id=?", (row["guild_id"],row["id"]))
         await db.commit()
     return len(rows)
+
+
+async def cancel_free_application(guild_id, application_id, user_id):
+    """Only cancel an unclaimed, unpaid request; paid orders require staff handling."""
+    async with connect() as db:
+        cursor = await db.execute("""UPDATE community_applications
+            SET status='rejected',cancelled_at=CURRENT_TIMESTAMP,reviewed_at=CURRENT_TIMESTAMP
+            WHERE guild_id=? AND id=? AND user_id=? AND status='pending'
+            AND payment_reference='' AND NOT EXISTS(SELECT 1 FROM community_application_reviewer_assignments r
+                WHERE r.guild_id=community_applications.guild_id AND r.application_id=community_applications.id)
+            AND NOT EXISTS(SELECT 1 FROM community_service_approval_votes v
+                WHERE v.guild_id=community_applications.guild_id AND v.application_id=community_applications.id)""",
+            (guild_id,application_id,user_id))
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    if changed:
+        await record_application_audit(guild_id,application_id,user_id,"member_cancelled",{})
+    return changed
+
+
+async def submit_service_appeal(guild_id, application_id, user_id, reason):
+    reason = str(reason or "").strip()
+    if not 1 <= len(reason) <= 500:
+        raise ApplicationStoreError("سبب الاعتراض من حرف واحد إلى 500 حرف.")
+    async with connect() as db:
+        cursor = await db.execute("""INSERT OR IGNORE INTO community_service_appeals
+            (guild_id,application_id,user_id,reason)
+            SELECT guild_id,id,user_id,? FROM community_applications
+            WHERE guild_id=? AND id=? AND user_id=? AND status='rejected' AND cancelled_at IS NULL AND refunded_at IS NULL""",
+            (reason,guild_id,application_id,user_id))
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed
+
+
+async def resolve_service_appeal(guild_id, application_id, reviewer_id, reopen):
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("""SELECT a.* FROM community_applications a
+            JOIN community_service_appeals p ON p.guild_id=a.guild_id AND p.application_id=a.id
+            WHERE a.guild_id=? AND a.id=? AND a.status='rejected' AND p.status='pending'""",
+            (guild_id,application_id)) as cursor:
+            app = await cursor.fetchone()
+        if not app:
+            await db.rollback()
+            return False
+        if reopen:
+            async with db.execute("SELECT * FROM community_application_forms WHERE guild_id=? AND id=? AND enabled=1",
+                                  (guild_id,app["form_id"])) as cursor:
+                form = _decode_form(await cursor.fetchone())
+            if not form or form["service"]["availability"] != "open" or app["refunded_at"] or app["cancelled_at"]:
+                await db.rollback()
+                return False
+            async with db.execute("SELECT COUNT(*) FROM community_applications WHERE guild_id=? AND form_id=? AND user_id=? AND status IN ('pending','reviewing')",
+                                  (guild_id,app["form_id"],app["user_id"])) as cursor:
+                if int((await cursor.fetchone())[0]) >= int(form["max_pending_per_user"]):
+                    await db.rollback()
+                    return False
+            if form["service"]["capacity"]:
+                async with db.execute("SELECT COUNT(*) FROM community_applications WHERE guild_id=? AND form_id=? AND status IN ('pending','reviewing','approved')",
+                                      (guild_id,app["form_id"])) as cursor:
+                    if int((await cursor.fetchone())[0]) >= form["service"]["capacity"]:
+                        await db.rollback()
+                        return False
+            await db.execute("""UPDATE community_applications SET status='pending',reviewed_by=NULL,reviewed_at=NULL,
+                review_started_at=NULL,review_note='',review_message_id=NULL,sla_alerted_at=NULL
+                WHERE guild_id=? AND id=?""",(guild_id,application_id))
+            await db.execute("DELETE FROM community_service_approval_votes WHERE guild_id=? AND application_id=?",(guild_id,application_id))
+            await db.execute("DELETE FROM community_application_reviewer_assignments WHERE guild_id=? AND application_id=?",(guild_id,application_id))
+        await db.execute("UPDATE community_service_appeals SET status=?,resolved_by=?,resolved_at=CURRENT_TIMESTAMP WHERE guild_id=? AND application_id=?",
+                         ("reopened" if reopen else "denied",reviewer_id,guild_id,application_id))
+        await db.commit()
+    await record_application_audit(guild_id,application_id,reviewer_id,"appeal_reopened" if reopen else "appeal_denied",{})
+    return True

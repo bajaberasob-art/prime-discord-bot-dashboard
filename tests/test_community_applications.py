@@ -285,6 +285,20 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await get_service_analytics(700))["average_rating"], 5)
         self.assertEqual((await get_service_analytics(701))["rating_count"], 0)
 
+    async def test_appeal_reopens_rejected_request_and_cancel_is_owner_scoped(self) -> None:
+        from community_applications_store import submit_service_appeal, resolve_service_appeal, cancel_free_application
+        form = await self.create_form()
+        app = await submit_community_application(700, form["id"], 123, "member", {"experience":"yes"})
+        self.assertFalse(await cancel_free_application(700, app["id"], 124))
+        self.assertTrue(await begin_application_review(700, app["id"], 100))
+        self.assertTrue(await finish_application_review(700, app["id"], 100, "rejected"))
+        self.assertFalse(await submit_service_appeal(700, app["id"], 124, "wrong"))
+        self.assertTrue(await submit_service_appeal(700, app["id"], 123, "please reconsider"))
+        self.assertTrue(await resolve_service_appeal(700, app["id"], 100, True))
+        self.assertEqual((await get_community_application(700, app["id"]))["status"], "pending")
+        self.assertTrue(await cancel_free_application(700, app["id"], 123))
+        self.assertTrue((await get_community_application(700, app["id"]))["cancelled_at"])
+
     async def test_import_disabled_and_atomic_claim(self) -> None:
         from community_applications_store import claim_application_for_reviewer
         form = await create_application_form(700, "Imported", "", 800, None, 0, [{"key":"q","label":"Question"}], 100, enabled=False)

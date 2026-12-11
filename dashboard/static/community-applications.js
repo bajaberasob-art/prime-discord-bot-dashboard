@@ -250,7 +250,7 @@
             el("span", { class: "prime-app-kicker", text: "APPLICATION #" + application.id + " · " + application.form_name }),
             el("h3", { text: application.username || "عضو " + application.user_id }),
           ),
-          el("span", { class: "prime-app-status " + application.status, text: STATUS_LABELS[application.status] || application.status }),
+          el("span", { class: "prime-app-status " + application.status, text: application.cancelled_at ? "ملغى من العضو" : STATUS_LABELS[application.status] || application.status }),
         ),
         el("div", { class: "prime-app-meta" },
           el("span", { text: "Discord ID: " + application.user_id }),
@@ -260,6 +260,10 @@
         application.payment_reference ? el("div", { class: "prime-app-answer" }, el("strong", { text: "دفع خارجي: " + application.payment.amount + " " + application.payment.currency }), el("p", { text: "مرجع العملية: " + application.payment_reference }), el("p", { text: application.payment_confirmed_by ? "تم التحقق يدوياً" : "بانتظار التحقق" })) : null,
         el("div", { class: "prime-app-answers" }, ...answers),
       );
+      if (application.appeal_status === "pending") {
+        card.append(el("p",{text:"اعتراض العضو: "+application.appeal_reason}));
+        for(const [action,label] of [["appeal_reopen","قبول الاعتراض وإعادة فتح الطلب"],["appeal_deny","رفض الاعتراض"]]) card.append(actionButton(label,"secondary",async()=>{if(!confirm(label+"؟"))return;const response=await writeApi(endpoint+"/"+application.id+"/action",{action});if(!response.ok)return toast("تعذر معالجة الاعتراض","warn");await refresh(true);}));
+      }
       if (application.ticket_action_status && application.ticket_action_status !== "disabled") {
         card.append(el("p", {text:"فتح التذكرة: "+application.ticket_action_status+(application.ticket_action_id?" #"+application.ticket_action_id:"")}));
         if (application.ticket_action_status === "failed") card.append(actionButton("إعادة محاولة فتح التذكرة","secondary",async()=>{const result=await writeApi(endpoint+"/"+application.id+"/action",{action:"retry_ticket"});if(!result.ok)return toast("تعذرت إعادة المحاولة","warn");await refresh(true);}));

@@ -37,6 +37,8 @@ from community_applications_store import (
     register_approval_vote,
     service_payment_quote,
     queue_overdue_service_alerts,
+    cancel_free_application,
+    submit_service_appeal,
     is_service_blocked,
     add_application_message,
     list_application_messages,
@@ -515,7 +517,8 @@ class ApplicationFormsView(discord.ui.View):
             name = discord.utils.escape_markdown(request["form_name"])
             embed.add_field(
                 name=f"#{request['id']} · {name[:220]}",
-                value=(self.STATUS_LABELS[request["status"]]
+                value=(("ملغى من العضو" if request.get("cancelled_at") else self.STATUS_LABELS[request["status"]])
+                       + (" · اعتراض قيد المراجعة" if request.get("appeal_status") == "pending" else "")
                        + (" · مطلوب معلومات إضافية" if request["status"] == "pending" and request.get("latest_message_kind") == "request" else "")
                        + (" · الدفع بانتظار التحقق" if request.get("payment_status") == "awaiting_verification" else " · تم التحقق من الدفع" if request.get("payment_status") == "verified" else " · تم تسجيل الاسترداد" if request.get("payment_status") == "refunded" else "")
                        + ("\n" + discord.utils.escape_markdown(request["latest_message"])[:350] if request.get("latest_message") else "")),
@@ -825,6 +828,29 @@ class Applications(commands.Cog):
             return await interaction.response.send_message("لا يمكنك استخدام خدمات هذا السيرفر حالياً.", ephemeral=True)
         draft = await get_application_draft(interaction.guild_id, service_id, interaction.user.id)
         await open_service_submission(interaction, form, draft, coupon)
+
+    @app_commands.command(name="service_cancel", description="إلغاء طلب مجاني لم يبدأ المشرف بمراجعته")
+    @app_commands.guild_only()
+    async def service_cancel(self, interaction: discord.Interaction, application_id: int) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        changed = await cancel_free_application(interaction.guild_id, application_id, interaction.user.id)
+        await interaction.edit_original_response(content="تم إلغاء الطلب." if changed else "لا يمكن إلغاء هذا الطلب. تواصل مع الإدارة للطلبات المدفوعة أو قيد المراجعة.")
+        if changed:
+            app = await get_community_application(interaction.guild_id, application_id)
+            await publish_service_event(interaction.guild, app, "operations", "إلغاء الطلب بواسطة العضو")
+
+    @app_commands.command(name="service_appeal", description="الاعتراض على رفض طلبك")
+    @app_commands.guild_only()
+    async def service_appeal(self, interaction: discord.Interaction, application_id: int, reason: str) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            changed = await submit_service_appeal(interaction.guild_id, application_id, interaction.user.id, reason)
+        except ApplicationStoreError as error:
+            return await interaction.edit_original_response(content=str(error))
+        await interaction.edit_original_response(content="تم تسجيل اعتراضك." if changed else "هذا الطلب غير قابل للاعتراض أو سبق الاعتراض عليه.")
+        if changed:
+            app = await get_community_application(interaction.guild_id, application_id)
+            await publish_service_event(interaction.guild, app, "operations", "اعتراض جديد")
 
     @app_commands.command(name="service_rate", description="تقييم تجربتك بعد إغلاق الطلب")
     @app_commands.guild_only()
