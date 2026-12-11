@@ -32,11 +32,24 @@
     slaLabel.append(slaSelect);
     heading.append(slaLabel, refresh);
     const health = make("p", "prime-control-disclaimer");
+    const alertsPanel = make("section", "prime-control-staff");
+    const exportButton = make("button", "prime-control-refresh", "تصدير ملخص تشغيلي");
+    exportButton.type = "button"; exportButton.disabled = true;
+    heading.append(exportButton);
+    let snapshot = null;
+    exportButton.addEventListener("click", () => {
+      if (!snapshot || disposed) return;
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], {type: "application/json"});
+      const url = URL.createObjectURL(blob);
+      const link = make("a", "");
+      link.href = url; link.download = "prime-operations-" + String(guildId) + ".json";
+      link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
     const grid = make("div", "prime-control-grid");
     const activity = make("div", "prime-control-activity");
     const staffPanel = make("section", "prime-control-staff");
     const templatesPanel = make("section", "prime-control-templates");
-    panel.append(heading, health, grid, activity, staffPanel, templatesPanel);
+    panel.append(heading, health, alertsPanel, grid, activity, staffPanel, templatesPanel);
     host.replaceChildren(panel);
 
     const card = (label, value, detail) => {
@@ -130,6 +143,7 @@
       if (refresh.disabled || disposed) return;
       refresh.disabled = true;
       slaSelect.disabled = true;
+      snapshot = null; exportButton.disabled = true;
       refresh.textContent = "جارٍ التحديث…";
       grid.replaceChildren(make("p", "prime-control-loading", "يتم جمع بيانات الأنظمة…"));
       try {
@@ -151,6 +165,12 @@
         const knowledge = data.knowledge || {};
         const sla = data.ticket_sla || {};
         const guild = data.guild || {};
+        alertsPanel.replaceChildren(make("h2", "", "التنبيهات التشغيلية"));
+        const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+        if (!alerts.length) alertsPanel.append(make("p", "", "لا توجد تنبيهات ضمن البيانات المتاحة."));
+        alerts.forEach(item => alertsPanel.append(make("p", "prime-control-row", item.label + " • " + number(item.count))));
+        snapshot = {generated_at: data.generated_at, guild_id: String(guildId), unavailable_components: unavailable, alerts, tickets: {active: tickets.active, total: tickets.total, average_rating: tickets.average_rating, average_response_seconds: tickets.average_response_seconds}, applications: {pending: apps.pending, reviewing: apps.reviewing, approved: apps.approved, rejected: apps.rejected}, sla: {threshold_minutes: sla.threshold_minutes, overdue_count: sla.overdue_count}, knowledge: {total: knowledge.total, enabled: knowledge.enabled}};
+        exportButton.disabled = false;
         const avgResponse = Number(tickets.average_response_seconds || 0);
         grid.replaceChildren(
           card("أعضاء السيرفر", number(guild.members), number(guild.channels) + " قناة • " + number(guild.roles) + " رتبة"),
