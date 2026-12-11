@@ -174,6 +174,7 @@
           el("span", { class: "prime-app-status " + (form.enabled ? "enabled" : "disabled"), text: form.enabled ? "مفعّل" : "متوقف" }),
         ),
         form.description ? el("p", { class: "prime-app-description", text: form.description }) : null,
+        el("p", { text: "نوع الخدمة: " + ({application:"طلب خدمة",role_sale:"بيع رتبة",personal_role:"رتبة شخصية"}[form.service?.kind] || "طلب خدمة") }),
         el("p", { text: "التصنيف: " + (form.service?.category || "عام") + " · الترتيب: " + (form.service?.position ?? 0) }),
         form.service?.conditions ? el("p", { text: form.service.conditions }) : null,
         el("div", { class: "prime-app-meta" },
@@ -870,14 +871,43 @@
         el("option", { value: "", text: "اختر قناة النشر" }),
         ...channelOptions(),
       );
-      const publishPanel = actionButton("نشر لوحة الخدمات", "primary", async () => {
+      const panelMessage = el("select",{class:"prime-app-select","aria-label":"رسالة اللوحة"},el("option",{value:"",text:"إنشاء رسالة جديدة"}));
+      const panelTitle = textInput("عنوان اللوحة",{maxlength:"256",value:"مركز خدمات برايم"});
+      const panelDescription = el("textarea",{class:"prime-app-textarea",rows:"5",maxlength:"4096",text:"تصفح خدمات السيرفر، اختر ما يناسبك، ثم تابع حالة طلبك من زر طلباتي."});
+      const panelColor = el("input",{type:"color",value:"#5865f2"});
+      const panelPreview = el("div",{class:"prime-app-card","aria-live":"polite"});
+      const panelResult = el("div",{"aria-live":"polite"});
+      const refreshPanelPreview = () => {
+        panelPreview.style.borderInlineStart = "4px solid " + panelColor.value;
+        panelPreview.replaceChildren(el("span",{class:"prime-app-kicker",text:"معاينة رسالة ديسكورد"}),el("strong",{text:panelTitle.value||"مركز خدمات برايم"}),el("p",{text:panelDescription.value,style:"white-space:pre-wrap"}),el("span",{class:"prime-app-button secondary",text:"تصفح الخدمات وتقديم طلب"}));
+      };
+      [panelTitle,panelDescription,panelColor].forEach(item=>item.addEventListener("input",refreshPanelPreview));
+      refreshPanelPreview();
+      const loadPanelMessages = async () => {
+        const selectedChannel = publishChannel.value;
+        panelMessage.replaceChildren(el("option",{value:"",text:"إنشاء رسالة جديدة"}));
+        if (!selectedChannel) return;
+        try {
+          const response = await api(endpoint+"/panel-messages?channel_id="+encodeURIComponent(selectedChannel),{cache:"no-store"});
+          const data = await readJson(response,{});
+          if (publishChannel.value!==selectedChannel) return;
+          if (!response.ok) return toast("تعذر قراءة رسائل اللوحة؛ يمكنك نشر رسالة جديدة","warn");
+          for (const item of data.messages||[]) panelMessage.append(el("option",{value:item.id,text:item.title+" · "+item.id}));
+        } catch (_) { if(publishChannel.value===selectedChannel) toast("تعذر تحميل الرسائل","warn"); }
+      };
+      publishChannel.addEventListener("change",loadPanelMessages);
+      const publishPanel = actionButton("نشر أو تحديث اللوحة", "primary", async () => {
         if (!publishChannel.value) return toast("اختر قناة النشر");
-        if (!confirm("نشر لوحة مركز الخدمات في القناة المحددة؟")) return;
+        if (!confirm(panelMessage.value?"تحديث رسالة مركز الخدمات المحددة؟":"نشر رسالة مركز الخدمات في القناة المحددة؟")) return;
         publishPanel.disabled = true;
         try {
-          const response = await writeApi(endpoint + "/panel", { channel_id: publishChannel.value });
-          if (!response.ok) return toast("تعذر النشر؛ تحقق من صلاحيات القناة", "warn");
-          toast("تم نشر لوحة الخدمات", "success");
+          const response = await writeApi(endpoint + "/panel", { channel_id: publishChannel.value, message_id:panelMessage.value||null, title:panelTitle.value, description:panelDescription.value, color:panelColor.value });
+          const data = await readJson(response,{});
+          if (!response.ok) return toast("تعذر النشر أو التحديث؛ تحقق من صلاحيات القناة والرسالة", "warn");
+          panelResult.replaceChildren(el("p",{text:"تم حفظ لوحة الخدمات بنجاح"}));
+          if (data.url && /^https:\/\/discord\.com\/channels\/[0-9]+\/[0-9]+\/[0-9]+$/.test(data.url)) panelResult.append(el("a",{href:data.url,target:"_blank",rel:"noopener noreferrer",text:"فتح الرسالة في ديسكورد"}));
+          await loadPanelMessages(); panelMessage.value=data.message_id||"";
+          toast("تم حفظ لوحة الخدمات", "success");
         } catch (_) { toast("تعذر نشر اللوحة", "warn"); }
         finally { publishPanel.disabled = false; }
       });
@@ -918,7 +948,7 @@
         ),
         el("div", { class: "prime-app-actions" }, actionButton("إنشاء خدمة", "primary", () => showPage("editor"))),
         el("div", { class: "prime-app-editor-body" }, serviceSearch, formList),
-        editorSection("نشر لوحة الخدمات في ديسكورد", "اختر القناة التي سيصل الأعضاء من خلالها إلى المركز", false, field("قناة النشر", publishChannel), publishPanel),
+        editorSection("نشر لوحة الخدمات في ديسكورد", "اختر القناة التي سيصل الأعضاء من خلالها إلى المركز", false, field("قناة النشر", publishChannel), field("الرسالة",panelMessage,"اختر رسالة لوحة سابقة من آخر 100 رسالة أو أنشئ رسالة جديدة."),field("عنوان اللوحة",panelTitle),field("نص اللوحة",panelDescription),field("لون اللوحة",panelColor),panelPreview,publishPanel,panelResult),
         editorSection("استيراد نسخة احتياطية", "الخدمات المستوردة تكون معطلة حتى تراجعها", false, importFile, importButton, importResults),
       );
 
