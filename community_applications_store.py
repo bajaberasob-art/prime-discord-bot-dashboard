@@ -31,7 +31,7 @@ def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
             raise ApplicationStoreError("يجب أن يكون نص كل سؤال بين حرف واحد و45 حرفاً.")
         style = str(raw.get("style") or "paragraph").strip().lower()
         if style not in {"short", "paragraph", "choice", "yes_no", "attachment_url"}:
-            raise ApplicationStoreError("نوع السؤال يجب أن يكون short أو paragraph أو choice أو yes_no.")
+            raise ApplicationStoreError("نوع السؤال يجب أن يكون short أو paragraph أو choice أو yes_no أو attachment_url.")
         key = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(raw.get("key") or f"q{index}")).strip("_")
         key = key[:40] or f"q{index}"
         base_key, suffix = key, 2
