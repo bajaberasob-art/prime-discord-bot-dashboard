@@ -295,6 +295,7 @@ class EnterpriseBot(commands.Bot):
             "cogs.community",
             "cogs.community_events",
             "cogs.community_reports",
+            "prime_operations_automation",
             "cogs.applications",
             "cogs.announcement_reactions",
             "cogs.interactive_info_panel",
