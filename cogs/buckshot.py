@@ -282,7 +282,10 @@ class BuckshotGame:
                     await asyncio.sleep(min(response_delay(player.member),rule_setting(self,"turn_seconds",TURN_SECONDS)/2))
                     # Simulated decisions use public state only, not concealed round order.
                     candidates=[p.user_id for p in self.players if p.alive and p.user_id!=player.user_id]
-                    view.choice=("opponent",choose(player.member,candidates))
+                    # Use the existing fictional arena item rules, not concealed information.
+                    if player.member.difficulty!="easy" and player.hp<MAX_HP:apply_item(player,"cigarettes")
+                    preferred=max(candidates,key=lambda uid:self.by_id[uid].hp) if candidates and player.member.style=="aggressive" else min(candidates,key=lambda uid:self.by_id[uid].hp) if candidates else None
+                    view.choice=("opponent",choose(player.member,candidates,preferred=preferred))
                 else:
                     try:
                         await asyncio.wait_for(view.wait(), timeout=rule_setting(self,'turn_seconds',TURN_SECONDS))
