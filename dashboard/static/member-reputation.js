@@ -7,7 +7,7 @@
     return node;
   };
   const number = value => Number(value || 0).toLocaleString("ar");
-  async function mount(host, { guildId, api, writeApi, readJson, toast }) {
+  function mount(host, { guildId, api, writeApi, readJson, toast }) {
     let disposed = false, saving = false;
     const base = "api/guild/" + encodeURIComponent(String(guildId)) + "/reputation";
     const root = make("section", "prime-reputation");
@@ -83,7 +83,7 @@
       } catch (error) { toast(error.message || "تعذر حفظ تعديل السمعة."); }
       finally { saving = false; submit.disabled = false; submit.textContent = "حفظ التعديل"; }
     });
-    await load();
+    void load();
     return () => { disposed = true; };
   }
   window.PrimeMemberReputation = { mount };
