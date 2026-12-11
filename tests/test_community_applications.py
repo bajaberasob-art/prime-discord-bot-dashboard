@@ -27,6 +27,8 @@ from community_applications_store import (
     schedule_application_interview,
     score_community_application,
     set_application_reviewer,
+    get_application_statistics,
+    update_application_interview_status,
 )
 
 
@@ -205,6 +207,27 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         audit = await list_application_audit(700, created["id"])
         self.assertIn("reviewer_assigned", {item["action"] for item in audit})
         self.assertIn("interview_scheduled", {item["action"] for item in audit})
+
+    async def test_interview_can_be_completed_and_statistics_are_exact(self) -> None:
+        form = await self.create_form()
+        created = await submit_community_application(
+            700, form["id"], 63, "Applicant", {"experience": "خبرة", "availability": ""},
+        )
+        interview_id = await schedule_application_interview(
+            700, created["id"], "2026-12-21T15:00:00+03:00", 101,
+        )
+        self.assertTrue(await update_application_interview_status(
+            700, interview_id, "completed", 101,
+        ))
+        self.assertFalse(await update_application_interview_status(
+            700, interview_id, "cancelled", 101,
+        ))
+        stats = await get_application_statistics(700)
+        self.assertEqual(stats["pending"], 1)
+        self.assertEqual(sum(stats.values()), 1)
+        self.assertEqual(await get_application_statistics(701), {
+            "pending": 0, "reviewing": 0, "approved": 0, "rejected": 0,
+        })
 
     async def test_form_can_be_disabled_without_deleting_history(self) -> None:
         form = await self.create_form()
