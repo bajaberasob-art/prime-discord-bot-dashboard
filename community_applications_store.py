@@ -88,7 +88,8 @@ SERVICE_ICONS = ("📋", "👥", "🤝", "🛡️", "🎫", "⭐", "🛒", "💬
 
 SERVICE_EVENT_DEFAULTS = {
     "customer_rating": {"title": "★ تقييم تجربة الخدمة", "description": "الخدمة: {service}\nالطلب: #{request_id}\nالتقييم: {score}/5", "color": "#E6B84E"},
-    "dm_approved": {"title": "✦ تم قبول طلبك", "description": "تهانينا! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}\nقيّم تجربتك عبر /service_rate.", "color": "#2ECC71"},
+    "dm_rating": {"title": "كيف كانت تجربتك؟", "description": "نشكرك على استخدام {service}.\nاختر من 1 إلى 5 نجوم لتقييم تجربتك مع الطلب #{request_id}.", "color": "#E6B84E"},
+    "dm_approved": {"title": "✦ تم قبول طلبك", "description": "تهانينا! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}\nستصلك رسالة مستقلة لتقييم تجربتك.", "color": "#2ECC71"},
     "dm_rejected": {"title": "نتيجة طلبك", "description": "لم يتم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "color": "#E74C3C"},
     "score": {"title": "⭐ تقييم جديد", "description": "تم تقييم الطلب #{request_id} · {service}\nالتقييم: {score}/5", "color": "#F5B942"},
     "approved": {"title": "✦ تم قبول الطلب", "description": "تهانينا {member}! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "color": "#2ECC71"},
@@ -1261,6 +1262,8 @@ async def finish_application_review(
                 if kind=="ticket" and not ticket_category:
                     continue
                 await db.execute("INSERT INTO community_service_automation_steps(guild_id,application_id,position,kind) VALUES(?,?,?,?)",(guild_id,application_id,position,kind))
+            if "dm" in actions:
+                await db.execute("INSERT INTO community_service_automation_steps(guild_id,application_id,position,kind) VALUES(?,?,?,?)",(guild_id,application_id,len(actions),"rating"))
             if "ticket" not in actions:
                 await db.execute("UPDATE community_applications SET ticket_action_status='disabled' WHERE guild_id=? AND id=?",(guild_id,application_id))
         await db.commit()
@@ -1641,12 +1644,15 @@ async def finish_service_delivery(delivery_id, status, error=""):
         await db.commit()
 
 
-async def list_service_deliveries(guild_id=None, *, due=False):
+async def list_service_deliveries(guild_id=None, *, due=False, application_id=None):
     query = "SELECT * FROM community_service_deliveries WHERE 1=1"
     args = []
     if guild_id is not None:
         query += " AND guild_id=?"
         args.append(int(guild_id))
+    if application_id is not None:
+        query += " AND application_id=?"
+        args.append(int(application_id))
     if due:
         query += " AND (status='pending' OR (status='retry' AND attempts<5 AND updated_at<=datetime('now','-2 minutes')))"
     query += " ORDER BY id " + ("ASC" if due else "DESC") + " LIMIT 100"
@@ -1688,9 +1694,9 @@ async def list_service_blocks(guild_id):
             return [dict(row) for row in await cursor.fetchall()]
 
 
-async def list_pending_ticket_actions():
+async def list_pending_ticket_actions(guild_id=None, application_id=None):
     async with connect(aiosqlite.Row) as db:
-        async with db.execute("SELECT id, guild_id FROM community_applications WHERE status='approved' AND ticket_action_status='pending' AND (NOT EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id) OR EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id AND x.kind='ticket' AND x.status IN ('waiting','failed'))) ORDER BY id LIMIT 50") as cursor:
+        async with db.execute("SELECT id, guild_id FROM community_applications WHERE status='approved' AND ticket_action_status='pending' AND (NOT EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id) OR EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id AND x.kind='ticket' AND x.status IN ('waiting','failed'))) AND (? IS NULL OR guild_id=?) AND (? IS NULL OR id=?) ORDER BY id LIMIT 50", (guild_id,guild_id,application_id,application_id)) as cursor:
             return [dict(row) for row in await cursor.fetchall()]
 
 
@@ -1982,7 +1988,7 @@ async def auto_assign_service_request(guild_id, application_id, candidates):
     return reviewer
 
 
-async def advance_approval_automation():
+async def advance_approval_automation(guild_id=None, application_id=None):
     """Persist the next step and its delivery together; never replay ambiguous sends."""
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
@@ -1995,14 +2001,15 @@ async def advance_approval_automation():
             WHERE a.status='approved' AND p.status IN ('pending','waiting')
               AND NOT EXISTS(SELECT 1 FROM community_service_automation_steps q WHERE q.guild_id=p.guild_id AND q.application_id=p.application_id
                 AND q.position<p.position AND q.status IN ('pending','waiting'))
-            ORDER BY p.updated_at,p.application_id LIMIT 100""") as cursor:
+              AND (? IS NULL OR p.guild_id=?) AND (? IS NULL OR p.application_id=?)
+            ORDER BY p.updated_at,p.application_id LIMIT 100""", (guild_id,guild_id,application_id,application_id)) as cursor:
             rows=await cursor.fetchall()
         for row in rows:
             status,delivery_id=row["status"],row["delivery_id"]
             if row["kind"]=="ticket":
                 status={"done":"done","failed":"failed","uncertain":"uncertain","disabled":"skipped"}.get(row["ticket_action_status"],"waiting")
             elif status=="pending":
-                kind={"announce":"approved","operations":"operations","dm":"dm_approved"}[row["kind"]]
+                kind={"announce":"approved","operations":"operations","dm":"dm_approved","rating":"dm_rating"}[row["kind"]]
                 cur=await db.execute("INSERT INTO community_service_deliveries(guild_id,application_id,kind,event) VALUES(?,?,?,'قبول الطلب')",
                                     (row["guild_id"],row["application_id"],kind))
                 delivery_id=cur.lastrowid
