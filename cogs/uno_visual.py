@@ -1,5 +1,6 @@
 """Visual multiplayer UNO for PRIME Discord servers."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
 from prime_games.studio_rules import setting as rule_setting
 
 import asyncio
@@ -480,6 +481,21 @@ class UNOGameView(discord.ui.View):
             return
         from prime_games.eclipse_multiplayer import uno_snapshot
         async with self._render_lock:
+            # AI turns are serialized before rendering; no Discord account actions.
+            for _ in range(40):
+                if self.state.finished or not is_ai(self.state.current_player.member):break
+                p=self.state.current_player
+                legal=self.state.playable_indices(p.user_id)
+                if not legal:
+                    drawn=self.state.draw_cards(p.user_id)
+                    if not drawn or not can_play(drawn[0],self.state.top_card,self.state.current_color):self.state._advance();continue
+                    legal=self.state.playable_indices(p.user_id)
+                preferred=max(legal,key=lambda n:3 if p.hand[n].value in {"draw2","wild4","skip","reverse"} else 1)
+                n=choose(p.member,legal,preferred=preferred);card=p.hand[n]
+                color=max(UNO_COLORS,key=lambda c:sum(v.color==c for v in p.hand)) if card.color is None else None
+                self.state.play_card(p.user_id,n,chosen_color=color)
+                if len(p.hand)==1 and not self.state.finished:self.state.call_uno(p.user_id)
+            if not self.state.finished and is_ai(self.state.current_player.member):self.state.finished=True
             public = uno_snapshot(self.state)
             embed = self.embed()
             file = await asyncio.to_thread(_uno_file, public, dict(self.avatars),getattr(self,'studio_profile',None))
