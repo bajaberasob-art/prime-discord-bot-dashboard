@@ -320,6 +320,8 @@ class MusicalChairsGameView(discord.ui.View):
         self.chair_count = len(ids) - 1
         self.chair_assignments: dict[int, int] = {}
         self.active_chair_indices: set[int] = set()
+        self.decoy_indices: set[int] = set()
+        self.decoy_penalty: dict[int, float] = {}
         self.chair_buttons: dict[int, discord.ui.Button] = {}
         self.phase = "music"
         self.closed = False
@@ -355,11 +357,12 @@ class MusicalChairsGameView(discord.ui.View):
             self.add_item(button)
 
     def _make_chair_callback(self, chair_index: int):
+        round_number = self.round_number
         async def callback(interaction: discord.Interaction) -> None:
             user_id = int(interaction.user.id)
             early_elimination = False
             async with self._lock:
-                if self.closed or self.phase in {"resolving", "result", "finished"}:
+                if self.closed or round_number != self.round_number or self.phase in {"resolving", "result", "finished"}:
                     return await interaction.response.send_message("انتهت هذه الجولة؛ انتظر الجولة التالية.", ephemeral=True)
                 if user_id not in self.alive_ids:
                     return await interaction.response.send_message("لم تعد ضمن اللاعبين المتنافسين.", ephemeral=True)
@@ -372,6 +375,12 @@ class MusicalChairsGameView(discord.ui.View):
                         self._rebuild_chair_buttons()
                         self._update_controls()
                 elif self.phase == "seating":
+                    now = asyncio.get_running_loop().time()
+                    if self.decoy_penalty.get(user_id, 0) > now:
+                        return await interaction.response.send_message("انتظر لحظة بعد الكرسي الوهمي.", ephemeral=True)
+                    if chair_index in self.decoy_indices:
+                        self.decoy_penalty[user_id] = now + 1.2
+                        return await interaction.response.send_message("كرسي وهمي! انتظر 1.2 ثانية ثم اختر كرسيًا أخضر.", ephemeral=True)
                     if chair_index not in self.active_chair_indices:
                         return await interaction.response.send_message("هذا الكرسي غير متاح في هذه الجولة.", ephemeral=True)
                     if user_id in self.seated_ids:
@@ -405,7 +414,7 @@ class MusicalChairsGameView(discord.ui.View):
             button.disabled = (
                 self.closed
                 or self.phase not in {"music", "seating"}
-                or (self.phase == "seating" and (not active or occupant is not None))
+                or (self.phase == "seating" and ((not active and chair_index not in self.decoy_indices) or occupant is not None))
             )
             if occupant is not None:
                 player = self.players.get(int(occupant))
@@ -414,6 +423,9 @@ class MusicalChairsGameView(discord.ui.View):
             elif self.phase == "music":
                 button.label = f"كرسي {chair_index + 1}"
                 button.style = discord.ButtonStyle.secondary
+            elif self.phase == "seating" and chair_index in self.decoy_indices:
+                button.label = f"⚠️ كرسي {chair_index + 1}"
+                button.style = discord.ButtonStyle.danger
             elif active:
                 button.label = f"🟩 كرسي {chair_index + 1}"
                 button.style = discord.ButtonStyle.success
@@ -485,7 +497,7 @@ class MusicalChairsGameView(discord.ui.View):
             title = f"🪑 الجولة {self.round_number}: الكراسي متاحة!"
             description = (
                 f"اضغط زر الجلوس بسرعة. يوجد **{self.chair_count}** كرسيًا و"
-                f"**{len(self.alive_ids)}** لاعبًا. أول من يجلس يحتفظ بمكانه."
+                f"**{len(self.alive_ids)}** لاعبًا. اختر الأخضر فقط؛ الكرسي الوهمي الأحمر يؤخرك 1.2 ثانية."
             )
             color = 0x36E0D0
         elif self.phase in {"resolving", "result"}:
@@ -542,6 +554,8 @@ class MusicalChairsGameView(discord.ui.View):
                     self.chair_assignments = {}
                     self.chair_count = len(self.alive_ids) - 1
                     self.active_chair_indices = set()
+                    self.decoy_indices = set()
+                    self.decoy_penalty = {}
                     self._seat_event = asyncio.Event()
                     self._last_round_eliminated = []
                     self._rebuild_chair_buttons()
@@ -556,6 +570,7 @@ class MusicalChairsGameView(discord.ui.View):
                         break
                     self.phase = "seating"
                     self.active_chair_indices = set(random.sample(range(25), min(self.chair_count, 25)))
+                    self.decoy_indices = set(random.sample(sorted(set(range(25))-self.active_chair_indices), min(2,25-len(self.active_chair_indices))))
                     self._update_controls()
                 await self._edit_board()
 
@@ -570,7 +585,7 @@ class MusicalChairsGameView(discord.ui.View):
                     # If nobody reacts, simulate a fair scramble: fill all but one chair.
                     if not self.seated_ids and self.alive_ids:
                         self.seated_ids = random.sample(self.alive_ids, min(self.chair_count, len(self.alive_ids)))
-                        self.chair_assignments = {index: user_id for index, user_id in enumerate(self.seated_ids)}
+                        self.chair_assignments = dict(zip(sorted(self.active_chair_indices), self.seated_ids))
                     survivors, eliminated = resolve_round(self.alive_ids, self.seated_ids)
                     if not survivors and self.alive_ids:
                         survivors = random.sample(self.alive_ids, min(self.chair_count, len(self.alive_ids))) or [random.choice(self.alive_ids)]
