@@ -53,6 +53,22 @@ def register_routes(routes, *, authorize, json_error, management_check=None):
     @routes.get("/api/guild/{guild_id}/control-center")
     async def control_center(req: web.Request):
         session, guild = await authorize(req, management_tier="staff")
+        try:
+            threshold = int(req.query.get("sla_minutes", "60"))
+        except (TypeError, ValueError):
+            raise web.HTTPBadRequest(text="Invalid SLA threshold")
+        if threshold not in (15, 30, 60, 120, 240):
+            raise web.HTTPBadRequest(text="Invalid SLA threshold")
+        unavailable = []
+
+        async def component(label, awaitable, fallback):
+            try:
+                return await awaitable
+            except Exception:
+                logger.exception("Admin center component %s is unavailable", label)
+                unavailable.append(label)
+                return fallback
+
         can_manage_templates = bool(
             await management_check(session, guild, "admin")
         ) if management_check else False
@@ -72,16 +88,17 @@ def register_routes(routes, *, authorize, json_error, management_check=None):
             return await prime_ai_knowledge.list_sources(guild.id)
 
         settings_snapshot, apps, open_reports, ticket_data, sources, warnings, sla = await asyncio.gather(
-            _safe("settings", get_guild_settings(guild.id), {"revision": 0}),
-            _safe("applications", applications(), {}),
-            _safe("reports", reports(), []),
-            _safe("tickets", tickets(), {}),
-            _safe("knowledge", knowledge(), []),
-            _safe("warnings", get_recent_warnings(guild.id, 10), []),
-            _safe("ticket_sla", _ticket_sla_watch(guild.id), {"threshold_minutes": 60, "overdue_count": 0, "items": []}),
+            component("settings", get_guild_settings(guild.id), {"revision": 0}),
+            component("applications", applications(), {}),
+            component("reports", reports(), []),
+            component("tickets", tickets(), {}),
+            component("knowledge", knowledge(), []),
+            component("warnings", get_recent_warnings(guild.id, 10), []),
+            component("ticket_sla", _ticket_sla_watch(guild.id, threshold), {"threshold_minutes": threshold, "overdue_count": 0, "items": []}),
         )
         latency = getattr(req.app.get("bot"), "latency", None)
         return web.json_response({
+            "unavailable_components": sorted(unavailable),
             "settings_revision": int(settings_snapshot.get("revision", 0) or 0),
             "can_manage_templates": can_manage_templates,
             "guild": {
@@ -108,6 +125,6 @@ def register_routes(routes, *, authorize, json_error, management_check=None):
             "warnings": {"recent": len(warnings), "items": warnings[:5]},
             "runtime": {
                 "latency_ms": round(float(latency) * 1000) if latency is not None else None,
-                "status": "online",
+                "status": "online" if latency is not None else "unknown",
             },
         })
