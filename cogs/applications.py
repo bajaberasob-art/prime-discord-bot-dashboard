@@ -41,7 +41,7 @@ def parse_question_lines(raw: str) -> list[dict[str, Any]]:
         label = parts[0]
         style = parts[1].lower() if len(parts) > 1 and parts[1] else "paragraph"
         required_token = parts[2].lower() if len(parts) > 2 and parts[2] else "required"
-        if style not in {"short", "paragraph", "choice", "yes_no"}:
+        if style not in {"short", "paragraph", "choice", "yes_no", "attachment_url"}:
             raise ApplicationStoreError(
                 f"نوع السؤال غير صحيح في «{label[:35]}». استخدم short أو paragraph أو choice أو yes_no."
             )
@@ -75,7 +75,7 @@ def parse_question_lines(raw: str) -> list[dict[str, Any]]:
             "label": label,
             "style": style,
             "required": required_token == "required",
-            "max_length": 200 if style in {"short", "choice", "yes_no"} else 1000,
+            "max_length": 500 if style == "attachment_url" else 200 if style in {"short", "choice", "yes_no"} else 1000,
             "options": options,
             "depends_on": depends_on,
             "depends_value": depends_value,
@@ -147,7 +147,8 @@ class ApplicationSubmissionModal(discord.ui.Modal):
             placeholder = (
                 question.get("placeholder")
                 or ("الخيارات: " + " / ".join(question.get("options", [])) if question["style"] == "choice"
-                    else "اكتب نعم أو لا" if question["style"] == "yes_no" else None)
+                    else "اكتب نعم أو لا" if question["style"] == "yes_no"
+                    else "ألصق رابط المرفق" if question["style"] == "attachment_url" else None)
             )
             field = discord.ui.TextInput(
                 label=question["label"][:45],
