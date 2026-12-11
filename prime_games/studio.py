@@ -35,6 +35,8 @@ async def ensure_studio_schema(db):
         motion INTEGER NOT NULL DEFAULT 1, mode TEXT, background BLOB,
         PRIMARY KEY(guild_id,game_key))""")
     await ensure_rules_schema(db)
+    from prime_games.studio_assets import ensure_schema
+    await ensure_schema(db)
 
 
 def _color(value):
@@ -79,6 +81,14 @@ async def profile_in(db,guild_id,key,*,include_background=False):
             result["background"]=row[4]
     result["rules"]=await rules_in(db,guild_id,key)
     result["rule_fields"]=describe(key)
+    from prime_games.studio_assets import metadata_in,motion_in,asset_in
+    result["assets"]=await metadata_in(db,guild_id,key)
+    result["round_motion"]=await motion_in(db,guild_id,key)
+    if "background" in result["assets"]:
+        result["has_background"]=True
+        if include_background:
+            row=await asset_in(db,guild_id,key,"background")
+            if row:result["background"]=row[0]
     return result
 
 
@@ -119,6 +129,11 @@ async def save_profile(guild_id,key,body):
             (guild_id,key,accent,secondary,int(motion),mode,background,int(remove)))
         if "rules" in body:
             await save_in(db,guild_id,key,body["rules"])
+        if "round_motion" in body:
+            from prime_games.studio_assets import save_motion_in
+            await save_motion_in(db,guild_id,key,body["round_motion"])
+        if remove:
+            await db.execute("DELETE FROM prime_arcade_assets WHERE guild_id=? AND game_key=? AND kind='background'",(guild_id,key))
         await db.commit()
     return await profile(guild_id,key,include_background=False)
 
