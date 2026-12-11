@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 import aiosqlite
@@ -69,9 +70,25 @@ async def ensure_schema() -> None:
         await db.commit()
 
 
+def _portable_value(value: Any) -> Any:
+    if isinstance(value, str):
+        # Replace Discord resource mentions/custom emoji IDs that only resolve
+        # inside the source server; never transplant those identifiers.
+        value = re.sub(r"<#\d+>", "[قناة]", value)
+        value = re.sub(r"<@&\d+>", "[رتبة]", value)
+        value = re.sub(r"<@!?\d+>", "[عضو]", value)
+        value = re.sub(r"<a?:[A-Za-z0-9_~]+:\d+>", "[إيموجي]", value)
+        return value
+    if isinstance(value, list):
+        return [_portable_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _portable_value(item) for key, item in value.items()}
+    return value
+
+
 def portable_settings(settings: dict[str, Any]) -> dict[str, Any]:
     return {
-        key: settings[key]
+        key: _portable_value(settings[key])
         for key in sorted(PORTABLE_SETTING_KEYS)
         if key in SETTINGS_SCHEMA and key in settings
     }
