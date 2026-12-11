@@ -131,13 +131,14 @@ class ApplicationSubmissionModal(discord.ui.Modal):
         self.form = form
         self.inputs: list[tuple[str, discord.ui.TextInput]] = []
         for question in form["questions"][:5]:
+            placeholder = (
+                question.get("placeholder")
+                or ("الخيارات: " + " / ".join(question.get("options", [])) if question["style"] == "choice"
+                    else "اكتب نعم أو لا" if question["style"] == "yes_no" else None)
+            )
             field = discord.ui.TextInput(
                 label=question["label"][:45],
-                placeholder=(
-                    question.get("placeholder")
-                    or ("الخيارات: " + " / ".join(question.get("options", [])) if question["style"] == "choice"
-                        else "اكتب نعم أو لا" if question["style"] == "yes_no" else None)
-                ),
+                placeholder=placeholder[:100] if placeholder else None,
                 style=(
                     discord.TextStyle.paragraph
                     if question["style"] == "paragraph"
