@@ -375,6 +375,11 @@ async def _game_presentation_unscoped(
                     return embed, discord.File(io.BytesIO(data), filename="prime-victory.gif")
             except Exception:
                 logger.debug("Victory animation unavailable; using PNG", exc_info=True)
+        if session.get("game_key") in {"xo","connect4","memory","dice","rps","quiz","word"} and session.get("status")=="active":
+            from prime_games.eclipse_multiplayer import frame_file
+            file=await asyncio.to_thread(frame_file,image,"prime-classic-game.png")
+            embed.set_image(url=f"attachment://{file.filename}")
+            return embed,file
         embed.set_image(url="attachment://prime-classic-game.png")
         return embed, await asyncio.to_thread(image_to_file, image, "prime-classic-game.png")
     except Exception:
