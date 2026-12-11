@@ -86,6 +86,7 @@ class ApplicationQuestionBuilderModal(discord.ui.Modal):
     async def on_submit(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             return await interaction.response.send_message("هذا الإعداد متاح داخل السيرفر فقط.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             questions = parse_question_lines(str(self.questions_input.value))
             form = await create_application_form(
@@ -99,16 +100,17 @@ class ApplicationQuestionBuilderModal(discord.ui.Modal):
                 interaction.user.id,
             )
         except ApplicationStoreError as error:
-            return await interaction.response.send_message(f"تعذر إنشاء النموذج: {error}", ephemeral=True)
+            return await interaction.edit_original_response(content=f"تعذر إنشاء النموذج: {error}")
         except Exception:
             logger.exception("Could not create application form in guild %s", interaction.guild_id)
-            return await interaction.response.send_message(
-                "حدث خطأ أثناء حفظ النموذج. لم يتم إنشاء نموذج جزئي.", ephemeral=True
+            return await interaction.edit_original_response(
+                content="حدث خطأ أثناء حفظ النموذج. لم يتم إنشاء نموذج جزئي."
             )
-        await interaction.response.send_message(
-            f"تم إنشاء نموذج {discord.utils.escape_markdown(form['name'])} "
-            f"بالرقم #{form['id']}. يمكن للأعضاء استخدام /apply.",
-            ephemeral=True,
+        await interaction.edit_original_response(
+            content=(
+                f"تم إنشاء نموذج {discord.utils.escape_markdown(form['name'])} "
+                f"بالرقم #{form['id']}. يمكن للأعضاء استخدام /apply."
+            )
         )
 
 
@@ -139,6 +141,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
                 "نظام التقديمات غير متاح في هذه اللحظة.", ephemeral=True
             )
         answers = {key: str(field.value) for key, field in self.inputs}
+        await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             application = await submit_community_application(
                 interaction.guild.id,
@@ -148,15 +151,14 @@ class ApplicationSubmissionModal(discord.ui.Modal):
                 answers,
             )
         except ApplicationStoreError as error:
-            return await interaction.response.send_message(f"لم يتم إرسال الطلب: {error}", ephemeral=True)
+            return await interaction.edit_original_response(content=f"لم يتم إرسال الطلب: {error}")
         except Exception:
             logger.exception("Application submission failed in guild %s", interaction.guild_id)
-            return await interaction.response.send_message(
-                "تعذر حفظ الطلب حالياً. لم يتم إرسال إجاباتك إلى قناة المراجعة.", ephemeral=True
+            return await interaction.edit_original_response(
+                content="تعذر حفظ الطلب حالياً. لم يتم إرسال إجاباتك إلى قناة المراجعة."
             )
-        await interaction.response.send_message(
-            f"تم استلام طلبك رقم #{application['id']}. ستصلك نتيجة المراجعة عبر رسالة خاصة.",
-            ephemeral=True,
+        await interaction.edit_original_response(
+            content=f"تم استلام طلبك رقم #{application['id']}. ستصلك نتيجة المراجعة عبر رسالة خاصة."
         )
         published = await cog.publish_application_for_review(interaction, self.form, application)
         if not published:
@@ -320,11 +322,12 @@ class Applications(commands.Cog):
             return await interaction.response.send_message(
                 "تحتاج صلاحية إدارة السيرفر لمراجعة طلبات التقديم.", ephemeral=True
             )
+        await interaction.response.defer(ephemeral=True, thinking=True)
         application = await get_community_application(guild.id, application_id)
         if not application:
-            return await interaction.response.send_message("الطلب غير موجود.", ephemeral=True)
+            return await interaction.edit_original_response(content="الطلب غير موجود.")
         if application["status"] not in {"pending", "reviewing"}:
-            return await interaction.response.send_message("تمت مراجعة هذا الطلب مسبقاً.", ephemeral=True)
+            return await interaction.edit_original_response(content="تمت مراجعة هذا الطلب مسبقاً.")
 
         role = None
         target_member = None
@@ -335,24 +338,22 @@ class Applications(commands.Cog):
                 role is None or role.is_default() or role.managed or bot_member is None
                 or not bot_member.guild_permissions.manage_roles or role >= bot_member.top_role
             ):
-                return await interaction.response.send_message(
-                    "تعذر القبول: رتبة القبول غير صالحة أو أعلى من رتبة PRIME أو تنقص البوت صلاحية إدارة الرتب.",
-                    ephemeral=True,
+                return await interaction.edit_original_response(
+                    content="تعذر القبول: رتبة القبول غير صالحة أو أعلى من رتبة PRIME أو تنقص البوت صلاحية إدارة الرتب."
                 )
             target_member = guild.get_member(int(application["user_id"]))
             if target_member is None:
                 try:
                     target_member = await guild.fetch_member(int(application["user_id"]))
                 except discord.NotFound:
-                    return await interaction.response.send_message(
-                        "غادر المتقدم السيرفر؛ لا يمكن منح رتبة القبول.", ephemeral=True
+                    return await interaction.edit_original_response(
+                        content="غادر المتقدم السيرفر؛ لا يمكن منح رتبة القبول."
                     )
                 except (discord.Forbidden, discord.HTTPException):
-                    return await interaction.response.send_message(
-                        "تعذر العثور على العضو للتحقق من إمكانية منح الرتبة.", ephemeral=True
+                    return await interaction.edit_original_response(
+                        content="تعذر العثور على العضو للتحقق من إمكانية منح الرتبة."
                     )
 
-        await interaction.response.defer(ephemeral=True, thinking=True)
         claimed = await begin_application_review(guild.id, application_id, member.id)
         if not claimed:
             return await interaction.edit_original_response(
