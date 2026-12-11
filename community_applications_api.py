@@ -38,6 +38,9 @@ from community_applications_store import (
     get_application_statistics,
     update_application_form,
     normalize_service_metadata,
+    record_external_refund,
+    set_application_priority,
+    get_service_analytics,
 )
 
 
@@ -344,11 +347,24 @@ def register_community_application_routes(
         if not isinstance(body, dict):
             return json_error(400, "validation")
         action = str(body.get("action") or "").strip().lower()
-        if action not in {"approve", "reject", "confirm_payment", "request_info"}:
+        if action not in {"approve", "reject", "confirm_payment", "request_info", "record_refund", "priority"}:
             return json_error(400, "validation", fields={"action": "الإجراء يجب أن يكون approve أو reject"})
         application = await get_community_application(guild.id, application_id)
         if not application:
             return json_error(404, "application_not_found")
+        if action in {"record_refund", "priority"}:
+            try:
+                if action == "record_refund":
+                    changed = await record_external_refund(guild.id, application_id, int(session["id"]), body.get("reference"))
+                else:
+                    changed = await set_application_priority(guild.id, application_id, int(body.get("priority")))
+            except (ApplicationStoreError, TypeError, ValueError) as error:
+                return json_error(400, "validation", fields={"action": str(error)})
+            if not changed:
+                return json_error(409, "action_unavailable")
+            await record_application_audit(guild.id, application_id, int(session["id"]), action, {})
+            await publish_service_event(guild, application, "operations", "تسجيل استرداد خارجي" if action == "record_refund" else "تعديل الأولوية")
+            return web.json_response({"ok": True, "application": await get_community_application(guild.id, application_id)})
         if action == "request_info":
             try:
                 changed = await add_application_message(guild.id, application_id, int(session["id"]), "request", body.get("message"))
@@ -585,6 +601,7 @@ def register_community_application_routes(
             decided = counts["approved"] + counts["rejected"]
             return web.json_response({
                 "counts": counts,
+                "services": await get_service_analytics(guild.id),
                 "total": total,
                 "approval_rate": round(counts["approved"] / decided * 100, 1) if decided else None,
             })

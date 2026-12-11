@@ -292,6 +292,11 @@ async def ensure_community_application_schema() -> None:
             ("payment_reference", "TEXT NOT NULL DEFAULT ''"),
             ("payment_confirmed_by", "INTEGER DEFAULT NULL"),
             ("payment_confirmed_at", "TEXT DEFAULT NULL"),
+            ("refund_reference", "TEXT DEFAULT NULL"),
+            ("refunded_by", "INTEGER DEFAULT NULL"),
+            ("refunded_at", "TEXT DEFAULT NULL"),
+            ("priority", "INTEGER NOT NULL DEFAULT 0"),
+            ("sla_hours_snapshot", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if column not in application_columns:
                 await db.execute(
@@ -335,6 +340,15 @@ async def ensure_community_application_schema() -> None:
         """)
         await db.execute("""CREATE INDEX IF NOT EXISTS idx_application_messages_scope
             ON community_application_messages(guild_id, application_id, id DESC)""")
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_service_ratings (
+                guild_id INTEGER NOT NULL, application_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL, stars INTEGER NOT NULL CHECK(stars BETWEEN 1 AND 5),
+                feedback TEXT NOT NULL DEFAULT '', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(guild_id, application_id),
+                FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
+            )
+        """)
         # Additive reviewer workflow tables. Existing application rows remain intact.
         await db.execute("""
             CREATE TABLE IF NOT EXISTS community_application_scores (
@@ -706,8 +720,8 @@ async def submit_community_application(
                 INSERT INTO community_applications
                     (guild_id, form_id, user_id, username, answers_json,
                      questions_snapshot_json, form_name_snapshot, accepted_role_id_snapshot,
-                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, sla_hours_snapshot, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
                 """,
                 (
                     int(guild_id), int(form_id), int(user_id), str(username)[:100],
@@ -717,7 +731,7 @@ async def submit_community_application(
                     int(form["accepted_role_id"]) if form.get("accepted_role_id") else None,
                     1,
                     int(form["review_channel_id"]),
-                    json.dumps(payment, ensure_ascii=False), reference if paid else "",
+                    json.dumps(payment, ensure_ascii=False), reference if paid else "", form["service"]["sla_hours"],
                 ),
             )
             application_id = int(cursor.lastrowid)
@@ -787,7 +801,8 @@ async def list_community_applications(
                COALESCE(NULLIF(a.form_name_snapshot, ''), f.name) AS form_name,
                (SELECT kind FROM community_application_messages m WHERE m.guild_id=a.guild_id AND m.application_id=a.id ORDER BY m.id DESC LIMIT 1) AS latest_message_kind,
                (SELECT body FROM community_application_messages m WHERE m.guild_id=a.guild_id AND m.application_id=a.id ORDER BY m.id DESC LIMIT 1) AS latest_message,
-               CASE WHEN a.payment_reference = '' THEN 'free' WHEN a.payment_confirmed_by IS NULL THEN 'awaiting_verification' ELSE 'verified' END AS payment_status
+               a.priority, a.sla_hours_snapshot,
+               CASE WHEN a.refunded_at IS NOT NULL THEN 'refunded' WHEN a.payment_reference = '' THEN 'free' WHEN a.payment_confirmed_by IS NULL THEN 'awaiting_verification' ELSE 'verified' END AS payment_status
         FROM community_applications a
         JOIN community_application_forms f ON f.id = a.form_id
         WHERE a.guild_id = ?
@@ -799,7 +814,7 @@ async def list_community_applications(
     if normalized_status != "all":
         query += " AND a.status = ?"
         params.append(normalized_status)
-    query += " ORDER BY a.created_at DESC, a.id DESC LIMIT ?"
+    query += " ORDER BY a.priority DESC, a.created_at DESC, a.id DESC LIMIT ?"
     params.append(safe_limit)
     async with connect(aiosqlite.Row) as db:
         async with db.execute(query, tuple(params)) as cursor:
@@ -1189,6 +1204,81 @@ async def update_application_interview_status(
             {"status": normalized, "interview_id": int(interview_id)},
         )
     return changed
+
+
+async def rate_service_experience(guild_id: int, application_id: int, user_id: int, stars: int, feedback: str = "") -> bool:
+    if not 1 <= int(stars) <= 5 or len(str(feedback)) > 500:
+        raise ApplicationStoreError("التقييم من 1 إلى 5 نجوم والملاحظة حتى 500 حرف.")
+    async with connect() as db:
+        cursor = await db.execute(
+            """INSERT OR IGNORE INTO community_service_ratings(guild_id, application_id, user_id, stars, feedback)
+               SELECT guild_id, id, user_id, ?, ? FROM community_applications
+               WHERE guild_id=? AND id=? AND user_id=? AND status IN ('approved','rejected')""",
+            (int(stars), str(feedback).strip(), int(guild_id), int(application_id), int(user_id)),
+        )
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed
+
+
+async def record_external_refund(guild_id: int, application_id: int, reviewer_id: int, reference: str) -> bool:
+    reference = str(reference or "").strip()
+    if not 1 <= len(reference) <= 200:
+        raise ApplicationStoreError("أدخل مرجع عملية الاسترداد الخارجي.")
+    async with connect() as db:
+        cursor = await db.execute(
+            """UPDATE community_applications SET refund_reference=?, refunded_by=?, refunded_at=CURRENT_TIMESTAMP
+               WHERE guild_id=? AND id=? AND status='rejected'
+               AND payment_confirmed_by IS NOT NULL AND refunded_at IS NULL""",
+            (reference, int(reviewer_id), int(guild_id), int(application_id)),
+        )
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed
+
+
+async def set_application_priority(guild_id: int, application_id: int, priority: int) -> bool:
+    if priority not in (0, 1, 2):
+        raise ApplicationStoreError("الأولوية غير صالحة.")
+    async with connect() as db:
+        cursor = await db.execute("UPDATE community_applications SET priority=? WHERE guild_id=? AND id=? AND status='pending'",
+                                  (priority, int(guild_id), int(application_id)))
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed
+
+
+async def get_service_analytics(guild_id: int) -> dict[str, Any]:
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute("""SELECT COUNT(*) AS rating_count, AVG(stars) AS average_rating
+            FROM community_service_ratings WHERE guild_id=?""", (int(guild_id),)) as cursor:
+            ratings = dict(await cursor.fetchone())
+        async with db.execute("""SELECT AVG((julianday(reviewed_at)-julianday(created_at))*24*60) AS average_minutes,
+            SUM(CASE WHEN status IN ('pending','reviewing') AND sla_hours_snapshot>0
+                AND (julianday('now')-julianday(created_at))*24>sla_hours_snapshot THEN 1 ELSE 0 END) AS overdue
+            FROM community_applications WHERE guild_id=?""", (int(guild_id),)) as cursor:
+            timing = dict(await cursor.fetchone())
+        async with db.execute("""SELECT form_id, COALESCE(form_name_snapshot,'') AS name, COUNT(*) AS total
+            FROM community_applications WHERE guild_id=? GROUP BY form_id ORDER BY total DESC LIMIT 20""", (int(guild_id),)) as cursor:
+            popular = [dict(row) for row in await cursor.fetchall()]
+        async with db.execute("""SELECT payment_snapshot_json, refunded_at FROM community_applications
+            WHERE guild_id=? AND payment_confirmed_by IS NOT NULL""", (int(guild_id),)) as cursor:
+            payments = await cursor.fetchall()
+    totals = {}
+    for row in payments:
+        payment = json.loads(row["payment_snapshot_json"])
+        if not payment.get("currency") or not payment.get("amount"):
+            continue
+        amount = Decimal(payment["amount"])
+        currency = payment["currency"]
+        entry = totals.setdefault(currency, {"confirmed": Decimal(0), "refunded": Decimal(0)})
+        entry["confirmed"] += amount
+        if row["refunded_at"]:
+            entry["refunded"] += amount
+    return {**ratings, **timing, "popular": popular, "payments": {key: {k: str(v) for k,v in value.items()} for key,value in totals.items()}}
 
 
 async def get_application_statistics(guild_id: int) -> dict[str, int]:

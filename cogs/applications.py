@@ -32,6 +32,7 @@ from community_applications_store import (
     submission_questions,
     PAYMENT_REFERENCE_KEY,
     confirm_application_payment,
+    rate_service_experience,
     add_application_message,
     list_application_messages,
 )
@@ -494,11 +495,11 @@ class ApplicationFormsView(discord.ui.View):
                 name=f"#{request['id']} · {name[:220]}",
                 value=(self.STATUS_LABELS[request["status"]]
                        + (" · مطلوب معلومات إضافية" if request["status"] == "pending" and request.get("latest_message_kind") == "request" else "")
-                       + (" · الدفع بانتظار التحقق" if request.get("payment_status") == "awaiting_verification" else " · تم التحقق من الدفع" if request.get("payment_status") == "verified" else "")
+                       + (" · الدفع بانتظار التحقق" if request.get("payment_status") == "awaiting_verification" else " · تم التحقق من الدفع" if request.get("payment_status") == "verified" else " · تم تسجيل الاسترداد" if request.get("payment_status") == "refunded" else "")
                        + ("\n" + discord.utils.escape_markdown(request["latest_message"])[:350] if request.get("latest_message") else "")),
                 inline=False,
             )
-        await interaction.followup.send(embed=embed, content="لمتابعة الرسائل استخدم /application_history وللرد /application_reply.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        await interaction.followup.send(embed=embed, content="لمتابعة الرسائل استخدم /application_history وللرد /application_reply، ولتقييم الخدمة بعد إغلاق الطلب /service_rate.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 def build_catalog_panel_embed() -> discord.Embed:
@@ -758,6 +759,21 @@ class Applications(commands.Cog):
         await interaction.response.send_message(
             embed=catalog.embed(), view=catalog, ephemeral=True,
         )
+
+    @app_commands.command(name="service_rate", description="تقييم تجربتك بعد إغلاق الطلب")
+    @app_commands.guild_only()
+    async def service_rate(self, interaction: discord.Interaction, application_id: int, stars: app_commands.Range[int, 1, 5], feedback: str = "") -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            changed = await rate_service_experience(interaction.guild_id, application_id, interaction.user.id, stars, feedback)
+        except ApplicationStoreError as error:
+            return await interaction.edit_original_response(content=str(error))
+        if not changed:
+            return await interaction.edit_original_response(content="لا يمكنك تقييم هذا الطلب أو سبق تقييمه.")
+        await interaction.edit_original_response(content="شكراً! تم حفظ تقييم تجربتك.")
+        application = await get_community_application(interaction.guild_id, application_id)
+        if application:
+            await publish_service_event(interaction.guild, application, "operations", "تقييم تجربة الخدمة", score=stars)
 
     @app_commands.command(name="application_reply", description="الرد على طلب معلومات إضافية")
     @app_commands.guild_only()

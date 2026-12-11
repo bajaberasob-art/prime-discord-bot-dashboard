@@ -269,7 +269,24 @@
         ), aiReview);
       }
 
+      if (application.status === "rejected" && application.payment_confirmed_by && !application.refunded_at) {
+        const reference = textInput("مرجع الاسترداد الخارجي", { maxlength: "200" });
+        card.append(reference, actionButton("تسجيل استرداد خارجي مكتمل", "secondary", async () => {
+          if (!reference.value.trim() || !confirm("هل أعدت المبلغ فعلياً خارج PRIME؟")) return;
+          const response = await writeApi(endpoint + "/" + application.id + "/action", { action: "record_refund", reference: reference.value.trim() });
+          if (!response.ok) return toast("تعذر تسجيل الاسترداد", "warn");
+          await refresh(true);
+        }));
+      }
+      if (application.refunded_at) card.append(el("p", { text: "تم تسجيل استرداد خارجي: " + application.refunded_at }));
       if (application.status === "pending") {
+        const priority = el("select", { class: "prime-app-select" }, ...["عادية", "عاجلة", "إدارة عليا"].map((text, value) => el("option", { value, text })));
+        priority.value = String(application.priority || 0);
+        card.append(field("أولوية الطلب", priority), actionButton("حفظ الأولوية", "secondary", async () => {
+          const response = await writeApi(endpoint + "/" + application.id + "/action", { action: "priority", priority: Number(priority.value) });
+          if (!response.ok) return toast("تعذر تعديل الأولوية", "warn");
+          await refresh(true);
+        }));
         const info = el("textarea", { class: "prime-app-input", maxlength: "500", placeholder: "رسالة عامة يراها صاحب الطلب فقط" });
         const requestInfo = actionButton("طلب معلومات إضافية", "secondary", async () => {
           if (!info.value.trim()) return toast("اكتب المعلومات المطلوبة");
@@ -414,6 +431,10 @@
         metric("قيد المراجعة", counts.reviewing ?? applications.filter((item) => item.status === "reviewing").length),
         metric("إجمالي الطلبات", insights?.total ?? applications.length),
         metric("نسبة القبول", insights?.approval_rate == null ? "—" : insights.approval_rate + "%"),
+        metric("رضا الأعضاء", insights?.services?.average_rating == null ? "—" : Number(insights.services.average_rating).toFixed(1) + "/5"),
+        metric("متوسط المراجعة (دقيقة)", insights?.services?.average_minutes == null ? "—" : Math.round(insights.services.average_minutes)),
+        metric("طلبات متأخرة", insights?.services?.overdue || 0),
+        ...Object.entries(insights?.services?.payments || {}).map(([currency, totals]) => metric("مدفوعات مؤكدة / مستردة " + currency, totals.confirmed + " / " + totals.refunded)),
       );
 
       const name = textInput("مثال: التقديم للإدارة", { maxlength: "80", required: true });

@@ -253,6 +253,19 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["payment_confirmed_by"], 100)
         self.assertEqual(saved["status"], "approved")
 
+    async def test_customer_rating_requires_owned_closed_request(self) -> None:
+        from community_applications_store import rate_service_experience, get_service_analytics
+        form = await self.create_form()
+        app = await submit_community_application(700, form["id"], 123, "member", {"experience": "yes"})
+        self.assertFalse(await rate_service_experience(700, app["id"], 123, 5))
+        self.assertTrue(await begin_application_review(700, app["id"], 100))
+        self.assertTrue(await finish_application_review(700, app["id"], 100, "approved"))
+        self.assertFalse(await rate_service_experience(700, app["id"], 124, 5))
+        self.assertTrue(await rate_service_experience(700, app["id"], 123, 5))
+        self.assertFalse(await rate_service_experience(700, app["id"], 123, 1))
+        self.assertEqual((await get_service_analytics(700))["average_rating"], 5)
+        self.assertEqual((await get_service_analytics(701))["rating_count"], 0)
+
     async def test_service_capacity_and_pause_are_enforced(self) -> None:
         form = await self.create_form()
         args = (700, form["id"], form["name"], "", 800, None, 0, form["questions"])
