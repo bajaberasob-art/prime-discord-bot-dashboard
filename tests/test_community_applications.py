@@ -49,6 +49,14 @@ class CommunityApplicationStaticAssetTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(response.text)
 
 
+class ApplicationCatalogPanelTests(unittest.IsolatedAsyncioTestCase):
+    async def test_catalog_launcher_is_persistent(self):
+        from cogs.applications import ApplicationCatalogPanel
+        view = ApplicationCatalogPanel()
+        self.assertTrue(view.is_persistent())
+        self.assertEqual(view.children[0].custom_id, "prime:applications:catalog:v1")
+
+
 class CommunityApplicationApiValidationTests(unittest.TestCase):
     def test_ai_assist_prompt_excludes_applicant_identifiers_and_marks_answers_untrusted(self):
         prompt = _application_assist_prompt({
