@@ -345,3 +345,35 @@
     width: 100%;
   }
 }
+
+.prime-app-workflow {
+  margin-top: 16px;
+  border-top: 1px solid var(--border, rgba(148,163,184,.2));
+  padding-top: 12px;
+}
+.prime-app-workflow > summary {
+  cursor: pointer;
+  color: var(--text, inherit);
+  font-weight: 700;
+  padding: 8px 0;
+}
+.prime-app-workflow-body { display: grid; gap: 14px; padding-top: 12px; }
+.prime-app-workflow-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.prime-app-workflow-history {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface-muted, rgba(148,163,184,.08));
+  overflow-wrap: anywhere;
+}
+.prime-app-workflow-history p,
+.prime-app-workflow-history small { margin: 0; color: var(--muted, #94a3b8); }
+@media (max-width: 640px) {
+  .prime-app-workflow-controls { grid-template-columns: 1fr; }
+}
