@@ -87,202 +87,19 @@ def apply_eliminations(
 
 def render_royale_victory(players: dict[int, RoyalePlayer], winner_id: int,
                          round_number: int, avatars: dict[int, Image.Image] | None = None) -> Image.Image:
-    """Render a dedicated royal victory screen with layered gold illumination."""
-    width, height = 1240, 760
-    image = create_luxury_canvas(width, height, "روليت الملوك | CHAMPION",
-                                 f"تتويج البطل - بعد {round_number} جولات", accent="#ffca60").convert("RGBA")
-    draw_radial_glow(image, (width // 2, 315), 300, color="#ffb72e", max_alpha=96, blur=24)
-    draw = ImageDraw.Draw(image)
-    cx, cy = width // 2, 315
-    # Draw the rays on a separate layer and clip them to the inner frame.
-    ray_layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    ray_draw = ImageDraw.Draw(ray_layer)
-    for i in range(32):
-        angle = math.tau * i / 32
-        ray_draw.line((cx, cy, cx + math.cos(angle) * 230, cy + math.sin(angle) * 200), fill=(255, 202, 96, 28), width=2)
-    ray_mask = Image.new("L", image.size, 0)
-    ImageDraw.Draw(ray_mask).rounded_rectangle((278, 183, 962, 682), radius=30, fill=255)
-    ray_layer.putalpha(Image.composite(ray_layer.getchannel("A"), Image.new("L", image.size, 0), ray_mask))
-    image.alpha_composite(ray_layer)
-    winner = players.get(int(winner_id))
-    name = winner.name if winner else "الفائز"
-    draw_glow_panel(image, (270, 175, 970, 690), fill=(10, 12, 28, 232), outline="#a87927", radius=34, glow="#ffca60", width=3)
-    draw = ImageDraw.Draw(image)
-    crown = [(cx-78, 180), (cx-52, 222), (cx-20, 164), (cx+8, 218), (cx+52, 173), (cx+78, 228), (cx-78, 228)]
-    draw.polygon(crown, fill="#d99a2b", outline="#fff0bd", width=4)
-    draw.line(crown + [crown[0]], fill="#fff0bd", width=3, joint="curve")
-    draw.rounded_rectangle((cx-79, 224, cx+79, 244), radius=6, fill="#a66a18", outline="#ffe4a0", width=3)
-    for px, py in [(cx-52, 208), (cx-20, 178), (cx+8, 208), (cx+52, 190)]:
-        draw.ellipse((px-6, py-6, px+6, py+6), fill="#f5fbff", outline="#fff0bd", width=2)
-    avatar = (avatars or {}).get(int(winner_id))
-    avatar_size, ax, ay = 176, cx-88, 265
-    halo = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    ImageDraw.Draw(halo).ellipse((ax-25, ay-25, ax+avatar_size+25, ay+avatar_size+25), fill=(255, 178, 35, 90))
-    image.alpha_composite(halo.filter(ImageFilter.GaussianBlur(28)))
-    draw = ImageDraw.Draw(image)
-    draw.ellipse((ax-13, ay-13, ax+avatar_size+13, ay+avatar_size+13), outline="#ffca60", width=8)
-    draw.ellipse((ax-4, ay-4, ax+avatar_size+4, ay+avatar_size+4), outline="#fff0bd", width=3)
-    if avatar is not None:
-        draw_status_avatar(image, avatar, (ax, ay), avatar_size, status="winner")
-    else:
-        draw.ellipse((ax, ay, ax+avatar_size, ay+avatar_size), fill="#282044", outline="#ffca60", width=4)
-        draw_arabic_text(draw, (cx, ay+avatar_size//2), name[:1], font=_font(64, True), fill=WHITE, anchor="mm")
-    draw = ImageDraw.Draw(image)
-    draw_arabic_text(draw, (cx, 490), name[:28], font=_font(38, True), fill=WHITE, anchor="mm")
-    draw.rounded_rectangle((cx-140, 522, cx+140, 568), radius=20, fill=(76, 47, 12, 245), outline="#ffca60", width=2)
-    draw_arabic_text(draw, (cx, 545), "ملك الساحة", font=_font(23, True), fill="#ffdf8b", anchor="mm")
-    for index, (label, value) in enumerate([("الجولات", str(round_number)), ("الناجون", "01"), ("اللقب", "CHAMPION")]):
-        x = 335 + index * 195
-        draw.rounded_rectangle((x, 605, x+180, 655), radius=14, fill=(24, 25, 48, 245), outline="#9a722e", width=2)
-        draw_arabic_text(draw, (x+90, 620), value, font=_font(16, True), fill=CYAN, anchor="mm")
-        draw_arabic_text(draw, (x+90, 641), label, font=_font(13, True), fill=MUTED, anchor="mm")
-    return image
+    from prime_games.eclipse_phase4 import royal_victory
+    return royal_victory(players,winner_id,round_number,avatars)
 
 
-def render_roulette_board(
-    players: dict[int, RoyalePlayer],
-    *,
-    alive_ids: Iterable[int],
-    round_number: int,
-    target_id: int | None = None,
-    spin_angle: float = 0.0,
-    event_text: str | None = None,
-    avatars: dict[int, Image.Image] | None = None,
-    obscure_wheel: bool = False,
-    winner_id: int | None = None,
-) -> Image.Image:
-    """Draw the wheel and a readable alive/eliminated status panel with Pillow."""
-    alive = set(int(v) for v in alive_ids)
-    all_players = list(players.values())
-    living = [p for p in all_players if p.user_id in alive]
-    width, height = 1240, 760
-    image = create_luxury_canvas(
-        width, height, "روليت الملوك | ROULETTE ROYALE",
-        f"الجولة {round_number} - آخر لاعب يبقى هو الملك", accent=PURPLE,
-    ).convert("RGBA")
-    draw = ImageDraw.Draw(image)
-    cx, cy, radius = 385, 430, 260
-    wheel_halo = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    ImageDraw.Draw(wheel_halo).ellipse(
-        (cx-radius-13, cy-radius-13, cx+radius+13, cy+radius+13),
-        outline="#36e0d0", width=12,
-    )
-    image.alpha_composite(wheel_halo.filter(ImageFilter.GaussianBlur(18)))
-    draw = ImageDraw.Draw(image)
-    draw.ellipse((cx-radius-10, cy-radius-10, cx+radius+10, cy+radius+10),
-                 fill="#080a12", outline="#f7c76a", width=5)
-    if living:
-        step = 360.0 / len(living)
-        # Draw slices using a stable start angle; the needle's angle determines the stop.
-        for index, player in enumerate(living):
-            start = -90 + spin_angle + index * step
-            end = start + step
-            color = WHEEL_COLORS[index % len(WHEEL_COLORS)]
-            draw.pieslice((cx-radius, cy-radius, cx+radius, cy+radius),
-                          start=start, end=end, fill=color, outline="#f4f6ff", width=2)
-            mid = math.radians((start + end) / 2)
-            tx = cx + math.cos(mid) * radius * 0.67
-            ty = cy + math.sin(mid) * radius * 0.67
-            avatar = (avatars or {}).get(player.user_id)
-            if avatar and not obscure_wheel:
-                size = 52
-                avatar_status = (
-                    "target" if player.user_id == target_id else
-                    "shield" if player.shield else "alive"
-                )
-                draw_status_avatar(
-                    image, avatar, (int(tx-size/2), int(ty-size/2)), size,
-                    status=avatar_status,
-                )
-                draw = ImageDraw.Draw(image)
-            if not obscure_wheel:
-                label = player.name[:12]
-                draw_arabic_text(draw, (int(cx + math.cos(mid) * radius * 0.43),
-                                        int(cy + math.sin(mid) * radius * 0.43)),
-                                 label, font=_font(13, True), fill=WHITE, anchor="mm")
-        draw.ellipse((cx-58, cy-58, cx+58, cy+58), fill="#0b1020", outline=WHITE, width=3)
-        draw_arabic_text(draw, (cx, cy-5), "ROYALE", font=_font(18, True), fill=CYAN, anchor="mm")
-        # Gold needle with a soft halo, aligned to the wheel's selected sector.
-        needle_glow = Image.new("RGBA", image.size, (0, 0, 0, 0))
-        ImageDraw.Draw(needle_glow).polygon(
-            [(cx, cy-radius-32), (cx-22, cy-radius+10), (cx+22, cy-radius+10)],
-            fill=(255, 202, 96, 210),
-        )
-        image.alpha_composite(needle_glow.filter(ImageFilter.GaussianBlur(9)))
-        draw = ImageDraw.Draw(image)
-        draw.polygon([(cx, cy-radius-32), (cx-22, cy-radius+10), (cx+22, cy-radius+10)],
-                     fill="#ffca60", outline="#fff0bd")
-        draw.ellipse((cx-8, cy-radius-25, cx+8, cy-radius-9), fill=WHITE)
-    else:
-        draw_arabic_text(draw, (cx, cy), "لا يوجد لاعبون", font=_font(22, True), fill=WHITE, anchor="mm")
-
-    # Side panel lists every participant, with dead players greyed out.
-    panel_x, panel_y, panel_w = 720, 150, 460
-    draw_glow_panel(
-        image, (panel_x, panel_y, panel_x + panel_w, 685),
-        fill=(11, 16, 34, 245), outline=PANEL_EDGE, radius=22, glow=PURPLE, width=2,
-    )
-    draw = ImageDraw.Draw(image)
-    draw_arabic_text(draw, (panel_x+panel_w-24, panel_y+25),
-                     f"الأحياء: {len(living)} / {len(all_players)}", font=_font(22, True),
-                     fill=GREEN, anchor="ra")
-    for index, player in enumerate(all_players):
-        y = panel_y + 72 + index * 43
-        is_alive = player.alive
-        is_target = player.user_id == target_id
-        bg = "#2b1b35" if is_target else ("#132a25" if is_alive else "#252936")
-        fg = "#a1a1aa" if not is_alive else (RED if is_target else WHITE)
-        draw.rounded_rectangle((panel_x+16, y-12, panel_x+panel_w-16, y+27),
-                               radius=9, fill=bg, outline=RED if is_target else PANEL_EDGE, width=2 if is_target else 1)
-        avatar = (avatars or {}).get(player.user_id)
-        if avatar:
-            avatar_status = (
-                "eliminated" if not is_alive else
-                "target" if is_target else
-                "shield" if player.shield else "alive"
-            )
-            draw_status_avatar(
-                image, avatar, (panel_x+24, y-8), 30, status=avatar_status,
-            )
-            draw = ImageDraw.Draw(image)
-        status = ("مقصى" if not is_alive else
-                  "الملك" if player.user_id == winner_id else
-                  "صاحب الدور" if is_target else
-                  "مدرع" if player.shield else "في الساحة")
-        pill_colors = {"مقصى": "#3b4050", "الملك": "#5a3b12",
-                       "صاحب الدور": "#5b3510", "مدرع": "#123e48", "في الساحة": "#12382d"}
-        pill_edges = {"مقصى": "#737b91", "الملك": "#ffca60",
-                      "صاحب الدور": "#ffd166", "مدرع": CYAN, "في الساحة": GREEN}
-        pill_box = (panel_x + panel_w - 150, y - 7, panel_x + panel_w - 22, y + 22)
-        draw.rounded_rectangle(pill_box, radius=9, fill=pill_colors[status],
-                               outline=pill_edges[status], width=1)
-        draw_arabic_text(draw, ((pill_box[0]+pill_box[2])//2, y+7), status,
-                         font=_font(12, True), fill=WHITE if is_alive else "#c2c6d0", anchor="mm")
-        if player.shield and is_alive:
-            sx, sy = panel_x + panel_w - 170, y + 7
-            draw.polygon([(sx, sy-10), (sx+9, sy-6), (sx+8, sy+4),
-                          (sx, sy+11), (sx-8, sy+4), (sx-9, sy-6)],
-                         fill=CYAN, outline="#e0fbff")
-        name_limit = 18
-        draw_arabic_text(draw, (panel_x+68, y+6), player.name[:name_limit],
-                         font=_font(15, True), fill=fg, anchor="lm")
-    if event_text:
-        draw.rounded_rectangle((52, 680, 680, 720), radius=12, fill="#321a39", outline=PURPLE, width=2)
-        draw_arabic_text(draw, (366, 700), event_text[:75], font=_font(15, True),
-                         fill="#f5d0fe", anchor="mm")
-    if obscure_wheel:
-        draw.rounded_rectangle((cx-radius+35, cy-radius+105, cx+radius-35, cy+radius-105),
-                               radius=20, fill="#111827", outline=PURPLE, width=4)
-        draw_arabic_text(draw, (cx, cy), "العاصفة العمياء\nتفاصيل العجلة مخفية",
-                         font=_font(21, True), fill=WHITE, anchor="mm")
-    if target_id is not None:
-        target = players.get(target_id)
-        if target:
-            draw.rounded_rectangle((55, 155, 680, 205), radius=12, fill="#20152d", outline=PURPLE, width=2)
-            draw_arabic_text(draw, (367, 180), f"المستهدف: {target.name[:28]}",
-                             font=_font(19, True), fill=WHITE, anchor="mm")
-    return image
-
+def render_roulette_board(players: dict[int,RoyalePlayer], *, alive_ids: Iterable[int], round_number: int,
+                          target_id: int | None = None, spin_angle: float = 0.0, event_text: str | None = None,
+                          avatars: dict[int,Image.Image] | None = None, obscure_wheel: bool = False,
+                          winner_id: int | None = None) -> Image.Image:
+    from prime_games.eclipse_phase4 import roulette,royal_victory
+    if winner_id is not None:
+        return royal_victory(players,winner_id,round_number,avatars)
+    return roulette(players,alive_ids=alive_ids,round_number=round_number,target_id=target_id,
+                    spin_angle=spin_angle,event_text=event_text,avatars=avatars,obscure_wheel=obscure_wheel)
 
 class RoyaleTurnView(discord.ui.View):
     """The active target's private action controls for the current 15-second turn."""
@@ -507,7 +324,8 @@ class RouletteRoyaleGame:
                 target_id=target_id, spin_angle=angle, event_text=self.event_text,
                 avatars=self.avatars, obscure_wheel=obscure,
             )
-        return image_to_file(image, "prime-roulette-royale.png")
+        from prime_games.eclipse_multiplayer import frame_file
+        return frame_file(image,"prime-roulette-royale.png",victory=self.finished and len(self.alive_ids)==1)
 
     def _embed(self, text: str) -> discord.Embed:
         alive = [f"<@{uid}>" for uid in self.alive_ids]
@@ -527,9 +345,11 @@ class RouletteRoyaleGame:
                             view: discord.ui.View | None = None) -> None:
         if self.message is None:
             return
-        file = self._render(target_id, angle, obscure)
+        file = await asyncio.to_thread(self._render,target_id,angle,obscure)
+        embed=self._embed(text)
+        embed.set_image(url=f"attachment://{file.filename}")
         try:
-            await self.message.edit(content=None, embed=self._embed(text),
+            await self.message.edit(content=None, embed=embed,
                                     attachments=[file], view=view)
         except discord.HTTPException:
             logger.exception("Could not update Roulette Royale board")
