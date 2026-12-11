@@ -70,6 +70,9 @@ def _reduce_xo_action(
     actor_id: int,
     action: dict[str, Any],
 ) -> GameTransition:
+    if state.get("xo_mode"):
+        from prime_games.xo_tactical import reduce_action
+        return reduce_action(state, players, actor_id, action)
     board = list(state.get("board") or [])
     if len(board) != 9:
         raise ValueError("invalid_game_state")
