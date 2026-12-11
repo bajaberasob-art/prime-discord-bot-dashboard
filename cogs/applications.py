@@ -102,7 +102,7 @@ class ApplicationQuestionBuilderModal(discord.ui.Modal):
             label="الأسئلة (سؤال واحد في كل سطر)",
             placeholder="ما خبرتك؟ | paragraph | required\nما رابط أعمالك؟ | short | optional",
             style=discord.TextStyle.paragraph,
-            max_length=2000,
+            max_length=4000,
             required=True,
         )
         self.add_item(self.questions_input)
@@ -327,6 +327,12 @@ class ApplicationFormsSelect(discord.ui.Select):
             form = None
         if not form or not form["enabled"]:
             return await interaction.response.send_message("هذا النموذج لم يعد متاحاً.", ephemeral=True)
+        if len(form["questions"]) > 5:
+            return await interaction.response.send_message(
+                f"هذا النموذج يتكون من {len(form['questions'])} سؤالاً موزعة على خطوات. اضغط للبدء.",
+                view=ApplicationSubmissionWizardView(form),
+                ephemeral=True,
+            )
         await interaction.response.send_modal(ApplicationSubmissionModal(form))
 
 
@@ -542,7 +548,14 @@ class Applications(commands.Cog):
         if not forms:
             return await interaction.response.send_message("لا توجد نماذج تقديم متاحة حالياً.", ephemeral=True)
         if len(forms) == 1:
-            return await interaction.response.send_modal(ApplicationSubmissionModal(forms[0]))
+            form = forms[0]
+            if len(form["questions"]) > 5:
+                return await interaction.response.send_message(
+                    f"هذا النموذج يتكون من {len(form['questions'])} سؤالاً موزعة على خطوات. اضغط للبدء.",
+                    view=ApplicationSubmissionWizardView(form),
+                    ephemeral=True,
+                )
+            return await interaction.response.send_modal(ApplicationSubmissionModal(form))
         await interaction.response.send_message(
             "اختر النموذج الذي تريد التقديم عليه:",
             view=ApplicationFormsView(forms),
