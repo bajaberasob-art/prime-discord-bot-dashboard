@@ -2691,6 +2691,21 @@ async def api_arcade_missions(req):
     return web.json_response({"ok":True})
 
 
+@routes.post('/api/guild/{guild_id}/gaming/arcade/tournament-auto')
+async def api_arcade_tournament_auto(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.tournament_bridge import set_auto_publish
+    body=await read_json_body(req)
+    tournament_id=body.get("tournament_id")
+    if type(tournament_id) is not int or not 1<=tournament_id<=2**53-1:
+        return json_error(400,"invalid_tournament_id")
+    try:
+        await set_auto_publish(guild.id,tournament_id,str(body.get("game_key","xo")),body.get("enabled"))
+    except ValueError:
+        return json_error(400,"invalid_auto_policy")
+    return web.json_response({"ok":True})
+
+
 @routes.post('/api/guild/{guild_id}/gaming/arcade/tournament')
 async def api_arcade_tournament(req):
     _,guild=await authorize(req,write=True)

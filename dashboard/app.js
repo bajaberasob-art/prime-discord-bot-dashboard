@@ -6729,6 +6729,7 @@
     });
     const brackets=el("div",{class:"gaming-list"});
     if(!state.arcadeBrackets.length) brackets.append(el("p",{class:"muted",text:"لا توجد مواجهات مجدولة. افتح بطولة في Discord ثم ولّد جدول الإقصاء."}));
+    const configuredTournaments=new Set();
     state.arcadeBrackets.forEach(match=>{
       const select=el("select",{},...state.arcadeSettings.filter(g=>g.enabled&&g.runtime!=="realtime"&&g.min_players<=2&&g.max_players>=2).map(g=>el("option",{value:g.key,text:g.name})));
       const launch=el("button",{class:"btn",type:"button",disabled:Boolean(match.active_session_id),text:match.active_session_id?"المباراة نشطة":"نشر المباراة",onClick:async()=>{
@@ -6738,6 +6739,18 @@
           await refreshGaming();
         }catch(error){toast("تعذر نشر المباراة");}
       }});
+      if(!configuredTournaments.has(match.tournament_id)){
+        configuredTournaments.add(match.tournament_id);
+        const autoGame=el("select",{},...state.arcadeSettings.filter(g=>g.runtime!=="realtime"&&g.min_players<=2&&g.max_players>=2&&(g.enabled||g.key===match.auto_game_key)).map(g=>el("option",{value:g.key,text:g.name,selected:g.key===match.auto_game_key})));
+        const auto=el("input",{type:"checkbox",checked:Boolean(match.auto_enabled)});
+        brackets.append(el("article",{class:"overview-panel gaming-card"},el("h3",{text:match.title+" · النشر الآلي"}),el("label",{},auto,"نشر المواجهات الجديدة تلقائياً"),autoGame,el("p",{class:"muted",text:"يفحص البوت الجدول كل دقيقة. التعادل أو تعذر النشر يتطلب إعادة يدوية."}),el("button",{class:"btn",type:"button",text:"حفظ السياسة",onClick:async()=>{
+          try{
+            const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/tournament-auto`,{tournament_id:match.tournament_id,game_key:autoGame.value,enabled:auto.checked});
+            if(!response.ok)return toast("تعذر حفظ السياسة");
+            await refreshGaming();
+          }catch(error){toast("تعذر حفظ السياسة");}
+        }})));
+      }
       brackets.append(el("article",{class:"overview-panel gaming-card"},el("h3",{text:match.title}),el("p",{text:`جولة ${match.round_number} · مواجهة ${match.match_number} · ${match.player_one_id} ضد ${match.player_two_id}`}),select,launch));
     });
     const ranks=el("div",{class:"gaming-list"});

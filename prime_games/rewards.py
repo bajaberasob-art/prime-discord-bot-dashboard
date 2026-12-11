@@ -88,7 +88,7 @@ async def mission_progress(db,guild_id,user_id):
         """,(user_id,guild_id,user_id)) as cur:
         matches,wins=await cur.fetchone()
     async with db.execute("""SELECT mission FROM prime_arcade_mission_claims
-        WHERE guild_id=? AND user_id=? AND day=date('now')""",(guild_id,user_id)) as cur:
+        WHERE guild_id=? AND user_id=? AND day=date('now') ORDER BY mission""",(guild_id,user_id)) as cur:
         claimed=[row[0] for row in await cur.fetchall()]
     return {**policy,"matches":matches,"wins":wins,"claimed":claimed}
 

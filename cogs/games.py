@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import discord
 from PIL import Image, ImageDraw, ImageFont
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from prime_games.engine import (
     apply_action,
@@ -35,7 +35,7 @@ from prime_games.cosmetics import equipped_cosmetic
 from prime_games.shop_ui import open_shop
 from prime_games.world_ui import open_world
 from prime_games.legacy_ui import open_legacy_library
-from prime_games.tournament_bridge import create_bracket_session
+from prime_games.tournament_bridge import create_bracket_session,pending_auto_matches
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
 
@@ -915,6 +915,34 @@ class Games(commands.Cog):
                 message_id=int(session["message_id"]),
             )
 
+        if not self.auto_publish_matches.is_running():
+            self.auto_publish_matches.start()
+
+    def cog_unload(self):
+        self.auto_publish_matches.cancel()
+
+    @tasks.loop(seconds=60)
+    async def auto_publish_matches(self):
+        try:
+            pending=await pending_auto_matches()
+        except Exception:
+            logger.exception("Arcade tournament auto-publication query failed")
+            return
+        for match in pending:
+            guild=self.bot.get_guild(match["guild_id"])
+            if guild is None or getattr(guild,"unavailable",False):
+                continue
+            try:
+                await self.launch_bracket_match(guild,match["id"],match["game_key"],automatic=True)
+            except ValueError:
+                continue
+            except Exception:
+                logger.exception("Auto-publication failed for bracket match %s; staff may retry",match["id"])
+
+    @auto_publish_matches.before_loop
+    async def before_auto_publish_matches(self):
+        await self.bot.wait_until_ready()
+
     async def _show_stats(self, interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             return await interaction.response.send_message("الإحصائيات متاحة داخل السيرفر.",ephemeral=True)
@@ -1136,8 +1164,8 @@ class Games(commands.Cog):
     async def word(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "word")
 
-    async def launch_bracket_match(self,guild,bracket_match_id,game_key):
-        session_id=await create_bracket_session(guild.id,bracket_match_id,game_key)
+    async def launch_bracket_match(self,guild,bracket_match_id,game_key,*,automatic=False):
+        session_id=await create_bracket_session(guild.id,bracket_match_id,game_key,automatic=automatic)
         session=await get_session(session_id)
         message=None
         try:
@@ -1218,6 +1246,35 @@ class Games(commands.Cog):
     @game.command(name="practice",description="تدرب على XO ضد خصم آلي بثلاثة مستويات")
     async def practice(self,interaction:discord.Interaction) -> None:
         await open_practice(interaction)
+
+    @game.command(name="watch",description="مشاهدة مباراة عامة محفوظة دون المشاركة فيها")
+    @app_commands.guild_only()
+    async def watch_game(self,interaction:discord.Interaction,session_id:str) -> None:
+        if not session_id.isdigit() or len(session_id)>18:
+            return await interaction.response.send_message("رقم المباراة غير صالح.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        session=await get_session(int(session_id))
+        unavailable="لا توجد مباراة عامة متاحة لك بهذا الرقم."
+        if not session or session["guild_id"]!=interaction.guild_id or not session["message_id"]:
+            return await interaction.followup.send(unavailable,ephemeral=True)
+        try:
+            channel=interaction.guild.get_channel_or_thread(session["channel_id"])
+            if channel is None:
+                channel=await interaction.guild.fetch_channel(session["channel_id"])
+            if not isinstance(interaction.user,discord.Member):
+                return await interaction.followup.send(unavailable,ephemeral=True)
+            permissions=channel.permissions_for(interaction.user)
+            if not permissions.view_channel or not permissions.read_message_history:
+                return await interaction.followup.send(unavailable,ephemeral=True)
+            if isinstance(channel,discord.Thread) and channel.is_private() and not permissions.manage_threads:
+                try:
+                    await channel.fetch_member(interaction.user.id)
+                except discord.HTTPException:
+                    return await interaction.followup.send(unavailable,ephemeral=True)
+            message=await channel.fetch_message(session["message_id"])
+            await interaction.followup.send(f"شاهد المباراة من لوحتها الأصلية: {message.jump_url}",ephemeral=True)
+        except (discord.HTTPException,AttributeError):
+            await interaction.followup.send(unavailable,ephemeral=True)
 
     @game.command(name="resume",description="استعد لوحة مباراة محفوظة")
     @app_commands.guild_only()
