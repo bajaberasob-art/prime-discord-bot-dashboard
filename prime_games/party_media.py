@@ -99,24 +99,23 @@ def visual_art(visual):
 
 
 def prompt_art(title,prompt,photo=None):
-    image=Image.new("RGB",(1200,760),"#111827")
+    from prime_games.visual_kit import scene,panel,pill,text,WHITE,MUTED
+    image,t=scene("party",{"id":"LIVE"},title=title,subtitle="ECLIPSE / LIVE COMMUNITY CHALLENGE")
     draw=ImageDraw.Draw(image)
-    draw.rounded_rectangle((25,25,1175,735),radius=30,outline="#46566C",width=2)
-    draw.text((600,70),title,font=_font(32,True),fill="#C6D5E8",anchor="mm")
+    panel(draw,(35,150,1165,660),t,edge=t.accent)
     if photo:
-        fit=ImageOps.contain(photo,(1100,615))
-        image.paste(fit,((1200-fit.width)//2,110+(615-fit.height)//2))
+        fit=ImageOps.contain(photo.convert("RGB"),(1080,476))
+        image.paste(fit,((1200-fit.width)//2,166+(476-fit.height)//2))
     else:
-        # The exact prompt is in the embed too, so long Arabic text stays readable.
-        words=prompt.split()
-        lines=[];line=""
+        words=prompt.split();lines=[];line=""
         for word in words:
-            if len(line)+len(word)>42:
-                lines.append(line);line=word
+            if len(line)+len(word)>42 and line:lines.append(line);line=word
             else:line=(line+" "+word).strip()
         if line:lines.append(line)
-        for i,line in enumerate(lines[:9]):
-            draw_arabic_text(draw,(600,190+i*53),line,font=_font(30,True),fill="#EEF1F7",anchor="mm")
+        shown=lines[:8]
+        for i,line in enumerate(shown):
+            text(draw,(600,390+(i-(len(shown)-1)/2)*49),line,32,WHITE,width=1040,bold=True)
+    pill(draw,(375,682,825,722),"PRIME PARTY / LIVE ROUND",t,color=t.secondary)
     return image_to_file(image,"prime-party.png")
 
 
