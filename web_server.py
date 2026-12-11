@@ -2192,11 +2192,12 @@ self.addEventListener("fetch", (event) => {
 });"""
 
 
-async def read_json_body(req) -> dict:
+async def read_json_body(req, *, max_bytes=None) -> dict:
     """Read the complete bounded JSON request body before parsing it."""
-    if req.content_length is not None and req.content_length > MAX_BODY:
+    limit = MAX_BODY if max_bytes is None else max_bytes
+    if req.content_length is not None and req.content_length > limit:
         raise web.HTTPRequestEntityTooLarge(
-            max_size=MAX_BODY,
+            max_size=limit,
             actual_size=req.content_length,
             text=json.dumps({"error": "request_too_large"}),
             content_type="application/json",
@@ -2211,9 +2212,9 @@ async def read_json_body(req) -> dict:
     total = 0
     async for chunk in req.content.iter_chunked(64 * 1024):
         total += len(chunk)
-        if total > MAX_BODY:
+        if total > limit:
             raise web.HTTPRequestEntityTooLarge(
-                max_size=MAX_BODY,
+                max_size=limit,
                 actual_size=total,
                 text=json.dumps({"error": "request_too_large"}),
                 content_type="application/json",
