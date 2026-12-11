@@ -24,8 +24,8 @@ from prime_games.engine import (
 from prime_games.registry import registry
 from prime_games.classic_renderer import render_classic_game
 from prime_games.portal import ArcadePortalView, build_portal_embed, render_arcade_banner
-from prime_games.lobbies import ensure_lobby_schema, create_lobby, bind_lobby_message, list_lobbies, close_lobby_as_manager
-from prime_games.lobby_ui import ArcadeLobbyView, lobby_embed, room_file
+from prime_games.lobbies import ensure_lobby_schema, create_lobby, bind_lobby_message, list_lobbies, close_lobby_as_manager, quick_join, get_lobby
+from prime_games.lobby_ui import ArcadeLobbyView, lobby_embed, room_file, room_lock
 from prime_games.stats import player_stats, leaderboard
 from prime_games.practice_ui import open_practice
 from prime_games.arcade_art import render_game_cover
@@ -829,7 +829,7 @@ class Games(commands.Cog):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice)
+            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join)
             banner=await asyncio.to_thread(render_game_cover,view.selected_game)
             await interaction.followup.send(
                 embed=build_portal_embed(game_key=view.selected_game),
@@ -897,7 +897,10 @@ class Games(commands.Cog):
         embed.set_author(name=interaction.user.display_name,icon_url=interaction.user.display_avatar.url)
         for key,label in (("matches","المباريات"),("wins","الانتصارات"),("losses","الخسائر"),("draws","التعادل"),("coins","مكافآت اللعب")):
             embed.add_field(name=label,value=str(stats[key]))
-        embed.set_footer(text="إحصائيات محرك PRIME ARCADE المحفوظ")
+        daily=stats["daily"]
+        embed.add_field(name="تحديات اليوم (UTC)",value=f"أكمل 3 مباريات: {min(daily['matches'],3)}/3\\nحقق فوزاً: {min(daily['wins'],1)}/1".replace("\\n","\n"),inline=False)
+        embed.add_field(name="الإنجازات",value=" · ".join(stats["achievements"]) or "لم تحصل على إنجاز بعد",inline=False)
+        embed.set_footer(text="إحصائيات المحرك المحفوظ • تحديات اليوم بلا مكافأة إضافية")
         await interaction.followup.send(embed=embed,ephemeral=True)
 
     async def _show_rank(self, interaction: discord.Interaction) -> None:
@@ -908,6 +911,40 @@ class Games(commands.Cog):
         description="\n".join(f"**#{i+1}** <@{row['user_id']}> — {row['wins']} انتصار" for i,row in enumerate(rows))
         embed=discord.Embed(title="PRIME ARCADE | تصنيف السيرفر",description=description or "لا توجد مباريات مكتملة حتى الآن.",color=0xF1BE55)
         await interaction.followup.send(embed=embed,ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+
+    async def _quick_join(self,interaction:discord.Interaction,game_key:str) -> None:
+        if interaction.guild is None or interaction.channel is None:
+            return await interaction.response.send_message("البحث متاح داخل السيرفر فقط.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        room=None
+        try:
+            room=await quick_join(interaction.guild.id,interaction.channel.id,interaction.user.id,game_key)
+            if room is None:
+                return await interaction.followup.send("لا توجد غرفة شاغرة لهذه اللعبة في القناة. استخدم إنشاء غرفة عامة.",ephemeral=True)
+            async with room_lock(room["id"]):
+                current=await get_lobby(room["id"])
+                message=await interaction.channel.fetch_message(room["message_id"])
+                if current["status"]=="waiting":
+                    view=ArcadeLobbyView(current["id"],self._publish_room_match)
+                    try:
+                        image=await room_file(current,interaction.guild)
+                    except Exception:
+                        logger.exception("Quick-join room art failed")
+                        image=None
+                    await message.edit(embed=lobby_embed(current,with_image=image is not None),attachments=[image] if image else [],view=view,allowed_mentions=discord.AllowedMentions.none())
+                    self.bot.add_view(view,message_id=message.id)
+                elif current["status"]!="started":
+                    return await interaction.followup.send("أغلقت الغرفة أثناء البحث. حاول مجدداً.",ephemeral=True)
+            await interaction.followup.send(f"غرفتك: {message.jump_url}",ephemeral=True)
+        except ValueError:
+            await interaction.followup.send("البحث غير متاح لهذه اللعبة.",ephemeral=True)
+        except discord.NotFound:
+            if room:
+                await close_lobby_as_manager(room["id"],interaction.guild.id)
+            await interaction.followup.send("حذفت رسالة الغرفة. ابحث مرة أخرى.",ephemeral=True)
+        except Exception:
+            logger.exception("Arcade quick join failed")
+            await interaction.followup.send("تعذر عرض الغرفة؛ تحقق من لوحة القناة.",ephemeral=True)
 
     async def _open_room(self, interaction: discord.Interaction, game_key: str) -> None:
         if interaction.guild is None or interaction.channel is None:

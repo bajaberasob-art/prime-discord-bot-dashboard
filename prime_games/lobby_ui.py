@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from weakref import WeakValueDictionary
 
 import discord
 from PIL import ImageDraw
@@ -12,6 +13,15 @@ from prime_games.lobbies import change_membership, start_lobby, get_lobby
 from prime_games.registry import registry
 
 logger = logging.getLogger(__name__)
+_ROOM_LOCKS = WeakValueDictionary()
+
+
+def room_lock(lobby_id):
+    lock = _ROOM_LOCKS.get(lobby_id)
+    if lock is None:
+        lock=asyncio.Lock()
+        _ROOM_LOCKS[lobby_id]=lock
+    return lock
 
 _ERRORS = {
     "lobby_unavailable": "هذه الغرفة مغلقة أو انتهت صلاحيتها.",
@@ -76,7 +86,7 @@ class ArcadeLobbyView(discord.ui.View):
         super().__init__(timeout=None)
         self.lobby_id = lobby_id
         self.on_match = on_match
-        self.lock = asyncio.Lock()
+        self.lock = room_lock(lobby_id)
         for action,label,style in [
             ("join","انضمام",discord.ButtonStyle.success),
             ("leave","مغادرة",discord.ButtonStyle.secondary),

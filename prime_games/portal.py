@@ -170,10 +170,12 @@ def render_arcade_banner() -> discord.File:
 class ArcadePortalView(discord.ui.View):
     """Interactive game/category/opponent picker for the new arcade entry point."""
 
-    def __init__(self, on_start: StartGameCallback, *, on_room=None, on_stats=None, on_rank=None, on_practice=None):
+    def __init__(self, on_start: StartGameCallback, *, on_room=None, on_stats=None, on_rank=None, on_practice=None, on_quick_join=None):
         super().__init__(timeout=300)
         self.on_start_game = on_start
         self.opponent_id = None
+        self._launch_lock = asyncio.Lock()
+        self._selection_lock = asyncio.Lock()
         self.category = "all"
         self.selected_game = games_for_category("all")[0].key
         self.category_select = discord.ui.Select(
@@ -229,9 +231,21 @@ class ArcadePortalView(discord.ui.View):
         if on_room is not None:
             room = discord.ui.Button(label="إنشاء غرفة عامة",emoji="👥",style=discord.ButtonStyle.primary,row=3,custom_id="prime:arcade:room")
             async def open_room(interaction):
-                await on_room(interaction,self.selected_game)
+                if self._launch_lock.locked():
+                    return await interaction.response.send_message("هناك عملية تشغيل قيد التنفيذ.",ephemeral=True)
+                async with self._launch_lock:
+                    await on_room(interaction,self.selected_game)
             room.callback = open_room
             self.add_item(room)
+        if on_quick_join is not None:
+            quick=discord.ui.Button(label="بحث سريع",emoji="⚡",style=discord.ButtonStyle.secondary,row=3,custom_id="prime:arcade:quickjoin")
+            async def join(interaction):
+                if self._launch_lock.locked():
+                    return await interaction.response.send_message("هناك عملية تشغيل قيد التنفيذ.",ephemeral=True)
+                async with self._launch_lock:
+                    await on_quick_join(interaction,self.selected_game)
+            quick.callback=join
+            self.add_item(quick)
         for key,label,callback in (("stats","ملف اللاعب",on_stats),("rank","المتصدرون",on_rank),("practice","تدريب AI",on_practice)):
             if callback is not None:
                 button=discord.ui.Button(label=label,style=discord.ButtonStyle.secondary,row=4,custom_id=f"prime:arcade:{key}")
@@ -251,20 +265,30 @@ class ArcadePortalView(discord.ui.View):
         ]
 
     async def _select_category(self, interaction: discord.Interaction) -> None:
-        self.category = self.category_select.values[0]
-        allowed = {game.key for game in games_for_category(self.category)}
-        if self.selected_game not in allowed:
-            self.selected_game = next(iter(games_for_category(self.category))).key
-        self.game_select.options = self._game_options()
-        await self._refresh_cover(interaction)
+        category=self.category_select.values[0]
+        await interaction.response.defer()
+        async with self._selection_lock:
+            self.category=category
+            allowed={game.key for game in games_for_category(category)}
+            if self.selected_game not in allowed:
+                self.selected_game=next(iter(games_for_category(category))).key
+            for option in self.category_select.options:
+                option.default=option.value==category
+            self.game_select.options=self._game_options()
+            await self._refresh_cover(interaction)
 
     async def _select_game(self, interaction: discord.Interaction) -> None:
-        self.selected_game = self.game_select.values[0]
-        await self._refresh_cover(interaction)
+        key=self.game_select.values[0]
+        await interaction.response.defer()
+        async with self._selection_lock:
+            if key not in {game.key for game in games_for_category(self.category)}:
+                return await interaction.followup.send("اختر لعبة من التصنيف الحالي.",ephemeral=True)
+            self.selected_game=key
+            self.game_select.options=self._game_options()
+            await self._refresh_cover(interaction)
 
     async def _refresh_cover(self, interaction):
         from prime_games.arcade_art import render_game_cover
-        await interaction.response.defer()
         cover=await asyncio.to_thread(render_game_cover,self.selected_game)
         await interaction.edit_original_response(
             embed=build_portal_embed(self.category,self.selected_game),
@@ -294,4 +318,7 @@ class ArcadePortalView(discord.ui.View):
                     "تعذر العثور على العضو المختار داخل هذا السيرفر.", ephemeral=True
                 )
                 return
-        await self.on_start_game(interaction, opponent, self.selected_game)
+        if self._launch_lock.locked():
+            return await interaction.response.send_message("هناك مباراة قيد الإنشاء.",ephemeral=True)
+        async with self._launch_lock:
+            await self.on_start_game(interaction, opponent, self.selected_game)

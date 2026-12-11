@@ -185,3 +185,38 @@ async def close_lobby_as_manager(lobby_id, guild_id):
         cur = await db.execute("UPDATE prime_arcade_lobbies SET status='cancelled',version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND guild_id=? AND status='waiting'", (lobby_id,guild_id))
         await db.commit()
         return cur.rowcount == 1
+
+
+async def quick_join(guild_id,channel_id,actor_id,game_key):
+    """Join the oldest eligible public room in the current channel atomically."""
+    game=registry.get(game_key)
+    if min(guild_id,channel_id,actor_id)<=0:
+        raise ValueError("invalid_player")
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        if not await is_enabled(db,guild_id,game.key):
+            raise ValueError("game_disabled")
+        async with db.execute("""
+            SELECT * FROM prime_arcade_lobbies
+            WHERE guild_id=? AND channel_id=? AND game_key=?
+              AND status='waiting' AND message_id>0
+              AND updated_at >= datetime('now','-24 hours')
+            ORDER BY created_at,id
+        """,(guild_id,channel_id,game.key)) as cur:
+            rooms=[decode(row) for row in await cur.fetchall()]
+        # Resume an existing room instead of silently adding duplicate seats.
+        for room in rooms:
+            if actor_id in room["players"]:
+                return room
+        for room in rooms:
+            if len(room["players"])>=room["capacity"]:
+                continue
+            room["players"].append(actor_id)
+            await db.execute("""
+                UPDATE prime_arcade_lobbies
+                SET players_json=?,version=version+1,updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND status='waiting'
+            """,(json.dumps(room["players"]),room["id"]))
+            await db.commit()
+            return room
+    return None

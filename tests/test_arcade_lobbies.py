@@ -7,7 +7,7 @@ import database
 from prime_games.engine import ensure_game_schema, list_active_sessions
 from prime_games.lobbies import (
     ensure_lobby_schema, create_lobby, bind_lobby_message, change_membership,
-    start_lobby, list_lobbies, close_lobby_as_manager,
+    start_lobby, list_lobbies, close_lobby_as_manager, quick_join,
 )
 
 
@@ -74,3 +74,14 @@ class ArcadeLobbyTests(unittest.IsolatedAsyncioTestCase):
             await create_lobby(10,20,30,"not_a_game",2)
         with self.assertRaises(ValueError):
             await create_lobby(10,20,30,"xo",10)
+
+
+    async def test_quick_join_is_channel_scoped_and_capacity_safe(self):
+        room=await self.room()
+        self.assertIsNone(await quick_join(10,21,31,"xo"))
+        self.assertIsNone(await quick_join(11,20,31,"xo"))
+        a,b=await asyncio.gather(quick_join(10,20,31,"xo"),quick_join(10,20,32,"xo"))
+        self.assertEqual(sum(x is not None for x in (a,b)),1)
+        winner=31 if a is not None else 32
+        self.assertEqual((await quick_join(10,20,winner,"xo"))["id"],room)
+        self.assertEqual(len((await list_lobbies(10))[0]["players"]),2)
