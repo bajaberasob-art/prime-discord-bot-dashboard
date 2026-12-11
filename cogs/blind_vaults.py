@@ -1,5 +1,6 @@
 """Blind Vaults Auction game."""
 from __future__ import annotations
+from prime_games.studio import studio_method
 import asyncio,logging,random,math
 from dataclasses import dataclass
 from typing import Sequence
@@ -125,6 +126,7 @@ class BlindVaultsGame:
             self.round.withdrawn.add(uid)
             if self.round.leader_id==uid:self.round.leader_id=None;self.round.current_bid=0;self.round.chosen_vault=None
             self.event.set()
+    @studio_method
     def file(self,t=10):
         from prime_games.eclipse_multiplayer import frame_file
         image=render_vault_board(self.players,round_number=self.round_number,current_bid=self.round.current_bid,leader_id=self.round.leader_id,seconds_left=t,result=self.result,avatars=self.avatars)
@@ -200,6 +202,8 @@ class BlindVaults(commands.Cog):
             if gid in self.games:await i.notify("يوجد مزاد نشط.");return
         async def on_start(si,members):
             g=BlindVaultsGame(self,members)
+            from prime_games.studio import profile as load_studio
+            g.studio_profile=await load_studio(gid,"blind_vaults")
             async with self.lock:
                 if gid in self.games:raise RuntimeError("blind_vaults_already_active")
                 self.games[gid]=g
