@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+from types import SimpleNamespace
 
 import discord
 from PIL import Image, ImageDraw, ImageFont
@@ -32,6 +33,7 @@ from prime_games.arcade_art import render_game_cover
 from prime_games.cosmetics import equipped_cosmetic
 from prime_games.shop_ui import open_shop
 from prime_games.world_ui import open_world
+from prime_games.tournament_bridge import create_bracket_session
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
 
@@ -1127,6 +1129,63 @@ class Games(commands.Cog):
     @app_commands.guild_only()
     async def word(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "word")
+
+    async def launch_bracket_match(self,guild,bracket_match_id,game_key):
+        session_id=await create_bracket_session(guild.id,bracket_match_id,game_key)
+        session=await get_session(session_id)
+        message=None
+        try:
+            channel=guild.get_channel_or_thread(session["channel_id"])
+            if channel is None:
+                channel=await guild.fetch_channel(session["channel_id"])
+            if not hasattr(channel,"send"):
+                raise ValueError("invalid_channel")
+            presentation=SimpleNamespace(guild=guild,client=self.bot)
+            embed,art=await _game_presentation(session,presentation)
+            embed.description=(embed.description or "")+"\n\nبطولة PRIME · الفائز يتأهل تلقائياً. التعادل يتطلب إعادة المباراة."
+            view=GameBoardView(session)
+            kwargs={"embed":embed,"view":view,"allowed_mentions":discord.AllowedMentions.none()}
+            if art:
+                kwargs["file"]=art
+            message=await channel.send(**kwargs)
+            if not await attach_message(session_id,message.id):
+                raise RuntimeError("bracket_message_binding_failed")
+            self.bot.add_view(view,message_id=message.id)
+            return {"session_id":session_id,"message_url":message.jump_url}
+        except Exception:
+            await cancel_session(session_id,guild_id=guild.id)
+            if message:
+                try:
+                    await message.edit(view=None)
+                except discord.HTTPException:
+                    pass
+            raise
+
+    @game.command(name="tournament_match",description="نشر مباراة من جدول بطولة PRIME وتأهيل الفائز آلياً")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_events=True)
+    async def tournament_match(self,interaction:discord.Interaction,match_id:str,game_key:str="xo") -> None:
+        if not match_id.isdigit() or len(match_id)>18:
+            return await interaction.response.send_message("معرف مباراة البطولة غير صالح.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        try:
+            result=await self.launch_bracket_match(interaction.guild,int(match_id),game_key)
+            await interaction.followup.send(f"تم نشر مباراة البطولة: {result['message_url']}",ephemeral=True)
+        except ValueError:
+            await interaction.followup.send("المباراة غير متاحة، أو بدأت مسبقاً، أو اللعبة معطلة.",ephemeral=True)
+        except Exception:
+            logger.exception("Tournament game launch failed")
+            await interaction.followup.send("تعذر نشر مباراة البطولة.",ephemeral=True)
+
+    @game.command(name="replay",description="افتح غرفة جديدة لنفس اللعبة بعد انتهاء مباراة")
+    @app_commands.guild_only()
+    async def replay(self,interaction:discord.Interaction,session_id:str) -> None:
+        if not session_id.isdigit() or len(session_id)>18:
+            return await interaction.response.send_message("معرف غير صالح.",ephemeral=True)
+        session=await get_session(int(session_id))
+        if not session or session["guild_id"]!=interaction.guild_id or interaction.user.id not in session["players"] or session["status"]!="finished":
+            return await interaction.response.send_message("لا توجد مباراة مكتملة تخصك بهذا الرقم.",ephemeral=True)
+        await self._open_room(interaction,session["game_key"])
 
     @game.command(name="world",description="مواجهة عالمية خاصة مع لاعب من سيرفر آخر")
     @app_commands.guild_only()

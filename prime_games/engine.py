@@ -12,6 +12,7 @@ from prime_games.registry import GameTransition, registry
 from prime_games.arcade_settings import ensure_settings_table, is_enabled
 from prime_games.cosmetics import ensure_cosmetics_schema
 from prime_games.world import ensure_world_schema
+from prime_games.tournament_bridge import ensure_tournament_link_schema,advance_linked_bracket
 
 logger = logging.getLogger("PrimeGames")
 
@@ -25,6 +26,7 @@ async def ensure_game_schema() -> None:
         await ensure_settings_table(db)
         await ensure_cosmetics_schema(db)
         await ensure_world_schema(db)
+        await ensure_tournament_link_schema(db)
         await db.execute("""
             CREATE TABLE IF NOT EXISTS prime_game_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -398,6 +400,9 @@ async def apply_action(
                 reward = payout
             reward_capped = payout < int(game.reward_coins)
 
+        bracket_advanced=False
+        if finished and transition.winner_id is not None:
+            bracket_advanced=await advance_linked_bracket(db,int(session_id),session['guild_id'],transition.winner_id)
         await db.commit()
     updated = await get_session(int(session_id))
     return {
@@ -408,4 +413,5 @@ async def apply_action(
         "finished": finished,
         "winner_id": transition.winner_id,
         "is_draw": transition.is_draw,
+        "bracket_advanced": bracket_advanced,
     }

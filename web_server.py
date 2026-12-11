@@ -2621,6 +2621,7 @@ async def api_guild_gaming(req):
     from prime_games.stats import leaderboard
     from prime_games.cosmetics import shop_catalog
     from prime_games.world import world_enabled
+    from prime_games.tournament_bridge import scheduled_brackets
 
     sessions = await list_active_sessions(guild.id)
     games = [
@@ -2647,6 +2648,7 @@ async def api_guild_gaming(req):
         "arcade_settings": await game_settings(guild.id),
         "arcade_shop":await shop_catalog(guild.id),
         "arcade_world_enabled":await world_enabled(guild.id),
+        "arcade_brackets":[{**row,"player_one_id":str(row["player_one_id"]),"player_two_id":str(row["player_two_id"]),"channel_id":str(row["channel_id"])} for row in await scheduled_brackets(guild.id)],
         "arcade_leaderboard": [{**row,"user_id":str(row["user_id"])} for row in await leaderboard(guild.id)],
     })
 
@@ -2661,6 +2663,26 @@ async def api_arcade_settings(req):
     except ValueError:
         return json_error(400,"invalid_game_settings")
     return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/tournament')
+async def api_arcade_tournament(req):
+    _,guild=await authorize(req,write=True)
+    body=await read_json_body(req)
+    match_id=body.get("match_id")
+    if type(match_id) is not int or not 1<=match_id<=2**53-1:
+        return json_error(400,"invalid_match_id")
+    cog=bot_ref.get_cog("Games") if bot_ref else None
+    if cog is None:
+        return json_error(503,"gaming_unavailable")
+    try:
+        result=await cog.launch_bracket_match(guild,match_id,str(body.get("game_key","xo")))
+    except ValueError:
+        return json_error(409,"bracket_unavailable")
+    except Exception:
+        logger.exception("Dashboard tournament launch failed")
+        return json_error(500,"game_publish_failed")
+    return web.json_response({"ok":True,**result})
 
 
 @routes.post('/api/guild/{guild_id}/gaming/arcade/world')

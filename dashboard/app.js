@@ -69,6 +69,7 @@
     arcadeSettings: [],
     arcadeShop: [],
     arcadeWorldEnabled: false,
+    arcadeBrackets: [],
     arcadeLeaderboard: [],
     clanOps: {
       applications: [],
@@ -6688,6 +6689,19 @@
       }});
       shop.append(el("article",{class:"overview-panel gaming-card"},el("h3",{text:item.name}),el("label",{},el("span",{text:"السعر"}),price),el("label",{},enabled,el("span",{text:"متاح للشراء"})),save));
     });
+    const brackets=el("div",{class:"gaming-list"});
+    if(!state.arcadeBrackets.length) brackets.append(el("p",{class:"muted",text:"لا توجد مواجهات مجدولة. افتح بطولة في Discord ثم ولّد جدول الإقصاء."}));
+    state.arcadeBrackets.forEach(match=>{
+      const select=el("select",{},...state.arcadeSettings.filter(g=>g.enabled&&g.min_players<=2&&g.max_players>=2).map(g=>el("option",{value:g.key,text:g.name})));
+      const launch=el("button",{class:"btn",type:"button",disabled:Boolean(match.active_session_id),text:match.active_session_id?"المباراة نشطة":"نشر المباراة",onClick:async()=>{
+        try{
+          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/tournament`,{match_id:match.id,game_key:select.value});
+          if(!response.ok)return toast("تعذر نشر المباراة");
+          await refreshGaming();
+        }catch(error){toast("تعذر نشر المباراة");}
+      }});
+      brackets.append(el("article",{class:"overview-panel gaming-card"},el("h3",{text:match.title}),el("p",{text:`جولة ${match.round_number} · مواجهة ${match.match_number} · ${match.player_one_id} ضد ${match.player_two_id}`}),select,launch));
+    });
     const ranks=el("div",{class:"gaming-list"});
     if(!state.arcadeLeaderboard.length) ranks.append(el("p",{class:"muted",text:"لا توجد نتائج مكتملة بعد"}));
     state.arcadeLeaderboard.forEach((player,i)=>ranks.append(el("p",{text:`#${i+1} · ${player.user_id} · ${player.wins} انتصار`})));
@@ -6695,6 +6709,7 @@
       card("PRIME ARCADE · غرف الانتظار", rooms),
       card("مكتبة الألعاب · التحكم بالتفعيل", controls),
       card("متجر مظاهر PRIME ARCADE",shop),
+      card("البطولات · التأهل الآلي",brackets),
       card("المنافسات العالمية",el("p",{class:"muted",text:"معطل افتراضياً. المواجهات خاصة بلا شات أو كشف للسيرفرات."}),el("button",{class:"btn",type:"button",text:state.arcadeWorldEnabled?"تعطيل البحث العالمي":"تفعيل البحث العالمي",onClick:async()=>{try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/world`,{enabled:!state.arcadeWorldEnabled});if(!response.ok)return toast("تعذر حفظ السياسة");await refreshGaming();}catch(error){toast("تعذر حفظ السياسة");}}})),
       card("المتصدرون · محرك الألعاب المحفوظ", ranks),
       el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / GAMING OPS` }), el("h1", { text: "Gaming, Scrims & Esports" }), el("p", { text: "أنشئ لوحات سكريم تفاعلية، راقب الحجوزات، وأرسل بيانات الغرف من مكان واحد." })),
@@ -6717,6 +6732,7 @@
         state.arcadeSettings = payload.arcade_settings || [];
         state.arcadeShop = payload.arcade_shop || [];
         state.arcadeWorldEnabled = Boolean(payload.arcade_world_enabled);
+        state.arcadeBrackets = payload.arcade_brackets || [];
         state.arcadeLeaderboard = payload.arcade_leaderboard || [];
         if (state.activeView === "gaming") renderPage();
       }
@@ -11529,6 +11545,7 @@
     state.arcadeSettings = [];
     state.arcadeShop = [];
     state.arcadeWorldEnabled = false;
+    state.arcadeBrackets = [];
     state.arcadeLeaderboard = [];
     state.clanOps = { applications: [], roster: [], scrims: [], dropdown: { config: {}, categories: [] } };
     state.broadcast = {
@@ -11709,6 +11726,7 @@
       state.arcadeSettings = gaming.arcade_settings || [];
       state.arcadeShop = gaming.arcade_shop || [];
       state.arcadeWorldEnabled = Boolean(gaming.arcade_world_enabled);
+      state.arcadeBrackets = gaming.arcade_brackets || [];
       state.arcadeLeaderboard = gaming.arcade_leaderboard || [];
       state.clanOps = {
         applications: clanApplications.applications || [],
