@@ -1,0 +1,5 @@
+# Game Studio V-B
+Adds a validated per-guild gameplay policy table with atomic saves alongside visual settings. Dashboard forms derive from the server schema. Rules are snapshotted in newly created local game state; live games use the existing launch profile. No changes to World or tournament defaults.
+- XO: freeze and move cap (tactical/grand); Connect4 flip; Memory trap/boost; Dice/RPS powers, modern health and round cap; Quiz/Word modern round count and hints.
+- Mafia night/day/trial; Roulette and Buckshot decision timers; Heist planning timer; Vaults bid window (hard cap 3×) and rounds; UNO inactivity timeout and swap; Musical Chairs music range and seating timer; Connect4 Power four power switches.
+- Settings are intentionally limited to existing implemented rules. Not a general turn-deadline system for classic games, not every live-game ability or win condition, no additional difficulty settings or live persistence. Existing active matches keep their snapshot. Tests added for validation, isolation, real state initialization, disabled action and snapshot persistence. Discord and dashboard live verification still required.
