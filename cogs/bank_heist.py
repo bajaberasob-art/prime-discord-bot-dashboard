@@ -1,5 +1,6 @@
 """The Heist: secret-choice visual multiplayer bank robbery."""
 from __future__ import annotations
+from prime_games.studio import studio_method
 import asyncio, logging, math, random
 from dataclasses import dataclass, field
 from typing import Mapping, Sequence
@@ -161,6 +162,7 @@ class BankHeistGame:
             if p.decision is not None:raise ValueError("سجلت قرارك لهذه المرحلة بالفعل.")
             p.decision=normalize_decision(decision,final_stage=self.state.stage==3)
             if all(p.decision is not None for p in self.state.active_players):self._decision_event.set()
+    @studio_method
     def render_file(self):
         from prime_games.eclipse_multiplayer import frame_file
         image=render_heist_board(self.state.players,stage=self.state.stage,loot=self.state.loot,heat=self.state.heat,phase=self.state.phase,last_event=self.state.last_event,avatars=self.avatars)
@@ -229,6 +231,8 @@ class BankHeist(commands.Cog):
             if gid in self.active_games:await interaction.notify("توجد عملية سرقة نشطة في هذا السيرفر.");return
         async def on_start(start_interaction:discord.Interaction,members:list[discord.Member]):
             game=BankHeistGame(self,members)
+            from prime_games.studio import profile as load_studio
+            game.studio_profile=await load_studio(gid,"bank_heist")
             async with self._game_lock:
                 if gid in self.active_games:raise RuntimeError("bank_heist_already_active")
                 self.active_games[gid]=game
