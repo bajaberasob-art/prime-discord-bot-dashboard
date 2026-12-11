@@ -322,7 +322,7 @@ class RoyaleTurnView(discord.ui.View):
             if value == "none":
                 await interaction.response.send_message("لا يوجد هدف متاح.", ephemeral=True)
                 return
-            if self.action not in {"eliminate", "gamble", "breaker"}:
+            if self.action not in {"eliminate", "gamble", "breaker", "chain"}:
                 await interaction.response.send_message("اختر مهارة تتطلب هدفًا أولًا.", ephemeral=True)
                 return
             chosen = self.game.players[int(value)]
@@ -349,10 +349,12 @@ class RoyaleTurnView(discord.ui.View):
             ("gamble", "مقامرة 50/50", discord.ButtonStyle.primary),
             ("breaker", "كاسر الدروع", discord.ButtonStyle.danger),
             ("pass", "تمرير العجلة", discord.ButtonStyle.secondary),
+            ("chain", "ربط المصير", discord.ButtonStyle.secondary),
+            ("reverse", "انعكاس الحظ", discord.ButtonStyle.danger),
         ]
         for index, (skill, label, style) in enumerate(specs):
             button = discord.ui.Button(label=label, style=style, row=1 + index // 3)
-            button.disabled = skill in self.game.players[self.target_id].used_skills
+            button.disabled = skill in self.game.players[self.target_id].used_skills or (skill == "chain" and (len(self.game.alive_ids) < 3 or bool(getattr(self.game, "_fate_pair", None))))
             button.callback = self._make_skill_callback(skill)
             self.add_item(button)
         confirm = discord.ui.Button(label="تأكيد القرار", emoji="⚔️", style=discord.ButtonStyle.danger, row=3)
@@ -405,8 +407,14 @@ class RoyaleTurnView(discord.ui.View):
                 await interaction.response.send_message("تمرير العجلة وإعادة تدويرها الآن.", ephemeral=True)
                 await self.game.resolve_turn(self.target_id, action="pass")
                 return
+            if skill == "chain" and (len(self.game.alive_ids) < 3 or getattr(self.game, "_fate_pair", None)):
+                await interaction.response.send_message("ربط المصير غير متاح الآن.", ephemeral=True)
+                return
             self.action = skill
             self.choice_id = None
+            if skill == "reverse":
+                await interaction.response.send_message("أكد انعكاس الحظ: فرصة لاستهداف خصمين عشوائيين أو خسارة دورك.", ephemeral=True)
+                return
             select = next((item for item in self.children if isinstance(item, discord.ui.Select)), None)
             if select is not None:
                 candidates = [p for p in self.game.players.values() if p.alive and p.user_id != self.target_id
@@ -421,7 +429,7 @@ class RoyaleTurnView(discord.ui.View):
     async def _confirm(self, interaction: discord.Interaction) -> None:
         if not await self._authorize(interaction):
             return
-        if self.action in {"eliminate", "gamble", "breaker"} and self.choice_id is None:
+        if self.action in {"eliminate", "gamble", "breaker", "chain"} and self.choice_id is None:
             await interaction.response.send_message("اختر هدفًا من القائمة أولًا.", ephemeral=True)
             return
         if not self._claim_decision():
@@ -681,13 +689,14 @@ class RouletteRoyaleGame:
                         eliminated, broken = apply_eliminations(self.players, [target_id])
                         message = f"فشلت المقامرة؛ أُقصي <@{target_id}>."
             elif action == "chain":
-                if choice_id is None or choice_id not in self.players or not self.players[choice_id].alive or choice_id == target_id:
+                if len(self.alive_ids) < 3 or getattr(self, "_fate_pair", None) or choice_id is None or choice_id not in self.players or not self.players[choice_id].alive or choice_id == target_id:
                     message = "🔗 لم يعد هدف الربط متاحًا؛ لم تُستهلك المهارة."
                 else:
                     actor.used_skills.add("chain")
                     self.players[choice_id].used_skills.add("_fate_link")
                     actor.used_skills.add("_fate_link")
                     self._fate_pair = (target_id, choice_id)
+                    self._fate_round = self.round_number
                     message = f"🔗 ارتبط مصير <@{target_id}> و<@{choice_id}> في الجولة القادمة."
             elif action == "reverse":
                 actor.used_skills.add("reverse")
@@ -707,12 +716,10 @@ class RouletteRoyaleGame:
                 message = "⚠️ تعذر فهم القرار؛ تم تطبيق الطرد التلقائي."
             self._last_eliminated.extend(eliminated)
             self.alive_ids = [uid for uid in self.alive_ids if self.players[uid].alive]
-            if hasattr(self, "_fate_pair"):
-                first, second = self._fate_pair
-                if action != "chain" and self.round_number >= getattr(self, "_fate_round", self.round_number):
-                    # Fate pair is checked after a normal resolution below.
-                    pass
-            self._apply_fate_link(message_parts=None)
+            link_messages: list[str] = []
+            self._apply_fate_link(message_parts=link_messages)
+            if link_messages:
+                message += "\n" + "\n".join(link_messages)
             self._turn_view = None
             self._last_message_text = message
         await self._update_board(message, target_id=target_id)
@@ -732,8 +739,8 @@ class RouletteRoyaleGame:
         first, second = pair
         first_alive = self.players[first].alive
         second_alive = self.players[second].alive
-        if first_alive != second_alive:
-            victim = second if first_alive else first
+        if first_alive != second_alive and len(self.alive_ids) > 1:
+            victim = first if first_alive else second
             self.players[victim].alive = False
             if victim in self.alive_ids:
                 self.alive_ids.remove(victim)
