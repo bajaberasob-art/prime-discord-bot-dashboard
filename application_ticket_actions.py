@@ -13,11 +13,11 @@ async def configured_ticket_categories(guild_id):
     options = await get_ticket_options(guild_id)
     return normalize_ticket_categories(options) if options else []
 
-async def process_ticket_actions(bot):
+async def process_ticket_actions(bot, guild_id=None, application_id=None):
     community = bot.get_cog("Community")
     if community is None:
         return
-    for row in await list_pending_ticket_actions():
+    for row in await list_pending_ticket_actions(guild_id, application_id):
         guild = bot.get_guild(row["guild_id"])
         if guild is None or not await claim_ticket_action(guild.id, row["id"]):
             continue
