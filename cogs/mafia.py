@@ -1,5 +1,6 @@
 """Mafia Royale — configurable social-deduction game for PRIME."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
 from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import profile_call
 
@@ -498,6 +499,7 @@ class MafiaGame:
         self.started = True
         # Secret role assignment is sent privately; members who block DMs can still play from the shared action UI.
         for player in self.players:
+            if is_ai(player.member):continue
             try:
                 awaitable = player.member.send(
                     f"🎭 دورك في Mafia Royale: **{ROLE_LABELS[player.role]}**\\n{ROLE_DESCRIPTIONS[player.role]}"
@@ -535,6 +537,12 @@ class MafiaGame:
                         or (p.role == "veteran" and p.veteran_alerts > 0)
                     )
                 }
+                from prime_games.computer_seats import nomination
+                for p in living:
+                    if not is_ai(p.member) or p.user_id not in required:continue
+                    allies=[q.user_id for q in living if q.role in MAFIA_ROLES] if p.role in MAFIA_ROLES else []
+                    target=p.user_id if p.role in {"doctor","veteran"} else nomination(p.member,p.user_id,[q.user_id for q in living],allies)
+                    if target:view.actions[p.user_id]=target
                 deadline = asyncio.get_running_loop().time() + rule_setting(self,"night_seconds",90)
                 while not required.issubset(view.actions):
                     remaining = deadline - asyncio.get_running_loop().time()
@@ -578,7 +586,7 @@ class MafiaGame:
                             label = target.name if target else "مشتبه به"
                             self.investigations.setdefault(detective.user_id, []).append(f"ليلة {self.day_number}: {label} — " + ("يبدو من المافيا" if verdict == "mafia" else "يبدو بريئًا"))
                             try:
-                                await detective.member.send("🔍 نتيجة تحقيقك: " + ("المشتبه به يبدو من المافيا." if verdict == "mafia" else "المشتبه به يبدو بريئًا."))
+                                if not is_ai(detective.member):await detective.member.send("🔍 نتيجة تحقيقك: " + ("المشتبه به يبدو من المافيا." if verdict == "mafia" else "المشتبه به يبدو بريئًا."))
                             except (discord.HTTPException, AttributeError):
                                 logger.debug("Could not DM investigation result", exc_info=True)
                 dead = [p for p in self.players if p.user_id in result["deaths"]]
@@ -593,7 +601,7 @@ class MafiaGame:
                 if self.settings.auto_mute:
                     await self._apply_voice_mutes(night=False)
                 for player in self.players:
-                    if player.alive and player.silenced:
+                    if player.alive and player.silenced and not is_ai(player.member):
                         try:
                             await player.member.timeout(timedelta(seconds=60), reason="Mafia Royale: Silencer role")
                         except (discord.Forbidden, discord.HTTPException, AttributeError):
@@ -607,6 +615,10 @@ class MafiaGame:
                 if self.message:
                     await self.message.edit(content=self.last_newspaper + "\n\nرشّحوا المشتبه به عبر أزرار التصويت.", view=day_view)
                 eligible_voters = {p.user_id for p in self.players if p.alive}
+                for p in self.players:
+                    if p.alive and is_ai(p.member):
+                        allies=[q.user_id for q in self.players if q.alive and q.role in MAFIA_ROLES] if p.role in MAFIA_ROLES else []
+                        day_view.votes[p.user_id]=nomination(p.member,p.user_id,list(eligible_voters),allies)
                 deadline = asyncio.get_running_loop().time() + rule_setting(self,"day_seconds",60)
                 while not eligible_voters.issubset(day_view.votes):
                     remaining = deadline - asyncio.get_running_loop().time()
@@ -639,6 +651,11 @@ class MafiaGame:
             await self.message.edit(content=f"⚖️ قفص الاتهام: **{candidate.name}** — أمامكم {rule_setting(self,'trial_seconds',TRIAL_SECONDS)} ثانية.", attachments=[f], view=view)
             f.close()
         eligible = {p.user_id for p in self.players if p.alive and p.user_id != candidate_id}
+        for p in self.players:
+            if p.user_id in eligible and is_ai(p.member):
+                # Town AI must not inspect the candidate's concealed role.
+                allied=p.role in MAFIA_ROLES and candidate.role in MAFIA_ROLES
+                view.votes[p.user_id]=choose(p.member,['execute','spare'],preferred='spare' if allied or p.member.style=='cautious' else 'execute')
         deadline = asyncio.get_running_loop().time() + rule_setting(self,'trial_seconds',TRIAL_SECONDS)
         while not eligible.issubset(view.votes):
             remaining = deadline - asyncio.get_running_loop().time()
