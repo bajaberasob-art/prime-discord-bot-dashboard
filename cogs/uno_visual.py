@@ -97,6 +97,8 @@ class UNOState:
     winner_id: int | None = None
     last_action: str = "بدأت المباراة"
     rng: random.Random = field(default_factory=random.Random)
+    revision: int = 0
+    swap_used: set[int] = field(default_factory=set)
 
     @classmethod
     def new_game(cls, members: Sequence[object], rng: random.Random | None = None) -> "UNOState":
@@ -155,6 +157,7 @@ class UNOState:
             card = self.draw_pile.pop()
             player.hand.append(card)
             drawn.append(card)
+        self.revision += 1
         self.last_action = f"{player.name} سحب {len(drawn)} ورقة"
         return drawn
 
@@ -178,6 +181,7 @@ class UNOState:
         elif chosen_color is not None:
             raise ValueError("color_not_needed")
 
+        self.revision += 1
         player.hand.pop(card_index)
         self.discard_pile.append(card)
         if chosen_color:
@@ -203,10 +207,10 @@ class UNOState:
             self._advance(2 if len(self.players) == 2 else 1)
         elif card.value == "skip":
             self._advance(2)
-        elif card.value == "draw2":
+        elif card.value in {"draw2", "wild4"}:
             self._advance()
             victim = self.current_player
-            self._draw_penalty(victim, 2)
+            self._draw_penalty(victim, 4 if card.value == "wild4" else 2)
             self._advance()
         else:
             self._advance()
@@ -222,6 +226,8 @@ class UNOState:
             player.hand.append(card)
             result.append(card)
         player.uno_called = False
+        if result:
+            self.revision += 1
         return result
 
     def call_uno(self, user_id: int) -> bool:
@@ -247,6 +253,24 @@ class UNOState:
         drawn = self._draw_penalty(target, 2)
         self.last_action = f"{catcher.name} صاد UNO قبل {target.name} — +2"
         return len(drawn)
+
+    def swap_card(self, user_id: int) -> None:
+        """Once per match, exchange one random card without reducing hand size."""
+        player = self.player(user_id)
+        if self.finished or player is None or player is not self.current_player:
+            raise ValueError("not_your_turn")
+        if user_id in self.swap_used or len(player.hand) < 2:
+            raise ValueError("swap_unavailable")
+        self._refill_draw_pile()
+        if not self.draw_pile:
+            raise ValueError("swap_unavailable")
+        index = self.rng.randrange(len(player.hand))
+        old = player.hand[index]
+        player.hand[index] = self.draw_pile.pop()
+        self.draw_pile.insert(0, old)
+        self.swap_used.add(user_id)
+        self.revision += 1
+        self.last_action = f"{player.name} استخدم تبديل الورقة التكتيكي"
 
     def legal_draw_required(self, user_id: int) -> bool:
         return not self.playable_indices(user_id)
@@ -330,7 +354,7 @@ def _draw_uno_card(draw: ImageDraw.ImageDraw, x: int, y: int, card: UNOCard,
 
 class UNOHandView(discord.ui.View):
     """Private ephemeral hand; only playable cards are enabled."""
-    def __init__(self, game: "UNOGameView", user_id: int):
+    def __init__(self, game: "UNOGameView", user_id: int, page: int = 0):
         super().__init__(timeout=90)
         self.game = game
         self.user_id = int(user_id)
@@ -338,12 +362,25 @@ class UNOHandView(discord.ui.View):
         player = game.state.player(self.user_id)
         if not player:
             return
+        self.revision = game.state.revision
+        self.page = max(0, min(page, max(0, (len(player.hand)-1)//20)))
         legal = set(game.state.playable_indices(self.user_id))
-        for index, card in enumerate(player.hand[:25]):
+        for offset, card in enumerate(player.hand[self.page*20:(self.page+1)*20]):
+            index = self.page*20 + offset
             button = discord.ui.Button(label=card.label[:80], style=discord.ButtonStyle.success if index in legal else discord.ButtonStyle.secondary,
-                                       disabled=index not in legal, row=index // 5)
+                                       disabled=index not in legal, row=offset // 5)
             button.callback = self._play_callback(index)
             self.add_item(button)
+        for delta, label in ((-1, "السابق"), (1, "التالي")):
+            dest = self.page + delta
+            if 0 <= dest <= (len(player.hand)-1)//20:
+                nav = discord.ui.Button(label=label, row=4, style=discord.ButtonStyle.secondary)
+                async def navigate(interaction, dest=dest):
+                    view = UNOHandView(self.game, self.user_id, dest)
+                    await interaction.response.edit_message(content=f"أوراقك · صفحة {dest+1}", view=view)
+                    self.stop()
+                nav.callback = navigate
+                self.add_item(nav)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if int(interaction.user.id) != self.user_id:
@@ -353,6 +390,9 @@ class UNOHandView(discord.ui.View):
 
     def _play_callback(self, card_index: int):
         async def callback(interaction: discord.Interaction):
+            if self.revision != self.game.state.revision or self.game.state.finished:
+                await interaction.response.send_message("تغيرت يدك؛ افتح أوراقي مجددًا.", ephemeral=True)
+                return
             player = self.game.state.player(self.user_id)
             if not player or self.game.state.current_player.user_id != self.user_id:
                 await interaction.response.send_message("ليس دورك الآن.", ephemeral=True)
@@ -379,6 +419,7 @@ class UNOColorView(discord.ui.View):
     def __init__(self, game: "UNOGameView", user_id: int, card_index: int):
         super().__init__(timeout=45)
         self.game, self.user_id, self.card_index = game, int(user_id), int(card_index)
+        self.revision = game.state.revision
         for color in UNO_COLORS:
             button = discord.ui.Button(label=COLOR_LABELS[color], style=discord.ButtonStyle.primary)
             button.callback = self._callback(color)
@@ -392,6 +433,9 @@ class UNOColorView(discord.ui.View):
 
     def _callback(self, color: str):
         async def callback(interaction: discord.Interaction):
+            if self.revision != self.game.state.revision or self.game.state.finished:
+                await interaction.response.send_message("تغيرت اليد؛ افتح أوراقك مرة أخرى.", ephemeral=True)
+                return
             try:
                 self.game.state.play_card(self.user_id, self.card_index, chosen_color=color)
             except ValueError as exc:
@@ -416,6 +460,9 @@ class UNOGameView(discord.ui.View):
         self.children[-1].callback = self._uno_callback
         self.add_item(discord.ui.Button(label="🔥 صيد أونو!", style=discord.ButtonStyle.danger, row=0, custom_id="uno:catch"))
         self.children[-1].callback = self._catch_callback
+        swap = discord.ui.Button(label="تبديل تكتيكي", style=discord.ButtonStyle.secondary, row=1, custom_id="uno:swap")
+        swap.callback = self._swap_callback
+        self.add_item(swap)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if self.state.finished:
@@ -430,8 +477,17 @@ class UNOGameView(discord.ui.View):
             await interaction.response.send_message("أنت لست ضمن هذه المباراة.", ephemeral=True)
             return
         view = UNOHandView(self, user_id)
-        cards = "\n".join(f"{i+1}. {'✅' if i in self.state.playable_indices(user_id) else '▫️'} {card.label}" for i, card in enumerate(player.hand))
+        cards = "\n".join(f"{i+1}. {'✅' if i in self.state.playable_indices(user_id) else '▫️'} {card.label}" for i, card in enumerate(player.hand[:20]))
         await interaction.response.send_message(f"**أوراقك الخاصة**\n{cards or 'لا توجد أوراق.'}\n\nالأخضر يعني ورقة قابلة للعب.", view=view, ephemeral=True)
+
+    async def _swap_callback(self, interaction: discord.Interaction):
+        try:
+            self.state.swap_card(int(interaction.user.id))
+        except ValueError:
+            await interaction.response.send_message("التبديل مرة واحدة لصاحب الدور، مع ورقتين على الأقل.", ephemeral=True)
+            return
+        await interaction.response.send_message("تم التبديل. افتح أوراقك لمشاهدة اليد الجديدة.", ephemeral=True)
+        await self.refresh_board()
 
     async def _draw_callback(self, interaction: discord.Interaction):
         user_id = int(interaction.user.id)
@@ -450,11 +506,9 @@ class UNOGameView(discord.ui.View):
             await interaction.response.send_message(str(exc), ephemeral=True)
             return
         self.state.last_action = f"{self.state.current_player.name} سحب ورقة"
-        await interaction.response.send_message(f"سحبت ورقة سرًا: {cards[0].label if cards else 'الكومة فارغة'}. افتح 🎴 أوراقي لاختيارها إذا أصبحت قابلة للعب.", ephemeral=True)
-        # UNO rule: after drawing one card, if it cannot be played, turn passes;
-        # if playable, player may play it, otherwise they must pass.
         if not cards or not can_play(cards[0], self.state.top_card, self.state.current_color):
             self.state._advance()
+        await interaction.response.send_message(f"سحبت ورقة سرًا: {cards[0].label if cards else 'الكومة فارغة'}. افتح 🎴 أوراقي لاختيارها إذا أصبحت قابلة للعب.", ephemeral=True)
         await self.refresh_board()
 
     async def _uno_callback(self, interaction: discord.Interaction):
@@ -496,6 +550,14 @@ class UNOGameView(discord.ui.View):
         finally:
             file.close()
 
+    async def on_timeout(self):
+        self.state.finished = True
+        try:
+            if self.message:
+                await self.message.edit(content="انتهت الجلسة بسبب عدم النشاط.", view=None)
+        finally:
+            await self.cog.release(self)
+
     def embed(self) -> discord.Embed:
         state = self.state
         current = state.current_player.name if not state.finished else "انتهت المباراة"
@@ -505,7 +567,8 @@ class UNOGameView(discord.ui.View):
         embed.add_field(name="اللون", value=COLOR_LABELS[state.current_color], inline=True)
         embed.add_field(name="الاتجاه", value="↻ مع عقارب الساعة" if state.direction == 1 else "↺ عكس عقارب الساعة", inline=True)
         embed.add_field(name="طريقة اللعب", value="افتح أوراقي سرًا، العب الورقة الخضراء، واسحب فقط إذا لم تملك ورقة صالحة.", inline=False)
-        embed.set_footer(text="PRIME • Visual Multiplayer UNO • 2–8 players")
+        embed.add_field(name="قدرات المباراة", value="تبديل ورقة عشوائية مرة لكل لاعب · يد خاصة متعددة الصفحات · +4 تطبق عقوبتها.", inline=False)
+        embed.set_footer(text="PRIME • UNO TACTICAL • 2–8 players")
         return embed
 
 
