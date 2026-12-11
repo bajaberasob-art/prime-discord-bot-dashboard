@@ -1451,6 +1451,12 @@ class Games(commands.Cog):
     async def geo_hunt(self,interaction:discord.Interaction) -> None:
         await self.party.open(interaction,"geo")
 
+    @game.command(name="party_ai",description="فعالية روم ودية ضد الكمبيوتر")
+    @app_commands.guild_only()
+    @app_commands.choices(level=[app_commands.Choice(name="سهل",value="easy"),app_commands.Choice(name="متوسط",value="medium"),app_commands.Choice(name="صعب",value="hard"),app_commands.Choice(name="مختلط",value="mixed")])
+    async def party_ai(self,interaction:discord.Interaction,game_key:str,count:app_commands.Range[int,1,7]=1,level:str="mixed") -> None:
+        await self.party.open(interaction,game_key,bot_count=count,level=level)
+
     @game.command(name="party_stop",description="إيقاف فعالية ألعاب الروم")
     @app_commands.guild_only()
     async def party_stop(self,interaction:discord.Interaction) -> None:
