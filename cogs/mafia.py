@@ -409,6 +409,9 @@ class MafiaActionView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         player = self.game.by_id.get(int(interaction.user.id))
+        if self.is_finished() or self.game.finished:
+            await interaction.response.send_message("انتهت هذه المرحلة.", ephemeral=True)
+            return False
         if not player or not player.alive:
             await interaction.response.send_message("المشاركة متاحة للاعبين الأحياء فقط.", ephemeral=True)
             return False
@@ -445,6 +448,15 @@ class MafiaActionView(discord.ui.View):
     async def will_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.send_modal(LastWillModal(self.game, int(interaction.user.id)))
 
+    @discord.ui.button(label="ملفي السري", style=discord.ButtonStyle.secondary, row=2)
+    async def private_dossier(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        player = self.game.by_id[int(interaction.user.id)]
+        history = self.game.investigations.get(player.user_id, [])
+        text = f"دورك: **{ROLE_LABELS[player.role]}**\n{ROLE_DESCRIPTIONS[player.role]}"
+        if history:
+            text += "\n\nسجل التحقيقات:\n" + "\n".join(history[-8:])
+        await interaction.response.send_message(text[:1900], ephemeral=True)
+
     @discord.ui.button(label="🌙 اختر هدفًا", style=discord.ButtonStyle.primary, row=1)
     async def target_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if self.phase != "night":
@@ -455,6 +467,9 @@ class MafiaActionView(discord.ui.View):
             await interaction.response.send_message("لا يوجد هدف متاح.", ephemeral=True)
             return
         player = self.game.by_id[int(interaction.user.id)]
+        if player.role not in MAFIA_ROLES and player.role not in {"doctor", "detective", "vigilante", "veteran"}:
+            await interaction.response.send_message("دورك لا يملك إجراء ليليًا.", ephemeral=True)
+            return
         if player.role == "veteran":
             if player.veteran_alerts <= 0:
                 await interaction.response.send_message("استهلكت وضعيتي التأهب.", ephemeral=True)
@@ -487,7 +502,13 @@ class MafiaTargetSelect(discord.ui.Select):
         if int(interaction.user.id) != self.user_id:
             await interaction.response.send_message("هذه القائمة ليست لك.", ephemeral=True)
             return
-        self.action_view.actions[self.user_id] = int(self.values[0])
+        if not await self.action_view.interaction_check(interaction):
+            return
+        target = self.action_view.game.by_id.get(int(self.values[0]))
+        if not target or not target.alive:
+            await interaction.response.send_message("الهدف غير متاح.", ephemeral=True)
+            return
+        self.action_view.actions[self.user_id] = target.user_id
         await interaction.response.send_message("تم حفظ اختيارك سريًا.", ephemeral=True)
         self.action_view._event.set()
 
@@ -508,6 +529,7 @@ class MafiaGame:
         self.day_number = 0
         self.setup_view = MafiaSetupView(self)
         self.last_newspaper = ""
+        self.investigations: dict[int, list[str]] = {}
         self._lock = asyncio.Lock()
 
     def setup_embed(self) -> discord.Embed:
@@ -569,7 +591,8 @@ class MafiaGame:
                         await asyncio.wait_for(view._event.wait(), timeout=remaining)
                     except asyncio.TimeoutError:
                         break
-                actions = view.actions
+                view.stop()
+                actions = dict(view.actions)
                 mafia_target = next((actions[p.user_id] for p in self.players if p.alive and p.role == "godfather" and p.user_id in actions), None)
                 if mafia_target is None:
                     mafia_target = next((actions[p.user_id] for p in self.players if p.alive and p.role in MAFIA_ROLES and p.user_id in actions), None)
@@ -597,6 +620,9 @@ class MafiaGame:
                         _, detective_id, verdict = event.split(":", 2)
                         detective = self.by_id.get(int(detective_id))
                         if detective:
+                            target = self.by_id.get(detective_target)
+                            label = target.name if target else "مشتبه به"
+                            self.investigations.setdefault(detective.user_id, []).append(f"ليلة {self.day_number}: {label} — " + ("يبدو من المافيا" if verdict == "mafia" else "يبدو بريئًا"))
                             try:
                                 await detective.member.send("🔍 نتيجة تحقيقك: " + ("المشتبه به يبدو من المافيا." if verdict == "mafia" else "المشتبه به يبدو بريئًا."))
                             except (discord.HTTPException, AttributeError):
@@ -637,6 +663,7 @@ class MafiaGame:
                         await asyncio.wait_for(day_view.event.wait(), timeout=remaining)
                     except asyncio.TimeoutError:
                         break
+                day_view.stop()
                 candidate = day_view.top_candidate()
                 if candidate is not None:
                     await self.run_trial(candidate)
@@ -668,6 +695,7 @@ class MafiaGame:
                 await asyncio.wait_for(view._event.wait(), timeout=remaining)
             except asyncio.TimeoutError:
                 break
+        view.stop()
         result = tally_trial(view.votes, candidate_id=candidate_id, living_ids={p.user_id for p in self.players if p.alive})
         if result["executed"]:
             candidate.alive = False
@@ -722,6 +750,18 @@ class MafiaDayView(discord.ui.View):
             return
         await interaction.response.send_modal(LastWillModal(self.game, player.user_id))
 
+    @discord.ui.button(label="ملفي السري", style=discord.ButtonStyle.secondary, row=2)
+    async def dossier_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        player = self.game.by_id.get(int(interaction.user.id))
+        if not player or not player.alive or self.is_finished():
+            await interaction.response.send_message("غير متاح.", ephemeral=True)
+            return
+        history = self.game.investigations.get(player.user_id, [])
+        text = f"دورك: **{ROLE_LABELS[player.role]}**\n{ROLE_DESCRIPTIONS[player.role]}"
+        if history:
+            text += "\n\n" + "\n".join(history[-8:])
+        await interaction.response.send_message(text[:1900], ephemeral=True)
+
     def top_candidate(self) -> int | None:
         if not self.votes:
             return None
@@ -729,16 +769,25 @@ class MafiaDayView(discord.ui.View):
         for target in self.votes.values():
             if target in self.game.by_id and self.game.by_id[target].alive:
                 counts[target] = counts.get(target, 0) + 1
-        return max(counts, key=counts.get) if counts else None
+        if not counts:
+            return None
+        highest = max(counts.values())
+        leaders = [uid for uid, count in counts.items() if count == highest]
+        abstentions = sum(target == 0 for target in self.votes.values())
+        return leaders[0] if len(leaders) == 1 and highest > abstentions else None
 
 
 class MafiaNominationSelect(discord.ui.Select):
     def __init__(self, view: MafiaDayView):
         self.mafia_view = view
         options = [discord.SelectOption(label=p.name[:100], value=str(p.user_id)) for p in view.game.players if p.alive]
-        super().__init__(placeholder="رشّح لاعبًا للمحاكمة", min_values=1, max_values=1, options=options[:25])
+        options = options[:24] + [discord.SelectOption(label="امتناع عن الترشيح", value="0")]
+        super().__init__(placeholder="رشّح لاعبًا للمحاكمة", min_values=1, max_values=1, options=options)
 
     async def callback(self, interaction: discord.Interaction) -> None:
+        if self.mafia_view.is_finished() or self.mafia_view.game.finished:
+            await interaction.response.send_message("انتهى التصويت.", ephemeral=True)
+            return
         player = self.mafia_view.game.by_id.get(int(interaction.user.id))
         if not player or not player.alive:
             await interaction.response.send_message("التصويت للأحياء فقط.", ephemeral=True)
