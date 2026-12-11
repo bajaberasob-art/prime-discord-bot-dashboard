@@ -614,6 +614,11 @@ class MafiaGame:
                 day_view = MafiaDayView(self)
                 if self.message:
                     await self.message.edit(content=self.last_newspaper + "\n\nرشّحوا المشتبه به عبر أزرار التصويت.", view=day_view)
+                bots=[p for p in self.players if p.alive and is_ai(p.member)]
+                if bots and self.message:
+                    statements={"cautious":"خلونا نراجع الأدلة قبل التصويت.","aggressive":"لازم نحسم الترشيح هذه الجولة.","strategic":"أفضل مقارنة الأدلة بالتصويت السابق.","random":"قد يكون التوقع الأول خاطئًا."}
+                    dialogue="\n".join(f"**{p.name}:** {statements[p.member.style]}" for p in bots[:3])
+                    await self.message.edit(content=self.last_newspaper+"\n\n💬 نقاش الكمبيوتر:\n"+dialogue+"\n\nرشّحوا المشتبه به.",view=day_view)
                 eligible_voters = {p.user_id for p in self.players if p.alive}
                 for p in self.players:
                     if p.alive and is_ai(p.member):
