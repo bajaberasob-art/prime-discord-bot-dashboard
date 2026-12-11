@@ -1024,7 +1024,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v70";
+    return """const CACHE = "prime-dashboard-shell-v71";
 const STATIC = [
   "./",
   "./static/app.css?v=level-card-media-upload-1",
@@ -1039,12 +1039,16 @@ const STATIC = [
   "./static/interactive-info-panel.js?v=iip-4",
   "./static/welcome-editor.css?v=welcome-editor-15",
   "./static/welcome-editor.js?v=welcome-editor-15",
-  "./static/community-applications.css?v=community-apps-1",
-  "./static/community-applications.js?v=community-apps-1",
+  "./static/community-applications.css?v=community-apps-3",
+  "./static/community-applications.js?v=community-apps-3",
+  "./static/admin-center.css?v=prime-control-center-3",
+  "./static/admin-center.js?v=prime-control-center-5",
+  "./static/member-reputation.js?v=prime-reputation-3",
+  "./static/member-reputation.css?v=prime-reputation-3",
   "./static/leveling-card-assets.css?v=phase7",
   "./static/ai-control.js?v=prime-ai-free-provider-1",
   "./static/ai-magic-island.js?v=prime-ai-usage-1",
-  "./static/app.js?v=prime-community-applications-1",
+  "./static/app.js?v=prime-control-center-2",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -6680,6 +6684,10 @@ async def static_asset(req):
         "welcome-editor.js": "application/javascript",
         "community-applications.css": "text/css",
         "community-applications.js": "application/javascript",
+        "admin-center.css": "text/css",
+        "admin-center.js": "application/javascript",
+        "member-reputation.css": "text/css",
+        "member-reputation.js": "application/javascript",
         "app.js": "application/javascript",
         "profile-store-admin.js": "application/javascript",
     }
