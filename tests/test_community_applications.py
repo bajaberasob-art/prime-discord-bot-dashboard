@@ -200,6 +200,8 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(old_application["form_name"], "الإدارة")
         self.assertEqual(old_application["questions"][0]["label"], "ما خبرتك؟")
         self.assertEqual(old_application["answers"]["experience"], "خبرة سابقة")
+        self.assertEqual(old_application["accepted_role_id"], 900)
+        self.assertEqual(old_application["form_review_channel_id"], 800)
         summaries = await list_community_applications(700, "all", 10)
         self.assertEqual(summaries[0]["form_name"], "الإدارة")
 
