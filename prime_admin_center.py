@@ -7,6 +7,8 @@ import math
 from datetime import datetime, timezone
 
 import aiosqlite
+import discord
+import prime_operations_automation as automation
 from aiohttp import web
 
 import prime_ai_knowledge
@@ -52,6 +54,43 @@ async def _ticket_sla_watch(guild_id: int, threshold_minutes: int = 60):
 
 
 def register_routes(routes, *, authorize, json_error, management_check=None):
+    @routes.get("/api/guild/{guild_id}/operations-config")
+    async def operations_config(req):
+        _, guild = await authorize(req, management_tier="admin")
+        config = await automation.get_config(guild.id)
+        config["channel_id"] = str(config["channel_id"])
+        config["guild_id"] = str(guild.id)
+        return web.json_response({"config": config, "channels": [
+            {"id": str(ch.id), "name": ch.name} for ch in guild.text_channels
+            if guild.me and ch.permissions_for(guild.me).view_channel
+            and ch.permissions_for(guild.me).send_messages
+        ]})
+
+    @routes.post("/api/guild/{guild_id}/operations-config")
+    async def update_operations_config(req):
+        _, guild = await authorize(req, write=True, management_tier="admin")
+        try:
+            data = await req.json()
+            enabled = data["enabled"]
+            channel_id = int(data["channel_id"])
+            sla = int(data["sla_minutes"])
+            alert = int(data["alert_minutes"])
+            report = int(data["report_hours"])
+            if type(enabled) is not bool or sla not in (15,30,60,120,240) or alert not in (30,60,120,240,1440) or report not in (24,168):
+                raise ValueError()
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return json_error(400, "invalid_operations_config")
+        channel = guild.get_channel(channel_id)
+        if enabled and (not isinstance(channel, discord.TextChannel) or not guild.me
+            or not channel.permissions_for(guild.me).view_channel
+            or not channel.permissions_for(guild.me).send_messages
+            or channel.permissions_for(guild.default_role).view_channel):
+            return json_error(400, "private_operations_channel_required")
+        if not enabled:
+            channel_id = channel_id if isinstance(channel, discord.TextChannel) else 0
+        await automation.save_config(guild.id, channel_id, enabled, sla, alert, report)
+        return web.json_response({"ok": True})
+
     @routes.get("/api/guild/{guild_id}/control-center")
     async def control_center(req: web.Request):
         session, guild = await authorize(req, management_tier="staff")
