@@ -977,3 +977,114 @@ html.dashboard-theme-enabled :is(.card, .panel, .overview-panel, .overview-pro-c
   100% { scale: 1; rotate: 0deg; }
 }
 @keyframes prime-light { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+/* PRIME interaction layer */
+.prime-wave { position: fixed; z-index: 2147483000; pointer-events: none; }
+body:has(#main) { isolation: isolate; }
+body:has(#main)::before {
+  content: ""; position: fixed; z-index: -1; pointer-events: none; inset: 0;
+  background:
+    radial-gradient(ellipse 55% 38% at 75% 28%, color-mix(in srgb, var(--blue) 10%, transparent), transparent),
+    radial-gradient(ellipse 48% 40% at 19% 72%, color-mix(in srgb, var(--blurple) 9%, transparent), transparent);
+}
+.workspace-nav .nav-item.active::after {
+  content: ""; position: absolute; inset-inline-start: 0; top: calc(50% - 12px);
+  width: 3px; height: 24px; border-radius: 8px; background: var(--blue);
+  box-shadow: 0 0 12px var(--blue); pointer-events: none;
+}
+body .dock {
+  border-radius: 24px; border-color: var(--vr-edge);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  color: var(--text); backdrop-filter: blur(14px); box-shadow: 0 10px 34px #0004;
+}
+body .dock.prime-saved:not(.show) {
+  transform: translate(50%, 0); justify-content: center; pointer-events: none;
+  width: min(230px, 90vw); border-color: var(--green); color: var(--green);
+}
+.dock.prime-saved:not(.show) > * { display: none; }
+.dock.prime-saved:not(.show)::before { content: "✓  تم الحفظ"; font-weight: 800; }
+body .toast { overflow: hidden; border-radius: 16px; --signal: var(--blue); }
+.toast.error { --signal: var(--red); }
+.toast.warn { --signal: var(--amber); }
+.toast.success { --signal: var(--green); }
+.toast.success::before {
+  content: ""; display: inline-block; width: 14px; height: 7px; vertical-align: .2em;
+  border-left: 2px solid var(--signal); border-bottom: 2px solid var(--signal);
+  margin-inline-end: 10px; transform: rotate(-45deg);
+}
+body .modal-back, body .command-palette-back { backdrop-filter: blur(9px); }
+#app :is(.mobile-more-menu,.popover):not([hidden]) {
+  backdrop-filter: blur(14px); background-color: color-mix(in srgb, var(--surface) 90%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+  ::view-transition-new(root) { animation: prime-reveal 440ms cubic-bezier(.2,.7,.2,1); }
+  body:has(#main)::before { animation: prime-aurora 19s ease-in-out infinite alternate; }
+  #app .overview-brand-lockup strong, #app .brand strong { display: inline-block; animation: prime-brand 820ms ease-out; }
+  .workspace-nav .nav-item.active::after { animation: prime-marker 310ms cubic-bezier(.2,.75,.2,1); }
+  #app [data-nav-view="settings"]:is(:hover,:focus-visible,.active) svg { animation: prime-gear 480ms ease-out; }
+  #app [data-nav-view="analytics"]:is(:hover,:focus-visible,.active) svg path {
+    transform-origin: 50% 85%; animation: prime-bars 420ms ease-out;
+  }
+  #app .switch b { transition: transform 310ms cubic-bezier(.2,1.55,.38,1), background-color 180ms; }
+  #app .switch:active b { scale: .87; }
+  #app .skeleton {
+    background: linear-gradient(105deg, var(--surface-2) 32%, var(--vr-edge) 50%, var(--surface-2) 68%);
+    background-size: 240% 100%; animation: prime-sweep 1.65s linear infinite;
+  }
+  #app [data-prime-count] { position: relative; -webkit-text-fill-color: transparent; font-variant-numeric: tabular-nums; }
+  #app [data-prime-count]::before {
+    content: attr(data-prime-count); content: attr(data-prime-count) / ""; position: absolute;
+    inset: 0; -webkit-text-fill-color: currentColor; pointer-events: none;
+  }
+  .toast { animation: prime-rise 230ms ease-out; }
+  .toast.success::before { animation: prime-check 350ms ease-out; }
+  .toast[data-timed]::after {
+    content: ""; position: absolute; inset: auto 0 0; height: 3px; background: var(--signal);
+    transform-origin: right; animation: prime-timer var(--life) linear forwards;
+  }
+  body .dock { transition: transform 300ms cubic-bezier(.21,.87,.25,1), border-color 200ms; }
+  .dock.prime-saved:not(.show)::before { animation: prime-rise 240ms ease-out; }
+  :is(.popover,.mobile-more-menu,.ticket-emoji-popover):not([hidden]) {
+    transform-origin: top center; animation: prime-open 190ms ease-out;
+  }
+  .mobile-more-menu:not([hidden]) { transform-origin: bottom center; }
+  .modal-back, .command-palette-back { animation: prime-glass 230ms ease-out; }
+  .modal-back > .modal, .command-palette-back > .command-palette { animation: prime-open 240ms ease-out; }
+  body:has(> :is(.modal-back,.command-palette-back):not([hidden])) #main {
+    transform-origin: 50% 0; animation: prime-depth 280ms ease-out;
+  }
+  #app .overview-pro-kpi:is(:hover,:focus-visible)::after,
+  #app .dashboard-bento-card:is(:hover,:focus-within)::before,
+  #app .theme-preset.is-selected {
+    background-image: linear-gradient(105deg, transparent 25%, var(--blue) 50%, transparent 75%);
+    background-size: 220% 100%; animation: prime-sweep 820ms ease-out;
+  }
+  #app .theme-preset.is-selected { background-image: linear-gradient(105deg,transparent 25%,var(--vr-wash) 50%,transparent 75%); }
+  @media (pointer: coarse) {
+    #app :is(.btn,.nav-item,.overview-metric,.overview-pro-kpi,.theme-preset):enabled:active { animation: prime-tap 210ms ease-out; }
+    body:has(#main)::before { animation-duration: 28s; }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    #main :is(.overview-pro-kpi,.overview-pro-card,.dashboard-bento-card,.overview-metric,.overview-panel,.card,.prime-ai-card,.command-metric,.ticket-next-metric,.theme-preset):hover:not(:has(:is(.card,.overview-metric,.dashboard-bento-card):hover)) {
+      background-image: radial-gradient(240px circle at var(--light-x,50%) var(--light-y,50%), color-mix(in srgb,var(--blue) 13%,transparent), transparent);
+    }
+  }
+}
+@keyframes prime-aurora { from { transform: translate(-4%, -3%); opacity: .55; } to { transform: translate(4%, 4%); opacity: 1; } }
+@keyframes prime-brand { from { opacity: .2; translate: 12px 0; } 55% { text-shadow: 0 0 14px var(--blue); } }
+@keyframes prime-marker { from { translate: 0 var(--prime-slide,0px); } to { translate: 0 0; } }
+@keyframes prime-gear { from { rotate: -60deg; } to { rotate: 0deg; } }
+@keyframes prime-bars { from { transform: scaleY(.22); } }
+@keyframes prime-sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@keyframes prime-rise { from { opacity: 0; translate: 0 10px; } }
+@keyframes prime-check { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes prime-timer { to { transform: scaleX(0); } }
+@keyframes prime-glass { from { opacity: .3; backdrop-filter: blur(0); } }
+@keyframes prime-open { from { opacity: .25; scale: .97 .92; } }
+@keyframes prime-depth { 50% { scale: .992; } }
+@keyframes prime-tap { 0%,100% { scale: 1; } 50% { scale: .955; } }
+@keyframes prime-reveal {
+  from { clip-path: circle(0 at var(--prime-origin, 50% 50%)); }
+  to { clip-path: circle(150vmax at var(--prime-origin, 50% 50%)); }
+}
