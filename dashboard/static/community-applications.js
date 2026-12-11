@@ -574,6 +574,7 @@
     }
 
     async function assistApplication(application, target) {
+      if (!confirm("سيتم إرسال نص الأسئلة والإجابات فقط إلى مزود PRIME AI المهيأ لتحليلها. لن يُرسل معرّف المتقدم، ولن يتخذ الذكاء الاصطناعي قرار قبول أو رفض. هل تريد المتابعة؟")) return;
       target.textContent = "جارٍ إعداد تحليل مساعد…";
       target.classList.add("is-loading");
       try {
