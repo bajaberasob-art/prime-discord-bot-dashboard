@@ -39,44 +39,48 @@
       return item;
     };
 
-    const renderTemplates = (items, revision) => {
+    const renderTemplates = (items, revision, canManage) => {
       templatesPanel.replaceChildren(
         make("h2", "", "قوالب إعدادات بين السيرفرات"),
         make("p", "prime-control-disclaimer", "القوالب تنقل الإعدادات العامة فقط؛ لا تنقل معرفات القنوات والرتب أو كلمات المرور أو بيانات الأعضاء والتذاكر."),
       );
-      const form = make("form", "prime-control-template-form");
-      const name = make("input", "");
-      name.type = "text"; name.maxLength = 80; name.required = true; name.placeholder = "اسم القالب";
-      const description = make("input", "");
-      description.type = "text"; description.maxLength = 300; description.placeholder = "وصف مختصر (اختياري)";
-      const sharedLabel = make("label", "prime-control-template-share");
-      const shared = make("input", "");
-      shared.type = "checkbox";
-      sharedLabel.append(shared, make("span", "", "مشاركة القالب مع مديري السيرفرات الآخرين"));
-      const submit = make("button", "prime-control-refresh", "حفظ إعدادات هذا السيرفر كقالب");
-      submit.type = "submit";
-      form.append(name, description, sharedLabel, submit);
-      form.addEventListener("submit", async event => {
-        event.preventDefault();
-        submit.disabled = true;
-        try {
-          const response = await writeApi(base + "/templates", {
-            name: name.value.trim(),
-            description: description.value.trim(),
-            shared: shared.checked,
-          });
-          const result = await readJson(response, {});
-          if (!response.ok) throw new Error(result.fields?._ || result.error || "تعذر حفظ القالب");
-          toast?.("تم حفظ قالب الإعدادات.", "success");
-          name.value = ""; description.value = ""; shared.checked = false;
-          await load();
-        } catch (error) {
-          toast?.(error.message || "تعذر حفظ القالب.");
-        } finally {
-          submit.disabled = false;
-        }
-      });
-      templatesPanel.append(form);
+      if (canManage) {
+        const form = make("form", "prime-control-template-form");
+        const name = make("input", "");
+        name.type = "text"; name.maxLength = 80; name.required = true; name.placeholder = "اسم القالب";
+        const description = make("input", "");
+        description.type = "text"; description.maxLength = 300; description.placeholder = "وصف مختصر (اختياري)";
+        const sharedLabel = make("label", "prime-control-template-share");
+        const shared = make("input", "");
+        shared.type = "checkbox";
+        sharedLabel.append(shared, make("span", "", "مشاركة القالب مع مديري السيرفرات الآخرين"));
+        const submit = make("button", "prime-control-refresh", "حفظ إعدادات هذا السيرفر كقالب");
+        submit.type = "submit";
+        form.append(name, description, sharedLabel, submit);
+        form.addEventListener("submit", async event => {
+          event.preventDefault();
+          submit.disabled = true;
+          try {
+            const response = await writeApi(base + "/templates", {
+              name: name.value.trim(),
+              description: description.value.trim(),
+              shared: shared.checked,
+            });
+            const result = await readJson(response, {});
+            if (!response.ok) throw new Error(result.fields?._ || result.error || "تعذر حفظ القالب");
+            toast?.("تم حفظ قالب الإعدادات.", "success");
+            name.value = ""; description.value = ""; shared.checked = false;
+            await load();
+          } catch (error) {
+            toast?.(error.message || "تعذر حفظ القالب.");
+          } finally {
+            submit.disabled = false;
+          }
+        });
+        templatesPanel.append(form);
+      } else {
+        templatesPanel.append(make("p", "prime-control-disclaimer", "وضع العرض فقط: تحتاج رتبة إدارة لتطبيق القوالب أو إنشاء قالب جديد."));
+      }
       if (!items.length) {
         templatesPanel.append(make("p", "prime-control-empty", "لا توجد قوالب متاحة. أنشئ قالباً من إعدادات السيرفر الحالي."));
       }
@@ -87,29 +91,31 @@
           make("strong", "", item.name),
           make("small", "", (item.shared ? "مشترك" : "خاص") + " • " + (item.description || "بدون وصف")),
         );
-        const apply = make("button", "prime-control-refresh", "تطبيق");
-        apply.type = "button";
-        apply.addEventListener("click", async () => {
-          if (!confirm("سيتم تطبيق الإعدادات العامة للقالب على السيرفر الحالي. لا يمكن التراجع تلقائياً. هل تريد المتابعة؟")) return;
-          apply.disabled = true;
-          try {
-            const response = await writeApi(base + "/templates/" + item.id + "/apply", { revision });
-            const result = await readJson(response, {});
-            if (response.status === 409) throw new Error("تغيرت إعدادات السيرفر. حدّث مركز الإدارة ثم أعد المحاولة.");
-            if (!response.ok) throw new Error(result.fields?._ || result.error || "تعذر تطبيق القالب");
-            toast?.("تم تطبيق " + (result.applied || []).length + " إعداداً. راجع القنوات والرتب يدوياً.", "success");
-            await load();
-          } catch (error) {
-            toast?.(error.message || "تعذر تطبيق القالب.");
-          } finally {
-            apply.disabled = false;
-          }
-        });
-        row.append(copy, apply);
+        row.append(copy);
+        if (canManage) {
+          const apply = make("button", "prime-control-refresh", "تطبيق");
+          apply.type = "button";
+          apply.addEventListener("click", async () => {
+            if (!confirm("سيتم تطبيق الإعدادات العامة للقالب على السيرفر الحالي. لا يمكن التراجع تلقائياً. هل تريد المتابعة؟")) return;
+            apply.disabled = true;
+            try {
+              const response = await writeApi(base + "/templates/" + item.id + "/apply", { revision });
+              const result = await readJson(response, {});
+              if (response.status === 409) throw new Error("تغيرت إعدادات السيرفر. حدّث مركز الإدارة ثم أعد المحاولة.");
+              if (!response.ok) throw new Error(result.fields?._ || result.error || "تعذر تطبيق القالب");
+              toast?.("تم تطبيق " + (result.applied || []).length + " إعداداً. راجع القنوات والرتب يدوياً.", "success");
+              await load();
+            } catch (error) {
+              toast?.(error.message || "تعذر تطبيق القالب.");
+            } finally {
+              apply.disabled = false;
+            }
+          });
+          row.append(apply);
+        }
         templatesPanel.append(row);
       });
     };
-
     const load = async () => {
       refresh.disabled = true;
       refresh.textContent = "جارٍ التحديث…";
@@ -175,7 +181,7 @@
           }
           staffPanel.append(line);
         });
-        renderTemplates(templatesData.templates || [], data.settings_revision);
+        renderTemplates(templatesData.templates || [], data.settings_revision, Boolean(data.can_manage_templates));
       } catch (error) {
         if (!disposed && error.name !== "AbortError") {
           grid.replaceChildren(make("p", "prime-control-error", "تعذر تحميل بعض بيانات مركز الإدارة. تحقق من صلاحياتك ثم أعد المحاولة."));
