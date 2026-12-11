@@ -75,6 +75,11 @@ class MemberReputationStoreTests(unittest.IsolatedAsyncioTestCase):
                 700, 123456789012346, 987654321098765, 10,
                 "مساهمة موثقة", "rep-event-00002",
             )
+        with self.assertRaises(member_reputation.ReputationError):
+            await member_reputation.adjust_reputation(
+                700, 123456789012345, 987654321098765, 10,
+                "سبب مختلف", "rep-event-00002",
+            )
 
     async def test_score_bounds_and_reason_validation(self):
         await member_reputation.adjust_reputation(
