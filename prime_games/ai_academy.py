@@ -21,11 +21,16 @@ def label(key):
 
 class TrainingMatch:
     """One human, selected number of simulated seats, original reducers."""
-    def __init__(self,key,count,difficulty,settings=None,rng=None):
-        if key not in KEYS or difficulty not in LEVELS or type(count) is not int or not 1<=count<capacity(key):
+    def __init__(self,key,count,difficulty,settings=None,rng=None,*,humans=None):
+        humans=list(humans or ["أنت"])
+        if key not in KEYS or difficulty not in (*LEVELS,"mixed") or type(count) is not int or not 1<=count or not 2<=len(humans)+count<=capacity(key):
             raise ValueError("invalid_training_config")
         self.key=key;self.count=count;self.difficulty=difficulty;self.settings=settings or {};self.rng=rng or random.Random()
-        self.players=list(range(1,count+2));self.names=["أنت"]+[f"PRIME AI {i}" for i in range(1,count+1)]
+        from prime_games.computer_seats import seat
+        self.human_count=len(humans)
+        self.players=list(range(1,len(humans)+count+1))
+        self.computers={uid:seat(i,difficulty) for i,uid in enumerate(self.players[self.human_count:],1)}
+        self.names=humans+[m.name for m in self.computers.values()]
         self.current=1;self.winner=None;self.finished=False;self.moves=0;self.memory={}
         self.members=[SimpleNamespace(id=i,display_name=name,name=name) for i,name in zip(self.players,self.names)]
         if key=="uno_visual":
@@ -128,8 +133,11 @@ class TrainingMatch:
         if k=="uno_visual":
             if "card" in action:
                 s.play_card(actor,action["card"],chosen_color=action.get("color"))
-                if actor!=1 and not s.finished and len(s.player(actor).hand)==1:s.call_uno(actor)
-            elif action.get("draw"):s.draw_cards(actor);s._advance()
+                if actor in self.computers and not s.finished and len(s.player(actor).hand)==1:s.call_uno(actor)
+            elif action.get("draw"):
+                from cogs.uno_visual import can_play
+                drawn=s.draw_cards(actor)
+                if not drawn or not can_play(drawn[0],s.top_card,s.current_color):s._advance()
             elif action.get("swap"):s.swap_card(actor)
             elif action.get("call"):s.call_uno(actor)
             self.current=s.current_player.user_id;self.finished=s.finished;self.winner=s.winner_id
@@ -152,7 +160,9 @@ class TrainingMatch:
         return self
 
     def ai_action(self):
-        if self.current==1 or self.finished:raise ValueError("not_ai_turn")
+        if self.current not in self.computers or self.finished:raise ValueError("not_ai_turn")
+        computer=self.computers[self.current]
+        level=computer.difficulty
         actions=[a for _,a in self.actions()]
         if not actions:raise ValueError("no_actions")
         k=self.key;s=self.state;actor=self.current;uid=str(actor)
@@ -160,7 +170,7 @@ class TrainingMatch:
         if k=="uno_visual":
             cards=[a for a in actions if "card" in a]
             if not cards:return next((a for a in actions if a.get("draw")),actions[0])
-            if self.difficulty=="easy":return self.rng.choice(cards)
+            if level=="easy":return self.rng.choice(cards)
             hand=s.current_player.hand
             def rank(a):
                 card=hand[a["card"]]
@@ -170,9 +180,9 @@ class TrainingMatch:
             # Simulated knowledge at configurable accuracy, not a network LLM.
             p=s["questions"][s["question_index"]] if k=="quiz" else s["puzzles"][s["round_index"] if k=="word" else s["round"]]
             correct={"answer":p["correct"]}
-            probability={"easy":.35,"medium":.65,"hard":.88}[self.difficulty]
+            probability={"easy":.35,"medium":.65,"hard":.88}[level]
             return correct if correct in normal and self.rng.random()<probability else self.rng.choice([a for a in normal if a!=correct] or normal)
-        if self.difficulty=="easy":return self.rng.choice(normal)
+        if level=="easy" or computer.style=="random" and self.rng.random()<.35:return self.rng.choice(normal)
         if k in {"xo","connect4","connect4_power"}:
             def sim(a,who):
                 try:
@@ -181,7 +191,7 @@ class TrainingMatch:
                         p=copy.deepcopy(s);apply_move(p,who,a["column"],power=a.get("power"),used_powers=set(self.power_players[who-1].used_powers));return p.winner
                     return registry.get(k).reduce_action(copy.deepcopy(s),self.players,who,a).winner_id
                 except ValueError:return None
-            for a in (actions if self.difficulty=="hard" else normal):
+            for a in (actions if level=="hard" else normal):
                 if sim(a,actor)==actor:return a
             rival=1
             if k!="connect4_power":
@@ -207,20 +217,20 @@ class TrainingMatch:
         if k=="dice":
             if uid not in s["round_rolls"]:return {"roll":"roll"}
             if s["round_rolls"][uid]<=2 and {"reroll":True} in actions:return {"reroll":True}
-            if self.difficulty=="hard":
+            if level=="hard":
                 for a in ({"arena_power":"heal"},{"ability":"double"},{"ability":"shield"}):
                     if a in actions:return a
             return {"lock":True}
-        if k=="rps" and self.difficulty=="hard":
+        if k=="rps" and level=="hard":
             for a in ({"arena_power":"heal"},{"ability":"shield"},{"ability":"double"}):
                 if a in actions:return a
         return self.rng.choice(normal)
 
     def run_ai(self,limit=100):
         for _ in range(limit):
-            if self.finished or self.current==1:return
+            if self.finished or self.current not in self.computers:return
             self.step(self.ai_action())
-        if self.current!=1:self.finished=True
+        if self.current in self.computers:self.finished=True
 
     def image(self):
         from PIL import Image,ImageDraw
@@ -230,9 +240,12 @@ class TrainingMatch:
         from prime_games.crystal_renderer import render_crystal_clash
         avatars=[]
         for i in self.players:
-            im=Image.new("RGBA",(92,92),"#243E60" if i==1 else "#47325C")
+            if i in self.computers:
+                from prime_games.computer_seats import ai_avatar
+                avatars.append(ai_avatar(self.computers[i],92));continue
+            im=Image.new("RGBA",(92,92),"#243E60")
             from prime_games.visual_kit import text
-            text(ImageDraw.Draw(im),(46,46),"YOU" if i==1 else "AI",24,"#E7F0FF",width=80,bold=True)
+            text(ImageDraw.Draw(im),(46,46),f"P{i}",24,"#E7F0FF",width=80,bold=True)
             avatars.append(im)
         if self.key=="uno_visual":
             from prime_games.eclipse_multiplayer import render_uno,uno_snapshot
