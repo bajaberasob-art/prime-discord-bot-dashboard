@@ -121,6 +121,8 @@ def apply_move(
     if power == "freeze_column":
         if state.frozen_column is not None:
             raise ValueError("column_already_frozen")
+        if landing_row(state.board,column,state.gravity) is None or not any(c!=column and landing_row(state.board,c,state.gravity) is not None for c in range(COLS)):
+            raise ValueError("no_freeze_targets")
         used.add(power)
         state.frozen_column = column
         state.freeze_owner = player
@@ -298,6 +300,7 @@ class Connect4PowerGame:
                     "column_frozen": "هذا العمود مجمّد لدورك؛ اختر عمودًا آخر.",
                     "power_already_used": "استخدمت هذه القدرة سابقًا.",
                     "column_already_frozen": "يوجد عمود مجمّد بالفعل.",
+                    "no_freeze_targets": "لا يمكن تجميد عمود ممتلئ أو آخر عمود متاح.",
                 }
                 await interaction.response.send_message(messages.get(str(exc), "لا يمكن تنفيذ هذه الحركة."), ephemeral=True)
                 return
