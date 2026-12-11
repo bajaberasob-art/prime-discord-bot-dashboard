@@ -80,6 +80,7 @@
           el("option", { value: "short", text: "إجابة قصيرة" }),
           el("option", { value: "choice", text: "اختيار من قائمة" }),
           el("option", { value: "yes_no", text: "نعم / لا" }),
+          el("option", { value: "attachment_url", text: "رابط مرفق" }),
         );
         style.value = question.style;
         const optionsInput = textInput("الخيارات مفصولة بـ ; مثال: مبتدئ; متوسط; محترف", {
@@ -346,7 +347,7 @@
           label: item.label.trim(),
           style: item.style,
           required: Boolean(item.required),
-          max_length: item.style === "paragraph" ? 1000 : 200,
+          max_length: item.style === "paragraph" ? 1000 : item.style === "attachment_url" ? 500 : 200,
           options: item.style === "choice" ? (item.options || []) : [],
           depends_on: item.depends_on || null,
           depends_value: item.depends_on ? String(item.depends_value || "").trim() : "",
