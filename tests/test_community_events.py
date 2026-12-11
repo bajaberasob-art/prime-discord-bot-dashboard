@@ -61,7 +61,7 @@ class CommunityEventsStoreTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_event_reward_is_paid_once_to_confirmed_attendees(self) -> None:
         event = await create_event(
-            700, "فعالية المكافآت", "", "2026-12-20T18:00:00+03:00", "", 0, 100,
+            700, "فعالية المكافآت", "", "2026-12-10T18:00:00+03:00", "", 0, 100,
         )
         await toggle_event_rsvp(700, event["id"], 10)
         await toggle_event_rsvp(700, event["id"], 11)
