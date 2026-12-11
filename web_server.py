@@ -2638,7 +2638,7 @@ async def api_guild_gaming(req):
         "games": games,
         "arcade_rooms": [
             {"id": room["id"], "game_key": room["game_key"], "capacity":room["capacity"],
-             "player_count":len(room["players"]), "host_id":str(room["host_id"]),
+             "player_count":len(room["players"]), "locked":room.get("locked",False), "host_id":str(room["host_id"]),
              "channel_id":str(room["channel_id"])}
             for room in await list_lobbies(guild.id)
         ],
@@ -2663,21 +2663,22 @@ async def api_arcade_settings(req):
 async def api_arcade_close(req):
     _,guild=await authorize(req,write=True)
     from prime_games.lobbies import close_lobby_as_manager,get_lobby
-    from prime_games.lobby_ui import lobby_embed
+    from prime_games.lobby_ui import lobby_embed,room_lock
     body=await read_json_body(req)
     room_id=str(body.get("room_id",""))
     if not re.fullmatch(r"[a-f0-9]{24}",room_id):
         return json_error(400,"invalid_room_id")
-    if not await close_lobby_as_manager(room_id,guild.id):
-        return json_error(409,"room_not_waiting")
-    room=await get_lobby(room_id)
-    try:
-        channel=guild.get_channel(room["channel_id"])
-        if channel and room["message_id"]:
-            message=await channel.fetch_message(room["message_id"])
-            await message.edit(embed=lobby_embed(room,with_image=False),attachments=[],view=None)
-    except (discord.HTTPException,AttributeError):
-        logger.warning("Closed arcade room %s but could not edit its message",room_id)
+    async with room_lock(room_id):
+        if not await close_lobby_as_manager(room_id,guild.id):
+            return json_error(409,"room_not_waiting")
+        room=await get_lobby(room_id)
+        try:
+            channel=guild.get_channel_or_thread(room["channel_id"])
+            if channel and room["message_id"]:
+                message=await channel.fetch_message(room["message_id"])
+                await message.edit(embed=lobby_embed(room,with_image=False),attachments=[],view=None)
+        except (discord.HTTPException,AttributeError):
+            logger.warning("Closed arcade room %s but could not edit its message",room_id)
     return web.json_response({"ok":True})
 
 

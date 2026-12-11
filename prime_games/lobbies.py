@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import hmac
 import secrets
 
 import aiosqlite
@@ -25,7 +27,8 @@ async def ensure_lobby_schema():
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             message_id INTEGER NOT NULL DEFAULT 0,
-            session_id INTEGER
+            session_id INTEGER,
+            invite_digest TEXT NOT NULL DEFAULT ''
         )""")
         async with db.execute("PRAGMA table_info(prime_arcade_lobbies)") as cur:
             columns = {row[1] for row in await cur.fetchall()}
@@ -33,6 +36,8 @@ async def ensure_lobby_schema():
             await db.execute("ALTER TABLE prime_arcade_lobbies ADD COLUMN message_id INTEGER NOT NULL DEFAULT 0")
         if "session_id" not in columns:
             await db.execute("ALTER TABLE prime_arcade_lobbies ADD COLUMN session_id INTEGER")
+        if "invite_digest" not in columns:
+            await db.execute("ALTER TABLE prime_arcade_lobbies ADD COLUMN invite_digest TEXT NOT NULL DEFAULT ''")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_arcade_lobbies_guild ON prime_arcade_lobbies(guild_id,status)")
         await db.commit()
 
@@ -42,21 +47,32 @@ def decode(row):
         return None
     result = dict(row)
     result["players"] = json.loads(result.pop("players_json"))
+    result["locked"] = bool(result.pop("invite_digest", ""))
     return result
 
 
-async def create_lobby(guild_id, channel_id, host_id, game_key, capacity):
+def invite_code():
+    return secrets.token_urlsafe(18)
+
+
+def _digest(lobby_id, code):
+    return hashlib.sha256(f'{lobby_id}:{code}'.encode()).hexdigest()
+
+
+async def create_lobby(guild_id, channel_id, host_id, game_key, capacity, *, code=None):
     game = registry.get(game_key)
     if not max(2, game.min_players) <= capacity <= min(25, game.max_players) or min(guild_id, channel_id, host_id) <= 0:
         raise ValueError("invalid_lobby")
     lobby_id = secrets.token_hex(12)
+    if code is not None and (not isinstance(code,str) or not 20 <= len(code) <= 100):
+        raise ValueError('invalid_invite')
     async with connect() as db:
         await db.execute("BEGIN IMMEDIATE")
         if not await is_enabled(db,guild_id,game.key):
             raise ValueError("game_disabled")
         await db.execute(
-            "INSERT INTO prime_arcade_lobbies(id,guild_id,channel_id,host_id,game_key,capacity,players_json) VALUES(?,?,?,?,?,?,?)",
-            (lobby_id,guild_id,channel_id,host_id,game.key,capacity,json.dumps([host_id])))
+            "INSERT INTO prime_arcade_lobbies(id,guild_id,channel_id,host_id,game_key,capacity,players_json,invite_digest) VALUES(?,?,?,?,?,?,?,?)",
+            (lobby_id,guild_id,channel_id,host_id,game.key,capacity,json.dumps([host_id]),_digest(lobby_id,code) if code else ""))
         await db.commit()
     return await get_lobby(lobby_id)
 
@@ -105,7 +121,7 @@ async def _room_in_transaction(db, lobby_id, guild_id):
         return decode(await cur.fetchone())
 
 
-async def change_membership(lobby_id, guild_id, actor_id, action, *, message_id=None):
+async def change_membership(lobby_id, guild_id, actor_id, action, *, message_id=None, code=None):
     """Serialize membership changes and reject cross-guild or wrong-message actions."""
     if actor_id <= 0 or action not in {"join","leave","cancel"}:
         raise ValueError("invalid_action")
@@ -121,6 +137,11 @@ async def change_membership(lobby_id, guild_id, actor_id, action, *, message_id=
         if action == "join":
             if actor_id in players:
                 return lobby
+            if lobby["locked"]:
+                async with db.execute("SELECT invite_digest FROM prime_arcade_lobbies WHERE id=?",(lobby_id,)) as cur:
+                    stored=(await cur.fetchone())[0]
+                if not isinstance(code,str) or len(code)>100 or not hmac.compare_digest(stored,_digest(lobby_id,code)):
+                    raise ValueError("invite_required")
             if len(players) >= lobby["capacity"]:
                 raise ValueError("lobby_full")
             players.append(actor_id)
@@ -199,7 +220,7 @@ async def quick_join(guild_id,channel_id,actor_id,game_key):
         async with db.execute("""
             SELECT * FROM prime_arcade_lobbies
             WHERE guild_id=? AND channel_id=? AND game_key=?
-              AND status='waiting' AND message_id>0
+              AND status='waiting' AND message_id>0 AND invite_digest=''
               AND updated_at >= datetime('now','-24 hours')
             ORDER BY created_at,id
         """,(guild_id,channel_id,game.key)) as cur:

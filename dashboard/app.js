@@ -6656,7 +6656,7 @@
       }});
       rooms.append(el("article",{class:"overview-panel gaming-card"},
         el("h3",{text:String(room.game_key).toUpperCase()}),
-        el("p",{class:"muted",text:`${room.player_count}/${room.capacity} لاعب · قناة ${room.channel_id}`}),button));
+        el("p",{class:"muted",text:`${room.player_count}/${room.capacity} لاعب · ${room.locked?"بدعوة":"عامة"} · قناة ${room.channel_id}`}),button));
     });
     const controls=el("div",{class:"gaming-list"});
     state.arcadeSettings.forEach(game=>{

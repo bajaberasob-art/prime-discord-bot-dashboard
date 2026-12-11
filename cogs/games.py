@@ -24,7 +24,7 @@ from prime_games.engine import (
 from prime_games.registry import registry
 from prime_games.classic_renderer import render_classic_game
 from prime_games.portal import ArcadePortalView, build_portal_embed, render_arcade_banner
-from prime_games.lobbies import ensure_lobby_schema, create_lobby, bind_lobby_message, list_lobbies, close_lobby_as_manager, quick_join, get_lobby
+from prime_games.lobbies import ensure_lobby_schema, create_lobby, bind_lobby_message, list_lobbies, close_lobby_as_manager, quick_join, get_lobby, invite_code
 from prime_games.lobby_ui import ArcadeLobbyView, lobby_embed, room_file, room_lock
 from prime_games.stats import player_stats, leaderboard
 from prime_games.practice_ui import open_practice
@@ -829,7 +829,7 @@ class Games(commands.Cog):
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join)
+            view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room)
             banner=await asyncio.to_thread(render_game_cover,view.selected_game)
             await interaction.followup.send(
                 embed=build_portal_embed(game_key=view.selected_game),
@@ -946,7 +946,10 @@ class Games(commands.Cog):
             logger.exception("Arcade quick join failed")
             await interaction.followup.send("تعذر عرض الغرفة؛ تحقق من لوحة القناة.",ephemeral=True)
 
-    async def _open_room(self, interaction: discord.Interaction, game_key: str) -> None:
+    async def _open_private_room(self,interaction:discord.Interaction,game_key:str) -> None:
+        await self._open_room(interaction,game_key,private=True)
+
+    async def _open_room(self, interaction: discord.Interaction, game_key: str, *, private=False) -> None:
         if interaction.guild is None or interaction.channel is None:
             return await interaction.response.send_message("الغرف متاحة داخل السيرفر فقط.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -954,7 +957,8 @@ class Games(commands.Cog):
         message = None
         try:
             game = registry.get(game_key)
-            lobby = await create_lobby(interaction.guild.id, interaction.channel.id, interaction.user.id, game.key, game.max_players)
+            code=invite_code() if private else None
+            lobby = await create_lobby(interaction.guild.id, interaction.channel.id, interaction.user.id, game.key, game.max_players,code=code)
             try:
                 artwork = await room_file(lobby, interaction.guild)
             except Exception:
@@ -969,7 +973,10 @@ class Games(commands.Cog):
             if not await bind_lobby_message(lobby["id"], interaction.guild.id, message.id):
                 raise RuntimeError("room message binding failed")
             self.bot.add_view(view, message_id=message.id)
-            await interaction.followup.send(f"تم إنشاء غرفة {game.name} بنجاح.", ephemeral=True)
+            info=f"تم إنشاء غرفة {game.name} بنجاح. {message.jump_url}"
+            if code:
+                info+=f"\nرمز الدعوة: `{code}`\nأرسله فقط لمن تريد دعوته. اللوحة مرئية لأعضاء القناة، لكن الانضمام مقفل بالرمز."
+            await interaction.followup.send(info, ephemeral=True)
         except Exception:
             logger.exception("Room publication failed")
             if lobby:

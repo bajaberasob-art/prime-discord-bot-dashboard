@@ -7,7 +7,7 @@ import database
 from prime_games.engine import ensure_game_schema, list_active_sessions
 from prime_games.lobbies import (
     ensure_lobby_schema, create_lobby, bind_lobby_message, change_membership,
-    start_lobby, list_lobbies, close_lobby_as_manager, quick_join,
+    start_lobby, list_lobbies, close_lobby_as_manager, quick_join, invite_code, get_lobby,
 )
 
 
@@ -85,3 +85,20 @@ class ArcadeLobbyTests(unittest.IsolatedAsyncioTestCase):
         winner=31 if a is not None else 32
         self.assertEqual((await quick_join(10,20,winner,"xo"))["id"],room)
         self.assertEqual(len((await list_lobbies(10))[0]["players"]),2)
+
+
+    async def test_invite_rooms_reject_public_join_and_hide_secret(self):
+        code=invite_code()
+        lobby=await create_lobby(10,20,30,"xo",2,code=code)
+        self.assertTrue(lobby["locked"])
+        self.assertNotIn("invite_digest",lobby)
+        self.assertNotIn(code,str(lobby))
+        await bind_lobby_message(lobby["id"],10,99)
+        self.assertIsNone(await quick_join(10,20,31,"xo"))
+        with self.assertRaisesRegex(ValueError,"invite_required"):
+            await change_membership(lobby["id"],10,31,"join",message_id=99)
+        with self.assertRaisesRegex(ValueError,"invite_required"):
+            await change_membership(lobby["id"],10,31,"join",message_id=99,code="wrong")
+        joined=await change_membership(lobby["id"],10,31,"join",message_id=99,code=code)
+        self.assertEqual(joined["players"],[30,31])
+        self.assertNotIn("invite_digest",await get_lobby(lobby["id"]))
