@@ -172,7 +172,10 @@ class ReportReviewView(discord.ui.View):
             embed = interaction.message.embeds[0] if interaction.message.embeds else discord.Embed()
             embed.color = discord.Color.green() if decision == "resolved" else discord.Color.dark_grey()
             embed.set_footer(text=f"PRIME Reports • {decision} • بواسطة {interaction.user}")
-            await interaction.message.edit(embed=embed, view=None)
+            try:
+                await interaction.message.edit(embed=embed, view=None)
+            except (discord.Forbidden, discord.HTTPException):
+                logger.warning("Could not update report review message %s", self.report_id)
         await interaction.edit_original_response(content="تم تحديث حالة البلاغ.")
 
 
@@ -234,9 +237,12 @@ class CommunityReports(commands.Cog):
                 "قناة سجل الإدارة غير مضبوطة. أبلغ الإدارة لتهيئة قناة البلاغات أولاً.",
                 ephemeral=True,
             )
-        if channel.permissions_for(interaction.guild.default_role).view_channel:
+        if (
+            channel.permissions_for(interaction.guild.default_role).view_channel
+            or channel.permissions_for(member).view_channel
+        ):
             return await interaction.response.send_message(
-                "قناة سجل الإدارة ظاهرة للأعضاء؛ تم إيقاف إرسال البلاغ لحماية الخصوصية.",
+                "قناة سجل الإدارة ظاهرة للأعضاء أو للعضو المبلّغ عنه؛ تم إيقاف إرسال البلاغ لحماية الخصوصية.",
                 ephemeral=True,
             )
         await interaction.response.defer(ephemeral=True, thinking=True)
