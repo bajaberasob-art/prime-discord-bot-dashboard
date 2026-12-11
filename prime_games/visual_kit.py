@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import io
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from PIL import Image, ImageDraw, ImageFilter, ImageColor
+from PIL import Image, ImageDraw, ImageFilter, ImageColor, ImageOps
+from prime_games.studio import ACTIVE_PROFILE
 from game_engine import draw_arabic_text, fit_text, draw_status_avatar
 
 WIDTH, HEIGHT = 1200, 760
@@ -54,8 +55,8 @@ def mix(a, b, weight):
 
 
 @lru_cache(maxsize=12)
-def _backdrop(key):
-    theme = THEMES[key]
+def _backdrop(key, custom_theme=None):
+    theme = custom_theme or THEMES[key]
     # Render static gradients at half resolution once, then copy for each game.
     w,h=WIDTH//2,HEIGHT//2
     base=Image.new("RGB",(w,h),INK)
@@ -111,7 +112,16 @@ def progress(draw,box,current,maximum,color):
 
 def scene(key,session,*,title=None,subtitle=None):
     theme=THEMES[key]
-    image=_backdrop(key).copy()
+    settings=ACTIVE_PROFILE.get() or {}
+    theme=replace(theme,accent=settings.get('accent') or theme.accent,secondary=settings.get('secondary') or theme.secondary)
+    image=_backdrop(key,theme).copy()
+    if settings.get('background'):
+        try:
+            with Image.open(io.BytesIO(settings['background'])) as source:
+                art=ImageOps.fit(source.convert('RGBA'),image.size)
+                image=Image.blend(image,art,.19)
+        except (OSError,ValueError):
+            pass
     d=ImageDraw.Draw(image)
     text(d,(36,34),"PRIME / ARCADE",17,theme.accent,width=220,bold=True,anchor="lm")
     text(d,(1164,34),f"SESSION #{session.get('id','—')}",16,MUTED,width=225,anchor="rm")
@@ -167,6 +177,8 @@ def footer(image,theme,session,names,info):
 
 def victory_gif(image,max_bytes=3*1024*1024):
     """Short bounded victory sweep. Returns bytes or None for PNG fallback."""
+    if (ACTIVE_PROFILE.get() or {}).get("motion") is False:
+        return None
     base=image.convert("RGB").resize((900,570),Image.Resampling.LANCZOS)
     frames=[]
     for n in range(6):
