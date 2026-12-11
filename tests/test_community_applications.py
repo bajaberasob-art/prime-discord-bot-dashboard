@@ -175,6 +175,50 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
             created_by=100,
         )
 
+    async def test_external_payment_requires_confirmation_and_unique_reference(self) -> None:
+        from community_applications_store import confirm_application_payment, PAYMENT_REFERENCE_KEY
+        service = {"icon": "🛒", "category": "متجر", "position": 3,
+                   "payment": {"method": "manual", "amount": "25.50",
+                               "currency": "SAR", "instructions": "تحويل خارجي"}}
+        form = await create_application_form(
+            700, "خدمة مدفوعة", "", 800, None, 0,
+            [{"key": "q1", "label": "الطلب", "required": True}], 100, service=service,
+        )
+        payment = form["service"]["payment"]
+        self.assertEqual(payment["amount"], "25.5")
+        self.assertEqual(form["service"]["position"], 3)
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(700, form["id"], 1, "member", {"q1": "طلب"}, expected_payment=payment)
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(700, form["id"], 1, "member", {"q1": "طلب", PAYMENT_REFERENCE_KEY: "abc"}, expected_payment={"method": "free"})
+        first = await submit_community_application(700, form["id"], 1, "member", {"q1": "طلب", PAYMENT_REFERENCE_KEY: "ABC"}, expected_payment=payment)
+        second = await submit_community_application(700, form["id"], 2, "member2", {"q1": "طلب", PAYMENT_REFERENCE_KEY: "abc"}, expected_payment=payment)
+        self.assertEqual(first["payment"], payment)
+        self.assertNotIn(PAYMENT_REFERENCE_KEY, first["answers"])
+        self.assertTrue(await begin_application_review(700, first["id"], 100))
+        self.assertFalse(await finish_application_review(700, first["id"], 100, "approved"))
+        self.assertTrue(await abort_application_review(700, first["id"], 100))
+        self.assertFalse(await confirm_application_payment(701, first["id"], 100))
+        self.assertTrue(await confirm_application_payment(700, first["id"], 100))
+        self.assertFalse(await confirm_application_payment(700, first["id"], 101))
+        self.assertFalse(await confirm_application_payment(700, second["id"], 100))
+        self.assertTrue(await begin_application_review(700, first["id"], 100))
+        self.assertTrue(await finish_application_review(700, first["id"], 100, "approved"))
+        await ensure_community_application_schema()
+        saved = await get_community_application(700, first["id"])
+        self.assertEqual(saved["payment_confirmed_by"], 100)
+        self.assertEqual(saved["status"], "approved")
+
+    async def test_catalog_metadata_order_and_legacy_update(self) -> None:
+        form = await self.create_form()
+        service = {"icon": "🤝", "category": "شراكات", "conditions": "شرط", "position": 10}
+        updated = await update_application_form(700, form["id"], form["name"], "", 800, None, 0, form["questions"], service=service)
+        self.assertEqual(updated["service"]["icon"], "🤝")
+        later = await create_application_form(700, "خدمة أخرى", "", 800, None, 0, form["questions"], 100)
+        self.assertEqual([item["id"] for item in await get_application_forms(700)], [later["id"], form["id"]])
+        preserved = await update_application_form(700, form["id"], form["name"], "", 800, None, 0, form["questions"])
+        self.assertEqual(preserved["service"]["category"], "شراكات")
+
     async def test_draft_survives_reload_and_is_isolated_by_guild_and_user(self) -> None:
         from community_applications_store import (
             save_application_draft, get_application_draft, delete_application_draft,

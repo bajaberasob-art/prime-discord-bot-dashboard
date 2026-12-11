@@ -240,6 +240,9 @@ async def ensure_community_application_schema() -> None:
                 await db.execute(
                     f"ALTER TABLE community_applications ADD COLUMN {column} {definition}"
                 )
+        await db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS idx_community_confirmed_payment_reference
+            ON community_applications(guild_id, lower(payment_reference))
+            WHERE payment_confirmed_by IS NOT NULL AND payment_reference != ''""")
         # Backfill legacy submissions exactly once. The version marker preserves an
         # intentional NULL acceptance role instead of inheriting a later form edit.
         await db.execute(
@@ -545,6 +548,7 @@ async def submit_community_application(
     username: str,
     answers: dict[str, str],
     *, expected_payment: dict[str, Any] | None = None,
+    expected_questions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
@@ -560,6 +564,8 @@ async def submit_community_application(
             form = _decode_form(form_row)
             if not form:
                 raise ApplicationStoreError("نموذج التقديم غير متاح حالياً.")
+            if expected_questions is not None and expected_questions != form["questions"]:
+                raise ApplicationStoreError("تم تعديل الأسئلة. افتح الخدمة من جديد.")
             payment = form["service"]["payment"]
             if expected_payment is not None and expected_payment != payment:
                 raise ApplicationStoreError("تغيرت شروط الدفع. افتح الخدمة مجدداً وتواصل مع الإدارة إن كنت قد دفعت.")
@@ -752,16 +758,21 @@ async def get_recoverable_application_reviews() -> list[dict[str, Any]]:
 async def confirm_application_payment(guild_id: int, application_id: int, reviewer_id: int) -> bool:
     """Manual verification only; no external funds are moved."""
     async with connect() as db:
-        cursor = await db.execute(
-            """UPDATE community_applications
-               SET payment_confirmed_by = ?, payment_confirmed_at = CURRENT_TIMESTAMP
-               WHERE guild_id = ? AND id = ? AND status = 'pending'
-                 AND payment_reference != '' AND payment_confirmed_by IS NULL""",
-            (int(reviewer_id), int(guild_id), int(application_id)),
-        )
-        changed = cursor.rowcount == 1
-        await cursor.close()
-        await db.commit()
+        try:
+            await db.execute("BEGIN IMMEDIATE")
+            cursor = await db.execute(
+                """UPDATE community_applications
+                   SET payment_confirmed_by = ?, payment_confirmed_at = CURRENT_TIMESTAMP
+                   WHERE guild_id = ? AND id = ? AND status = 'pending'
+                     AND payment_reference != '' AND payment_confirmed_by IS NULL""",
+                (int(reviewer_id), int(guild_id), int(application_id)),
+            )
+            changed = cursor.rowcount == 1
+            await cursor.close()
+            await db.commit()
+        except aiosqlite.IntegrityError:
+            await db.rollback()
+            return False
     return changed
 
 

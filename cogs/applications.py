@@ -21,7 +21,6 @@ from community_applications_store import (
     get_application_form,
     get_application_draft,
     save_application_draft,
-    delete_application_draft,
     get_application_forms,
     get_community_application,
     get_recoverable_application_reviews,
@@ -29,6 +28,7 @@ from community_applications_store import (
     set_application_form_enabled,
     submit_community_application,
     submission_questions,
+    PAYMENT_REFERENCE_KEY,
     confirm_application_payment,
 )
 
@@ -309,6 +309,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
                 interaction.user.display_name,
                 answers,
                 expected_payment=self.form.get("service", {}).get("payment", {"method": "free"}),
+                expected_questions=[q for q in self.form["questions"] if q["key"] != PAYMENT_REFERENCE_KEY],
             )
         except ApplicationStoreError as error:
             return await interaction.edit_original_response(content=f"لم يتم إرسال الطلب: {error}")
@@ -349,12 +350,13 @@ class ApplicationServiceButton(discord.ui.Button):
         payment = form.get("service", {}).get("payment", {"method": "free"})
         if payment["method"] != "free":
             form = {**form, "questions": submission_questions(form)}
+            draft.pop(PAYMENT_REFERENCE_KEY, None)  # Never reuse an old payment reference automatically.
             details = f"السعر: {payment['amount']} {payment['currency']}\n{payment['instructions']}"
             if payment.get("url"):
                 details += "\nرابط دفع خارجي يحدده مسؤول السيرفر: " + payment["url"]
             details += "\nلا ترسل بيانات البطاقة أو كلمة المرور. يلزم تحقق الإدارة من رقم العملية."
             return await interaction.response.send_message(
-                details, view=ApplicationSubmissionWizardView(form), ephemeral=True,
+                details, view=ApplicationSubmissionWizardView(form, answers=draft), ephemeral=True,
                 allowed_mentions=discord.AllowedMentions.none(), suppress_embeds=True,
             )
         if draft:
