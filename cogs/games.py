@@ -358,8 +358,18 @@ async def _game_presentation(
             avatar_timeout=2.0,
         )
         embed = _game_embed(session, reward=reward, reward_capped=reward_capped)
+        if session.get("game_key") in {"xo", "connect4", "memory"} and session.get("status") == "finished" and session.get("winner_id") is not None:
+            try:
+                import io
+                from prime_games.visual_kit import victory_gif
+                data = await asyncio.to_thread(victory_gif, image)
+                if data:
+                    embed.set_image(url="attachment://prime-victory.gif")
+                    return embed, discord.File(io.BytesIO(data), filename="prime-victory.gif")
+            except Exception:
+                logger.debug("Victory animation unavailable; using PNG", exc_info=True)
         embed.set_image(url="attachment://prime-classic-game.png")
-        return embed, image_to_file(image, "prime-classic-game.png")
+        return embed, await asyncio.to_thread(image_to_file, image, "prime-classic-game.png")
     except Exception:
         logger.exception(
             "Could not render %s card for session %s; using embed fallback",
