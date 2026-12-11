@@ -69,7 +69,7 @@
     function renderQuestionRows() {
       if (!questionWrap) return;
       questionWrap.replaceChildren();
-      if (questionCounter) questionCounter.textContent = questionDraft.length + "/5 أسئلة";
+      if (questionCounter) questionCounter.textContent = questionDraft.length + "/25 سؤالاً";
       questionDraft.forEach((question, index) => {
         question.key = question.key || ("q" + questionSequence++);
         const title = el("strong", { class: "prime-app-question-index", text: "السؤال " + (index + 1) });
@@ -358,9 +358,9 @@
         value: "72",
       });
       questionWrap = el("div", { id: "prime-app-questions", class: "prime-app-question-list" });
-      questionCounter = el("span", { class: "prime-app-counter", text: questionDraft.length + "/5 أسئلة" });
+      questionCounter = el("span", { class: "prime-app-counter", text: questionDraft.length + "/25 سؤالاً" });
       const addQuestion = actionButton("إضافة سؤال", "secondary", () => {
-        if (questionDraft.length >= 5) return toast("الحد الأقصى خمسة أسئلة لكل نموذج");
+        if (questionDraft.length >= 25) return toast("الحد الأقصى 25 سؤالاً لكل نموذج");
         questionDraft.push({ key: "q" + questionSequence++, label: "", style: "paragraph", required: true });
         renderQuestionRows();
       });
