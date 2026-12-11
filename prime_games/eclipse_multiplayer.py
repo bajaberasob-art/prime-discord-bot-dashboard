@@ -23,6 +23,13 @@ def frame_file(image, filename, *, victory=False):
                 return discord.File(io.BytesIO(data),filename=filename.rsplit(".",1)[0]+".gif")
         except (ValueError,OSError,MemoryError):
             pass
+    if not victory:
+        try:
+            from prime_games.visual_kit import round_gif
+            data=round_gif(image)
+            if data:return discord.File(io.BytesIO(data),filename=filename.rsplit('.',1)[0]+'.gif')
+        except (ValueError,OSError,MemoryError):
+            pass
     return image_to_file(image,filename)
 
 
