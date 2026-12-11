@@ -67,6 +67,7 @@
     gameSessions: [],
     arcadeRooms: [],
     arcadeSettings: [],
+    arcadeStudio: [],
     arcadeMissions: {},
     arcadeParty: {},
     arcadeGeo: {},
@@ -6717,6 +6718,40 @@
         el("p",{class:"muted",text:`${game.runtime==="party"?"ألعاب الروم":game.min_players+"–"+game.max_players+" لاعب"} · ${game.enabled?"مفعلة":"معطلة"}`}),el("label",{},"اسم اللعبة",name),el("label",{},"الاختصارات",aliases),el("label",{},enabled," تفعيل اللعبة"),save,reset,game.runtime==="durable"?el("div",{},el("label",{}, "مكافأة الفوز",rewardInput),rewardSave):null);
       gameCards.push({card:gameCard,game});controls.append(gameCard);
     });
+    const studio=el("div",{class:"gaming-list"});
+    const studioSelect=el("select",{},...state.arcadeStudio.map(p=>el("option",{value:p.game_key,text:state.arcadeSettings.find(g=>g.key===p.game_key)?.name||p.game_key})));
+    const studioFields=el("div",{});
+    const loadStudio=()=>{
+      studioFields.replaceChildren();
+      const p=state.arcadeStudio.find(g=>g.game_key===studioSelect.value);
+      if(!p)return;
+      const useAccent=el("input",{type:"checkbox",checked:Boolean(p.accent)});
+      const useSecondary=el("input",{type:"checkbox",checked:Boolean(p.secondary)});
+      const accent=el("input",{type:"color",value:p.accent||"#53e6f6"});
+      const secondary=el("input",{type:"color",value:p.secondary||"#fa77aa"});
+      const motion=el("input",{type:"checkbox",checked:p.motion!==false});
+      const mode=el("select",{},...(p.game_key==="xo"?[["tactical","Neon Battle 3×3"],["grand","Grand Arena 5×5"],["classic","Classic"]]:[["modern","Eclipse — القدرات الجديدة"],["classic","القواعد الكلاسيكية"]]).map(([value,text])=>el("option",{value,text,selected:p.mode===value})));
+      const upload=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp"});
+      const remove=el("input",{type:"checkbox"});
+      const preview=el("div",{style:"padding:24px;border:1px solid #53667f;border-radius:16px;min-height:100px;background:#101d32;color:white"},el("strong",{text:"PRIME ECLIPSE"}),el("p",{text:"معاينة الألوان التقريبية"}));
+      const paint=()=>{preview.style.borderColor=useAccent.checked?accent.value:"#53667f";preview.style.background="linear-gradient(135deg,"+(useAccent.checked?accent.value+"55":"#101d32")+","+(useSecondary.checked?secondary.value+"44":"#151d31")+")";};
+      for(const input of [useAccent,useSecondary,accent,secondary])input.addEventListener("input",paint);
+      paint();
+      const saveStudio=el("button",{class:"btn",type:"button",text:"حفظ إعدادات Game Studio",onClick:async()=>{
+        const body={game_key:p.game_key,accent:useAccent.checked?accent.value:null,secondary:useSecondary.checked?secondary.value:null,motion:motion.checked,mode:p.mode===null?null:mode.value,remove_background:remove.checked};
+        const file=upload.files?.[0];
+        if(file){
+          if(remove.checked)return toast("اختر رفع صورة أو حذفها، لا الاثنين");
+          if(file.size>150*1024)return toast("الحد الحالي للصورة 150KB");
+          try{const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});body.background=String(data).split(",")[1];}catch(error){return toast("تعذر قراءة الصورة");}
+        }
+        try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/studio`,body);if(!response.ok)return toast("تعذر الحفظ: تحقق من الألوان والصورة");await refreshGaming();}catch(error){toast("تعذر حفظ Game Studio");}
+      }});
+      studioFields.append(preview,el("label",{},useAccent," لون أساسي مخصص",accent),el("label",{},useSecondary," لون ثانوي مخصص",secondary),el("label",{},motion," تفعيل GIF للانتصار"),p.mode===null?el("p",{class:"muted",text:"إعدادات القواعد الجماعية غير متاحة هنا بعد"}):el("label",{},"نمط اللعب الافتراضي للمباريات الجديدة",mode),el("label",{},"خلفية PNG/JPEG/WebP — حتى 150KB",upload),el("p",{class:"muted",text:p.has_background?"خلفية محفوظة":"لا توجد خلفية مخصصة"}),el("label",{},remove," حذف الخلفية المحفوظة"),saveStudio);
+    };
+    studioSelect.addEventListener("change",loadStudio);
+    studio.append(el("p",{class:"muted",text:"الألوان والخلفية تخص هذا السيرفر فقط. الجماعية تطبقها في المباراة الجديدة؛ الكلاسيكية عند تحديث اللوحة. قواعد البطولات والعالم لا تتغير."}),studioSelect,studioFields);
+    loadStudio();
     const partyEnabled=el("input",{type:"checkbox",checked:state.arcadeParty.enabled!==false});
     const partySeconds=el("input",{type:"number",min:10,max:90,step:1,value:state.arcadeParty.seconds??30});
     const partyRounds=el("input",{type:"number",min:1,max:10,step:1,value:state.arcadeParty.rounds??5});
@@ -6821,6 +6856,7 @@
       arcadeBanner("hero", "PRIME ARCADE"),
       card("PRIME ARCADE · غرف الانتظار", rooms),
       card("إدارة مكتبة الألعاب · الأسماء والاختصارات والتفعيل", controls),
+      card("PRIME GAME STUDIO · تصميم الألعاب",studio),
       card("PRIME PARTY · ألعاب الروم",party),
       card("GEO HUNT · تخمين الدول",geo),
       card("التحديات اليومية",missions),
@@ -6846,6 +6882,7 @@
         state.gameSessions = payload.games || [];
         state.arcadeRooms = payload.arcade_rooms || [];
         state.arcadeSettings = payload.arcade_settings || [];
+        state.arcadeStudio = payload.arcade_studio || [];
         state.arcadeMissions = payload.arcade_missions || {};
         state.arcadeParty = payload.arcade_party || {};
         state.arcadeGeo = payload.arcade_geo || {};
@@ -11664,6 +11701,7 @@
     state.gameSessions = [];
     state.arcadeRooms = [];
     state.arcadeSettings = [];
+    state.arcadeStudio = [];
     state.arcadeMissions = {};
     state.arcadeParty = {};
     state.arcadeGeo = {};
@@ -11850,6 +11888,7 @@
       state.gameSessions = gaming.games || [];
       state.arcadeRooms = gaming.arcade_rooms || [];
       state.arcadeSettings = gaming.arcade_settings || [];
+      state.arcadeStudio = gaming.arcade_studio || [];
       state.arcadeMissions = gaming.arcade_missions || {};
       state.arcadeParty = gaming.arcade_party || {};
       state.arcadeGeo = gaming.arcade_geo || {};
