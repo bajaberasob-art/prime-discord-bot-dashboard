@@ -49,6 +49,8 @@ def reduce_action(state, players, actor_id, action):
     if board[index] is not None:
         raise ValueError("square_taken")
     if kind == "freeze":
+        if state.get("studio_rules",{}).get("freeze") is False:
+            raise ValueError("ability_disabled")
         if mark in used:
             raise ValueError("ability_used")
         if blocked is not None:
@@ -72,6 +74,6 @@ def reduce_action(state, players, actor_id, action):
         next_state.update(blocked=None, blocked_for=None)
     if line:
         return GameTransition(next_state, None, winner_id=actor_id)
-    if moves >= (60 if size == 3 else 100):
+    if moves >= (state.get("studio_rules",{}).get("move_cap") or (60 if size == 3 else 100)):
         return GameTransition(next_state, None, is_draw=True)
     return GameTransition(next_state, other)
