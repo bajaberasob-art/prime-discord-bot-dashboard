@@ -28,17 +28,23 @@ class Round:
     guesses:dict=field(default_factory=dict)
     closed:bool=False
     event:asyncio.Event=field(default_factory=asyncio.Event)
+    eligible:frozenset|None=None
+    hints_used:set=field(default_factory=set)
+    geo_max:int=1000
+    geo_cutoff:int=5000
 
     def accept(self,user_id,text,message_id,now=None):
         # Synchronous, no await before marking the winner: atomic in event loop.
         if self.closed or not self.message_id or message_id<=self.message_id or (time.monotonic() if now is None else now)>=self.deadline:
             return False
+        if self.eligible is not None and user_id not in self.eligible:return False
         if self.puzzle.location:
             if user_id in self.guesses or len(self.guesses)>=100:
                 return False
             guess=parse_guess(text)
             if not guess:return False
             self.guesses[user_id]=guess
+            if self.eligible is not None and len(self.guesses)==len(self.eligible):self.event.set()
             return True
         # Preserve mathematical signs; textual normalization must not equate -7 with 7.
         import re
@@ -61,12 +67,16 @@ class Round:
             rows=[]
             for user,(label,glat,glon) in self.guesses.items():
                 dist=distance_km((lat,lon),(glat,glon))
-                rows.append((user,geo_points(dist),dist,label,glat,glon))
+                points=max(0,round(self.geo_max*(1-dist/self.geo_cutoff)))
+                if user in self.hints_used:points=round(points*0.75)
+                rows.append((user,points,dist,label,glat,glon))
             return sorted(rows,key=lambda row:row[2])
         return [(self.winner,100,0,"",0,0)] if self.winner is not None else []
 
 
 async def ensure_party_schema(db):
+    from prime_games.geo_settings import ensure_geo_schema
+    await ensure_geo_schema(db)
     await db.execute("""CREATE TABLE IF NOT EXISTS prime_arcade_party_scores(
         event_id TEXT NOT NULL,round_number INTEGER NOT NULL,guild_id INTEGER NOT NULL,
         user_id INTEGER NOT NULL,game_key TEXT NOT NULL,points INTEGER NOT NULL,

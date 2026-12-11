@@ -50,7 +50,7 @@ class PartyRuntime:
         event=Event(interaction.user.id,game)
         self.events[key]=event
         event.task=asyncio.create_task(self.run(key,event,interaction.channel,policy))
-        await interaction.followup.send("بدأت الفعالية في القناة. جميع الأعضاء يستطيعون المشاركة.",ephemeral=True)
+        await interaction.followup.send("فتحت غرفة Geo Hunt في القناة." if game=="geo" else "بدأت الفعالية في القناة. جميع الأعضاء يستطيعون المشاركة.",ephemeral=True)
 
     async def stop(self,interaction):
         key=(interaction.guild_id,interaction.channel_id)
@@ -77,6 +77,10 @@ class PartyRuntime:
         event_id=secrets.token_hex(12)
         totals=defaultdict(int)
         try:
+            if event.game=="geo":
+                from prime_games.geo_runtime import run_geo
+                await run_geo(event,channel,key[0])
+                return
             puzzles=puzzles_for(event.game,policy["rounds"])
             for index,puzzle in enumerate(puzzles,1):
                 if not (await settings(key[0]))["enabled"]:
@@ -170,5 +174,5 @@ class PartyMenu(discord.ui.View):
 
 async def open_party_menu(interaction,runtime):
     if interaction.guild_id is None:return await interaction.response.send_message("داخل السيرفر فقط.",ephemeral=True)
-    embed=discord.Embed(title="PRIME PARTY",description="ألعاب مباشرة لكل أعضاء الروم. اختر لعبة للبدء؛ لا يلزم تسجيل مسبق. النقاط مستقلة عن العملات.\n\nGeo Hunt: تخمين واحد، ثم خريطة تكشف المسافات.\nبقية الألعاب: أول إجابة صحيحة تفوز.",color=0x64748B)
+    embed=discord.Embed(title="PRIME PARTY",description="ألعاب مباشرة لكل أعضاء الروم. اختر لعبة للبدء؛ لا يلزم تسجيل مسبق. النقاط مستقلة عن العملات.\n\nGeo Hunt: غرفة من 2–8 لاعبين، تخمين واحد ثم خريطة تكشف المسافات.\nبقية الألعاب: أول إجابة صحيحة تفوز.",color=0x64748B)
     await interaction.response.send_message(embed=embed,view=PartyMenu(runtime,interaction.user.id),ephemeral=True)

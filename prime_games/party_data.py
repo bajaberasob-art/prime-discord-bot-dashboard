@@ -69,6 +69,16 @@ COUNTRIES={
     "za":("جنوب أفريقيا","South Africa",-25.75,28.19),
     "ng":("نيجيريا","Nigeria",9.08,7.49),
     "ru":("روسيا","Russia",55.76,37.62),
+    "et":("إثيوبيا","Ethiopia",9.03,38.74),
+    "bi":("بوروندي","Burundi",-3.43,29.93),
+    "mg":("مدغشقر","Madagascar",-18.88,47.51),
+    "ug":("أوغندا","Uganda",0.35,32.58),
+    "rw":("رواندا","Rwanda",-1.94,30.06),
+    "tz":("تنزانيا","Tanzania",-6.16,35.75),
+    "sn":("السنغال","Senegal",14.69,-17.44),
+    "gh":("غانا","Ghana",5.56,-0.20),
+    "uy":("أوروغواي","Uruguay",-34.90,-56.16),
+    "be":("بلجيكا","Belgium",50.85,4.35),
 }
 ALIASES={"us":("أمريكا","امريكا","United States","US"),"gb":("المملكة المتحدة","UK","انجلترا","إنجلترا"),"sa":("المملكة العربية السعودية","KSA"),"ae":("الامارات العربية المتحدة","United Arab Emirates"),"kr":("كوريا","Korea"),"tr":("Türkiye",)}
 # Public landmarks; exact site coordinates approximate, country guesses use the

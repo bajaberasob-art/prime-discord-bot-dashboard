@@ -69,6 +69,7 @@
     arcadeSettings: [],
     arcadeMissions: {},
     arcadeParty: {},
+    arcadeGeo: {},
     arcadePartyGames: [],
     arcadePartyRank: [],
     arcadeShop: [],
@@ -6714,6 +6715,23 @@
       }}),
       el("h3",{text:"الألعاب المتاحة"}),...state.arcadePartyGames.map(game=>el("p",{text:game.name})),
       el("h3",{text:"متصدرو ألعاب الروم"}),...state.arcadePartyRank.map((row,i)=>el("p",{text:`#${i+1} · ${row.user_id} · ${row.points} نقطة`})));
+    const geo=el("div",{class:"gaming-list"});
+    const geoFields={};
+    for(const [key,label,min,max,def] of [["rounds","الجولات",1,10,6],["seconds","وقت التخمين بالثواني",10,90,30],["lobby_seconds","مدة اللوبي",15,120,45],["points","أقصى نقاط الجولة",10,1000,1000],["cutoff_km","المسافة التي تصبح عندها النقاط صفراً (كم)",500,10000,5000]]){
+      const input=el("input",{type:"number",min,max,step:1,value:state.arcadeGeo[key]??def});
+      geoFields[key]={input,min,max};geo.append(el("label",{},label,input));
+    }
+    const hints=el("input",{type:"checkbox",checked:state.arcadeGeo.hints!==false});
+    const source=el("select",{},el("option",{value:"auto",text:"Mapillary عند توفر المفتاح + Wikimedia احتياطي",selected:state.arcadeGeo.source!=="commons"}),el("option",{value:"commons",text:"Wikimedia Commons فقط",selected:state.arcadeGeo.source==="commons"}));
+    geo.append(el("label",{},hints," السماح بالتلميحات (خصم 25%)"),el("label",{},"مصدر الصور",source),el("p",{class:"muted",text:"2–8 لاعبين · النقاط منفصلة عن العملات · Mapillary يحتاج MAPILLARY_ACCESS_TOKEN في بيئة الاستضافة."}),el("button",{class:"btn",type:"button",text:"حفظ Geo Hunt",onClick:async()=>{
+      const body={hints:hints.checked,source:source.value};
+      for(const [key,{input,min,max}] of Object.entries(geoFields)){
+        const value=Number(input.value);
+        if(!Number.isInteger(value)||value<min||value>max)return toast("تحقق من إعدادات Geo Hunt");
+        body[key]=value;
+      }
+      try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/geo`,body);if(!response.ok)return toast("تعذر حفظ Geo Hunt");await refreshGaming();}catch(error){toast("تعذر حفظ Geo Hunt");}
+    }}));
     const missions=el("div",{class:"gaming-list"});
     const missionInputs={};
     for(const [key,label,min,max,def] of [["match_target","عدد المباريات المطلوب",1,20,3],["win_target","عدد الانتصارات المطلوب",1,10,1],["match_reward","مكافأة تحدي المباريات",0,50,0],["win_reward","مكافأة تحدي الانتصارات",0,50,0]]){
@@ -6783,6 +6801,7 @@
       card("PRIME ARCADE · غرف الانتظار", rooms),
       card("مكتبة الألعاب · التفعيل والمكافآت", controls),
       card("PRIME PARTY · ألعاب الروم",party),
+      card("GEO HUNT · تخمين الدول",geo),
       card("التحديات اليومية",missions),
       card("متجر مظاهر PRIME ARCADE",shop),
       card("البطولات · التأهل الآلي",brackets),
@@ -6808,6 +6827,7 @@
         state.arcadeSettings = payload.arcade_settings || [];
         state.arcadeMissions = payload.arcade_missions || {};
         state.arcadeParty = payload.arcade_party || {};
+        state.arcadeGeo = payload.arcade_geo || {};
         state.arcadePartyGames = payload.arcade_party_games || [];
         state.arcadePartyRank = payload.arcade_party_rank || [];
         state.arcadeShop = payload.arcade_shop || [];
@@ -11625,6 +11645,7 @@
     state.arcadeSettings = [];
     state.arcadeMissions = {};
     state.arcadeParty = {};
+    state.arcadeGeo = {};
     state.arcadePartyGames = [];
     state.arcadePartyRank = [];
     state.arcadeShop = [];
@@ -11810,6 +11831,7 @@
       state.arcadeSettings = gaming.arcade_settings || [];
       state.arcadeMissions = gaming.arcade_missions || {};
       state.arcadeParty = gaming.arcade_party || {};
+      state.arcadeGeo = gaming.arcade_geo || {};
       state.arcadePartyGames = gaming.arcade_party_games || [];
       state.arcadePartyRank = gaming.arcade_party_rank || [];
       state.arcadeShop = gaming.arcade_shop || [];

@@ -1248,6 +1248,11 @@ class Games(commands.Cog):
     async def party_menu(self,interaction:discord.Interaction) -> None:
         await self._open_party(interaction)
 
+    @game.command(name="geo",description="تحدي تخمين الدول من صور حقيقية مع خرائط ونقاط")
+    @app_commands.guild_only()
+    async def geo_hunt(self,interaction:discord.Interaction) -> None:
+        await self.party.open(interaction,"geo")
+
     @game.command(name="party_stop",description="إيقاف فعالية ألعاب الروم")
     @app_commands.guild_only()
     async def party_stop(self,interaction:discord.Interaction) -> None:
