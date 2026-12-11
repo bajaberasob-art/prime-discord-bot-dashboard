@@ -443,6 +443,23 @@ class ApplicationFormsView(discord.ui.View):
         await interaction.followup.send(embed=embed, ephemeral=True)
 
 
+class ApplicationCatalogPanel(discord.ui.View):
+    """A restart-safe public launcher; the catalog itself is always private."""
+
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="فتح مركز الخدمات", emoji="📋",
+                       style=discord.ButtonStyle.primary,
+                       custom_id="prime:applications:catalog:v1")
+    async def open_catalog(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.guild_id is None:
+            return await interaction.response.send_message("الخدمات متاحة داخل السيرفر فقط.", ephemeral=True)
+        forms = await get_application_forms(interaction.guild_id, enabled_only=True)
+        catalog = ApplicationFormsView(forms, guild_id=interaction.guild_id, user_id=interaction.user.id)
+        await interaction.response.send_message(embed=catalog.embed(), view=catalog, ephemeral=True)
+
+
 class ApplicationReviewView(discord.ui.View):
     """Persistent, submission-specific decision buttons."""
     def __init__(self, application_id: int):
@@ -653,6 +670,27 @@ class Applications(commands.Cog):
             embed=catalog.embed(), view=catalog, ephemeral=True,
         )
 
+    @app_commands.command(name="application_panel", description="نشر لوحة مركز خدمات برايم")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def application_panel(self, interaction: discord.Interaction, channel: discord.TextChannel) -> None:
+        if interaction.guild is None or channel.guild.id != interaction.guild.id:
+            return await interaction.response.send_message("القناة غير صالحة.", ephemeral=True)
+        if not channel.permissions_for(interaction.user).send_messages:
+            return await interaction.response.send_message("لا تملك صلاحية الإرسال في القناة.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        embed = discord.Embed(
+            title="مركز خدمات برايم",
+            description="تصفح الخدمات المتاحة وقدّم طلباتك وتابع حالتها بشكل خاص.",
+            color=discord.Color.blurple(),
+        )
+        try:
+            await channel.send(embed=embed, view=ApplicationCatalogPanel(),
+                               allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            return await interaction.edit_original_response(content="تعذر نشر اللوحة. تحقق من صلاحيات البوت.")
+        await interaction.edit_original_response(content="تم نشر لوحة مركز الخدمات.")
+
     @app_commands.command(name="application_form_create", description="إنشاء نموذج تقديم جديد")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
@@ -851,4 +889,5 @@ async def setup(bot: commands.Bot) -> None:
             bot.add_view(ApplicationReviewView(int(item["id"])))
         except (TypeError, ValueError):
             logger.warning("Skipped invalid persisted application review view: %s", item)
+    bot.add_view(ApplicationCatalogPanel())
     await bot.add_cog(Applications(bot))
