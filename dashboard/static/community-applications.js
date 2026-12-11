@@ -148,12 +148,96 @@
         ),
         el("div", { class: "prime-app-answers" }, ...answers),
       );
-      if (application.status === "pending") {
+      if (application.status === "pending" || application.status === "reviewing") {
         card.append(el("div", { class: "prime-app-actions" },
           actionButton("قبول الطلب", "success", () => reviewApplication(application, "approve")),
           actionButton("رفض الطلب", "danger", () => reviewApplication(application, "reject")),
         ));
       }
+
+      const workflow = el("details", { class: "prime-app-workflow" },
+        el("summary", { text: "التقييم والمقابلات وسجل الإجراءات" }),
+      );
+      const scoreSelect = el("select", { class: "prime-app-select", "aria-label": "تقييم المتقدم" },
+        ...[1, 2, 3, 4, 5].map((value) => el("option", { value, text: value + " / 5" })),
+      );
+      const scoreFeedback = textInput("ملاحظات داخلية للمراجع (اختياري)", { maxlength: "1000" });
+      const scoreSave = actionButton("حفظ التقييم", "secondary", async () => {
+        try {
+          const response = await writeApi(endpoint + "/" + application.id + "/score", {
+            score: Number(scoreSelect.value), feedback: scoreFeedback.value,
+          });
+          const data = await readJson(response, {});
+          if (!response.ok) return toast("تعذر حفظ التقييم", "warn");
+          toast("تم حفظ تقييمك", "success");
+          loadWorkflow();
+        } catch (_) { toast("تعذر حفظ التقييم", "warn"); }
+      });
+      const reviewerId = textInput("Discord ID للمراجع", { inputmode: "numeric", maxlength: "22" });
+      const assign = actionButton("تعيين المراجع", "secondary", async () => {
+        try {
+          const response = await writeApi(endpoint + "/" + application.id + "/reviewer", { reviewer_id: reviewerId.value.trim() });
+          if (!response.ok) return toast("تعذر تعيين المراجع؛ تحقق من ID وصلاحياته", "warn");
+          toast("تم تعيين المراجع", "success");
+          loadWorkflow();
+        } catch (_) { toast("تعذر تعيين المراجع", "warn"); }
+      });
+      const interviewAt = el("input", { class: "prime-app-input", type: "datetime-local" });
+      const interviewLocation = textInput("مكان المقابلة أو رابطها", { maxlength: "200" });
+      const interviewNotes = textInput("تعليمات المقابلة (اختياري)", { maxlength: "1000" });
+      const schedule = actionButton("جدولة المقابلة", "secondary", async () => {
+        if (!interviewAt.value) return toast("حدد موعد المقابلة أولاً", "warn");
+        try {
+          const response = await writeApi(endpoint + "/" + application.id + "/interviews", {
+            scheduled_at: new Date(interviewAt.value).toISOString(),
+            location: interviewLocation.value,
+            notes: interviewNotes.value,
+          });
+          if (!response.ok) return toast("تعذرت جدولة المقابلة", "warn");
+          toast("تمت جدولة المقابلة", "success");
+          interviewAt.value = "";
+          loadWorkflow();
+        } catch (_) { toast("تعذرت جدولة المقابلة", "warn"); }
+      });
+      const workflowBody = el("div", { class: "prime-app-workflow-body" },
+        el("div", { class: "prime-app-workflow-controls" },
+          field("تقييم المتقدم", scoreSelect),
+          field("ملاحظات التقييم", scoreFeedback),
+          scoreSave,
+          field("تعيين المراجع", reviewerId),
+          assign,
+        ),
+        el("div", { class: "prime-app-workflow-controls" },
+          field("موعد المقابلة", interviewAt),
+          field("المكان / الرابط", interviewLocation),
+          field("ملاحظات المقابلة", interviewNotes),
+          schedule,
+        ),
+        el("div", { class: "prime-app-workflow-history", text: "جارٍ تحميل سجل الطلب…" }),
+      );
+      workflow.append(workflowBody);
+      card.append(workflow);
+
+      async function loadWorkflow() {
+        try {
+          const response = await api(endpoint + "/" + application.id + "/workflow", { cache: "no-store" });
+          const data = await readJson(response, {});
+          if (!response.ok) throw new Error("workflow");
+          const history = workflowBody.querySelector(".prime-app-workflow-history");
+          history.replaceChildren();
+          const scores = Array.isArray(data.scores) ? data.scores : [];
+          const interviews = Array.isArray(data.interviews) ? data.interviews : [];
+          const audit = Array.isArray(data.audit) ? data.audit : [];
+          history.append(el("strong", { text: "التقييمات: " + scores.length + " • المقابلات: " + interviews.length }));
+          scores.forEach((item) => history.append(el("p", { text: "المراجع " + item.reviewer_id + " — " + item.score + "/5" + (item.feedback ? " — " + item.feedback : "") })));
+          interviews.forEach((item) => history.append(el("p", { text: "مقابلة #" + item.id + " — " + item.scheduled_at + " — " + (item.location || "بدون موقع") + " — " + item.status })));
+          audit.slice(0, 10).forEach((item) => history.append(el("small", { text: item.action + " • " + item.actor_id + " • " + item.created_at })));
+        } catch (_) {
+          const history = workflowBody.querySelector(".prime-app-workflow-history");
+          if (history) history.textContent = "تعذر تحميل سجل الإجراءات حالياً.";
+        }
+      }
+      loadWorkflow();
       return card;
     }
 
