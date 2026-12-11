@@ -33,8 +33,8 @@ Application reviewers can request an optional PRIME AI analysis for pending or i
 
 ## Existing workflow and knowledge systems
 
-- The application builder already provides conditional multi-step forms, reviewer assignment, internal scoring, interviews, acceptance/rejection, audit history, and export.
-- The ticket CRM already provides intake forms, claim/transfer, member management, priority/escalation, internal notes, transcripts, ratings, staff metrics, and safe idle auto-close.
+- The application workflow builder provides conditional multi-step forms, reviewer assignment, internal scoring, interviews, acceptance/rejection, audit history, and export. PRIME AI reviewer assistance is optional and remains separate from the human decision.
+- The ticket smart queue uses the existing CRM's priority/escalation, claim/transfer, member management, internal notes, transcripts, ratings, staff metrics, and safe idle auto-close. The Control Center adds a read-only first-response watch for open tickets that exceed the 60-minute baseline.
 - PRIME AI's existing knowledge base provides guild-scoped source management and cited retrieval. The Control Center reports its status; it does not create a second knowledge store.
 
 ## API and storage
