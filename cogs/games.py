@@ -1466,6 +1466,11 @@ class Games(commands.Cog):
     async def shop(self,interaction:discord.Interaction) -> None:
         await open_shop(interaction)
 
+    @game.command(name="smart",description="غرفة ودية عامة مع خصوم الكمبيوتر")
+    async def smart(self,interaction:discord.Interaction) -> None:
+        from prime_games.smart_room import open_smart_room
+        await open_smart_room(interaction)
+
     @game.command(name="practice",description="اختر لعبة وعدد الخصوم الآليين ومستوى التدريب")
     async def practice(self,interaction:discord.Interaction) -> None:
         await open_practice(interaction)
