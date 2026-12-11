@@ -103,7 +103,8 @@ class LegacyLibraryView(discord.ui.View):
             self.selected=chosen
             self.profiles={r["key"]:r for r in await catalog(interaction.guild_id) if r["family"]=="live"}
             self.select.options=self.options()
-            art=await asyncio.to_thread(legacy_art,chosen)
+            from prime_games.studio_assets import cover_file
+            art=await cover_file(self.guild_id,chosen,"prime-live-game.png") or await asyncio.to_thread(legacy_art,chosen)
             await interaction.edit_original_response(embed=self.embed(),attachments=[art],view=self)
 
     async def launch(self,interaction):
@@ -121,5 +122,6 @@ async def open_legacy_library(interaction):
         return await interaction.response.send_message("داخل السيرفر فقط.",ephemeral=True)
     await interaction.response.defer(thinking=True,ephemeral=True)
     view=LegacyLibraryView(interaction.client,interaction.user.id,interaction.guild_id,{r["key"]:r for r in await catalog(interaction.guild_id) if r["family"]=="live"})
-    art=await asyncio.to_thread(legacy_art,view.selected)
+    from prime_games.studio_assets import cover_file
+    art=await cover_file(interaction.guild_id,view.selected,"prime-live-game.png") or await asyncio.to_thread(legacy_art,view.selected)
     await interaction.followup.send(embed=view.embed(),file=art,view=view,ephemeral=True)
