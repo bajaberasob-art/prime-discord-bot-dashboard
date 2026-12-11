@@ -240,6 +240,21 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
             "pending": 0, "reviewing": 0, "approved": 0, "rejected": 0,
         })
 
+    async def test_attachment_link_question_requires_http_url(self) -> None:
+        form = await create_application_form(
+            700, "طلب مع ملف", "", 800, None, 0,
+            [{"key": "portfolio", "label": "رابط أعمالك", "style": "attachment_url", "required": True}],
+            100,
+        )
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(
+                700, form["id"], 67, "Applicant", {"portfolio": "file.pdf"},
+            )
+        saved = await submit_community_application(
+            700, form["id"], 68, "Applicant", {"portfolio": "https://example.com/file.pdf"},
+        )
+        self.assertEqual(saved["answers"]["portfolio"], "https://example.com/file.pdf")
+
     async def test_conditional_required_question_is_only_required_when_condition_matches(self) -> None:
         form = await create_application_form(
             700, "نموذج مشروط", "", 800, None, 0,
