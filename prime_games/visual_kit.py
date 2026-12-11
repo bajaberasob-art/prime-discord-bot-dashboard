@@ -28,6 +28,12 @@ class Theme:
 
 
 THEMES = {
+    "crystal": Theme("CRYSTAL CLASH","STRATEGY / RELIC TERRITORY","#55D7FF","#D99AFF","#18263B"),
+    "math": Theme("MATH DUEL","SKILL / ARITHMETIC","#FFBD78","#86DFFF","#222438"),
+    "sequence": Theme("SEQUENCE RUSH","SKILL / PATTERN","#82AFFF","#A7E4C8","#18263B"),
+    "color": Theme("COLOR CIPHER","SKILL / CHROMATIC CODE","#AF98F8","#79DCE5","#251F3A"),
+    "party": Theme("PRIME PARTY","LIVE / COMMUNITY CHALLENGE","#C1A8FF","#7ADBE0","#192338"),
+    "geo": Theme("GEO HUNT","WORLD / EXPLORATION","#7ADDE2","#DCC18B","#172D38"),
     "mafia": Theme("MAFIA ROYALE","CITY / DEDUCTION","#B9A0F5","#D9BA7E","#1A1C30"),
     "roulette": Theme("ROULETTE ROYALE","ROYAL WHEEL","#D9BB79","#AB93ED","#211B34"),
     "heist": Theme("THE HEIST","TEAM STRATEGY","#79D3D1","#E7B76B","#172A35"),
