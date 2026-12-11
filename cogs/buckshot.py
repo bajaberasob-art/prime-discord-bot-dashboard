@@ -138,8 +138,22 @@ class BuckshotTurnView(discord.ui.View):
         self.game = game
         self.current_id = current_id
         self.choice: tuple[str, int | None] | None = None
+        targets = [p for p in game.players if p.alive and p.user_id != current_id]
+        if targets:
+            select = discord.ui.Select(placeholder="اختر خصمك مباشرة", row=2, options=[discord.SelectOption(label=p.name[:100], value=str(p.user_id)) for p in targets])
+            async def choose_target(interaction):
+                target = game.by_id.get(int(select.values[0]))
+                if target is None or not target.alive:
+                    await interaction.response.send_message("الهدف غير متاح.", ephemeral=True)
+                    return
+                await self._choose(interaction, "opponent", target.user_id)
+            select.callback = choose_target
+            self.add_item(select)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if self.is_finished() or self.choice is not None or self.game.finished:
+            await interaction.response.send_message("انتهى هذا الدور.", ephemeral=True)
+            return False
         if interaction.user.id != self.current_id:
             await interaction.response.send_message("هذا ليس دورك.", ephemeral=True)
             return False
@@ -153,8 +167,8 @@ class BuckshotTurnView(discord.ui.View):
         self.choice = (action, target_id)
         for child in self.children:
             child.disabled = True
-        await interaction.response.edit_message(view=self)
         self.stop()
+        await interaction.response.edit_message(view=self)
 
     @discord.ui.button(label="أطلق على نفسك", style=discord.ButtonStyle.danger, emoji="🎯", row=0)
     async def shoot_self(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -240,8 +254,6 @@ class BuckshotGame:
         self.saw_armed: set[int] = set()
 
     def _render(self, current_id: int | None = None):
-        if not self.shells:
-            self.shells = load_shells()
         image = render_buckshot_board(self.players, shells_left=len(self.shells),
                                       live_left=sum(self.shells), round_number=self.round_number,
                                       current_id=current_id, last_event=self.last_event)
@@ -258,7 +270,7 @@ class BuckshotGame:
             return
         file = self._render(current_id)
         try:
-            await self.message.edit(embed=self._embed(text), attachments=[], file=file, view=view)
+            await self.message.edit(embed=self._embed(text), attachments=[file], view=view)
         finally:
             file.close()
 
@@ -288,7 +300,11 @@ class BuckshotGame:
 
                 view = BuckshotTurnView(self, player.user_id)
                 await self._update(f"دور {player.name}: أمامك {TURN_SECONDS} ثانية.", player.user_id, view)
-                await view.wait()
+                try:
+                    await asyncio.wait_for(view.wait(), timeout=TURN_SECONDS)
+                except asyncio.TimeoutError:
+                    await view.on_timeout()
+                view.stop()
                 action, target_id = view.choice or ("opponent", None)
                 if action == "self":
                     target = player
