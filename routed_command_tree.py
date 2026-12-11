@@ -9,6 +9,22 @@ from discord import app_commands
 # Discord limits top-level application commands. Keep the existing callbacks
 # and names while grouping selected command families under stable root groups.
 SLASH_COMMAND_GROUPS = {
+    "Applications": {
+        "services": {
+            "service_search", "service_coupon", "service_cancel", "service_appeal",
+            "service_rate", "application_reply", "application_history",
+            "application_panel", "application_form_create", "application_forms",
+            "application_form_toggle", "application_view", "applications_export",
+            "applications_pending",
+        },
+    },
+    "SanctionsVoiceCog": {
+        "sanctions": {
+            "tempban", "softban", "massban", "masskick", "massmute",
+            "unbanall", "clearbans", "mutedlist", "vban", "vunban",
+            "vmove", "moveall", "disconnectall", "vlock", "vunlock",
+        },
+    },
     "ChatJailCog": {
         "chat": {
             "clear_user", "cleanup", "nuke", "lock", "unlock", "lockall",
@@ -51,6 +67,8 @@ SLASH_COMMAND_GROUPS = {
 }
 
 SLASH_GROUP_DESCRIPTIONS = {
+    "services": "مركز خدمات برايم والطلبات",
+    "sanctions": "العقوبات المتقدمة وإدارة الصوت",
     "chat": "إدارة الشات والقنوات",
     "jail": "السجن والعزل",
     "admin": "الإدارة المتقدمة",
