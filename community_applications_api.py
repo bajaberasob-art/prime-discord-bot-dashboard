@@ -16,6 +16,8 @@ from community_applications_store import (
     begin_application_review,
     create_application_form,
     confirm_application_payment,
+    add_application_message,
+    list_application_messages,
     get_application_form,
     get_application_forms,
     get_community_application,
@@ -321,16 +323,32 @@ def register_community_application_routes(
         if not isinstance(body, dict):
             return json_error(400, "validation")
         action = str(body.get("action") or "").strip().lower()
-        if action not in {"approve", "reject", "confirm_payment"}:
+        if action not in {"approve", "reject", "confirm_payment", "request_info"}:
             return json_error(400, "validation", fields={"action": "الإجراء يجب أن يكون approve أو reject"})
         application = await get_community_application(guild.id, application_id)
         if not application:
             return json_error(404, "application_not_found")
+        if action == "request_info":
+            try:
+                changed = await add_application_message(guild.id, application_id, int(session["id"]), "request", body.get("message"))
+            except ApplicationStoreError as error:
+                return json_error(400, "validation", fields={"message": str(error)})
+            if not changed:
+                return json_error(409, "information_request_unavailable")
+            try:
+                member = guild.get_member(int(application["user_id"])) or await guild.fetch_member(int(application["user_id"]))
+                await member.send(f"مطلوب معلومات إضافية للطلب #{application_id} في {guild.name}:\n{str(body['message'])[:500]}\nرد من داخل السيرفر عبر /application_reply.",
+                                  allowed_mentions=discord.AllowedMentions.none())
+            except (discord.HTTPException, TimeoutError):
+                pass
+            return web.json_response({"ok": True, "application": await get_community_application(guild.id, application_id)})
         if action == "confirm_payment":
             if not await confirm_application_payment(guild.id, application_id, int(session["id"])):
                 return json_error(409, "payment_not_confirmable")
             return web.json_response({"ok": True, "application": await get_community_application(guild.id, application_id)})
         decision = "approved" if action == "approve" else "rejected"
+        if decision == "approved" and application.get("latest_message_kind") == "request":
+            return json_error(409, "awaiting_member_information")
         if decision == "approved" and application.get("payment_reference") and not application.get("payment_confirmed_by"):
             return json_error(409, "payment_not_confirmed")
 
@@ -500,6 +518,7 @@ def register_community_application_routes(
             "assigned_reviewer_id": await get_application_reviewer(guild.id, application_id),
             "interviews": await list_application_interviews(guild.id, application_id),
             "audit": await list_application_audit(guild.id, application_id),
+            "messages": await list_application_messages(guild.id, application_id),
         })
 
     @routes.post("/api/guild/{guild_id}/applications/interviews/{interview_id}/status")

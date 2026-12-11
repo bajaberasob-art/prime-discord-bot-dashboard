@@ -30,6 +30,8 @@ from community_applications_store import (
     submission_questions,
     PAYMENT_REFERENCE_KEY,
     confirm_application_payment,
+    add_application_message,
+    list_application_messages,
 )
 
 logger = logging.getLogger(__name__)
@@ -461,10 +463,13 @@ class ApplicationFormsView(discord.ui.View):
             name = discord.utils.escape_markdown(request["form_name"])
             embed.add_field(
                 name=f"#{request['id']} · {name[:220]}",
-                value=self.STATUS_LABELS[request["status"]],
+                value=(self.STATUS_LABELS[request["status"]]
+                       + (" · مطلوب معلومات إضافية" if request["status"] == "pending" and request.get("latest_message_kind") == "request" else "")
+                       + (" · الدفع بانتظار التحقق" if request.get("payment_status") == "awaiting_verification" else " · تم التحقق من الدفع" if request.get("payment_status") == "verified" else "")
+                       + ("\n" + discord.utils.escape_markdown(request["latest_message"])[:350] if request.get("latest_message") else "")),
                 inline=False,
             )
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await interaction.followup.send(embed=embed, content="لمتابعة الرسائل استخدم /application_history وللرد /application_reply.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 def build_catalog_panel_embed() -> discord.Embed:
@@ -625,6 +630,8 @@ class Applications(commands.Cog):
         application = await get_community_application(guild.id, application_id)
         if not application:
             return await interaction.edit_original_response(content="الطلب غير موجود.")
+        if decision == "approved" and application.get("latest_message_kind") == "request":
+            return await interaction.edit_original_response(content="انتظر رد العضو على طلب المعلومات الإضافية.")
         if decision == "approved" and application.get("payment_reference") and not application.get("payment_confirmed_by"):
             return await interaction.edit_original_response(content="تحقق من استلام الدفع خارجياً واضغط تأكيد الدفع أولاً.")
         if application["status"] not in {"pending", "reviewing"}:
@@ -715,6 +722,42 @@ class Applications(commands.Cog):
         await interaction.response.send_message(
             embed=catalog.embed(), view=catalog, ephemeral=True,
         )
+
+    @app_commands.command(name="application_reply", description="الرد على طلب معلومات إضافية")
+    @app_commands.guild_only()
+    async def application_reply(self, interaction: discord.Interaction, application_id: int, message: str) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            changed = await add_application_message(interaction.guild_id, application_id, interaction.user.id, "reply", message)
+        except ApplicationStoreError as error:
+            return await interaction.edit_original_response(content=str(error))
+        if not changed:
+            return await interaction.edit_original_response(content="لا يوجد طلب معلومات مفتوح لك بهذا الرقم.")
+        application = await get_community_application(interaction.guild_id, application_id)
+        if application:
+            channel = interaction.guild.get_channel(int(application.get("review_channel_id") or 0))
+            if isinstance(channel, discord.TextChannel) and not channel.permissions_for(interaction.guild.default_role).view_channel:
+                try:
+                    await channel.send(f"وصل رد العضو على طلب #{application_id}. راجع سجل الرسائل في الداشبورد.",
+                                       allowed_mentions=discord.AllowedMentions.none())
+                except discord.HTTPException:
+                    pass
+        await interaction.edit_original_response(content="تم حفظ ردك وإتاحته لفريق المراجعة.")
+
+    @app_commands.command(name="application_history", description="عرض رسائل طلبك الخاصة")
+    @app_commands.guild_only()
+    async def application_history(self, interaction: discord.Interaction, application_id: int) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        application = await get_community_application(interaction.guild_id, application_id)
+        if not application or int(application["user_id"]) != interaction.user.id:
+            return await interaction.edit_original_response(content="الطلب غير موجود.")
+        messages = await list_application_messages(interaction.guild_id, application_id, user_id=interaction.user.id)
+        await interaction.edit_original_response(content=f"الرسائل الخاصة بالطلب #{application_id}")
+        for start in range(0, len(messages), 3):
+            content = "\n\n".join(("الإدارة: " if m["kind"] == "request" else "ردك: ") + m["body"] for m in messages[start:start+3])
+            await interaction.followup.send(content, ephemeral=True, allowed_mentions=discord.AllowedMentions.none(), suppress_embeds=True)
+        if not messages:
+            await interaction.followup.send("لا توجد رسائل إضافية.", ephemeral=True)
 
     @app_commands.command(name="application_panel", description="نشر لوحة مركز خدمات برايم")
     @app_commands.guild_only()

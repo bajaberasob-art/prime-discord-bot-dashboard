@@ -257,11 +257,23 @@
             if (!response.ok) return toast("تعذر تأكيد الدفع", "warn");
             await refresh(true);
           }) : null,
-          actionButton("قبول الطلب", "success", () => reviewApplication(application, "approve"), { disabled: Boolean(application.payment_reference && !application.payment_confirmed_by) }),
+          actionButton("قبول الطلب", "success", () => reviewApplication(application, "approve"), { disabled: Boolean((application.payment_reference && !application.payment_confirmed_by) || application.latest_message_kind === "request") }),
           actionButton("رفض الطلب", "danger", () => reviewApplication(application, "reject")),
         ), aiReview);
       }
 
+      if (application.status === "pending") {
+        const info = el("textarea", { class: "prime-app-input", maxlength: "500", placeholder: "رسالة عامة يراها صاحب الطلب فقط" });
+        const requestInfo = actionButton("طلب معلومات إضافية", "secondary", async () => {
+          if (!info.value.trim()) return toast("اكتب المعلومات المطلوبة");
+          try {
+            const response = await writeApi(endpoint + "/" + application.id + "/action", { action: "request_info", message: info.value.trim() });
+            if (!response.ok) return toast("تعذر إرسال الرسالة؛ قد يوجد طلب معلومات مفتوح", "warn");
+            await refresh(true);
+          } catch (_) { toast("تعذر إرسال الرسالة", "warn"); }
+        }, { disabled: application.latest_message_kind === "request" });
+        card.append(info, requestInfo);
+      }
       const workflow = el("details", { class: "prime-app-workflow" },
         el("summary", { text: "التقييم والمقابلات وسجل الإجراءات" }),
       );
@@ -339,6 +351,8 @@
           const scores = Array.isArray(data.scores) ? data.scores : [];
           const interviews = Array.isArray(data.interviews) ? data.interviews : [];
           const audit = Array.isArray(data.audit) ? data.audit : [];
+          const messages = Array.isArray(data.messages) ? data.messages : [];
+          messages.forEach(item => history.append(el("p", { text: (item.kind === "request" ? "رسالة الإدارة: " : "رد العضو: ") + item.body })));
           history.append(el("strong", { text: "المراجع المعيّن: " + (data.assigned_reviewer_id || "غير معيّن") }));
           history.append(el("strong", { text: "التقييمات: " + scores.length + " • المقابلات: " + interviews.length }));
           scores.forEach((item) => history.append(el("p", { text: "المراجع " + item.reviewer_id + " — " + item.score + "/5" + (item.feedback ? " — " + item.feedback : "") })));
@@ -510,14 +524,14 @@
       renderQuestionRows();
       const preview = el("div", { class: "prime-app-card", "aria-live": "polite" });
       const updatePreview = () => {
-        preview.replaceChildren(
+        preview.replaceChildren(...[
           el("span", { class: "prime-app-kicker", text: "معاينة بطاقة الخدمة" }),
           el("h3", { text: icon.value + " " + (name.value || "اسم الخدمة") }),
           el("p", { text: category.value || "عام" }),
           el("p", { text: description.value || "وصف الخدمة" }),
           conditions.value ? el("p", { text: "الشروط: " + conditions.value }) : null,
           el("strong", { text: method.value === "free" ? "مجانية" : (amount.value || "—") + " " + currency.value.toUpperCase() }),
-        );
+        ].filter(Boolean));
       };
       [icon, name, category, description, conditions, method, amount, currency].forEach(control => {
         control.addEventListener("input", updatePreview);

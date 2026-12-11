@@ -175,6 +175,24 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
             created_by=100,
         )
 
+    async def test_information_request_is_private_and_blocks_approval_until_reply(self) -> None:
+        from community_applications_store import add_application_message, list_application_messages
+        form = await self.create_form()
+        app = await submit_community_application(700, form["id"], 123, "member", {"experience": "خبرة"})
+        app_id = app["id"]
+        self.assertTrue(await add_application_message(700, app_id, 100, "request", "وضح خبرتك"))
+        self.assertFalse(await add_application_message(700, app_id, 100, "request", "تكرار"))
+        self.assertFalse(await add_application_message(700, app_id, 124, "reply", "رد خاطئ"))
+        self.assertFalse(await add_application_message(701, app_id, 123, "reply", "رد خاطئ"))
+        self.assertEqual(await list_application_messages(700, app_id, user_id=124), [])
+        self.assertTrue(await begin_application_review(700, app_id, 100))
+        self.assertFalse(await finish_application_review(700, app_id, 100, "approved"))
+        self.assertTrue(await abort_application_review(700, app_id, 100))
+        self.assertTrue(await add_application_message(700, app_id, 123, "reply", "هذه خبرتي"))
+        self.assertEqual(len(await list_application_messages(700, app_id, user_id=123)), 2)
+        self.assertTrue(await begin_application_review(700, app_id, 100))
+        self.assertTrue(await finish_application_review(700, app_id, 100, "approved"))
+
     async def test_external_payment_requires_confirmation_and_unique_reference(self) -> None:
         from community_applications_store import confirm_application_payment, PAYMENT_REFERENCE_KEY
         service = {"icon": "🛒", "category": "متجر", "position": 3,

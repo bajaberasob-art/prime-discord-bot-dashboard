@@ -264,6 +264,20 @@ async def ensure_community_application_schema() -> None:
             WHERE form_snapshot_version = 0
             """
         )
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_application_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL,
+                actor_id INTEGER NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('request', 'reply')),
+                body TEXT NOT NULL,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("""CREATE INDEX IF NOT EXISTS idx_application_messages_scope
+            ON community_application_messages(guild_id, application_id, id DESC)""")
         # Additive reviewer workflow tables. Existing application rows remain intact.
         await db.execute("""
             CREATE TABLE IF NOT EXISTS community_application_scores (
@@ -664,7 +678,8 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
                         THEN a.accepted_role_id_snapshot
                         ELSE f.accepted_role_id
                    END AS accepted_role_id,
-                   COALESCE(a.review_channel_id, f.review_channel_id) AS form_review_channel_id
+                   COALESCE(a.review_channel_id, f.review_channel_id) AS form_review_channel_id,
+                   (SELECT kind FROM community_application_messages m WHERE m.guild_id=a.guild_id AND m.application_id=a.id ORDER BY m.id DESC LIMIT 1) AS latest_message_kind
             FROM community_applications a
             JOIN community_application_forms f ON f.id = a.form_id
             WHERE a.guild_id = ? AND a.id = ?
@@ -703,7 +718,10 @@ async def list_community_applications(
     safe_limit = max(1, min(int(limit), 100))
     query = """
         SELECT a.id, a.form_id, a.user_id, a.username, a.status, a.created_at,
-               COALESCE(NULLIF(a.form_name_snapshot, ''), f.name) AS form_name
+               COALESCE(NULLIF(a.form_name_snapshot, ''), f.name) AS form_name,
+               (SELECT kind FROM community_application_messages m WHERE m.guild_id=a.guild_id AND m.application_id=a.id ORDER BY m.id DESC LIMIT 1) AS latest_message_kind,
+               (SELECT body FROM community_application_messages m WHERE m.guild_id=a.guild_id AND m.application_id=a.id ORDER BY m.id DESC LIMIT 1) AS latest_message,
+               CASE WHEN a.payment_reference = '' THEN 'free' WHEN a.payment_confirmed_by IS NULL THEN 'awaiting_verification' ELSE 'verified' END AS payment_status
         FROM community_applications a
         JOIN community_application_forms f ON f.id = a.form_id
         WHERE a.guild_id = ?
@@ -753,6 +771,44 @@ async def get_recoverable_application_reviews() -> list[dict[str, Any]]:
         ) as cursor:
             rows = await cursor.fetchall()
     return [dict(row) for row in rows]
+
+
+async def list_application_messages(guild_id: int, application_id: int, *, user_id: int | None = None) -> list[dict[str, Any]]:
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT m.id, m.kind, m.body, m.created_at
+               FROM community_application_messages m
+               JOIN community_applications a ON a.id=m.application_id AND a.guild_id=m.guild_id
+               WHERE m.guild_id=? AND m.application_id=? AND (? IS NULL OR a.user_id=?)
+               ORDER BY m.id ASC LIMIT 20""",
+            (int(guild_id), int(application_id), user_id, user_id),
+        ) as cursor:
+            return [dict(row) for row in await cursor.fetchall()]
+
+
+async def add_application_message(guild_id: int, application_id: int, actor_id: int, kind: str, body: str) -> bool:
+    clean = str(body or "").strip()
+    if kind not in {"request", "reply"} or not 1 <= len(clean) <= 500:
+        raise ApplicationStoreError("اكتب رسالة بين حرف واحد و500 حرف.")
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("SELECT user_id, status FROM community_applications WHERE guild_id=? AND id=?",
+                              (int(guild_id), int(application_id))) as cursor:
+            application = await cursor.fetchone()
+        if not application or application["status"] != "pending" or (kind == "reply" and int(application["user_id"]) != int(actor_id)):
+            await db.rollback()
+            return False
+        async with db.execute("SELECT kind FROM community_application_messages WHERE guild_id=? AND application_id=? ORDER BY id DESC LIMIT 20",
+                              (int(guild_id), int(application_id))) as cursor:
+            messages = await cursor.fetchall()
+        latest = messages[0]["kind"] if messages else None
+        if len(messages) >= (19 if kind == "request" else 20) or (kind == "request" and latest == "request") or (kind == "reply" and latest != "request"):
+            await db.rollback()
+            return False
+        await db.execute("INSERT INTO community_application_messages(guild_id, application_id, actor_id, kind, body) VALUES (?, ?, ?, ?, ?)",
+                         (int(guild_id), int(application_id), int(actor_id), kind, clean))
+        await db.commit()
+    return True
 
 
 async def confirm_application_payment(guild_id: int, application_id: int, reviewer_id: int) -> bool:
@@ -816,8 +872,9 @@ async def finish_application_review(
                 review_started_at = NULL
             WHERE guild_id = ? AND id = ? AND status = 'reviewing' AND reviewed_by = ?
               AND (? = 'rejected' OR payment_reference = '' OR payment_confirmed_by IS NOT NULL)
+              AND (? = 'rejected' OR COALESCE((SELECT kind FROM community_application_messages m WHERE m.guild_id=community_applications.guild_id AND m.application_id=community_applications.id ORDER BY m.id DESC LIMIT 1), '') != 'request')
             """,
-            (normalized, str(note or "")[:1000], int(guild_id), int(application_id), int(reviewer_id), normalized),
+            (normalized, str(note or "")[:1000], int(guild_id), int(application_id), int(reviewer_id), normalized, normalized),
         )
         changed = cursor.rowcount == 1
         await cursor.close()
