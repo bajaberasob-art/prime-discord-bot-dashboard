@@ -43,6 +43,8 @@ from community_applications_store import (
     get_service_analytics,
     list_service_deliveries,
     reset_service_delivery,
+    set_service_block,
+    list_service_blocks,
 )
 
 
@@ -609,6 +611,37 @@ def register_community_application_routes(
         if not changed:
             return json_error(404, "interview_not_found_or_already_updated")
         return web.json_response({"ok": True, "status": status})
+
+    @routes.get("/api/guild/{guild_id}/applications/blacklist")
+    @routes.get("/api/guilds/{guild_id}/applications/blacklist")
+    async def applications_blacklist_get(req):
+        _, guild = await authorize(req)
+        rows = await list_service_blocks(guild.id)
+        for row in rows:
+            row["user_id"] = str(row["user_id"])
+            row["actor_id"] = str(row["actor_id"])
+        return web.json_response({"members": rows})
+
+    @routes.post("/api/guild/{guild_id}/applications/blacklist")
+    @routes.post("/api/guilds/{guild_id}/applications/blacklist")
+    async def applications_blacklist_update(req):
+        session, guild = await authorize(req, write=True)
+        try:
+            body = await read_json_body(req)
+            user_id, error = _snowflake(body["user_id"], "العضو")
+            blocked = body["blocked"]
+            if error or not isinstance(blocked, bool):
+                return json_error(400, "validation")
+            if blocked:
+                member = guild.get_member(user_id) or await guild.fetch_member(user_id)
+                if member.guild_permissions.administrator:
+                    return json_error(403, "cannot_block_admin")
+            await set_service_block(guild.id, user_id, int(session["id"]), blocked, body.get("reason", ""))
+        except (KeyError, ValueError, TypeError):
+            return json_error(400, "validation")
+        except discord.HTTPException:
+            return json_error(404, "member_not_found")
+        return web.json_response({"ok": True})
 
     @routes.get("/api/guild/{guild_id}/applications/deliveries")
     @routes.get("/api/guilds/{guild_id}/applications/deliveries")

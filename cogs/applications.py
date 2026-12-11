@@ -33,6 +33,7 @@ from community_applications_store import (
     PAYMENT_REFERENCE_KEY,
     confirm_application_payment,
     rate_service_experience,
+    is_service_blocked,
     add_application_message,
     list_application_messages,
 )
@@ -354,6 +355,8 @@ class ApplicationServiceButton(discord.ui.Button):
             )
         if form.get("service", {}).get("availability") == "paused":
             return await interaction.response.send_message("الخدمة متوقفة مؤقتاً.", ephemeral=True)
+        if await is_service_blocked(interaction.guild_id, interaction.user.id):
+            return await interaction.response.send_message("لا يمكنك استخدام خدمات هذا السيرفر حالياً.", ephemeral=True)
         draft = await get_application_draft(interaction.guild_id, self.form_id, interaction.user.id)
         payment = form.get("service", {}).get("payment", {"method": "free"})
         if payment["method"] != "free":
@@ -773,6 +776,16 @@ class Applications(commands.Cog):
         await interaction.response.send_message(
             embed=catalog.embed(), view=catalog, ephemeral=True,
         )
+
+    @app_commands.command(name="service_search", description="البحث في خدمات السيرفر")
+    @app_commands.guild_only()
+    async def service_search(self, interaction: discord.Interaction, query: str) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        search = query.strip().casefold()[:100]
+        forms = await get_application_forms(interaction.guild_id, enabled_only=True)
+        matches = [form for form in forms if search in " ".join([form["name"], form.get("description",""), form.get("service",{}).get("category","")]).casefold()]
+        catalog = ApplicationFormsView(matches, guild_id=interaction.guild_id, user_id=interaction.user.id)
+        await interaction.edit_original_response(embed=catalog.embed(), view=catalog)
 
     @app_commands.command(name="service_rate", description="تقييم تجربتك بعد إغلاق الطلب")
     @app_commands.guild_only()

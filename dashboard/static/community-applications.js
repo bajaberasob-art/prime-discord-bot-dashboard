@@ -688,6 +688,12 @@
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),
       );
+      const serviceSearch = textInput("ابحث عن خدمة أو تصنيف");
+      serviceSearch.addEventListener("input", () => {
+        const query = serviceSearch.value.trim().toLowerCase();
+        const matches = forms.filter(form => [form.name, form.description, form.service?.category].join(" ").toLowerCase().includes(query));
+        formList.replaceChildren(...matches.map(buildFormCard));
+      });
       const publishChannel = el("select", { class: "prime-app-select", "aria-label": "قناة نشر مركز الخدمات" },
         el("option", { value: "", text: "اختر قناة النشر" }),
         ...channels.map(item => el("option", { value: item.id, text: "#" + item.name })),
@@ -716,6 +722,7 @@
         ),
         field("نشر لوحة Discord", publishChannel),
         publishPanel,
+        serviceSearch,
         formList,
       );
 
@@ -743,7 +750,24 @@
         queue,
       );
 
-      host.append(intro, metrics, deliveryPanel, el("div", { class: "prime-app-workspace" }, builder, formPanel), queuePanel);
+      const blacklist = el("details", { class: "prime-app-panel" }, el("summary", { text: "قائمة منع استخدام الخدمات" }));
+      const blockUser = textInput("معرّف عضو Discord", { maxlength: "20" });
+      const blockReason = textInput("سبب المنع (خاص بالإدارة)", { maxlength: "500" });
+      const blockList = el("div", { class: "prime-app-list" });
+      async function loadBlocks() {
+        const result = await api(endpoint + "/blacklist", {cache: "no-store"});
+        const data = await readJson(result, {});
+        if (!result.ok) return toast("تعذر تحميل قائمة المنع", "warn");
+        blockList.replaceChildren(...(data.members || []).map(item => el("div", {class:"prime-app-card"}, el("p",{text:item.user_id + " · " + item.reason}), actionButton("إلغاء المنع", "secondary", async () => { const response = await writeApi(endpoint + "/blacklist", {user_id:item.user_id, blocked:false}); if (!response.ok) return toast("تعذر إلغاء المنع","warn"); await loadBlocks(); }))));
+      }
+      blacklist.append(blockUser, blockReason, actionButton("منع العضو", "danger", async () => {
+        if (!confirm("منع العضو من تقديم طلبات جديدة؟")) return;
+        const response = await writeApi(endpoint + "/blacklist", {user_id:blockUser.value.trim(),reason:blockReason.value,blocked:true});
+        if (!response.ok) return toast("تعذر منع العضو","warn");
+        await loadBlocks();
+      }), blockList);
+      blacklist.addEventListener("toggle", () => { if (blacklist.open) loadBlocks().catch(() => toast("تعذر تحميل قائمة المنع","warn")); });
+      host.append(intro, metrics, deliveryPanel, blacklist, el("div", { class: "prime-app-workspace" }, builder, formPanel), queuePanel);
     }
 
     async function refresh(force = false) {

@@ -261,6 +261,17 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved["payment_confirmed_by"], 100)
         self.assertEqual(saved["status"], "approved")
 
+    async def test_blacklist_is_guild_scoped_and_blocks_submission(self) -> None:
+        from community_applications_store import set_service_block, is_service_blocked
+        form = await self.create_form()
+        await set_service_block(700, 123, 100, True, "سبب")
+        self.assertTrue(await is_service_blocked(700, 123))
+        self.assertFalse(await is_service_blocked(701, 123))
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(700, form["id"], 123, "member", {"experience": "yes"})
+        await set_service_block(700, 123, 100, False)
+        self.assertTrue(await submit_community_application(700, form["id"], 123, "member", {"experience": "yes"}))
+
     async def test_customer_rating_requires_owned_closed_request(self) -> None:
         from community_applications_store import rate_service_experience, get_service_analytics
         form = await self.create_form()

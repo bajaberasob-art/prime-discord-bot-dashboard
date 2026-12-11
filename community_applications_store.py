@@ -374,6 +374,13 @@ async def ensure_community_application_schema() -> None:
             )
         """)
         await db.execute("CREATE INDEX IF NOT EXISTS idx_service_delivery_queue ON community_service_deliveries(status, updated_at)")
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_service_blacklist (
+                guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, actor_id INTEGER NOT NULL,
+                reason TEXT NOT NULL DEFAULT '', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(guild_id,user_id)
+            )
+        """)
         # Additive reviewer workflow tables. Existing application rows remain intact.
         await db.execute("""
             CREATE TABLE IF NOT EXISTS community_application_scores (
@@ -675,6 +682,9 @@ async def submit_community_application(
             form = _decode_form(form_row)
             if not form:
                 raise ApplicationStoreError("نموذج التقديم غير متاح حالياً.")
+            async with db.execute("SELECT 1 FROM community_service_blacklist WHERE guild_id=? AND user_id=?", (int(guild_id), int(user_id))) as cursor:
+                if await cursor.fetchone():
+                    raise ApplicationStoreError("لا يمكنك استخدام خدمات هذا السيرفر حالياً.")
             if form["service"]["availability"] != "open":
                 raise ApplicationStoreError("الخدمة متوقفة مؤقتاً.")
             if form["service"]["capacity"]:
@@ -1384,3 +1394,26 @@ async def reset_service_delivery(guild_id, delivery_id):
         await cursor.close()
         await db.commit()
     return changed
+
+
+async def is_service_blocked(guild_id, user_id):
+    async with connect() as db:
+        async with db.execute("SELECT 1 FROM community_service_blacklist WHERE guild_id=? AND user_id=?", (int(guild_id), int(user_id))) as cursor:
+            return bool(await cursor.fetchone())
+
+
+async def set_service_block(guild_id, user_id, actor_id, blocked, reason=""):
+    async with connect() as db:
+        if blocked:
+            await db.execute("""INSERT INTO community_service_blacklist(guild_id,user_id,actor_id,reason)
+                VALUES(?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET actor_id=excluded.actor_id,reason=excluded.reason""",
+                (int(guild_id), int(user_id), int(actor_id), str(reason)[:500]))
+        else:
+            await db.execute("DELETE FROM community_service_blacklist WHERE guild_id=? AND user_id=?", (int(guild_id), int(user_id)))
+        await db.commit()
+
+
+async def list_service_blocks(guild_id):
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute("SELECT * FROM community_service_blacklist WHERE guild_id=? ORDER BY created_at DESC LIMIT 100", (int(guild_id),)) as cursor:
+            return [dict(row) for row in await cursor.fetchall()]
