@@ -397,13 +397,14 @@
   }
   async function writeApi(url, body, retry = true) {
     try {
+      const multipart = body instanceof FormData;
       const options = {
         method: "POST",
         headers: {
-          "Content-Type": "application/json",
+          ...(multipart ? {} : {"Content-Type": "application/json"}),
           "X-CSRF-Token": state.session.csrf,
         },
-        body: JSON.stringify(body),
+        body: multipart ? body : JSON.stringify(body),
       };
       let response = await api(url, options);
       if (response.status === 403 && retry) {

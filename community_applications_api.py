@@ -1,6 +1,7 @@
 """Authenticated dashboard API for PRIME community application forms."""
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
@@ -10,6 +11,7 @@ from typing import Any, Callable
 import discord
 from aiohttp import web
 
+from application_service_media import MAX_MEDIA_BYTES, validate_image, store_image, verify_asset_refs, attach_service_images
 from application_role_expiry import safe_subscription_role
 from application_ticket_actions import configured_ticket_categories
 from application_event_embeds import publish_service_event, send_service_decision_dm, build_service_event_embed
@@ -43,6 +45,7 @@ from community_applications_store import (
     register_approval_vote,
     retry_ticket_action,
     retry_role_expiry,
+    load_service_media,
     claim_application_for_reviewer,
     resolve_service_appeal,
     record_external_refund,
@@ -130,6 +133,40 @@ def register_community_application_routes(
     logger: logging.Logger,
     ai_session_getter: Callable[[], Any] | None = None,
 ) -> None:
+    @routes.post("/api/guild/{guild_id}/applications/media")
+    @routes.post("/api/guilds/{guild_id}/applications/media")
+    async def applications_media_upload(req):
+        _, guild = await authorize(req, write=True)
+        if req.content_type != "multipart/form-data":
+            return json_error(415,"multipart_required")
+        try:
+            part=await (await req.multipart()).next()
+            if part is None or part.name!="file" or not part.filename:
+                return json_error(400,"missing_image")
+            data=bytearray()
+            while chunk:=await part.read_chunk(size=64*1024):
+                data.extend(chunk)
+                if len(data)>MAX_MEDIA_BYTES:
+                    return json_error(413,"image_too_large")
+            raw=bytes(data)
+            mime=await asyncio.to_thread(validate_image,raw)
+            ref=await store_image(guild.id,raw,mime)
+            return web.json_response({"ok":True,"asset":ref,"mime":mime})
+        except (ApplicationStoreError,ValueError) as error:
+            return json_error(400,"validation",fields={"file":str(error)})
+
+    @routes.get("/api/guild/{guild_id}/applications/media/{asset_id}")
+    @routes.get("/api/guilds/{guild_id}/applications/media/{asset_id}")
+    async def applications_media_get(req):
+        _, guild=await authorize(req)
+        asset_id=req.match_info["asset_id"]
+        if len(asset_id)!=64 or any(c not in "0123456789abcdef" for c in asset_id):
+            return json_error(404,"asset_not_found")
+        asset=await load_service_media(guild.id,asset_id)
+        if not asset:
+            return json_error(404,"asset_not_found")
+        return web.Response(body=asset["data"],content_type=asset["mime"],headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+
     @routes.post("/api/guild/{guild_id}/applications/embed-test")
     @routes.post("/api/guilds/{guild_id}/applications/embed-test")
     async def applications_embed_test(req):
@@ -141,7 +178,8 @@ def register_community_application_routes(
             member = guild.get_member(int(session["id"])) or await guild.fetch_member(int(session["id"]))
             sample = {"id": 123, "user_id": member.id, "form_name": "PRIME Test"}
             embed = build_service_event_embed(config, sample, "رسالة تجريبية", score=5)
-            await member.send(content="معاينة تجريبية خاصة", embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            files=await attach_service_images(guild.id,config,embed)
+            await member.send(content="معاينة تجريبية خاصة", embed=embed, files=files, allowed_mentions=discord.AllowedMentions.none())
         except (ValueError, TypeError, KeyError, ApplicationStoreError):
             return json_error(400, "invalid_template")
         except discord.HTTPException:
@@ -253,6 +291,7 @@ def register_community_application_routes(
 
         try:
             _validate_event_channels(guild, body.get("service"), bot_member)
+            await verify_asset_refs(guild.id,normalize_service_metadata(body.get("service"))["notifications"])
             if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
                 raise ApplicationStoreError("اختر رتبة اشتراك غير إدارية وقابلة للإدارة بواسطة PRIME.")
             ticket_key = normalize_service_metadata(body.get("service"))["ticket_category"]
@@ -330,6 +369,7 @@ def register_community_application_routes(
 
         try:
             _validate_event_channels(guild, body.get("service"), bot_member)
+            await verify_asset_refs(guild.id,normalize_service_metadata(body.get("service"))["notifications"])
             if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
                 raise ApplicationStoreError("اختر رتبة اشتراك غير إدارية وقابلة للإدارة بواسطة PRIME.")
             ticket_key = normalize_service_metadata(body.get("service"))["ticket_category"]

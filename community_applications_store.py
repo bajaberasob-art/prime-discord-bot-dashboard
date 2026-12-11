@@ -122,7 +122,7 @@ def normalize_event_notifications(raw: Any = None) -> dict[str, Any]:
         config["color"] = color
         for field in ("thumbnail", "image"):
             url = str(value.get(field) or "").strip()
-            if url:
+            if url and not re.fullmatch(r"prime-asset:[0-9a-f]{64}", url):
                 parsed = urlsplit(url)
                 if len(url) > 500 or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
                     raise ApplicationStoreError("رابط الصورة يجب أن يكون HTTPS صالحاً.")
@@ -455,6 +455,13 @@ async def ensure_community_application_schema() -> None:
                 resolved_at TIMESTAMP,
                 PRIMARY KEY(guild_id, application_id),
                 FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_service_media (
+                guild_id INTEGER NOT NULL, asset_id TEXT NOT NULL, mime TEXT NOT NULL,
+                data BLOB NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(guild_id,asset_id)
             )
         """)
         # Additive reviewer workflow tables. Existing application rows remain intact.
@@ -1729,3 +1736,26 @@ async def retry_role_expiry(guild_id, application_id):
         await cursor.close()
         await db.commit()
     return changed
+
+
+async def save_service_media(guild_id, asset_id, mime, data):
+    async with connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("SELECT 1 FROM community_service_media WHERE guild_id=? AND asset_id=?", (guild_id,asset_id)) as cursor:
+            if await cursor.fetchone():
+                await db.rollback()
+                return
+        async with db.execute("SELECT COUNT(*),COALESCE(SUM(length(data)),0) FROM community_service_media WHERE guild_id=?", (guild_id,)) as cursor:
+            count, size = await cursor.fetchone()
+        if count >= 100 or size+len(data)>64*1024*1024:
+            await db.rollback()
+            raise ApplicationStoreError("تم بلوغ مساحة تخزين صور الخدمات.")
+        await db.execute("INSERT INTO community_service_media(guild_id,asset_id,mime,data) VALUES(?,?,?,?)", (guild_id,asset_id,mime,data))
+        await db.commit()
+
+
+async def load_service_media(guild_id, asset_id):
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute("SELECT mime,data FROM community_service_media WHERE guild_id=? AND asset_id=?", (guild_id,asset_id)) as cursor:
+            row = await cursor.fetchone()
+    return dict(row) if row else None

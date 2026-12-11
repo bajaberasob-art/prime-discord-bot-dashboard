@@ -556,8 +556,19 @@
         const description = el("textarea", { class: "prime-app-textarea", maxlength: "2000", rows: "4" });
         const color = el("input", { type: "color", value: defaults[3] });
         const footer = textInput("تذييل الرسالة", { maxlength: "200" });
-        const thumbnail = textInput("رابط الصورة المصغرة HTTPS", { maxlength: "500" });
-        const image = textInput("رابط صورة البانر HTTPS", { maxlength: "500" });
+        const thumbnail = textInput("رابط الصورة المصغرة HTTPS أو صورة مرفوعة", { maxlength: "500" });
+        const image = textInput("رابط صورة البانر HTTPS أو صورة مرفوعة", { maxlength: "500" });
+        const uploadControl = (target) => {
+          const input=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp,image/gif",class:"prime-app-input"});
+          const upload=actionButton("رفع صورة / GIF","secondary",async()=>{
+            const file=input.files?.[0];
+            if(!file||file.size>4*1024*1024)return toast("اختر صورة حتى 4MB","warn");
+            upload.disabled=true;
+            try { const data=new FormData();data.append("file",file,file.name);const response=await writeApi(endpoint+"/media",data);const result=await readJson(response,{});if(!response.ok||!result.asset)return toast("تعذر رفع الصورة","warn");target.value=result.asset;update();toast("تم رفع الصورة وحفظها","success"); }
+            catch(_){toast("تعذر رفع الصورة","warn");}finally{upload.disabled=false;}
+          });
+          return el("div",{},input,upload);
+        };
         const preview = el("div", { class: "prime-app-card", "aria-live": "polite" });
         const fieldRows = el("textarea", { class: "prime-app-textarea", rows: "3", placeholder: "عنوان | قيمة | inline (اختياري) — سطر لكل حقل" });
         const controls = { channel_id: channel, title, description, color, footer, thumbnail, image };
@@ -565,14 +576,16 @@
         const update = () => {
           const example = text => text.replace(/\{(member|service|request_id|event|score)\}/g, (_, token) => ({member: "@Member", service: name.value || "خدمة برايم", request_id: "123", event: defaults[0], score: "5"})[token]);
           preview.style.borderInlineStart = "4px solid " + color.value;
-          preview.replaceChildren(el("strong", { text: example(title.value) }), el("p", { text: example(description.value), style: "white-space:pre-wrap" }), el("small", { text: example(footer.value) }));
+          const previewImage = (value, width) => /^prime-asset:[0-9a-f]{64}$/.test(value) ? el("img", {src:endpoint+"/media/"+value.slice(12),alt:"صورة مرفوعة",style:"max-width:"+width+";max-height:220px;object-fit:contain"}) : null;
+          preview.replaceChildren(...[el("strong", { text: example(title.value) }), previewImage(thumbnail.value,"80px"), el("p", { text: example(description.value), style: "white-space:pre-wrap" }), ...readFields().map(item=>el("p",{text:example(item.name||"")+": "+example(item.value||"")})), previewImage(image.value,"100%"), el("small", { text: example(footer.value) })].filter(Boolean));
         };
         Object.values(controls).forEach(control => control.addEventListener("input", update));
+        fieldRows.addEventListener("input",update);
         name.addEventListener("input", update);
         eventEditors[key] = { controls, update, readFields, fieldRows };
         eventPanel.append(el("details", { class: "prime-app-workflow" }, el("summary", { text: defaults[0] }),
           key.startsWith("dm_") ? null : field("قناة الإرسال", channel), field("العنوان", title), field("الوصف", description),
-          field("اللون", color), field("التذييل", footer), field("الصورة المصغرة", thumbnail), field("البانر", image), field("حقول إضافية (حتى 8)", fieldRows), preview,
+          field("اللون", color), field("التذييل", footer), field("الصورة المصغرة", thumbnail), uploadControl(thumbnail), field("البانر", image), uploadControl(image), field("حقول إضافية (حتى 8)", fieldRows), preview,
           actionButton("إرسال تجربة إلى الخاص", "secondary", async () => {
             try {
               const config = {...Object.fromEntries(Object.entries(controls).map(([field, control]) => [field, control.value])), fields: readFields()};

@@ -310,6 +310,26 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await claim_application_for_reviewer(700, app["id"], 100))
         self.assertFalse(await claim_application_for_reviewer(700, app["id"], 101))
 
+    async def test_service_media_is_guild_scoped_and_attached(self) -> None:
+        import io
+        import discord
+        from PIL import Image
+        from application_service_media import validate_image, store_image, attach_service_images
+        from community_applications_store import load_service_media
+        data=io.BytesIO()
+        Image.new("RGB",(16,16),"blue").save(data,format="PNG")
+        raw=data.getvalue()
+        asset=await store_image(700,raw,validate_image(raw))
+        self.assertIsNone(await load_service_media(701,asset.split(":")[1]))
+        embed=discord.Embed(title="test")
+        files=await attach_service_images(700,{"image":asset,"thumbnail":asset},embed)
+        self.assertEqual(len(files),1)
+        self.assertTrue(embed.image.url.startswith("attachment://"))
+        for file in files:
+            file.close()
+        with self.assertRaises(ApplicationStoreError):
+            validate_image(b"not an image")
+
     async def test_subscription_expiry_only_tracks_roles_added_by_prime(self) -> None:
         from community_applications_store import confirm_application_payment, PAYMENT_REFERENCE_KEY, service_payment_quote
         service={"payment":{"method":"manual","amount":"10","currency":"SAR","instructions":"Pay externally"},"duration_days":30}

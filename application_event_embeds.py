@@ -5,6 +5,7 @@ import logging
 import re
 
 import discord
+from application_service_media import attach_service_images
 
 from community_applications_store import (get_application_form, get_community_application, enqueue_service_delivery,
     claim_service_delivery, finish_service_delivery, list_service_deliveries)
@@ -34,9 +35,9 @@ def build_service_event_embed(config, application, event, *, score=None):
         embed.add_field(name=render(field["name"], 100), value=render(field["value"], 250), inline=field["inline"])
     if config.get("footer"):
         embed.set_footer(text=render(config["footer"], 2048))
-    if config.get("thumbnail"):
+    if config.get("thumbnail") and not config["thumbnail"].startswith("prime-asset:"):
         embed.set_thumbnail(url=config["thumbnail"])
-    if config.get("image"):
+    if config.get("image") and not config["image"].startswith("prime-asset:"):
         embed.set_image(url=config["image"])
     return embed
 
@@ -77,10 +78,14 @@ async def deliver_service_event(guild, delivery_id):
             error = "missing_permissions"
             return False
         embed = build_service_event_embed(config, application, row["event"], score=row["score"])
+        files=await attach_service_images(guild.id, config, embed)
+        if files and not permissions.attach_files:
+            error="missing_attach_files"
+            return False
         # Unknown transport outcomes are not retried: a message may already exist.
         status = "uncertain"
         try:
-            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            await channel.send(embed=embed, files=files, allowed_mentions=discord.AllowedMentions.none())
         except (discord.Forbidden, discord.NotFound):
             status, error = "retry", "discord_permission_or_channel"
             return False
@@ -120,5 +125,6 @@ async def send_service_decision_dm(guild, application, member, decision):
     settings = form.get("service", {}).get("notifications", {}) if form else {}
     kind = "dm_approved" if decision == "approved" else "dm_rejected"
     config = settings.get(kind) or normalize_event_notifications()[kind]
-    await member.send(embed=build_service_event_embed(config, application, decision),
-                      allowed_mentions=discord.AllowedMentions.none())
+    embed=build_service_event_embed(config, application, decision)
+    files=await attach_service_images(guild.id,config,embed)
+    await member.send(embed=embed,files=files,allowed_mentions=discord.AllowedMentions.none())
