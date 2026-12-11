@@ -32,6 +32,7 @@ from cogs.card_generator import generate_xo_game_card
 logger = logging.getLogger("PrimeGamesCog")
 
 _GAME_TITLES = {
+    "crystal": "💎 PRIME · صراع الكريستال",
     "xo": "🎮 PRIME · XO",
     "connect4": "🔴 PRIME · أربعة على التوالي",
     "rps": "🪨 PRIME · حجر ورقة مقص",
@@ -66,7 +67,14 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
     description = ""
     color = 0x7C3AED
 
-    if game_key == "xo":
+    if game_key == "crystal":
+        scores = state.get("scores", {})
+        description = "اختر بلورة من اللوحة. كل بلورة مجاورة تملكها تضيف نقطة إضافية.\\n".replace("\\n","\n")
+        description += "\n".join(f"<@{uid}>: **{scores.get(str(uid),0)}** نقطة" for uid in players)
+        description += f"\nالحركات: {state.get('moves',0)}/{state.get('max_moves',0)}"
+        if status == "active":
+            description += f"\nالدور: <@{session.get('current_player_id')}>"
+    elif game_key == "xo":
         board = state.get("board") or [None] * 9
         description = f"❎ **X:** <@{players[0]}>\n⭕ **O:** <@{players[1]}>\n\n"
         description += "اضغط المربع الذي تريد اللعب فيه. لا يمكن تغيير حركة بعد تسجيلها."
@@ -405,7 +413,16 @@ class GameBoardView(discord.ui.View):
         state = session.get("state") or {}
         terminal = session.get("status") != "active"
 
-        if self.game_key == "xo":
+        if self.game_key == "crystal":
+            for index,owner in enumerate(state.get("owners", [])):
+                button = discord.ui.Button(
+                    label=f"{index+1} · {state['values'][index]}",
+                    style=discord.ButtonStyle.secondary if owner is None else discord.ButtonStyle.primary,
+                    row=index//4,disabled=terminal or owner is not None,
+                    custom_id=f"primegame:crystal:{self.session_id}:{session['version']}:{index}")
+                button.callback = self._move({"index":index,"expected_version":session["version"]})
+                self.add_item(button)
+        elif self.game_key == "xo":
             board = state.get("board") or [None] * 9
             for index, value in enumerate(board):
                 label = str(value) if value else str(index + 1)
@@ -590,6 +607,7 @@ class GameBoardView(discord.ui.View):
                     "game_expired": f"انتهت صلاحية اللعبة بعد {GAME_SESSION_MAX_IDLE_HOURS} ساعة من عدم النشاط. ابدأ مباراة جديدة.",
                     "not_a_player": "أنت لست أحد لاعبي هذه المباراة.",
                     "not_your_turn": "انتظر دور اللاعب الآخر.",
+                    "stale_game_state": "اللوحة تغيّرت، اختر من اللوحة المحدّثة.",
                     "square_taken": "هذا المربع محجوز؛ اختر مربعًا آخر.",
                     "invalid_square": "المربع المحدد غير صالح.",
                     "invalid_game_state": "تعذر التحقق من حالة المباراة.",
@@ -1013,6 +1031,11 @@ class Games(commands.Cog):
     @app_commands.guild_only()
     async def word(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "word")
+
+    @game.command(name="crystal", description="أنشئ غرفة صراع الكريستال حتى ستة لاعبين")
+    @app_commands.guild_only()
+    async def crystal(self, interaction: discord.Interaction) -> None:
+        await self._open_room(interaction, "crystal")
 
     @game.command(name="list", description="فتح منصة ألعاب PRIME التفاعلية")
     async def list_games(self, interaction: discord.Interaction) -> None:

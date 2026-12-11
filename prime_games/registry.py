@@ -591,3 +591,12 @@ registry.register(GameDefinition(
     key="word", name="فكّ الكلمة", min_players=2, max_players=2,
     reward_coins=15, initial_state=_initial_word_state, reduce_action=_reduce_word_action,
 ))
+
+
+# Arcade expansion: standalone reducers share the existing persistence/wallet.
+from prime_games.crystal_clash import initial_state as _initial_crystal, reduce_action as _reduce_crystal
+
+registry.register(GameDefinition(
+    key="crystal", name="صراع الكريستال", min_players=2, max_players=6,
+    reward_coins=20, initial_state=_initial_crystal, reduce_action=_reduce_crystal,
+))

@@ -295,6 +295,9 @@ async def apply_action(
             await db.commit()
             return _failure("game_expired")
 
+        if "expected_version" in action and action["expected_version"] != session["version"]:
+            await db.rollback()
+            return _failure("stale_game_state")
         players = session["players"]
         if int(actor_id) not in players:
             await db.rollback()

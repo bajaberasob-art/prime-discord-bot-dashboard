@@ -27,7 +27,7 @@ _CATEGORIES = {
         "label": "المواجهات والتكتيك",
         "emoji": "⚔️",
         "description": "ألعاب المواجهة والتخطيط وردة الفعل.",
-        "keys": {"xo", "connect4", "rps", "dice"},
+        "keys": {"xo", "connect4", "rps", "dice", "crystal"},
     },
     "mind": {
         "label": "الذكاء والتركيز",
@@ -38,6 +38,7 @@ _CATEGORIES = {
 }
 
 _GAME_DESCRIPTIONS = {
+    "crystal": "استحوذ على البلورات واربط مربعاتك لجمع نقاط إضافية.",
     "xo": "لوحة XO تكتيكية بحركات متجددة.",
     "connect4": "أسقط الرموز ووصل أربعة قبل خصمك.",
     "rps": "اختيارات سرية ومواجهة على عدة جولات.",
@@ -75,7 +76,7 @@ def build_portal_embed(category: str = "all", game_key: str | None = None) -> di
         title="PRIME ARCADE",
         description=(
             "منصة ألعاب PRIME التفاعلية\n"
-            "اختر التصنيف واللعبة، ثم حدّد خصمك وابدأ المواجهة.\n\n"
+            "اختر اللعبة وأنشئ غرفة عامة، أو حدّد خصمك لمبارزة مباشرة.\n\n"
             f"**{category_info['emoji']} {category_info['label']}**"
             f"\n{category_info['description']}"
         ),
@@ -97,6 +98,7 @@ def build_portal_embed(category: str = "all", game_key: str | None = None) -> di
         value="اختر اللعبة والخصم من القوائم، ثم اضغط **ابدأ المباراة**.",
         inline=False,
     )
+    embed.add_field(name="🎲 ألعاب جماعية إضافية", value="/mafia · /musical_chairs · /uno_visual · /roulette_royale · /bank_heist · /blind_vaults · /connect4_power · /buckshot",inline=False)
     embed.set_image(url="attachment://prime-arcade-portal.png")
     embed.set_footer(
         text=f"PRIME ARCADE • {len(registry.all())} ألعاب مسجلة • الجلسات والمكافآت تستخدم أنظمة PRIME الحالية"
