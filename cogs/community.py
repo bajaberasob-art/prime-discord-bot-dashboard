@@ -1178,7 +1178,7 @@ class Community(commands.Cog):
                     if not closed:
                         continue
 
-                    text += f"\\n\\nClose reason: {reason}"
+                    text += f"\n\nClose reason: {reason}"
                     content_html = content_html.replace(
                         "</body></html>",
                         f"<hr><p><strong>سبب الإغلاق:</strong> {html.escape(reason)}</p></body></html>",
@@ -1215,7 +1215,7 @@ class Community(commands.Cog):
                     if member is not None:
                         try:
                             await member.send(
-                                f"أُغلقت تذكرتك رقم #{closed['id']} تلقائياً لعدم وصول رد خلال {idle_minutes} دقيقة.\\n"
+                                f"أُغلقت تذكرتك رقم #{closed['id']} تلقائياً لعدم وصول رد خلال {idle_minutes} دقيقة.\n"
                                 "أرفقنا نسخة من المحادثة:",
                                 files=[
                                     discord.File(
