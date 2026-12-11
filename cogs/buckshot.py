@@ -395,9 +395,10 @@ class Buckshot(commands.Cog):
             results = await asyncio.gather(*(get_circular_avatar(p.member,70,session=getattr(self.bot,"session",None),timeout=2.0) for p in game.players),return_exceptions=True)
             game.avatars = {p.user_id:a for p,a in zip(game.players,results) if isinstance(a,Image.Image)}
             file = await asyncio.to_thread(game._render)
+            embed=game._embed("استعدوا.");embed.set_image(url=f"attachment://{file.filename}")
             try:
                 game.message = await start_interaction.followup.send(
-                    "🔴 بدأت المواجهة التكتيكية!", embed=game._embed("استعدوا."),
+                    "🔴 بدأت المواجهة التكتيكية!", embed=embed,
                     file=file, wait=True,
                 )
             finally:
