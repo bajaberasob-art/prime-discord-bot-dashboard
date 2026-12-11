@@ -1753,7 +1753,7 @@ async def queue_overdue_service_alerts():
                 VALUES(?,?,'operations','تجاوز الوقت المستهدف للمراجعة')""", (row["guild_id"],row["id"]))
             await db.execute("UPDATE community_applications SET sla_alerted_at=CURRENT_TIMESTAMP WHERE guild_id=? AND id=?", (row["guild_id"],row["id"]))
         await db.commit()
-    return len(rows)
+    return changed_steps if application_id is not None else len(rows)
 
 
 async def cancel_free_application(guild_id, application_id, user_id):
@@ -2004,6 +2004,7 @@ async def advance_approval_automation(guild_id=None, application_id=None):
               AND (? IS NULL OR p.guild_id=?) AND (? IS NULL OR p.application_id=?)
             ORDER BY p.updated_at,p.application_id LIMIT 100""", (guild_id,guild_id,application_id,application_id)) as cursor:
             rows=await cursor.fetchall()
+        changed_steps = 0
         for row in rows:
             status,delivery_id=row["status"],row["delivery_id"]
             if row["kind"]=="ticket":
@@ -2024,6 +2025,7 @@ async def advance_approval_automation(guild_id=None, application_id=None):
                 else:
                     status={"sent":"done","skipped":"skipped","uncertain":"uncertain"}.get(delivery["status"],"waiting")
             if status!=row["status"] or delivery_id!=row["delivery_id"]:
+                changed_steps += 1
                 await db.execute("""UPDATE community_service_automation_steps SET status=?,delivery_id=?,updated_at=CURRENT_TIMESTAMP
                     WHERE guild_id=? AND application_id=? AND position=?""",(status,delivery_id,row["guild_id"],row["application_id"],row["position"]))
         # Manual retries do not replay other steps, but their eventual outcome is reflected.
