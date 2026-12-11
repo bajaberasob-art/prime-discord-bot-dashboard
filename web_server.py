@@ -7332,6 +7332,14 @@ async def start_web_server(bot):
         authorize=authorize,
         json_error=json_error,
     )
+    import guild_templates
+    guild_templates.register_routes(
+        routes,
+        authorize=authorize,
+        read_json_body=read_json_body,
+        json_error=json_error,
+    )
+    await guild_templates.ensure_schema()
     from profile_store_admin import register_profile_store_admin_routes
     register_profile_store_admin_routes(routes, authorize, read_json_body)
     from profile_store_public import register_profile_store_public_routes
