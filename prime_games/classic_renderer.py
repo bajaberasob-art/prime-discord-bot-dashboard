@@ -49,7 +49,7 @@ async def render_classic_game(
         )
 
     avatars = await asyncio.gather(*(load_avatar(user_id) for user_id in players))
-    if key in {"xo", "connect4", "memory"}:
+    if key in {"xo", "connect4", "memory", "dice", "rps", "quiz", "word"}:
         from prime_games.eclipse_boards import RENDERERS
         return await asyncio.to_thread(RENDERERS[key], session, names, avatars)
     if key in {"math","sequence","color"}:
