@@ -21,12 +21,22 @@
     );
     const refresh = make("button", "prime-control-refresh", "تحديث البيانات");
     refresh.type = "button";
-    heading.append(refresh);
+    const slaLabel = make("label", "prime-control-disclaimer", "مهلة أول رد ");
+    const slaSelect = make("select", "");
+    [15, 30, 60, 120, 240].forEach(minutes => {
+      const option = make("option", "", minutes + " دقيقة");
+      option.value = String(minutes);
+      slaSelect.append(option);
+    });
+    slaSelect.value = "60";
+    slaLabel.append(slaSelect);
+    heading.append(slaLabel, refresh);
+    const health = make("p", "prime-control-disclaimer");
     const grid = make("div", "prime-control-grid");
     const activity = make("div", "prime-control-activity");
     const staffPanel = make("section", "prime-control-staff");
     const templatesPanel = make("section", "prime-control-templates");
-    panel.append(heading, grid, activity, staffPanel, templatesPanel);
+    panel.append(heading, health, grid, activity, staffPanel, templatesPanel);
     host.replaceChildren(panel);
 
     const card = (label, value, detail) => {
@@ -117,18 +127,24 @@
       });
     };
     const load = async () => {
+      if (refresh.disabled || disposed) return;
       refresh.disabled = true;
+      slaSelect.disabled = true;
       refresh.textContent = "جارٍ التحديث…";
       grid.replaceChildren(make("p", "prime-control-loading", "يتم جمع بيانات الأنظمة…"));
       try {
         const [response, templatesResponse] = await Promise.all([
-          api(base + "/control-center", { cache: "no-store", signal: abort.signal }),
+          api(base + "/control-center?sla_minutes=" + encodeURIComponent(slaSelect.value), { cache: "no-store", signal: abort.signal }),
           api(base + "/templates", { cache: "no-store", signal: abort.signal }),
         ]);
         const data = await readJson(response, {});
         const templatesData = templatesResponse.ok ? await readJson(templatesResponse, {}) : { templates: [] };
         if (!response.ok) throw new Error(data.error || "تعذر تحميل مركز الإدارة");
         if (disposed) return;
+        const unavailable = data.unavailable_components || [];
+        health.textContent = unavailable.length
+          ? "تنبيه: بعض الأنظمة لم تستجب (" + unavailable.join("، ") + "). الأرقام الخاصة بها غير مؤكدة."
+          : "تم تحديث البيانات • مهلة SLA للعرض فقط ولا تغيّر إعدادات السيرفر.";
         const tickets = data.tickets || {};
         const apps = data.applications || {};
         const reports = data.reports || {};
@@ -157,7 +173,7 @@
           const section = make("section", "prime-control-list");
           section.append(make("h3", "", title));
           if (!rows.length) section.append(make("p", "prime-control-empty", "لا توجد سجلات حديثة."));
-          rows.slice(0, 5).forEach(item => section.append(make("p", "prime-control-row", format(item))));
+          rows.slice(0, title === "تذاكر تنتظر أول رد" ? 10 : 5).forEach(item => section.append(make("p", "prime-control-row", format(item))));
           activity.append(section);
         });
         staffPanel.replaceChildren(
@@ -189,11 +205,13 @@
       } finally {
         if (!disposed) {
           refresh.disabled = false;
+          slaSelect.disabled = false;
           refresh.textContent = "تحديث البيانات";
         }
       }
     };
     refresh.addEventListener("click", load);
+    slaSelect.addEventListener("change", load);
     void load();
     return () => { disposed = true; abort.abort(); };
   }
