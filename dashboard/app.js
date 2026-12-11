@@ -830,6 +830,55 @@
     renderMatches();
     input.focus();
   }
+  const navPaths = {
+    overview: "M3 10 12 3 21 10V21H15V14H9V21H3Z",
+    controlCenter: "M3 3H10V13H3ZM14 3H21V9H14ZM3 17H10V21H3ZM14 13H21V21H14Z",
+    reputation: "M12 2 15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z",
+    tickets: "M3 5H21V9A3 3 0 0 0 21 15V19H3V15A3 3 0 0 0 3 9ZM14 8V10M14 14V16",
+    gaming: "M8 6H16Q20 6 21 13T17 18L15 16H9L7 18Q2 21 3 13T8 6ZM6 11H10M8 9V13M15 12H15.2M18 10H18.2",
+    subscriptions: "M2 5H22V19H2ZM2 10H22M6 15H10",
+    clan: "M3 6 8 11 12 4 16 11 21 6 19 17H5ZM6 21H18",
+    broadcast: "M9 8 16 12 9 16ZM5 6Q0 12 5 18M19 6Q24 12 19 18",
+    announcements: "M3 9H8L20 4V18L8 14H3ZM6 14 8 21H11L10 15M8 9V14",
+    interactiveInfo: "M3 3H20V10M3 3V18H9M11 11 21 15 17 17 15 21Z",
+    tempVoice: "M8 11V6A4 4 0 0 1 16 6V11A4 4 0 0 1 8 11ZM4 11A8 8 0 0 0 20 11M12 19V22",
+    commands: "M3 4H21V20H3ZM7 9 10 12 7 15M13 15H17",
+    onboarding: "M6 7A4 4 0 1 0 14 7A4 4 0 1 0 6 7M2 21Q3 11 16 16M19 7V13M16 10H22",
+    security: "M12 2 21 6Q21 18 12 22Q3 18 3 6ZM8 12 11 15 16 9",
+    moderation: "M2 12Q12 -3 22 12Q12 27 2 12ZM9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12",
+    analytics: "M4 3V20H21M9 16V11M14 16V5M19 16V8",
+    leveling: "M4 12 12 5 20 12M4 19 12 12 20 19",
+    economy: "M3 7A9 4 0 1 0 21 7A9 4 0 1 0 3 7V17A9 4 0 0 0 21 17V7M3 12A9 4 0 0 0 21 12",
+    community: "M4 8A4 4 0 1 0 12 8A4 4 0 1 0 4 8M2 20Q8 9 15 20M16 4Q23 8 16 12M17 15Q21 16 22 20",
+    applications: "M8 5H4V22H20V5H16M8 3H16V7H8ZM8 12H16M8 17H13",
+    ai: "M10 3Q11 12 19 13Q11 14 10 22Q9 14 2 13Q9 12 10 3ZM19 2V8M16 5H22",
+    talk: "M3 4H21V17H10L4 21V17H3ZM8 9H16M8 13H13",
+    appearance: "M2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12M12 2V22M16 8V16",
+    settings: "M3 7H7M11 7H21M3 17H13M17 17H21M7 5H11V9H7ZM13 15H17V19H13Z",
+    backup: "M12 3V15M7 10 12 15 17 10M3 15V21H21V15",
+    system: "M2 12H7L10 4 14 20 17 12H22",
+  };
+  function navGlyph(view, fallback) {
+    const icon = el("span", { class: "nav-icon", "aria-hidden": "true" });
+    if (!navPaths[view]) {
+      icon.textContent = fallback;
+      return icon;
+    }
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "19");
+    svg.setAttribute("height", "19");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("stroke-linecap", "round");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", navPaths[view]);
+    svg.append(path);
+    icon.append(svg);
+    return icon;
+  }
   function navButton(view) {
     const meta = viewLabels[view];
     return el(
@@ -841,7 +890,7 @@
         "aria-current": state.activeView === view ? "page" : "false",
         onClick: () => navigateView(view),
       },
-      el("span", { class: "nav-icon", text: meta.icon, "aria-hidden": "true" }),
+      navGlyph(view, meta.icon),
       el("span", { class: "nav-copy" }, el("b", { text: meta.label }), el("small", { text: meta.hint })),
     );
   }
@@ -10914,6 +10963,18 @@
       main.append(n);
     }
     const view = state.activeView;
+    // Animate only section changes. Keep form redraws still.
+    if (main.dataset.primeSection !== view) {
+      main.dataset.primeSection = view;
+      if (main.animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        main.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 210, easing: "ease-out" });
+        queueMicrotask(() => {
+          const heading = main.querySelector(".section-intro, h1");
+          heading?.animate([{ translate: "0 7px" }, { translate: "0 0" }],
+            { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" });
+        });
+      }
+    }
     document.body.classList.toggle("leveling-route", view === "leveling");
     if (view === "overview") main.append(enhancedOverviewView());
     else if (view === "controlCenter") {
