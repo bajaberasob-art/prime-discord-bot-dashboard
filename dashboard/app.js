@@ -10920,7 +10920,7 @@
       main.append(host);
       if (!state.guild) host.append(el("div", { class: "notice", text: "اختر سيرفرًا لفتح مركز الإدارة." }));
       else if (!window.PrimeAdminCenter?.mount) host.append(el("div", { class: "notice", text: "تعذر تحميل مركز الإدارة." }));
-      else state.adminCenterCleanup = window.PrimeAdminCenter.mount(host, { guildId: String(state.guild.id), api, readJson });
+      else state.adminCenterCleanup = window.PrimeAdminCenter.mount(host, { guildId: String(state.guild.id), api, writeApi, readJson, toast });
     }
     else if (view === "reputation") {
       const host = el("section", { id: "view-member-reputation" });
