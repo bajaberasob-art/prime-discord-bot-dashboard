@@ -14,6 +14,8 @@ async def ensure_settings_table(db):
         )""")
     from prime_games.game_catalog import ensure_catalog_schema
     await ensure_catalog_schema(db)
+    from prime_games.studio import ensure_studio_schema
+    await ensure_studio_schema(db)
 
 
 async def is_enabled(db,guild_id,game_key):
