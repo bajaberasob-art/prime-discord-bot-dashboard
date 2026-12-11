@@ -112,6 +112,10 @@ def build_portal_embed(category: str = "all", game_key: str | None = None) -> di
 
 def render_arcade_banner() -> discord.File:
     """Render a polished 1200×520 portal artwork without remote image dependencies."""
+    from prime_games.banner_assets import banner_file
+    approved = banner_file("hero", "prime-arcade-portal.png")
+    if approved is not None:
+        return approved
     width, height = 1200, 520
     image = Image.new("RGB", (width, height), "#080B16")
     pixels = image.load()

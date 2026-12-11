@@ -3,6 +3,7 @@ from __future__ import annotations
 from PIL import Image,ImageDraw,ImageFilter
 from game_engine import _font,draw_arabic_text,image_to_file
 from prime_games.registry import registry
+from prime_games.banner_assets import banner_file
 
 STYLE={
     "math":("MATH DUEL","#FFB45E"),
@@ -20,6 +21,9 @@ STYLE={
 
 
 def render_game_cover(key):
+    approved = banner_file(key, "prime-arcade-portal.png")
+    if approved is not None:
+        return approved
     title,accent=STYLE.get(key,("PRIME GAME","#A78BFA"))
     game=registry.get(key)
     image=Image.new("RGBA",(1200,520),"#090E1D")

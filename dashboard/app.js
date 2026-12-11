@@ -6661,6 +6661,12 @@
         el("h3",{text:String(room.game_key).toUpperCase()}),
         el("p",{class:"muted",text:`${room.player_count}/${room.capacity} لاعب · ${room.locked?"بدعوة":"عامة"} · قناة ${room.channel_id}`}),button));
     });
+    const arcadeBanner = (key, title) => el("img", {
+      src: `static/arcade-${encodeURIComponent(key)}.png`,
+      alt: title, loading: "lazy", decoding: "async",
+      style: "display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:contain;border-radius:12px",
+      onError: event => { event.currentTarget.remove(); },
+    });
     const controls=el("div",{class:"gaming-list"});
     state.arcadeSettings.forEach(game=>{
       const toggle=el("button",{class:"btn",type:"button",text:game.enabled?"إيقاف اللعبة":"تفعيل اللعبة",onClick:async()=>{
@@ -6671,6 +6677,7 @@
         } catch(error) {toast("تعذر حفظ الإعداد");}
       }});
       controls.append(el("article",{class:"overview-panel gaming-card"},
+        arcadeBanner(game.key, game.name),
         el("h3",{text:game.name}),
         el("p",{class:"muted",text:`${game.min_players}–${game.max_players} لاعب · ${game.runtime==="realtime"?"محرك لحظي":game.reward_coins+" عملة"} · ${game.enabled?"مفعلة":"معطلة"}`}),toggle));
     });
@@ -6706,6 +6713,7 @@
     if(!state.arcadeLeaderboard.length) ranks.append(el("p",{class:"muted",text:"لا توجد نتائج مكتملة بعد"}));
     state.arcadeLeaderboard.forEach((player,i)=>ranks.append(el("p",{text:`#${i+1} · ${player.user_id} · ${player.wins} انتصار`})));
     return el("section", { id: "view-gaming", class: "gaming-view" },
+      arcadeBanner("hero", "PRIME ARCADE"),
       card("PRIME ARCADE · غرف الانتظار", rooms),
       card("مكتبة الألعاب · التحكم بالتفعيل", controls),
       card("متجر مظاهر PRIME ARCADE",shop),

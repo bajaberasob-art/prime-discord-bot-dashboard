@@ -857,7 +857,7 @@ class Games(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             view=ArcadePortalView(self._start_duel,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop,on_world=open_world,on_legacy=open_legacy_library)
-            banner=await asyncio.to_thread(render_game_cover,view.selected_game)
+            banner=await asyncio.to_thread(render_arcade_banner)
             await interaction.followup.send(
                 embed=build_portal_embed(game_key=view.selected_game),
                 file=banner,

@@ -7,6 +7,7 @@ from command_policy_service import ensure_command_policy,CommandPolicyDenied
 from game_engine import create_luxury_canvas,draw_arabic_text,_font,image_to_file
 from prime_games.arcade_settings import is_enabled
 from prime_games.legacy_library import LEGACY_GAMES
+from prime_games.banner_assets import banner_file
 
 
 async def allowed(interaction,key):
@@ -49,6 +50,9 @@ async def publish_legacy_lobby(interaction,lobby,key):
 
 
 def legacy_art(key):
+    approved = banner_file(key, "prime-live-game.png")
+    if approved is not None:
+        return approved
     name,_,minimum,maximum,accent,title=LEGACY_GAMES[key]
     image=create_luxury_canvas(1200,520,title,"PRIME ARCADE / REALTIME MULTIPLAYER",accent=accent)
     draw=ImageDraw.Draw(image)

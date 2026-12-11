@@ -6756,6 +6756,12 @@ async def api_status(req):
 @routes.get('/static/{name}')
 async def static_asset(req):
     name = req.match_info["name"]
+    if name.startswith("arcade-") and name.endswith(".png"):
+        from prime_games.banner_assets import banner_path
+        path = banner_path(name[len("arcade-"):-len(".png")])
+        if path is None:
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600"})
     types = {
         "app.css": "text/css",
         "ai-control.css": "text/css",

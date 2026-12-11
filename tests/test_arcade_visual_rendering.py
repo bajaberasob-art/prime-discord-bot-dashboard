@@ -13,7 +13,7 @@ class ArcadeVisualRenderingTests(unittest.IsolatedAsyncioTestCase):
     def check_png(self,file,size):
         try:
             with Image.open(file.fp) as image:
-                self.assertEqual(image.size,size)
+                self.assertIn(image.size, size if isinstance(size[0],tuple) else (size,))
                 self.assertEqual(image.format,"PNG")
                 image.verify()
         finally:
@@ -21,7 +21,7 @@ class ArcadeVisualRenderingTests(unittest.IsolatedAsyncioTestCase):
 
     def test_distinct_game_covers_and_training_png(self):
         for game in registry.all():
-            self.check_png(render_game_cover(game.key),(1200,520))
+            self.check_png(render_game_cover(game.key),((1200,520),(1280,720)))
         self.check_png(practice_art([None]*9,"medium"),(1000,650))
 
     async def test_room_and_multiplayer_board_render(self):
