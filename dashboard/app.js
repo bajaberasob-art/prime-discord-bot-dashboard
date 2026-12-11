@@ -69,6 +69,7 @@
     arcadeSettings: [],
     arcadeStudio: [],
     arcadeAI: [],
+    arcadeRanked: {season:"",rows:[]},
     arcadeMissions: {},
     arcadeParty: {},
     arcadeGeo: {},
@@ -6927,6 +6928,7 @@
       card("متجر مظاهر PRIME ARCADE",shop),
       card("البطولات · التأهل الآلي",brackets),
       card("المنافسات العالمية",el("p",{class:"muted",text:"معطل افتراضياً. المواجهات خاصة بلا شات أو كشف للسيرفرات."}),el("button",{class:"btn",type:"button",text:state.arcadeWorldEnabled?"تعطيل البحث العالمي":"تفعيل البحث العالمي",onClick:async()=>{try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/world`,{enabled:!state.arcadeWorldEnabled});if(!response.ok)return toast("تعذر حفظ السياسة");await refreshGaming();}catch(error){toast("تعذر حفظ السياسة");}}})),
+      card("PRIME RANKED · "+state.arcadeRanked.season,el("p",{class:"muted",text:"الموسم الشهري · نقاط Elo · مباريات بشرية بموافقة الطرفين. /game ranked و /game season"}),...(state.arcadeRanked.rows.length?state.arcadeRanked.rows.map((r,i)=>el("p",{text:`#${i+1} · ${r.user_id} · ${r.rating} RP · ${r.tier} · ${r.matches} مباراة`})):[el("p",{text:"لا توجد نتائج تنافسية بعد"})])),
       card("المتصدرون · محرك الألعاب المحفوظ", ranks),
       el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / GAMING OPS` }), el("h1", { text: "Gaming, Scrims & Esports" }), el("p", { text: "أنشئ لوحات سكريم تفاعلية، راقب الحجوزات، وأرسل بيانات الغرف من مكان واحد." })),
       card("نشر لوحة جديدة", form),
@@ -6948,6 +6950,7 @@
         state.arcadeSettings = payload.arcade_settings || [];
         state.arcadeStudio = payload.arcade_studio || [];
         state.arcadeAI = payload.arcade_ai || [];
+        state.arcadeRanked = payload.arcade_ranked || {season:"",rows:[]};
         state.arcadeMissions = payload.arcade_missions || {};
         state.arcadeParty = payload.arcade_party || {};
         state.arcadeGeo = payload.arcade_geo || {};
@@ -11768,6 +11771,7 @@
     state.arcadeSettings = [];
     state.arcadeStudio = [];
     state.arcadeAI = [];
+    state.arcadeRanked = {season:"",rows:[]};
     state.arcadeMissions = {};
     state.arcadeParty = {};
     state.arcadeGeo = {};
@@ -11956,6 +11960,7 @@
       state.arcadeSettings = gaming.arcade_settings || [];
       state.arcadeStudio = gaming.arcade_studio || [];
       state.arcadeAI = gaming.arcade_ai || [];
+      state.arcadeRanked = gaming.arcade_ranked || {season:"",rows:[]};
       state.arcadeMissions = gaming.arcade_missions || {};
       state.arcadeParty = gaming.arcade_party || {};
       state.arcadeGeo = gaming.arcade_geo || {};
