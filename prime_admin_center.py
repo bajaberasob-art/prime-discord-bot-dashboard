@@ -4,10 +4,11 @@ from __future__ import annotations
 import asyncio
 import logging
 
+import aiosqlite
 from aiohttp import web
 
 import prime_ai_knowledge
-from database import get_guild_settings, get_recent_warnings, get_ticket_overview_metrics
+from database import connect, get_guild_settings, get_recent_warnings, get_ticket_overview_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,34 @@ async def _safe(label, awaitable, fallback):
     except Exception:
         logger.exception("Admin center component %s is unavailable", label)
         return fallback
+
+
+async def _ticket_sla_watch(guild_id: int, threshold_minutes: int = 60):
+    """Read-only first-response watch; never closes or modifies a ticket."""
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT id, user_id, subject, priority, opened_at
+               FROM tickets
+               WHERE guild_id = ? AND status != 'closed'
+                 AND first_response_at IS NULL
+                 AND opened_at <= datetime('now', ?)
+               ORDER BY CASE priority
+                   WHEN 'urgent' THEN 0 WHEN 'high' THEN 1
+                   WHEN 'normal' THEN 2 ELSE 3 END,
+                   opened_at ASC
+               LIMIT 10""",
+            (int(guild_id), f"-{int(threshold_minutes)} minutes"),
+        ) as cursor:
+            rows = [dict(row) for row in await cursor.fetchall()]
+        async with db.execute(
+            """SELECT COUNT(*) FROM tickets
+               WHERE guild_id = ? AND status != 'closed'
+                 AND first_response_at IS NULL
+                 AND opened_at <= datetime('now', ?)""",
+            (int(guild_id), f"-{int(threshold_minutes)} minutes"),
+        ) as cursor:
+            count = int((await cursor.fetchone())[0] or 0)
+    return {"threshold_minutes": int(threshold_minutes), "overdue_count": count, "items": rows}
 
 
 def register_routes(routes, *, authorize, json_error):
@@ -39,13 +68,14 @@ def register_routes(routes, *, authorize, json_error):
         async def knowledge():
             return await prime_ai_knowledge.list_sources(guild.id)
 
-        settings_snapshot, apps, open_reports, ticket_data, sources, warnings = await asyncio.gather(
+        settings_snapshot, apps, open_reports, ticket_data, sources, warnings, sla = await asyncio.gather(
             _safe("settings", get_guild_settings(guild.id), {"revision": 0}),
             _safe("applications", applications(), {}),
             _safe("reports", reports(), []),
             _safe("tickets", tickets(), {}),
             _safe("knowledge", knowledge(), []),
             _safe("warnings", get_recent_warnings(guild.id, 10), []),
+            _safe("ticket_sla", _ticket_sla_watch(guild.id), {"threshold_minutes": 60, "overdue_count": 0, "items": []}),
         )
         latency = getattr(req.app.get("bot"), "latency", None)
         return web.json_response({
@@ -66,6 +96,7 @@ def register_routes(routes, *, authorize, json_error):
             },
             "applications": apps,
             "reports": {"open": len(open_reports), "recent": open_reports[:5]},
+            "ticket_sla": sla,
             "knowledge": {
                 "total": len(sources),
                 "enabled": sum(1 for item in sources if item.get("enabled")),
