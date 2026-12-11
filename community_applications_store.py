@@ -734,6 +734,41 @@ async def get_application_form(guild_id: int, form_id: int) -> dict[str, Any] | 
     return _decode_form(row)
 
 
+async def get_service_checkout(guild_id: int, form_id: int, user_id: int) -> tuple[dict[str, Any] | None, bool, dict[str, str]]:
+    """Fetch current form, block status and private draft in one indexed read.
+
+    No cached authorization or prices: every checkout uses current persisted
+    settings, and submission still revalidates them in its write transaction.
+    """
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT f.*,
+                       EXISTS(SELECT 1 FROM community_service_blacklist b
+                              WHERE b.guild_id=f.guild_id AND b.user_id=?) AS checkout_blocked,
+                       (SELECT d.answers_json FROM community_application_drafts d
+                        WHERE d.guild_id=f.guild_id AND d.form_id=f.id AND d.user_id=?
+                          AND f.enabled=1) AS checkout_draft
+                FROM community_application_forms f
+                WHERE f.guild_id=? AND f.id=?""",
+            (int(user_id), int(user_id), int(guild_id), int(form_id)),
+        ) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return None, False, {}
+    values = dict(row)
+    blocked = bool(values.pop("checkout_blocked"))
+    raw_draft = values.pop("checkout_draft")
+    draft = {}
+    if raw_draft and not blocked and values["enabled"]:
+        try:
+            decoded = json.loads(raw_draft)
+            if isinstance(decoded, dict):
+                draft = {str(key): str(value) for key, value in decoded.items()}
+        except (TypeError, ValueError):
+            pass
+    return _decode_form(values), blocked, draft
+
+
 async def get_application_forms(guild_id: int, enabled_only: bool = False) -> list[dict[str, Any]]:
     query = "SELECT * FROM community_application_forms WHERE guild_id = ?"
     params: list[Any] = [int(guild_id)]
