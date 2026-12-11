@@ -138,17 +138,101 @@ class ApplicationQuestionBuilderModal(discord.ui.Modal):
         )
 
 
-class ApplicationSubmissionModal(discord.ui.Modal):
-    def __init__(self, form: dict[str, Any]):
-        super().__init__(title=f"تقديم · {form['name']}"[:45])
+class ApplicationSubmissionWizardView(discord.ui.View):
+    """Ephemeral multi-step application wizard; each Discord modal carries at most five fields."""
+
+    def __init__(
+        self,
+        form: dict[str, Any],
+        *,
+        answers: dict[str, str] | None = None,
+        page: int = 0,
+    ):
+        super().__init__(timeout=900)
         self.form = form
+        self.answers = dict(answers or {})
+        self.page = max(0, int(page))
+        self.total_pages = max(1, (len(form.get("questions", [])) + 4) // 5)
+        self._skip_hidden_pages()
+        self.continue_button = discord.ui.Button(
+            label=self._button_label(),
+            style=discord.ButtonStyle.primary,
+        )
+        self.continue_button.callback = self._continue
+        self.add_item(self.continue_button)
+
+    def _page_questions(self) -> list[dict[str, Any]]:
+        start = self.page * 5
+        page_questions = self.form.get("questions", [])[start:start + 5]
+        visible = []
+        for question in page_questions:
+            dependency = question.get("depends_on")
+            if (
+                dependency
+                and dependency in self.answers
+                and self.answers.get(dependency, "") != question.get("depends_value")
+            ):
+                continue
+            visible.append(question)
+        return visible
+
+    def _skip_hidden_pages(self) -> None:
+        while self.page < self.total_pages and not self._page_questions():
+            self.page += 1
+        self.continue_button_label = self._button_label()
+
+    def _button_label(self) -> str:
+        if self.page <= 0:
+            return "ابدأ التقديم"
+        return f"تابع · الخطوة {self.page + 1} من {self.total_pages}"[:80]
+
+    async def _continue(self, interaction: discord.Interaction) -> None:
+        self._skip_hidden_pages()
+        if self.page >= self.total_pages:
+            return await interaction.response.send_message(
+                "اكتملت خطوات هذا النموذج. أعد تشغيل /apply إذا أردت تقديم طلب جديد.",
+                ephemeral=True,
+            )
+        await interaction.response.send_modal(
+            ApplicationSubmissionModal(self.form, wizard=self)
+        )
+
+
+class ApplicationSubmissionModal(discord.ui.Modal):
+    def __init__(
+        self,
+        form: dict[str, Any],
+        *,
+        wizard: ApplicationSubmissionWizardView | None = None,
+    ):
+        self.form = form
+        self.wizard = wizard
+        self.page = wizard.page if wizard is not None else 0
+        questions = (
+            wizard._page_questions()
+            if wizard is not None
+            else form["questions"][:5]
+        )
+        title = f"تقديم · {form['name']}"
+        if wizard is not None:
+            title += f" · {self.page + 1}/{wizard.total_pages}"
+        super().__init__(title=title[:45])
         self.inputs: list[tuple[str, discord.ui.TextInput]] = []
-        for question in form["questions"][:5]:
+        for question in questions:
             placeholder = (
                 question.get("placeholder")
                 or ("الخيارات: " + " / ".join(question.get("options", [])) if question["style"] == "choice"
                     else "اكتب نعم أو لا" if question["style"] == "yes_no"
                     else "ألصق رابط المرفق" if question["style"] == "attachment_url" else None)
+            )
+            dependency = question.get("depends_on")
+            dependency_matches = (
+                not dependency
+                or (
+                    wizard is not None
+                    and dependency in wizard.answers
+                    and wizard.answers.get(dependency, "") == question.get("depends_value")
+                )
             )
             field = discord.ui.TextInput(
                 label=question["label"][:45],
@@ -158,7 +242,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
                     if question["style"] == "paragraph"
                     else discord.TextStyle.short
                 ),
-                required=bool(question["required"] and not question.get("depends_on")),
+                required=bool(question["required"] and dependency_matches),
                 max_length=int(question["max_length"]),
             )
             self.inputs.append((question["key"], field))
@@ -170,7 +254,24 @@ class ApplicationSubmissionModal(discord.ui.Modal):
             return await interaction.response.send_message(
                 "نظام التقديمات غير متاح في هذه اللحظة.", ephemeral=True
             )
+
         answers = {key: str(field.value) for key, field in self.inputs}
+        if self.wizard is not None:
+            merged_answers = dict(self.wizard.answers)
+            merged_answers.update(answers)
+            next_wizard = ApplicationSubmissionWizardView(
+                self.form,
+                answers=merged_answers,
+                page=self.page + 1,
+            )
+            if next_wizard.page < next_wizard.total_pages:
+                return await interaction.response.send_message(
+                    f"تم حفظ الخطوة {self.page + 1}. أكمل الخطوة التالية لإرسال الطلب.",
+                    view=next_wizard,
+                    ephemeral=True,
+                )
+            answers = merged_answers
+
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             application = await submit_community_application(
