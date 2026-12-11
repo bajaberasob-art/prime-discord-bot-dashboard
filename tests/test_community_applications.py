@@ -57,6 +57,32 @@ class ApplicationCatalogPanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(view.children[0].custom_id, "prime:applications:catalog:v1")
 
 
+class ServiceEventEmbedTests(unittest.TestCase):
+    def test_event_templates_validate_and_render_without_private_answers(self):
+        from application_event_embeds import build_service_event_embed
+        from community_applications_store import normalize_event_notifications
+        configs = normalize_event_notifications({
+            "approved": {"channel_id": "123456789012345678", "title": "قبول {member}",
+                         "description": "خدمة {service} · #{request_id}", "color": "#123456",
+                         "footer": "PRIME", "image": "https://example.com/banner.png"},
+        })
+        application = {"id": 42, "user_id": 123, "form_name": "شراكة",
+                       "answers": {"secret": "private answer"}, "payment_reference": "private reference"}
+        embed = build_service_event_embed(configs["approved"], application, "قبول")
+        self.assertEqual(embed.title, "قبول <@123>")
+        self.assertIn("#42", embed.description)
+        self.assertEqual(embed.color.value, 0x123456)
+        self.assertEqual(embed.image.url, "https://example.com/banner.png")
+        self.assertNotIn("private", str(embed.to_dict()))
+        self.assertEqual(configs["score"]["channel_id"], "")
+
+    def test_invalid_color_channel_and_image_are_rejected(self):
+        from community_applications_store import normalize_event_notifications
+        for config in ({"color": "red"}, {"channel_id": "bad"}, {"image": "http://example.com/a.png"}):
+            with self.subTest(config=config), self.assertRaises(ApplicationStoreError):
+                normalize_event_notifications({"approved": config})
+
+
 class CommunityApplicationApiValidationTests(unittest.TestCase):
     def test_ai_assist_prompt_excludes_applicant_identifiers_and_marks_answers_untrusted(self):
         prompt = _application_assist_prompt({

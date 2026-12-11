@@ -443,10 +443,10 @@
       const instructions = el("textarea", { class: "prime-app-input", maxlength: "500" });
       const paymentUrl = textInput("https://", { maxlength: "500", type: "url" });
       const eventDefaults = {
-        score: ["التقييم", "⭐ تقييم جديد", "تم تقييم الطلب #{request_id} · {service}\\nالتقييم: {score}/5", "#F5B942"],
-        approved: ["المقبولون", "✦ تم قبول الطلب", "تهانينا {member}! تم قبول طلبك في {service}.\\nرقم الطلب: #{request_id}", "#2ECC71"],
-        rejected: ["المرفوضون", "✦ نتيجة الطلب", "لم يتم قبول طلب {member} في {service}.\\nرقم الطلب: #{request_id}", "#E74C3C"],
-        operations: ["العمليات", "PRIME • سجل العمليات", "العملية: {event}\\nالخدمة: {service}\\nالطلب: #{request_id}", "#5865F2"],
+        score: ["التقييم", "⭐ تقييم جديد", "تم تقييم الطلب #{request_id} · {service}\nالتقييم: {score}/5", "#F5B942"],
+        approved: ["المقبولون", "✦ تم قبول الطلب", "تهانينا {member}! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "#2ECC71"],
+        rejected: ["المرفوضون", "✦ نتيجة الطلب", "لم يتم قبول طلب {member} في {service}.\nرقم الطلب: #{request_id}", "#E74C3C"],
+        operations: ["العمليات", "PRIME • سجل العمليات", "العملية: {event}\nالخدمة: {service}\nالطلب: #{request_id}", "#5865F2"],
       };
       const eventEditors = {};
       const eventPanel = el("div", { class: "prime-app-panel" },

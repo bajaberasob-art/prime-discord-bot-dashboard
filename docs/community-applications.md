@@ -71,3 +71,8 @@ current implementations.
 - The workflow panel shows reviewer scores, interview entries, and a per-application audit trail.
 - Application statistics are calculated from the full guild-scoped table, not only the visible queue page. Approval rate is based on decided applications (approved + rejected).
 - The new workflow data is stored in additive tables; existing submissions and form history are preserved.
+
+
+## Service event channels and embed templates
+
+Each service can configure four optional notification channels in its dashboard editor: staff scoring, accepted applicants, rejected applicants, and operations. Each has independent title, description, color, footer, thumbnail and banner. Supported placeholders: `{member}`, `{service}`, `{request_id}`, `{event}`, `{score}`. The dashboard preview uses sample values. Image URLs must use HTTPS. Score, rejected and operations destinations must be private; accepted announcements may be public by explicit administrator selection. Applicant answers, private notes and payment references are never automatically inserted. The current service settings apply at the time an event is emitted. Discord permissions are checked again before delivery. Notifications are best-effort and a failed announcement never reverses a persisted decision; a durable retry queue is not yet provided.
