@@ -246,22 +246,26 @@
           loadWorkflow();
         } catch (_) { toast("تعذرت جدولة المقابلة", "warn"); }
       });
-      const workflowBody = el("div", { class: "prime-app-workflow-body" },
-        el("div", { class: "prime-app-workflow-controls" },
-          field("تقييم المتقدم", scoreSelect),
-          field("ملاحظات التقييم", scoreFeedback),
-          scoreSave,
-          field("تعيين المراجع", reviewerId),
-          assign,
-        ),
-        el("div", { class: "prime-app-workflow-controls" },
-          field("موعد المقابلة", interviewAt),
-          field("المكان / الرابط", interviewLocation),
-          field("ملاحظات المقابلة", interviewNotes),
-          schedule,
-        ),
-        el("div", { class: "prime-app-workflow-history", text: "جارٍ تحميل سجل الطلب…" }),
-      );
+      const workflowBody = el("div", { class: "prime-app-workflow-body" });
+      const workflowHistory = el("div", { class: "prime-app-workflow-history", text: "جارٍ تحميل سجل الطلب…" });
+      if (application.status === "pending" || application.status === "reviewing") {
+        workflowBody.append(
+          el("div", { class: "prime-app-workflow-controls" },
+            field("تقييم المتقدم", scoreSelect),
+            field("ملاحظات التقييم", scoreFeedback),
+            scoreSave,
+            field("تعيين المراجع", reviewerId),
+            assign,
+          ),
+          el("div", { class: "prime-app-workflow-controls" },
+            field("موعد المقابلة", interviewAt),
+            field("المكان / الرابط", interviewLocation),
+            field("ملاحظات المقابلة", interviewNotes),
+            schedule,
+          ),
+        );
+      }
+      workflowBody.append(workflowHistory);
       workflow.append(workflowBody);
       card.append(workflow);
 
@@ -270,14 +274,34 @@
           const response = await api(endpoint + "/" + application.id + "/workflow", { cache: "no-store" });
           const data = await readJson(response, {});
           if (!response.ok) throw new Error("workflow");
-          const history = workflowBody.querySelector(".prime-app-workflow-history");
+          const history = workflowHistory;
           history.replaceChildren();
           const scores = Array.isArray(data.scores) ? data.scores : [];
           const interviews = Array.isArray(data.interviews) ? data.interviews : [];
           const audit = Array.isArray(data.audit) ? data.audit : [];
+          history.append(el("strong", { text: "المراجع المعيّن: " + (data.assigned_reviewer_id || "غير معيّن") }));
           history.append(el("strong", { text: "التقييمات: " + scores.length + " • المقابلات: " + interviews.length }));
           scores.forEach((item) => history.append(el("p", { text: "المراجع " + item.reviewer_id + " — " + item.score + "/5" + (item.feedback ? " — " + item.feedback : "") })));
-          interviews.forEach((item) => history.append(el("p", { text: "مقابلة #" + item.id + " — " + item.scheduled_at + " — " + (item.location || "بدون موقع") + " — " + item.status })));
+          interviews.forEach((item) => {
+            const row = el("div", { class: "prime-app-interview-row" },
+              el("p", { text: "مقابلة #" + item.id + " — " + item.scheduled_at + " — " + (item.location || "بدون موقع") + " — " + item.status }),
+            );
+            if (item.status === "scheduled" && (application.status === "pending" || application.status === "reviewing")) {
+              const updateInterview = async (nextStatus) => {
+                try {
+                  const result = await writeApi(endpoint + "/interviews/" + item.id + "/status", { status: nextStatus });
+                  if (!result.ok) return toast("تعذر تحديث حالة المقابلة", "warn");
+                  toast(nextStatus === "completed" ? "تم إنهاء المقابلة" : "تم إلغاء المقابلة", "success");
+                  loadWorkflow();
+                } catch (_) { toast("تعذر تحديث حالة المقابلة", "warn"); }
+              };
+              row.append(
+                actionButton("اكتملت", "quiet", () => updateInterview("completed")),
+                actionButton("إلغاء", "quiet danger", () => updateInterview("cancelled")),
+              );
+            }
+            history.append(row);
+          });
           audit.slice(0, 10).forEach((item) => history.append(el("small", { text: item.action + " • " + item.actor_id + " • " + item.created_at })));
         } catch (_) {
           const history = workflowBody.querySelector(".prime-app-workflow-history");
