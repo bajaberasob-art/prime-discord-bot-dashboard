@@ -1,5 +1,6 @@
 """Buckshot Roulette: a tactical, visual multiplayer survival game for PRIME."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
 from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 
@@ -277,10 +278,16 @@ class BuckshotGame:
 
                 view = BuckshotTurnView(self, player.user_id)
                 await self._update(f"دور {player.name}: أمامك {rule_setting(self,'turn_seconds',TURN_SECONDS)} ثانية.", player.user_id, view)
-                try:
-                    await asyncio.wait_for(view.wait(), timeout=rule_setting(self,'turn_seconds',TURN_SECONDS))
-                except asyncio.TimeoutError:
-                    await view.on_timeout()
+                if is_ai(player.member):
+                    await asyncio.sleep(min(response_delay(player.member),rule_setting(self,"turn_seconds",TURN_SECONDS)/2))
+                    # Simulated decisions use public state only, not concealed round order.
+                    candidates=[p.user_id for p in self.players if p.alive and p.user_id!=player.user_id]
+                    view.choice=("opponent",choose(player.member,candidates))
+                else:
+                    try:
+                        await asyncio.wait_for(view.wait(), timeout=rule_setting(self,'turn_seconds',TURN_SECONDS))
+                    except asyncio.TimeoutError:
+                        await view.on_timeout()
                 view.stop()
                 action, target_id = view.choice or ("opponent", None)
                 if action == "self":
