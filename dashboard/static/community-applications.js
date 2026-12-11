@@ -354,6 +354,8 @@
         if (!name.value.trim()) return toast("اكتب اسم النموذج");
         if (!channel.value) return toast("اختر قناة المراجعة");
         if (questions.some((item) => !item.label)) return toast("أكمل نصوص الأسئلة أولاً");
+        if (questions.some((item) => item.style === "choice" && (item.options.length < 2 || item.options.length > 10))) return toast("كل سؤال اختيار يحتاج خيارين إلى عشرة خيارات");
+        if (questions.some((item) => item.depends_on && !item.depends_value)) return toast("أكمل إجابة شرط الظهور لكل سؤال مشروط");
         if (Number(cooldown.value) < 0 || Number(cooldown.value) > 720) return toast("مدة الانتظار يجب أن تكون بين 0 و720 ساعة");
         saving = true;
         createButton.disabled = true;
