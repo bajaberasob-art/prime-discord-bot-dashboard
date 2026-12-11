@@ -328,6 +328,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
                 expected_payment=self.form.get("_payment_quote", self.form.get("service", {}).get("payment", {"method": "free"})),
                 coupon=self.form.get("_coupon", ""),
                 expected_questions=[q for q in self.form["questions"] if q["key"] != PAYMENT_REFERENCE_KEY],
+                expected_delivery=(self.form.get("service", {}).get("kind", "application"), self.form.get("accepted_role_id")),
             )
         except ApplicationStoreError as error:
             return await interaction.edit_original_response(content=f"لم يتم إرسال الطلب: {error}")
