@@ -55,3 +55,33 @@ class GeoTests(unittest.IsolatedAsyncioTestCase):
             s=GeoSource("auto")
             a=await s.next();b=await s.next()
             self.assertNotEqual(a[0].location,b[0].location)
+
+
+    async def test_lobby_and_hint_controls(self):
+        from types import SimpleNamespace
+        from prime_games.geo_runtime import GeoLobby,GeoHint
+        event=SimpleNamespace(host=42,current=None)
+        lobby=GeoLobby(event,await geo_settings(1))
+        self.assertEqual(lobby.players,[42])
+        self.assertEqual(len(lobby.children),4)
+        r=Round(Puzzle("?",(),location=("fr","Paris",48.86,2.35,"x")),100,10,eligible=frozenset({42,43}))
+        hint=GeoHint(event,r,"fr",30)
+        self.assertEqual(len(hint.children),1)
+        lobby.stop();hint.stop()
+
+    async def test_mapillary_uses_provider_coordinates_and_attribution(self):
+        import io
+        import json
+        from unittest.mock import AsyncMock
+        from prime_games.geo_source import street_photo
+        buf=io.BytesIO();Image.new("RGB",(30,20),"blue").save(buf,format="PNG")
+        data={"data":[{"id":"1234","creator":{"username":"example"},"computed_geometry":{"coordinates":[2.351,48.861]},"thumb_1024_url":"https://images.example.fbcdn.net/photo.jpg"}]}
+        fetch=AsyncMock(side_effect=[json.dumps(data).encode(),buf.getvalue()])
+        seen=set()
+        with patch("prime_games.geo_source.fetch",fetch):
+            puzzle,photo,credit=await street_photo(("fr",48.86,2.35),"test-token",seen)
+        self.assertEqual(puzzle.location[2:4],(48.861,2.351))
+        self.assertIn("CC BY-SA 4.0",credit)
+        self.assertIn("example",credit)
+        self.assertNotIn("test-token",credit)
+        self.assertEqual(seen,{"1234"})

@@ -120,6 +120,8 @@ async def run_geo(event,channel,guild_id):
             round_=Round(puzzle,float("inf"),eligible=frozenset(players),geo_max=policy["points"],geo_cutoff=policy["cutoff_km"])
             hint=GeoHint(event,round_,puzzle.location[0],policy["seconds"]) if policy["hints"] else None
             e=discord.Embed(title=f"GEO HUNT | {index}/{policy['rounds']}",description=f"أمامك **{policy['seconds']} ثانية**. اكتب اسم الدولة أو إحداثيات lat,lon. تخمين واحد لكل مشارك.\nالدولة تمثل نقطة عاصمتها تقريباً.\nالمصدر: {discord.utils.escape_markdown(credit.split(' | ')[0])}\nتفاصيل الترخيص: ||{credit}||",color=0x7893AD)
+            provider="Mapillary" if credit.startswith("Mapillary ") else "Wikimedia Commons"
+            e.set_footer(text=f"PRIME ARCADE • {provider}")
             e.set_image(url="attachment://prime-geo-photo.png")
             question=await channel.send(embed=e,file=image_to_file(photo,"prime-geo-photo.png"),view=hint,allowed_mentions=discord.AllowedMentions.none())
             round_.message_id=question.id;round_.deadline=time.monotonic()+policy["seconds"]

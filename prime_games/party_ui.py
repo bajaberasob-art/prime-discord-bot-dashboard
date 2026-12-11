@@ -50,6 +50,9 @@ class PartyRuntime:
         event=Event(interaction.user.id,game)
         self.events[key]=event
         event.task=asyncio.create_task(self.run(key,event,interaction.channel,policy))
+        def release(_task):
+            if self.events.get(key) is event:self.events.pop(key,None)
+        event.task.add_done_callback(release)
         await interaction.followup.send("فتحت غرفة Geo Hunt في القناة." if game=="geo" else "بدأت الفعالية في القناة. جميع الأعضاء يستطيعون المشاركة.",ephemeral=True)
 
     async def stop(self,interaction):

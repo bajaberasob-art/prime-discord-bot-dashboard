@@ -55,6 +55,17 @@ def map_art(location,rows,features,avatars):
         for i in range(0,1140,95):d.line((i,0,i,570),fill="#96B5C5")
         for i in range(0,570,95):d.line((0,i,1140,i),fill="#96B5C5")
     tx,ty=xy(lat,lon)
+    # Label nearby countries without crowding the target or guess markers.
+    if features:
+        labels=[]
+        reserved=[(tx,ty)]+[xy(row[4],row[5]) for row in rows]
+        for _,country,clat,clon in COUNTRIES.values():
+            px,py=xy(clat,clon)
+            if not (65<px<1075 and 20<py<550):continue
+            if any(math.hypot(px-x,py-y)<65 for x,y in reserved):continue
+            if any(abs(px-x)<110 and abs(py-y)<28 for x,y in labels):continue
+            d.text((px,py),country,font=_font(15,True),fill="#4B6264",stroke_width=1,stroke_fill="#E5E8D8",anchor="mm")
+            labels.append((px,py))
     coords=[]
     for i,row in enumerate(rows):
         gx,gy=xy(row[4],row[5]);color=COLORS[i%8]
