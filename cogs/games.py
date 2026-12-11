@@ -149,8 +149,8 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
         hp = state.get("hp") or {}
         description = (
             f"⚔️ <@{players[0]}> ضد <@{players[1]}>\n"
-            f"❤️ <@{players[0]}>: **{int(hp.get(str(players[0]), 3))}/{4 if state.get('arena_v2') else 3}**"
-            f"  •  ❤️ <@{players[1]}>: **{int(hp.get(str(players[1]), 3))}/{4 if state.get('arena_v2') else 3}**\n\n"
+            f"❤️ <@{players[0]}>: **{int(hp.get(str(players[0]), 3))}/{state.get('max_hp',4) if state.get('arena_v2') else 3}**"
+            f"  •  ❤️ <@{players[1]}>: **{int(hp.get(str(players[1]), 3))}/{state.get('max_hp',4) if state.get('arena_v2') else 3}**\n\n"
         )
         if status == "active":
             chosen = len(state.get("choices") or {})
@@ -304,7 +304,7 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
             if removed:
                 description += "\nخيارات مستبعدة: " + "، ".join(str(i+1) for i in removed)
         if game_key in {"dice","rps"}:
-            description += "\nالصحة: " + " · ".join(f"<@{p}> {state['hp'][str(p)]}/4" for p in players)
+            description += "\nالصحة: " + " · ".join(f"<@{p}> {state['hp'][str(p)]}/{state.get('max_hp',4)}" for p in players)
         if state.get("arena_event"):
             description += "\n⚡ " + state["arena_event"]
     if status == "finished":
@@ -532,7 +532,7 @@ class GameBoardView(discord.ui.View):
                         await self._move({"index": int(placement.values[0]), "expected_version": version})(interaction)
                     placement.callback = place
                     self.add_item(placement)
-            if not terminal and blocked is None and mark not in state.get("freeze_used", []):
+            if not terminal and state.get("studio_rules",{}).get("freeze",True) and blocked is None and mark not in state.get("freeze_used", []):
                 options = [discord.SelectOption(label=f"تجميد الخانة {i + 1}", value=str(i))
                            for i, value in enumerate(board) if value is None]
                 if len(options) >= 2:
@@ -591,7 +591,7 @@ class GameBoardView(discord.ui.View):
                 ("shield", "🛡️ درع", discord.ButtonStyle.primary),
             ):
                 button = discord.ui.Button(label=label, style=style,
-                    disabled=terminal or ability in used.get(actor, []) or actor in (state.get("choices") or {}),
+                    disabled=terminal or state.get("studio_rules",{}).get(ability) is False or ability in used.get(actor, []) or actor in (state.get("choices") or {}),
                     row=1, custom_id=f"primegame:rps:{self.session_id}:{ability}")
                 button.callback = self._move({"ability": ability})
                 self.add_item(button)
@@ -620,7 +620,7 @@ class GameBoardView(discord.ui.View):
                 label="🃏 بطاقة الفخ / الخلط",
                 style=discord.ButtonStyle.danger,
                 row=4,
-                disabled=terminal or bool((state.get("trap_used") or {}).get(str(session.get("current_player_id")), False)) or state.get("pending_index") is not None,
+                disabled=terminal or state.get("studio_rules",{}).get("trap") is False or bool((state.get("trap_used") or {}).get(str(session.get("current_player_id")), False)) or state.get("pending_index") is not None,
                 custom_id=f"primegame:memory:{self.session_id}:trap",
             )
             trap_button.callback = self._move({"trap": True})
@@ -638,7 +638,7 @@ class GameBoardView(discord.ui.View):
                 used = state.get("abilities_used") or {}
                 actor = str(session.get("current_player_id"))
                 rolls = state.get("round_rolls") or {}
-                disabled = terminal
+                disabled = terminal or state.get("studio_rules",{}).get(ability) is False
                 if action.get("roll") and actor in rolls: disabled = True
                 if action.get("reroll") and (actor not in rolls or "reroll" in used.get(actor, [])): disabled = True
                 if action.get("lock") and (actor not in rolls or actor in set(state.get("committed") or [])): disabled = True
@@ -665,7 +665,7 @@ class GameBoardView(discord.ui.View):
                 hint_button = discord.ui.Button(
                     label="💡 كشف حرف",
                     style=discord.ButtonStyle.secondary,
-                    row=0, disabled=terminal or str(round_index) in (state.get("hints") or {}),
+                    row=0, disabled=terminal or state.get("studio_rules",{}).get("hint") is False or str(round_index) in (state.get("hints") or {}),
                     custom_id=f"primegame:word:{self.session_id}:hint",
                 )
                 hint_button.callback = self._move({"hint": True})
@@ -693,9 +693,9 @@ class GameBoardView(discord.ui.View):
                             "quiz": ("fifty", "حذف إجابتين"), "word": ("reveal", "كشف حرفين")}
             power, label = power_labels[self.game_key]
             actor = str(session.get("current_player_id"))
-            disabled = terminal or power in state.get("arena_used", {}).get(actor, [])
+            disabled = terminal or state.get("studio_rules",{}).get(power) is False or power in state.get("arena_used", {}).get(actor, [])
             if power == "heal":
-                disabled = disabled or state["hp"].get(actor, 4)>=4
+                disabled = disabled or state["hp"].get(actor, state.get("max_hp",4))>=state.get("max_hp",4)
             if power == "boost":
                 disabled = disabled or state.get("pending_index") is not None
             if power == "reveal":
@@ -771,6 +771,7 @@ class GameBoardView(discord.ui.View):
                     "invalid_roll": "اضغط زر رمي النرد.",
                     "already_rolled": "سُجلت رميتك بالفعل في هذه الجولة.",
                     "ability_used": "استخدمت هذه القدرة مسبقًا في المواجهة.",
+                    "ability_disabled": "هذه القدرة معطلة في قواعد المباراة.",
                     "ability_unavailable": "لا يمكن استعمال القدرة في هذه المرحلة.",
                     "ability_after_choice": "لا يمكن استخدام القدرة بعد تثبيت اختيارك.",
                     "ability_after_lock": "لا يمكن استخدام القدرة بعد تثبيت الرمية.",
