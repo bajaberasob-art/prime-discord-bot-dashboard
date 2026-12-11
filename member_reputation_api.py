@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import re
 
+import discord
 from aiohttp import web
 
 import member_reputation
@@ -66,6 +67,10 @@ def register_routes(routes, *, authorize, read_json_body, json_error):
             )
         except member_reputation.ReputationError as error:
             return json_error(400, "validation", fields={"_": str(error)})
+        except discord.NotFound:
+            return json_error(400, "member_not_found")
+        except discord.Forbidden:
+            return json_error(403, "member_unavailable")
         except web.HTTPException:
             raise
         except Exception:
