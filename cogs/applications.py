@@ -4,6 +4,9 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import time
+
+import runtime_diagnostics
 from typing import Any
 
 import discord
@@ -28,6 +31,7 @@ from community_applications_store import (
     ensure_community_application_schema,
     finish_application_review,
     get_application_form,
+    get_service_checkout,
     get_application_draft,
     save_application_draft,
     get_application_forms,
@@ -372,17 +376,21 @@ class ApplicationServiceButton(discord.ui.Button):
 
     @mark_modal_callback
     async def callback(self, interaction: discord.Interaction) -> None:
-        form = await get_application_form(interaction.guild_id, self.form_id)
+        started = time.perf_counter()
+        form, blocked, draft = await get_service_checkout(interaction.guild_id, self.form_id, interaction.user.id)
+        runtime_diagnostics.record_timing("services.checkout_read", (time.perf_counter() - started) * 1000.0)
         if not form or not form["enabled"]:
             return await interaction.response.send_message(
                 "هذه الخدمة لم تعد متاحة.", ephemeral=True,
             )
         if form.get("service", {}).get("availability") == "paused":
             return await interaction.response.send_message("الخدمة متوقفة مؤقتاً.", ephemeral=True)
-        if await is_service_blocked(interaction.guild_id, interaction.user.id):
+        if blocked:
             return await interaction.response.send_message("لا يمكنك استخدام خدمات هذا السيرفر حالياً.", ephemeral=True)
-        draft = await get_application_draft(interaction.guild_id, self.form_id, interaction.user.id)
-        await open_service_submission(interaction, form, draft)
+        try:
+            await open_service_submission(interaction, form, draft)
+        finally:
+            runtime_diagnostics.record_timing("services.checkout_response", (time.perf_counter() - started) * 1000.0)
 
 
 async def open_service_submission(interaction, form, draft, coupon=""):
@@ -878,13 +886,17 @@ class Applications(commands.Cog):
     @app_commands.guild_only()
     @mark_modal_callback
     async def service_coupon(self, interaction: discord.Interaction, service_id: int, coupon: str) -> None:
-        form = await get_application_form(interaction.guild_id, service_id)
+        started = time.perf_counter()
+        form, blocked, draft = await get_service_checkout(interaction.guild_id, service_id, interaction.user.id)
+        runtime_diagnostics.record_timing("services.checkout_read", (time.perf_counter() - started) * 1000.0)
         if not form or not form["enabled"] or form["service"]["availability"] != "open":
             return await interaction.response.send_message("الخدمة غير متاحة.", ephemeral=True)
-        if await is_service_blocked(interaction.guild_id, interaction.user.id):
+        if blocked:
             return await interaction.response.send_message("لا يمكنك استخدام خدمات هذا السيرفر حالياً.", ephemeral=True)
-        draft = await get_application_draft(interaction.guild_id, service_id, interaction.user.id)
-        await open_service_submission(interaction, form, draft, coupon)
+        try:
+            await open_service_submission(interaction, form, draft, coupon)
+        finally:
+            runtime_diagnostics.record_timing("services.checkout_response", (time.perf_counter() - started) * 1000.0)
 
     @app_commands.command(name="service_cancel", description="إلغاء طلب مجاني لم يبدأ المشرف بمراجعته")
     @app_commands.guild_only()
