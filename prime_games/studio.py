@@ -11,6 +11,7 @@ from contextlib import contextmanager
 
 from PIL import Image, ImageOps
 from database import connect
+from prime_games.studio_rules import ensure_rules_schema,rules_in,save_in,describe,snapshot
 
 ROOM_KEYS=("xo","connect4","memory","dice","rps","quiz","word")
 LIVE_KEYS=("mafia","roulette_royale","bank_heist","blind_vaults","connect4_power","uno_visual","musical_chairs","buckshot")
@@ -33,6 +34,7 @@ async def ensure_studio_schema(db):
         guild_id INTEGER NOT NULL, game_key TEXT NOT NULL, accent TEXT, secondary TEXT,
         motion INTEGER NOT NULL DEFAULT 1, mode TEXT, background BLOB,
         PRIMARY KEY(guild_id,game_key))""")
+    await ensure_rules_schema(db)
 
 
 def _color(value):
@@ -75,6 +77,8 @@ async def profile_in(db,guild_id,key,*,include_background=False):
         result.update(accent=row[0],secondary=row[1],motion=bool(row[2]),mode=row[3] or result["mode"],has_background=bool(row[4]))
         if include_background:
             result["background"]=row[4]
+    result["rules"]=await rules_in(db,guild_id,key)
+    result["rule_fields"]=describe(key)
     return result
 
 
@@ -113,6 +117,8 @@ async def save_profile(guild_id,key,body):
             accent=excluded.accent,secondary=excluded.secondary,motion=excluded.motion,mode=excluded.mode,
             background=CASE WHEN ? THEN NULL WHEN excluded.background IS NOT NULL THEN excluded.background ELSE prime_arcade_studio.background END""",
             (guild_id,key,accent,secondary,int(motion),mode,background,int(remove)))
+        if "rules" in body:
+            await save_in(db,guild_id,key,body["rules"])
         await db.commit()
     return await profile(guild_id,key,include_background=False)
 
@@ -147,8 +153,8 @@ async def local_rules(db,guild_id,game,players,*,xo_mode="server"):
         if mode in (None,"classic"):
             return game.initial_state(players)
         from prime_games.xo_tactical import initial_state
-        return initial_state(mode)
+        return snapshot(game.key,initial_state(mode),settings["rules"])
     if settings["mode"]=="classic":
-        return game.initial_state(players)
+        return snapshot(game.key,game.initial_state(players),settings["rules"])
     from prime_games.classic_v2 import local_state
-    return local_state(game,players)
+    return snapshot(game.key,local_state(game,players),settings["rules"])
