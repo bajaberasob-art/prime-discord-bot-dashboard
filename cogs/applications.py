@@ -381,6 +381,16 @@ class ApplicationServiceButton(discord.ui.Button):
 
 
 async def open_service_submission(interaction, form, draft, coupon=""):
+    service = form.get("service", {})
+    guild = interaction.guild
+    if service.get("kind") == "role_sale":
+        role = guild.get_role(int(form.get("accepted_role_id") or 0)) if guild else None
+        if guild is None or not safe_sale_role(role, guild.me):
+            return await interaction.response.send_message("هذه الرتبة غير متاحة للشراء حالياً؛ تواصل مع الإدارة قبل الدفع.", ephemeral=True)
+        if not service.get("duration_days") and role in getattr(interaction.user, "roles", []):
+            return await interaction.response.send_message("هذه الرتبة موجودة لديك بالفعل؛ لا تحتاج إلى شرائها مرة أخرى.", ephemeral=True)
+    if service.get("kind") == "personal_role" and (guild is None or guild.me is None or not guild.me.guild_permissions.manage_roles):
+        return await interaction.response.send_message("خدمة الرتبة الشخصية غير متاحة حالياً؛ تواصل مع الإدارة قبل الدفع.", ephemeral=True)
     try:
         payment = service_payment_quote(form, coupon)
     except ApplicationStoreError as error:
@@ -388,7 +398,11 @@ async def open_service_submission(interaction, form, draft, coupon=""):
     if payment["method"] != "free":
         form = {**form, "questions": submission_questions(form), "_payment_quote": payment, "_coupon": coupon}
         draft.pop(PAYMENT_REFERENCE_KEY, None)  # Never reuse an old payment reference automatically.
-        details = f"السعر: {payment['amount']} {payment['currency']}\n{payment['instructions']}"
+        details = f"**ملخص الطلب**\nالسعر: {payment['amount']} {payment['currency']}\n{payment['instructions']}"
+        if service.get("kind") == "role_sale":
+            details += "\nالتسليم: تمنح الرتبة بعد تأكيد الدفع وقبول الطلب."
+        elif service.get("kind") == "personal_role":
+            details += "\nالتسليم: تُنشأ رتبة خاصة باسمك ولونك بعد الموافقة."
         if form["service"].get("duration_days"):
             details += f"\nمدة الاشتراك: {form['service']['duration_days']} يوم من القبول (لا تجديد تلقائي)."
         if payment.get("discount_percent"):
@@ -480,7 +494,10 @@ class ApplicationFormsView(discord.ui.View):
             service = form.get("service", {})
             category = discord.utils.escape_markdown(service.get("category", "عام"))
             conditions = discord.utils.escape_markdown(service.get("conditions", ""))
-            details = f"**{category}**\n{description[:450]}"
+            kind_label = {"application": "طلب خدمة", "role_sale": "شراء رتبة", "personal_role": "إنشاء رتبة شخصية"}.get(service.get("kind"), "طلب خدمة")
+            details = f"**{kind_label} · {category}**\n{description[:450]}"
+            if service.get("kind") == "personal_role":
+                details += "\nاختر الاسم واللون عند تقديم الطلب."
             if service.get("featured"):
                 details += "\n⭐ خدمة مميزة"
             if service.get("availability") == "paused":
