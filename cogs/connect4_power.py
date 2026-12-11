@@ -23,11 +23,12 @@ ROWS = 6
 COLS = 7
 EMPTY = 0
 PLAYERS = (1, 2)
-POWERS = ("heavy_anvil", "freeze_column", "disk_bomb")
+POWERS = ("heavy_anvil", "freeze_column", "disk_bomb", "gravity_shift")
 POWER_LABELS = {
     "heavy_anvil": "🔩 القرص الحديدي",
     "freeze_column": "❄️ تجميد عمود",
     "disk_bomb": "💣 قنبلة التفجير",
+    "gravity_shift": "قلب الجاذبية",
 }
 PLAYER_COLORS = {1: "#36e0d0", 2: "#ff5577"}
 
@@ -58,16 +59,17 @@ class Connect4State:
     draw: bool = False
     last_action: str = "ابدأ المباراة باختيار عمود"
     selected_power: dict[int, str | None] = field(default_factory=lambda: {1: None, 2: None})
+    gravity: str = "down"
 
 
 def new_board() -> list[list[int]]:
     return [[EMPTY for _ in range(COLS)] for _ in range(ROWS)]
 
 
-def landing_row(board: Sequence[Sequence[int]], column: int) -> int | None:
+def landing_row(board: Sequence[Sequence[int]], column: int, gravity: str = "down") -> int | None:
     if not 0 <= int(column) < COLS:
         raise ValueError("invalid_column")
-    for row in range(ROWS - 1, -1, -1):
+    for row in (range(ROWS) if gravity == "up" else range(ROWS - 1, -1, -1)):
         if board[row][column] == EMPTY:
             return row
     return None
@@ -123,15 +125,36 @@ def apply_move(
         state.current_player = 3 - player
         return {"player": player, "column": column, "power": power, "removed": []}
 
-    row = landing_row(state.board, column)
+    if power == "gravity_shift":
+        used.add(power)
+        state.gravity = "up" if state.gravity == "down" else "down"
+        for col in range(COLS):
+            values = [state.board[row][col] for row in range(ROWS) if state.board[row][col] != EMPTY]
+            padding = [EMPTY]*(ROWS-len(values))
+            values = values+padding if state.gravity=="up" else padding+values
+            for row,value in enumerate(values):state.board[row][col]=value
+        wins = {}
+        for mark in PLAYERS:
+            masked = [[value if value==mark else EMPTY for value in row] for row in state.board]
+            winner,cells = find_winner(masked)
+            if winner is not None:wins[winner]=cells
+        if len(wins)==2:state.draw=True
+        elif wins:state.winner,state.winning_cells=next(iter(wins.items()))
+        else:state.current_player=3-player
+        if state.frozen_column is not None and player!=state.freeze_owner:
+            state.frozen_column=None;state.freeze_owner=None
+        state.last_action="انقلبت الجاذبية"
+        return {"player":player,"column":column,"power":power,"removed":[]}
+
+    row = landing_row(state.board, column, state.gravity)
     if row is None:
         raise ValueError("column_full")
     removed: list[tuple[int, int]] = []
-    if power == "heavy_anvil" and row < ROWS - 1 and state.board[row + 1][column] != EMPTY:
-        # The anvil crushes the disk directly beneath its landing point and occupies that cell.
-        removed.append((row + 1, column))
-        state.board[row + 1][column] = EMPTY
-        row += 1
+    adjacent = row - 1 if state.gravity == "up" else row + 1
+    if power == "heavy_anvil" and 0 <= adjacent < ROWS and state.board[adjacent][column] != EMPTY:
+        removed.append((adjacent, column))
+        state.board[adjacent][column] = EMPTY
+        row = adjacent
     state.board[row][column] = player
     if power == "disk_bomb":
         for rr in range(max(0, row - 1), min(ROWS, row + 2)):
@@ -172,7 +195,7 @@ def render_connect4_board(
     draw = ImageDraw.Draw(image)
     draw_glow_panel(image, (175, 155, 1025, 745), fill=(9, 20, 39, 235), outline="#34466a", radius=28, glow=accent, width=3)
     draw = ImageDraw.Draw(image)
-    board_x, board_y, cell = 210, 190, 112
+    board_x, board_y, cell = 285, 190, 90
     # Soft outer neon edge and individual transparent-glass cells.
     glow_layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
     gd = ImageDraw.Draw(glow_layer)
@@ -242,7 +265,7 @@ def render_connect4_board(
         draw = ImageDraw.Draw(image)
         draw_arabic_text(draw, (x + 120, 100), f"P{player.player_no}: {player.name[:16]}", font=_font(16, True), fill=WHITE, anchor="mm")
         powers_left = sum(power not in player.used_powers for power in POWERS)
-        draw_arabic_text(draw, (x + 120, 145), f"القدرات المتبقية: {powers_left}/3", font=_font(13), fill=color, anchor="mm")
+        draw_arabic_text(draw, (x + 120, 145), f"القدرات المتبقية: {powers_left}/{len(POWERS)}", font=_font(13), fill=color, anchor="mm")
     return image
 
 
@@ -251,15 +274,16 @@ class Connect4PowerView(discord.ui.View):
         super().__init__(timeout=None)
         self.game = game
         for col in range(COLS):
-            button = discord.ui.Button(label=str(col + 1), style=discord.ButtonStyle.primary, row=0, custom_id=f"c4p:col:{col}")
+            button = discord.ui.Button(label=str(col + 1), style=discord.ButtonStyle.primary, row=col//5, custom_id=f"c4p:col:{col}")
             button.callback = self._column_callback(col)
             self.add_item(button)
         for power, label, emoji in (
             ("heavy_anvil", "القرص الحديدي", "🔩"),
             ("freeze_column", "تجميد عمود", "❄️"),
             ("disk_bomb", "قنبلة التفجير", "💣"),
+            ("gravity_shift", "قلب الجاذبية", "↕️"),
         ):
-            button = discord.ui.Button(label=label, emoji=emoji, style=discord.ButtonStyle.secondary, row=1, custom_id=f"c4p:power:{power}")
+            button = discord.ui.Button(label=label, emoji=emoji, style=discord.ButtonStyle.secondary, row=2, custom_id=f"c4p:power:{power}")
             button.callback = self._power_callback(power)
             self.add_item(button)
 
@@ -312,6 +336,7 @@ class Connect4PowerGame:
         else:
             current = self.players[state.current_player - 1]
             description = f"الدور: **{current.name}**\nاختر العمود 1–7 أو فعّل قدرة ثم اختر العمود. كل قدرة تُستخدم مرة واحدة."
+        description += "\nالجاذبية: " + ("أعلى" if state.gravity=="up" else "أسفل")
         for player in self.players:
             powers = [POWER_LABELS[p] for p in POWERS if p not in player.used_powers]
             description += f"\n**{player.name}:** " + (", ".join(powers) if powers else "انتهت القدرات")
