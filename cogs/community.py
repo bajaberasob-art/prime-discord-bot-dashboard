@@ -16,10 +16,12 @@ from database import (
     claim_ticket,
     unclaim_ticket,
     close_ticket,
+    close_ticket_if_idle,
     create_ticket,
     escalate_ticket,
     add_ticket_note,
     get_active_tickets,
+    get_tickets_due_auto_close,
     get_ticket_archive,
     get_ticket,
     get_staff_kpis,
@@ -1122,11 +1124,131 @@ class Community(commands.Cog):
         self.counters: dict[int, dict[str, int]] = {}
         self.update_counters_task.start()
         self.reminder_task.start()
+        self.ticket_auto_close_task.start()
         logger.info("Community counter updater initialized.")
 
     def cog_unload(self):
         self.update_counters_task.cancel()
         self.reminder_task.cancel()
+        self.ticket_auto_close_task.cancel()
+
+    @tasks.loop(minutes=5)
+    async def ticket_auto_close_task(self):
+        """Close only tickets still waiting for the member beyond its idle window."""
+        bot_user_id = getattr(getattr(self.bot, "user", None), "id", None)
+        if not bot_user_id:
+            return
+        for guild in tuple(getattr(self.bot, "guilds", ())):
+            try:
+                config = await get_ticket_config(guild.id) or {}
+                idle_minutes = int(config.get("auto_close_minutes") or 0)
+                if idle_minutes <= 0:
+                    continue
+                due_tickets = await get_tickets_due_auto_close(guild.id, idle_minutes)
+            except Exception:
+                logger.exception(
+                    "[TICKET_AUTO_CLOSE] Could not load settings or due tickets for guild %s",
+                    guild.id,
+                )
+                continue
+
+            for ticket in due_tickets:
+                channel = guild.get_channel(int(ticket["channel_id"]))
+                if not isinstance(channel, discord.TextChannel):
+                    logger.warning(
+                        "[TICKET_AUTO_CLOSE] Skipping ticket %s: transcript channel is unavailable",
+                        ticket["id"],
+                    )
+                    continue
+                try:
+                    text, content_html = await self._build_transcript(channel, ticket)
+                    reason = (
+                        f"أُغلقت تلقائياً بعد {idle_minutes} دقيقة من انتظار رد صاحب التذكرة."
+                    )
+                    # The conditional update is the final authority. If a member
+                    # replies while the transcript is being built, the status
+                    # changes and this close attempt safely loses the race.
+                    closed = await close_ticket_if_idle(
+                        guild.id,
+                        int(ticket["id"]),
+                        int(bot_user_id),
+                        idle_minutes,
+                        reason,
+                    )
+                    if not closed:
+                        continue
+
+                    text += f"\\n\\nClose reason: {reason}"
+                    content_html = content_html.replace(
+                        "</body></html>",
+                        f"<hr><p><strong>سبب الإغلاق:</strong> {html.escape(reason)}</p></body></html>",
+                    )
+                    await save_ticket_transcript(
+                        closed["id"], closed["guild_id"], closed["channel_id"],
+                        text, content_html,
+                    )
+                    await save_ticket_log(
+                        closed["id"],
+                        closed["guild_id"],
+                        "auto_closed",
+                        staff_id=int(bot_user_id),
+                        metadata={"reason": reason, "idle_minutes": idle_minutes},
+                    )
+                    try:
+                        await channel.edit(
+                            name=f"archived-ticket-{closed['id']}"[:100],
+                            topic="Archived ticket • automatically closed after member inactivity",
+                        )
+                    except (discord.Forbidden, discord.HTTPException):
+                        logger.warning(
+                            "[TICKET_AUTO_CLOSE] Could not archive channel %s",
+                            channel.id,
+                        )
+                    self._schedule_ticket_channel_deletion(channel, closed["id"])
+
+                    member = guild.get_member(int(closed["user_id"]))
+                    if member is None:
+                        try:
+                            member = await self.bot.fetch_user(int(closed["user_id"]))
+                        except (discord.NotFound, discord.HTTPException):
+                            member = None
+                    if member is not None:
+                        try:
+                            await member.send(
+                                f"أُغلقت تذكرتك رقم #{closed['id']} تلقائياً لعدم وصول رد خلال {idle_minutes} دقيقة.\\n"
+                                "أرفقنا نسخة من المحادثة:",
+                                files=[
+                                    discord.File(
+                                        io.BytesIO(content_html.encode("utf-8")),
+                                        filename=f"ticket-{closed['id']}.html",
+                                    ),
+                                    discord.File(
+                                        io.BytesIO(text.encode("utf-8")),
+                                        filename=f"ticket-{closed['id']}.txt",
+                                    ),
+                                ],
+                                view=PersistentDMRatingView(
+                                    closed["id"], closed["guild_id"], closed["user_id"]
+                                ),
+                            )
+                        except (discord.Forbidden, discord.HTTPException):
+                            logger.info(
+                                "[TICKET_AUTO_CLOSE] Could not DM transcript for ticket %s",
+                                closed["id"],
+                            )
+                    logger.info(
+                        "[TICKET_AUTO_CLOSE] Closed ticket %s in guild %s after %s idle minutes",
+                        closed["id"], guild.id, idle_minutes,
+                    )
+                except Exception:
+                    logger.exception(
+                        "[TICKET_AUTO_CLOSE] Failed to close ticket %s in guild %s",
+                        ticket["id"], guild.id,
+                    )
+
+    @ticket_auto_close_task.before_loop
+    async def before_ticket_auto_close(self):
+        await self.bot.wait_until_ready()
 
     async def deploy_ticket_panel(
         self,
