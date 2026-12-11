@@ -1085,6 +1085,10 @@ class Games(commands.Cog):
         embed.set_author(name=interaction.user.display_name,icon_url=interaction.user.display_avatar.url)
         for key,label in (("matches","المباريات"),("wins","الانتصارات"),("losses","الخسائر"),("draws","التعادل"),("coins","مكافآت اللعب")):
             embed.add_field(name=label,value=str(stats[key]))
+        from prime_games.ranked import player_rank
+        rank=await player_rank(interaction.guild_id,interaction.user.id)
+        embed.add_field(name="Ranked · "+rank["season"],value=f"{rank['tier']} · {rank['rating']} RP · {rank['matches']} مباراة",inline=False)
+        if rank["season_title"]:embed.add_field(name="لقب موسم سابق",value=rank["season_title"],inline=False)
         daily=stats["daily"]
         lines=[]
         for key,label,metric in (("match","إكمال المباريات","matches"),("win","تحقيق الانتصارات","wins")):
@@ -1197,6 +1201,7 @@ class Games(commands.Cog):
         opponent: discord.Member,
         game_key: str,
         xo_mode: str | None = None,
+        *, ranked: bool = False,
     ) -> None:
         if interaction.guild is None or interaction.channel is None:
             return await interaction.response.send_message(
@@ -1223,6 +1228,7 @@ class Games(commands.Cog):
                 players=[interaction.user.id, opponent.id],
                 xo_mode=xo_mode,
                 modern_classics=True,
+                ranked=ranked,
             )
             embed, image_file = await _game_presentation(session, interaction)
             send_options = {
@@ -1471,6 +1477,31 @@ class Games(commands.Cog):
     @app_commands.guild_only()
     async def shop(self,interaction:discord.Interaction) -> None:
         await open_shop(interaction)
+
+    @game.command(name="ranked",description="تحدٍ تنافسي بموافقة الطرفين")
+    @app_commands.guild_only()
+    @app_commands.choices(game_key=[app_commands.Choice(name=k,value=k) for k in ("xo","connect4","rps","quiz","memory","dice","word")])
+    async def ranked(self,interaction:discord.Interaction,opponent:discord.Member,game_key:str="xo") -> None:
+        from prime_games.ranked_ui import challenge
+        await challenge(self,interaction,opponent,game_key)
+
+    @game.command(name="season",description="ترتيب الموسم التنافسي الشهري")
+    @app_commands.guild_only()
+    async def season_rank(self,interaction:discord.Interaction) -> None:
+        from prime_games.ranked import standings,season
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        rows=await standings(interaction.guild_id)
+        desc="\n".join(f"#{i+1} <@{row['user_id']}> · **{row['rating']}** · {row['tier']}" for i,row in enumerate(rows)) or "لا توجد مباريات تنافسية هذا الشهر."
+        await interaction.followup.send(embed=discord.Embed(title="PRIME RANKED | "+season(),description=desc,color=0xD8B46A),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+
+    @game.command(name="history",description="سجل مبارياتك المكتملة وإعادة المواجهة")
+    @app_commands.guild_only()
+    async def game_history(self,interaction:discord.Interaction) -> None:
+        from prime_games.ranked import history
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        rows=await history(interaction.guild_id,interaction.user.id)
+        desc="\n".join(f"#{row['id']} · {registry.get(row['game_key']).name} · {'Ranked' if row['rated_at'] else 'Casual'} · {'فوز' if row['winner_id']==interaction.user.id else 'تعادل' if row['result']=='draw' else 'خسارة'}" for row in rows) or "لا توجد مباريات مكتملة."
+        await interaction.followup.send(embed=discord.Embed(title="PRIME | سجل المباريات",description=desc+"\n\nإعادة المباراة: /game replay · المشاهدة: /game watch",color=0x8465EF),ephemeral=True)
 
     @game.command(name="smart",description="غرفة ودية عامة مع خصوم الكمبيوتر")
     async def smart(self,interaction:discord.Interaction) -> None:
