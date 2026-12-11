@@ -165,11 +165,13 @@
         el("div", { class: "prime-app-card-head" },
           el("div", {},
             el("span", { class: "prime-app-kicker", text: "FORM #" + form.id }),
-            el("h3", { text: form.name }),
+            el("h3", { text: (form.service?.icon || "📋") + " " + form.name }),
           ),
           el("span", { class: "prime-app-status " + (form.enabled ? "enabled" : "disabled"), text: form.enabled ? "مفعّل" : "متوقف" }),
         ),
         form.description ? el("p", { class: "prime-app-description", text: form.description }) : null,
+        el("p", { text: "التصنيف: " + (form.service?.category || "عام") + " · الترتيب: " + (form.service?.position ?? 0) }),
+        form.service?.conditions ? el("p", { text: form.service.conditions }) : null,
         el("div", { class: "prime-app-meta" },
           el("span", { text: (form.questions?.length || 0) + " أسئلة" }),
           el("span", { text: "قناة المراجعة: #" + channelName }),
@@ -204,6 +206,10 @@
       formEditor.channel.value = String(form.review_channel_id || "");
       formEditor.role.value = form.accepted_role_id ? String(form.accepted_role_id) : "";
       formEditor.cooldown.value = String(form.cooldown_hours ?? 72);
+      formEditor.icon.value = form.service?.icon || "📋";
+      formEditor.category.value = form.service?.category || "عام";
+      formEditor.conditions.value = form.service?.conditions || "";
+      formEditor.position.value = String(form.service?.position ?? 0);
       renderQuestionRows();
       formEditor.submit.textContent = "حفظ تعديلات النموذج";
       formEditor.builder?.querySelector("h2")?.replaceChildren(document.createTextNode("تعديل نموذج التقديم"));
@@ -397,6 +403,10 @@
         max: "720",
         value: "72",
       });
+      const icon = el("select", { class: "prime-app-select" }, ...["📋", "👥", "🤝", "🛡️", "🎫", "⭐", "🛒", "💬", "🎮"].map(value => el("option", { value, text: value })));
+      const category = textInput("تصنيف الخدمة", { maxlength: "50", value: "عام" });
+      const conditions = el("textarea", { class: "prime-app-input", maxlength: "500", placeholder: "شروط الخدمة" });
+      const position = el("input", { class: "prime-app-input", type: "number", min: "0", max: "10000", value: "0" });
       questionWrap = el("div", { id: "prime-app-questions", class: "prime-app-question-list" });
       questionCounter = el("span", { class: "prime-app-counter", text: questionDraft.length + "/25 سؤالاً" });
       const addQuestion = actionButton("إضافة سؤال", "secondary", () => {
@@ -436,6 +446,7 @@
           accepted_role_id: role.value || null,
           cooldown_hours: Number(cooldown.value),
           questions,
+          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value) },
         };
         try {
           const target = editingFormId
@@ -484,6 +495,10 @@
         ),
         field("اسم النموذج", name),
         field("وصف النموذج", description),
+        field("أيقونة الخدمة", icon),
+        field("تصنيف الخدمة", category),
+        field("شروط الخدمة", conditions),
+        field("ترتيب العرض (الأصغر أولاً)", position),
         el("div", { class: "prime-app-form-grid" },
           field("قناة استقبال الطلبات", channel, "يجب أن تكون القناة خاصة بفريق المراجعة"),
           field("رتبة القبول التلقائي", role, "تُمنح بعد قبول الطلب فقط، مع احترام ترتيب رتب Discord"),
@@ -497,7 +512,7 @@
         createButton,
       );
 
-      formEditor = { name, description, channel, role, cooldown, submit: createButton, builder };
+      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),

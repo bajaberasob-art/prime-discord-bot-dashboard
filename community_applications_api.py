@@ -154,6 +154,7 @@ def register_community_application_routes(
                 accepted_role_id=role_id,
                 cooldown_hours=cooldown_hours,
                 questions=body.get("questions"),
+                service=body.get("service"),
                 created_by=int(session["id"]),
             )
             return web.json_response({"ok": True, "form": form}, status=201)
@@ -223,6 +224,7 @@ def register_community_application_routes(
                 accepted_role_id=role_id,
                 cooldown_hours=int(body.get("cooldown_hours", 72)),
                 questions=body.get("questions"),
+                service=body.get("service"),
             )
             return web.json_response({"ok": True, "form": form})
         except (TypeError, ValueError, ApplicationStoreError) as error:

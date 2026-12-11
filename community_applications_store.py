@@ -81,6 +81,25 @@ def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
     return questions
 
 
+SERVICE_ICONS = ("📋", "👥", "🤝", "🛡️", "🎫", "⭐", "🛒", "💬", "🎮")
+
+
+def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ApplicationStoreError("إعدادات الخدمة غير صالحة.")
+    icon = str(raw.get("icon") or "📋")
+    if icon not in SERVICE_ICONS:
+        raise ApplicationStoreError("اختر أيقونة من القائمة.")
+    category = str(raw.get("category") or "عام").strip()
+    conditions = str(raw.get("conditions") or "").strip()
+    position = int(raw.get("position", 0))
+    if len(category) > 50 or len(conditions) > 500 or not 0 <= position <= 10000:
+        raise ApplicationStoreError("تحقق من التصنيف والشروط وترتيب الخدمة.")
+    return {"icon": icon, "category": category or "عام", "conditions": conditions, "position": position}
+
+
 def _decode_form(row: Any) -> dict[str, Any] | None:
     if row is None:
         return None
@@ -90,6 +109,8 @@ def _decode_form(row: Any) -> dict[str, Any] | None:
     except (json.JSONDecodeError, ApplicationStoreError):
         item["questions"] = []
     item["enabled"] = bool(item.get("enabled"))
+    item["service"] = normalize_service_metadata(json.loads(item.pop("service_json", "{}") or "{}"))
+    item["service"]["position"] = int(item.pop("service_position", 0))
     return item
 
 
@@ -146,6 +167,14 @@ async def ensure_community_application_schema() -> None:
             CREATE INDEX IF NOT EXISTS idx_community_applications_member
             ON community_applications(guild_id, form_id, user_id, created_at DESC)
         """)
+        async with db.execute("PRAGMA table_info(community_application_forms)") as cursor:
+            form_columns = {row[1] for row in await cursor.fetchall()}
+        for column, definition in (
+            ("service_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("service_position", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if column not in form_columns:
+                await db.execute(f"ALTER TABLE community_application_forms ADD COLUMN {column} {definition}")
         async with db.execute("PRAGMA table_info(community_applications)") as cursor:
             application_columns = {row[1] for row in await cursor.fetchall()}
         for column, definition in (
@@ -261,6 +290,7 @@ async def create_application_form(
     cooldown_hours: int,
     questions: list[dict[str, Any]],
     created_by: int,
+    service: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     clean_name = str(name or "").strip()
     clean_description = str(description or "").strip()
@@ -271,20 +301,21 @@ async def create_application_form(
     if not 0 <= int(cooldown_hours) <= 720:
         raise ApplicationStoreError("مدة منع إعادة التقديم يجب أن تكون بين 0 و720 ساعة.")
     normalized = normalize_questions(questions)
+    metadata = normalize_service_metadata(service)
     async with connect() as db:
         try:
             cursor = await db.execute(
                 """
                 INSERT INTO community_application_forms
                     (guild_id, name, description, review_channel_id, accepted_role_id,
-                     cooldown_hours, questions_json, created_by)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                     cooldown_hours, questions_json, created_by, service_json, service_position)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     int(guild_id), clean_name, clean_description, int(review_channel_id),
                     int(accepted_role_id) if accepted_role_id else None,
                     int(cooldown_hours), json.dumps(normalized, ensure_ascii=False),
-                    int(created_by),
+                    int(created_by), json.dumps(metadata, ensure_ascii=False), metadata["position"],
                 ),
             )
             form_id = int(cursor.lastrowid)
@@ -308,6 +339,7 @@ async def update_application_form(
     accepted_role_id: int | None,
     cooldown_hours: int,
     questions: list[dict[str, Any]],
+    service: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Update a form without rewriting the question/name snapshots on old submissions."""
     clean_name = str(name or "").strip()
@@ -319,6 +351,7 @@ async def update_application_form(
     if not 0 <= int(cooldown_hours) <= 720:
         raise ApplicationStoreError("مدة منع إعادة التقديم يجب أن تكون بين 0 و720 ساعة.")
     normalized = normalize_questions(questions)
+    metadata = normalize_service_metadata(service) if service is not None else None
     async with connect() as db:
         try:
             cursor = await db.execute(
@@ -326,6 +359,8 @@ async def update_application_form(
                 UPDATE community_application_forms
                 SET name = ?, description = ?, review_channel_id = ?,
                     accepted_role_id = ?, cooldown_hours = ?, questions_json = ?,
+                    service_json = COALESCE(?, service_json),
+                    service_position = COALESCE(?, service_position),
                     updated_at = CURRENT_TIMESTAMP
                 WHERE guild_id = ? AND id = ?
                 """,
@@ -333,6 +368,8 @@ async def update_application_form(
                     clean_name, clean_description, int(review_channel_id),
                     int(accepted_role_id) if accepted_role_id else None,
                     int(cooldown_hours), json.dumps(normalized, ensure_ascii=False),
+                    json.dumps(metadata, ensure_ascii=False) if metadata is not None else None,
+                    metadata["position"] if metadata is not None else None,
                     int(guild_id), int(form_id),
                 ),
             )
@@ -366,7 +403,7 @@ async def get_application_forms(guild_id: int, enabled_only: bool = False) -> li
     params: list[Any] = [int(guild_id)]
     if enabled_only:
         query += " AND enabled = 1"
-    query += " ORDER BY created_at DESC, id DESC LIMIT 100"
+    query += " ORDER BY service_position ASC, created_at DESC, id DESC LIMIT 100"
     async with connect(aiosqlite.Row) as db:
         async with db.execute(query, tuple(params)) as cursor:
             rows = await cursor.fetchall()
@@ -530,6 +567,7 @@ async def submit_community_application(
             )
             application_id = int(cursor.lastrowid)
             await cursor.close()
+            await db.execute("DELETE FROM community_application_drafts WHERE guild_id = ? AND form_id = ? AND user_id = ?", (int(guild_id), int(form_id), int(user_id)))
             await db.commit()
         except Exception:
             await db.rollback()

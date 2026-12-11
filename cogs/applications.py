@@ -265,6 +265,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
                 ),
                 required=bool(question["required"] and dependency_matches),
                 max_length=int(question["max_length"]),
+                default=(wizard.answers.get(question["key"], "")[:int(question["max_length"])] if wizard is not None else None),
             )
             self.inputs.append((question["key"], field))
             self.add_item(field)
@@ -316,7 +317,6 @@ class ApplicationSubmissionModal(discord.ui.Modal):
         await interaction.edit_original_response(
             content=f"تم استلام طلبك رقم #{application['id']}. ستصلك نتيجة المراجعة عبر رسالة خاصة."
         )
-        await delete_application_draft(interaction.guild.id, self.form["id"], interaction.user.id)
         published = await cog.publish_application_for_review(interaction, self.form, application)
         if not published:
             await interaction.followup.send(
@@ -330,7 +330,7 @@ class ApplicationServiceButton(discord.ui.Button):
     def __init__(self, form: dict[str, Any]):
         super().__init__(
             label=str(form["name"])[:80],
-            emoji="📋",
+            emoji=form.get("service", {}).get("icon", "📋"),
             style=discord.ButtonStyle.primary,
             row=0,
         )
@@ -405,7 +405,13 @@ class ApplicationFormsView(discord.ui.View):
         for form in self._page_forms():
             name = discord.utils.escape_markdown(str(form["name"]))
             description = discord.utils.escape_markdown(str(form.get("description") or "نموذج طلب"))
-            embed.add_field(name=f"📋 {name[:240]}", value=description[:650], inline=False)
+            service = form.get("service", {})
+            category = discord.utils.escape_markdown(service.get("category", "عام"))
+            conditions = discord.utils.escape_markdown(service.get("conditions", ""))
+            details = f"**{category}**\n{description}"
+            if conditions:
+                details += f"\nالشروط: {conditions}"
+            embed.add_field(name=f"{service.get('icon', '📋')} {name[:240]}", value=details[:1000], inline=False)
         if self.page_count > 1:
             embed.set_footer(text=f"صفحة {self.page + 1} من {self.page_count}")
         return embed
@@ -506,14 +512,14 @@ class Applications(commands.Cog):
         guild = interaction.guild
         if guild is None:
             return False
-        channel = guild.get_channel(int(form["review_channel_id"]))
-        if not isinstance(channel, discord.TextChannel):
+        channel = guild.get_channel(int(application.get("review_channel_id") or form["review_channel_id"]))
+        if not isinstance(channel, discord.TextChannel) or channel.permissions_for(guild.default_role).view_channel:
             logger.error(
                 "Application %s saved but review channel %s is unavailable in guild %s",
                 application["id"], form["review_channel_id"], guild.id,
             )
             return False
-        embed = self.build_application_embed(form, application)
+        embed = self.build_application_embed({**form, "name": application["form_name"], "questions": application["questions"]}, application)
         message = None
         try:
             message = await channel.send(
