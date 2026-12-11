@@ -12,8 +12,8 @@ from discord.ext import commands, tasks
 
 from application_auto_assignment import assign_service_request, process_auto_assignments
 from application_review_permissions import may_review_application
-from application_role_expiry import safe_subscription_role
-from application_personal_roles import provision_personal_role, safe_sale_role, process_role_expiries
+from application_role_expiry import safe_subscription_role, process_role_expiries
+from application_personal_roles import provision_personal_role, safe_sale_role
 from application_ticket_actions import process_ticket_actions
 from application_event_embeds import publish_service_event, retry_due_service_events, send_service_decision_dm
 
