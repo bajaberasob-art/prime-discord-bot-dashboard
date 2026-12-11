@@ -703,7 +703,8 @@ def register_community_application_routes(
             return json_error(500, "application_review_failed")
 
         if decision == "approved":
-            cog = bot.get_cog("Applications")
+            bot = req.app.get("bot")
+            cog = bot.get_cog("Applications") if bot is not None and hasattr(bot, "get_cog") else None
             if cog is not None:
                 cog.queue_service_delivery(guild.id, application_id)
         reviewed = await get_community_application(guild.id, application_id)
