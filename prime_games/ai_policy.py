@@ -6,6 +6,7 @@ from prime_games.registry import registry
 from prime_games.party_data import GAMES
 
 def max_bots(family,key):
+    if not isinstance(family,str) or not isinstance(key,str):raise ValueError("invalid_game")
     if family=="live" and key in LEGACY_GAMES:return LEGACY_GAMES[key][3]-1
     if family=="room":return registry.get(key).max_players-1
     if family=="party" and key in GAMES:return 7
