@@ -4,7 +4,9 @@ import logging
 import secrets
 import time
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass,field
+from prime_games.computer_seats import actor_label
+from prime_games.party_ai import participants,answer_round
 import discord
 from prime_games.party_data import GAMES,puzzles_for
 from prime_games.party_core import Round,record_round,party_ranks,settings
@@ -23,6 +25,7 @@ class Event:
     task:object=None
     current:object=None
     display_name:str=""
+    bots:list=field(default_factory=list)
 
 
 class PartyRuntime:
@@ -33,7 +36,7 @@ class PartyRuntime:
         for event in tuple(self.events.values()):
             if event.task:event.task.cancel()
 
-    async def open(self,interaction,game):
+    async def open(self,interaction,game,bot_count=None,level=None):
         interaction=LaunchContext.from_origin(interaction)
         if interaction.guild is None or interaction.channel is None:
             return await interaction.notify("داخل السيرفر فقط.")
@@ -53,7 +56,13 @@ class PartyRuntime:
             return await interaction.notify("توجد فعالية قائمة في هذه القناة.")
         if sum(guild==key[0] for guild,_ in self.events)>=3 or len(self.events)>=50:
             return await interaction.notify("وصلت الفعاليات إلى حد التشغيل.")
-        event=Event(interaction.user.id,game,display_name=profile["name"])
+        from prime_games.ai_policy import policy as ai_policy
+        config=await ai_policy(interaction.guild_id,"party",game)
+        count=config["default_bots"] if bot_count is None else bot_count
+        level=level or config["level"]
+        from prime_games.computer_seats import LEVELS
+        if type(count) is not int or not 0<=count<=config["max_bots"] or (count and not config["enabled"]) or level not in LEVELS:return await interaction.notify("عدد أو مستوى الكمبيوتر غير مسموح.")
+        event=Event(interaction.user.id,game,display_name=profile["name"],bots=participants(count,level))
         self.events[key]=event
         event.task=asyncio.create_task(self.run(key,event,interaction.channel,policy))
         def release(_task):
@@ -116,7 +125,7 @@ class PartyRuntime:
                 # Display photo without answer-revealing filename. Attribution stays
                 # attached to original message immediately, in a spoiler if necessary.
                 embed=discord.Embed(title=f"{event.display_name or GAMES[event.game]} | {index}/{len(puzzles)}",
-                    description=puzzle.prompt+f"\n\nالوقت: **{policy['seconds']} ثانية**"+("\nتخمين الدولة يمثل موقع عاصمتها تقريباً." if puzzle.location else "\nأول إجابة صحيحة فقط تحصل على 100 نقطة."),
+                    description=puzzle.prompt+f"\n\nالوقت: **{policy['seconds']} ثانية**"+(f"\n{len(event.bots)} AI · منافسة ودية بلا تصنيف" if event.bots else "")+("\nتخمين الدولة يمثل موقع عاصمتها تقريباً." if puzzle.location else "\nأول إجابة صحيحة فقط تحصل على 100 نقطة."),
                     color=0x64748B)
                 if credit:embed.set_footer(text="مصدر الصورة في السطر المخصص أسفل السؤال")
                 art=await asyncio.to_thread(prompt_art,event.game.upper(),puzzle.image_text or puzzle.prompt,photo)
@@ -124,11 +133,14 @@ class PartyRuntime:
                 message=await channel.send(content=f"مصدر الصورة: ||{credit}||" if credit else None,embed=embed,file=art,allowed_mentions=discord.AllowedMentions.none())
                 round_=Round(puzzle,time.monotonic()+policy["seconds"],message.id)
                 event.current=round_
+                bot_task=asyncio.create_task(answer_round(round_,event.bots,policy["seconds"])) if event.bots else None
                 try:await asyncio.wait_for(round_.event.wait(),timeout=policy["seconds"])
                 except asyncio.TimeoutError:pass
+                finally:
+                    if bot_task:bot_task.cancel();await asyncio.gather(bot_task,return_exceptions=True)
                 rows=round_.results()
                 event.current=None
-                await record_round(event_id,index,key[0],event.game,rows)
+                if not event.bots:await record_round(event_id,index,key[0],event.game,rows)
                 for row in rows:totals[row[0]]+=row[1]
                 if puzzle.location:
                     from prime_games.party_data import COUNTRIES
@@ -142,11 +154,11 @@ class PartyRuntime:
                     await channel.send(embed=result,file=art,allowed_mentions=discord.AllowedMentions.none())
                 else:
                     desc=f"الإجابة: **{puzzle.answers[0]}**\n"
-                    desc+=f"<@{rows[0][0]}> أول إجابة صحيحة · +100 نقطة" if rows else "انتهى الوقت دون إجابة صحيحة."
+                    desc+=f"{actor_label(rows[0][0])} أول إجابة صحيحة · +100 نقطة" if rows else "انتهى الوقت دون إجابة صحيحة."
                     await channel.send(embed=discord.Embed(title="نتيجة الجولة",description=desc,color=0xC1A678),allowed_mentions=discord.AllowedMentions.none())
                 if index<len(puzzles):await asyncio.sleep(3)
             ranked=sorted(totals.items(),key=lambda x:(-x[1],x[0]))[:10]
-            desc="\n".join(f"**#{i+1}** <@{uid}> · {score:,} نقطة" for i,(uid,score) in enumerate(ranked)) or "لا توجد نقاط لهذه الفعالية."
+            desc="\n".join(f"**#{i+1}** {actor_label(uid)} · {score:,} نقطة" for i,(uid,score) in enumerate(ranked)) or "لا توجد نقاط لهذه الفعالية."
             await channel.send(embed=discord.Embed(title="PRIME PARTY | النتائج النهائية",description=desc,color=0xC1A678),allowed_mentions=discord.AllowedMentions.none())
         except asyncio.CancelledError:
             raise
@@ -174,7 +186,7 @@ class PartyMenu(discord.ui.View):
         async def ranks(interaction):
             await interaction.response.defer(ephemeral=True,thinking=True)
             rows=await party_ranks(interaction.guild_id)
-            await interaction.followup.send(embed=discord.Embed(title="PRIME PARTY | المتصدرون",description="\n".join(f"#{i+1} <@{uid}> · {score:,}" for i,(uid,score) in enumerate(rows)) or "لا توجد نتائج بعد.",color=0x64748B),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+            await interaction.followup.send(embed=discord.Embed(title="PRIME PARTY | المتصدرون",description="\n".join(f"#{i+1} {actor_label(uid)} · {score:,}" for i,(uid,score) in enumerate(rows)) or "لا توجد نتائج بعد.",color=0x64748B),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
         rank.callback=ranks;self.add_item(rank)
 
     async def interaction_check(self,interaction):
