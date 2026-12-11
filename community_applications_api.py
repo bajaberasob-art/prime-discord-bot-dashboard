@@ -14,6 +14,7 @@ from aiohttp import web
 from application_service_media import MAX_MEDIA_BYTES, validate_image, store_image, verify_asset_refs, attach_service_images
 from application_review_permissions import may_review_application
 from application_role_expiry import safe_subscription_role
+from application_personal_roles import provision_personal_role, safe_sale_role
 from application_ticket_actions import configured_ticket_categories
 from application_event_embeds import publish_service_event, send_service_decision_dm, build_service_event_embed
 
@@ -314,6 +315,11 @@ def register_community_application_routes(
             )
 
         try:
+            metadata = normalize_service_metadata(body.get("service"))
+            if metadata["kind"] == "role_sale" and not safe_sale_role(role, bot_member):
+                raise ApplicationStoreError("اختر رتبة بيع قابلة للإدارة ولا تحمل صلاحيات إدارية أو خطرة.")
+            if metadata["kind"] == "personal_role" and not bot_member.guild_permissions.manage_roles:
+                raise ApplicationStoreError("يحتاج PRIME إلى إدارة الرتب لإنشاء رتبة شخصية.")
             _validate_event_channels(guild, body.get("service"), bot_member, channel)
             await verify_asset_refs(guild.id,normalize_service_metadata(body.get("service"))["notifications"])
             if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
@@ -392,6 +398,11 @@ def register_community_application_routes(
             )
 
         try:
+            metadata = normalize_service_metadata(body.get("service"))
+            if metadata["kind"] == "role_sale" and not safe_sale_role(role, bot_member):
+                raise ApplicationStoreError("اختر رتبة بيع قابلة للإدارة ولا تحمل صلاحيات إدارية أو خطرة.")
+            if metadata["kind"] == "personal_role" and not bot_member.guild_permissions.manage_roles:
+                raise ApplicationStoreError("يحتاج PRIME إلى إدارة الرتب لإنشاء رتبة شخصية.")
             _validate_event_channels(guild, body.get("service"), bot_member, channel)
             await verify_asset_refs(guild.id,normalize_service_metadata(body.get("service"))["notifications"])
             if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
@@ -554,6 +565,8 @@ def register_community_application_routes(
                 or role >= bot_member.top_role
             ):
                 return json_error(400, "application_role_unavailable")
+            if application.get("service_kind_snapshot") == "role_sale" and not safe_sale_role(role, bot_member):
+                return json_error(400, "unsafe_sale_role")
             if application.get("duration_days_snapshot") and not safe_subscription_role(role, bot_member):
                 return json_error(400, "subscription_role_unavailable")
             member = guild.get_member(int(application["user_id"]))
@@ -571,6 +584,8 @@ def register_community_application_routes(
                 return json_error(409, "application_already_reviewed_or_claimed")
             role_added = False
             try:
+                if decision == "approved" and application.get("service_kind_snapshot") == "personal_role":
+                    role, member = await provision_personal_role(guild, application, int(session["id"]))
                 if role is not None and member is not None and role not in member.roles:
                     await member.add_roles(role, reason=f"PRIME application #{application_id} approved via dashboard")
                     role_added = True
