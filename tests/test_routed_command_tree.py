@@ -36,6 +36,27 @@ class RoutedCommandTreeRollbackTests(unittest.TestCase):
         self.tree.add_command(make_command("apply"))
         self.assertEqual(len(self.tree.get_commands()), 100)
 
+    def test_guild_scoped_commands_are_not_routed_globally(self):
+        guild = discord.Object(id=123456789012345678)
+        single = make_command("clear_user")
+        multiple = make_command("cleanup")
+        decorated = app_commands.guilds(guild)(make_command("nuke"))
+        self.tree.add_command(single, guild=guild)
+        self.tree.add_command(multiple, guilds=[guild])
+        self.tree.add_command(decorated)
+        self.assertIsNone(self.tree.get_command("chat"))
+        self.assertIs(self.tree.get_command("clear_user", guild=guild), single)
+        self.assertIs(self.tree.get_command("cleanup", guild=guild), multiple)
+        self.assertIs(self.tree.get_command("nuke", guild=guild), decorated)
+
+    def test_explicit_global_registration_and_invalid_mixed_scope(self):
+        command = make_command("clear_user")
+        self.tree.add_command(command, guild=None)
+        self.assertIs(self.tree.get_command("chat").get_command("clear_user"), command)
+        with self.assertRaises(TypeError):
+            self.tree.add_command(make_command("cleanup"), guild=None, guilds=[])
+        self.assertIsNone(self.tree.get_command("chat").get_command("cleanup"))
+
     def test_remove_command_removes_nested_child_and_empty_group(self):
         command = make_command("clear_user")
         self.tree.add_command(command)
