@@ -41,6 +41,7 @@ from community_applications_store import (
     normalize_service_metadata,
     register_approval_vote,
     retry_ticket_action,
+    claim_application_for_reviewer,
     record_external_refund,
     set_application_priority,
     get_service_analytics,
@@ -254,6 +255,7 @@ def register_community_application_routes(
                 questions=body.get("questions"),
                 service=body.get("service"),
                 created_by=int(session["id"]),
+                enabled=body.get("enabled") is not False,
             )
             return web.json_response({"ok": True, "form": form}, status=201)
         except (TypeError, ValueError, ApplicationStoreError) as error:
@@ -386,11 +388,18 @@ def register_community_application_routes(
         if not isinstance(body, dict):
             return json_error(400, "validation")
         action = str(body.get("action") or "").strip().lower()
-        if action not in {"approve", "reject", "confirm_payment", "request_info", "record_refund", "priority", "retry_ticket"}:
+        if action not in {"approve", "reject", "confirm_payment", "request_info", "record_refund", "priority", "retry_ticket", "claim"}:
             return json_error(400, "validation", fields={"action": "الإجراء يجب أن يكون approve أو reject"})
         application = await get_community_application(guild.id, application_id)
         if not application:
             return json_error(404, "application_not_found")
+        if action == "claim":
+            member = guild.get_member(int(session["id"])) or await guild.fetch_member(int(session["id"]))
+            if not (member.guild_permissions.administrator or member.guild_permissions.manage_guild):
+                return json_error(403, "reviewer_not_authorized")
+            if not await claim_application_for_reviewer(guild.id, application_id, int(session["id"])):
+                return json_error(409, "already_claimed")
+            return web.json_response({"ok": True})
         if action == "retry_ticket":
             if not await retry_ticket_action(guild.id, application_id):
                 return json_error(409, "ticket_action_not_retryable")

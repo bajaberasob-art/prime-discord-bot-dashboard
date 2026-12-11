@@ -261,6 +261,7 @@
         if (application.ticket_action_status === "failed") card.append(actionButton("إعادة محاولة فتح التذكرة","secondary",async()=>{const result=await writeApi(endpoint+"/"+application.id+"/action",{action:"retry_ticket"});if(!result.ok)return toast("تعذرت إعادة المحاولة","warn");await refresh(true);}));
       }
       if (application.approvals_required > 1) card.append(el("p", { text: "الموافقات: " + (application.approval_count || 0) + "/" + application.approvals_required }));
+      if (application.status === "pending") card.append(actionButton("استلام الطلب","secondary",async()=>{const response=await writeApi(endpoint+"/"+application.id+"/action",{action:"claim"});if(!response.ok)return toast("الطلب مستلم بالفعل أو لا تملك الصلاحية","warn");await refresh(true);}));
       if (application.status === "pending" || application.status === "reviewing") {
         const aiReview = el("div", { class: "prime-app-ai-review", role: "status" });
         card.append(el("div", { class: "prime-app-actions" },
@@ -732,6 +733,30 @@
         } catch (_) { toast("تعذر نشر اللوحة", "warn"); }
         finally { publishPanel.disabled = false; }
       });
+      const importFile = el("input", {type:"file",accept:".json,application/json",class:"prime-app-input"});
+      const importResults = el("div",{class:"prime-app-list","aria-live":"polite"});
+      const importButton = actionButton("استيراد نسخة احتياطية (معطلة افتراضياً)","secondary",async()=>{
+        const file=importFile.files?.[0];
+        if(!file||file.size>2*1024*1024)return toast("اختر ملف JSON حتى 2MB","warn");
+        let backup;
+        try{backup=JSON.parse(await file.text());}catch(_){return toast("ملف غير صالح","warn");}
+        if(backup.version!==1||!Array.isArray(backup.forms)||backup.forms.length>100)return toast("نسخة غير مدعومة","warn");
+        if(!confirm("استيراد "+backup.forms.length+" خدمة كخدمات جديدة معطلة؟ ستُراجع القنوات والرتب في السيرفر الحالي."))return;
+        importButton.disabled=true;
+        importResults.replaceChildren();
+        try{
+          for(const form of backup.forms){
+            try{
+              if(!form||typeof form!=="object")throw Error("invalid");
+              const payload={name:form.name,description:form.description,review_channel_id:form.review_channel_id,accepted_role_id:form.accepted_role_id,cooldown_hours:form.cooldown_hours,questions:form.questions,service:form.service,enabled:false};
+              const response=await writeApi(endpoint+"/forms",payload);
+              const data=await readJson(response,{});
+              importResults.append(el("p",{text:String(form.name||"خدمة")+" — "+(response.ok?"تم الاستيراد":Object.values(data.fields||{})[0]||"تعذر الاستيراد")}));
+            }catch(_){importResults.append(el("p",{text:"تعذر استيراد أحد النماذج"}));}
+          }
+          toast("اكتمل الاستيراد؛ راجع النتائج قبل تحديث الصفحة","success");
+        }finally{importButton.disabled=false;}
+      });
       const formPanel = el("section", { class: "prime-app-panel" },
         el("div", { class: "prime-app-panel-head" },
           el("div", {}, el("span", { class: "prime-app-kicker", text: "YOUR FORMS" }), el("h2", { text: "نماذج السيرفر" })),
@@ -746,6 +771,7 @@
         field("نشر لوحة Discord", publishChannel),
         publishPanel,
         serviceSearch,
+        importFile, importButton, importResults,
         formList,
       );
 

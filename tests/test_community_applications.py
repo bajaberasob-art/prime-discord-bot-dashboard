@@ -285,6 +285,17 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await get_service_analytics(700))["average_rating"], 5)
         self.assertEqual((await get_service_analytics(701))["rating_count"], 0)
 
+    async def test_import_disabled_and_atomic_claim(self) -> None:
+        from community_applications_store import claim_application_for_reviewer
+        form = await create_application_form(700, "Imported", "", 800, None, 0, [{"key":"q","label":"Question"}], 100, enabled=False)
+        self.assertFalse(form["enabled"])
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(700, form["id"], 123, "member", {"q":"yes"})
+        await set_application_form_enabled(700, form["id"], True)
+        app = await submit_community_application(700, form["id"], 123, "member", {"q":"yes"})
+        self.assertTrue(await claim_application_for_reviewer(700, app["id"], 100))
+        self.assertFalse(await claim_application_for_reviewer(700, app["id"], 101))
+
     async def test_multiple_approvals_require_distinct_reviewers(self) -> None:
         from community_applications_store import register_approval_vote
         form = await self.create_form()

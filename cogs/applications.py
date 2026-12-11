@@ -35,6 +35,7 @@ from community_applications_store import (
     confirm_application_payment,
     rate_service_experience,
     register_approval_vote,
+    queue_overdue_service_alerts,
     is_service_blocked,
     add_application_message,
     list_application_messages,
@@ -591,6 +592,7 @@ class Applications(commands.Cog):
     @tasks.loop(minutes=2)
     async def service_delivery_worker(self):
         try:
+            await queue_overdue_service_alerts()
             await retry_due_service_events(self.bot)
             await process_ticket_actions(self.bot)
         except Exception:

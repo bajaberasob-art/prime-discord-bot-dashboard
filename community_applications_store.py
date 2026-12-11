@@ -318,6 +318,7 @@ async def ensure_community_application_schema() -> None:
             ("priority", "INTEGER NOT NULL DEFAULT 0"),
             ("sla_hours_snapshot", "INTEGER NOT NULL DEFAULT 0"),
             ("approvals_required", "INTEGER NOT NULL DEFAULT 1"),
+            ("sla_alerted_at", "TEXT DEFAULT NULL"),
             ("ticket_category_snapshot", "TEXT NOT NULL DEFAULT ''"),
             ("ticket_action_status", "TEXT NOT NULL DEFAULT 'disabled'"),
             ("ticket_action_id", "INTEGER DEFAULT NULL"),
@@ -483,6 +484,7 @@ async def create_application_form(
     questions: list[dict[str, Any]],
     created_by: int,
     service: dict[str, Any] | None = None,
+    *, enabled: bool = True,
 ) -> dict[str, Any]:
     clean_name = str(name or "").strip()
     clean_description = str(description or "").strip()
@@ -501,14 +503,14 @@ async def create_application_form(
                 """
                 INSERT INTO community_application_forms
                     (guild_id, name, description, review_channel_id, accepted_role_id,
-                     cooldown_hours, questions_json, created_by, service_json, service_position)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     cooldown_hours, questions_json, created_by, service_json, service_position, enabled)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     int(guild_id), clean_name, clean_description, int(review_channel_id),
                     int(accepted_role_id) if accepted_role_id else None,
                     int(cooldown_hours), json.dumps(normalized, ensure_ascii=False),
-                    int(created_by), json.dumps(metadata, ensure_ascii=False), metadata["position"],
+                    int(created_by), json.dumps(metadata, ensure_ascii=False), metadata["position"], int(enabled),
                 ),
             )
             form_id = int(cursor.lastrowid)
@@ -1496,3 +1498,33 @@ async def retry_ticket_action(guild_id, application_id):
         await cursor.close()
         await db.commit()
     return changed
+
+
+async def claim_application_for_reviewer(guild_id, application_id, reviewer_id):
+    async with connect() as db:
+        cursor = await db.execute("""INSERT OR IGNORE INTO community_application_reviewer_assignments
+            (guild_id,application_id,reviewer_id,assigned_by)
+            SELECT guild_id,id,?,? FROM community_applications WHERE guild_id=? AND id=? AND status='pending'""",
+            (reviewer_id, reviewer_id, guild_id, application_id))
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    if changed:
+        await record_application_audit(guild_id, application_id, reviewer_id, "reviewer_claimed", {})
+    return changed
+
+
+async def queue_overdue_service_alerts():
+    """Atomically record one SLA alert and enqueue it per pending request."""
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("""SELECT guild_id,id FROM community_applications
+            WHERE status IN ('pending','reviewing') AND sla_hours_snapshot>0 AND sla_alerted_at IS NULL
+            AND (julianday('now')-julianday(created_at))*24>=sla_hours_snapshot LIMIT 100""") as cursor:
+            rows = await cursor.fetchall()
+        for row in rows:
+            await db.execute("""INSERT INTO community_service_deliveries(guild_id,application_id,kind,event)
+                VALUES(?,?,'operations','تجاوز الوقت المستهدف للمراجعة')""", (row["guild_id"],row["id"]))
+            await db.execute("UPDATE community_applications SET sla_alerted_at=CURRENT_TIMESTAMP WHERE guild_id=? AND id=?", (row["guild_id"],row["id"]))
+        await db.commit()
+    return len(rows)
