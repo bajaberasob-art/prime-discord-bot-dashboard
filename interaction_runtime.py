@@ -21,13 +21,14 @@ LOGGER = logging.getLogger("CoreRunner.interactions")
 _WRAPPED_COMMAND = "_interaction_runtime_wrapped"
 _WRAPPED_CALLBACK = "_interaction_runtime_callback_wrapped"
 _OPENS_MODAL = "_interaction_runtime_opens_modal"
+_MANUAL_RESPONSE = "_interaction_runtime_manual_response"
 
 
 def _exception_info(error: BaseException):
     return (type(error), error, error.__traceback__)
 
 
-async def defer_if_needed(interaction: Any, *, ephemeral: bool = False) -> bool:
+async def defer_if_needed(interaction: Any, *, ephemeral: bool = False, thinking: bool = False) -> bool:
     """Acknowledge an interaction once and return whether it is now deferred."""
     response = getattr(interaction, "response", None)
     if response is None:
@@ -42,7 +43,10 @@ async def defer_if_needed(interaction: Any, *, ephemeral: bool = False) -> bool:
     try:
         # Keep acknowledgement bounded so a transient Discord REST stall is
         # logged distinctly from a slow command callback.
-        await asyncio.wait_for(response.defer(ephemeral=ephemeral), timeout=2.0)
+        options = {"ephemeral": ephemeral}
+        if thinking:
+            options["thinking"] = True
+        await asyncio.wait_for(response.defer(**options), timeout=2.0)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         if elapsed_ms >= 750.0:
             LOGGER.warning(
@@ -123,15 +127,15 @@ class _ResponseProxy:
         """Edit the component's source message after a deferred component ACK.
 
         Webhook.followup.edit_message requires an explicit message_id and is
-        not the counterpart of InteractionResponse.edit_message. For a
-        component interaction, edit the source message directly; use the
-        original-response endpoint only if Discord did not include message.
+        not the counterpart of InteractionResponse.edit_message. Ephemeral
+        messages can only be edited through the interaction webhook, never
+        the ordinary channel-message endpoint.
         """
         if not self._deferred:
             return await self._interaction.response.edit_message(*args, **kwargs)
 
         message = getattr(self._interaction, "message", None)
-        if message is not None:
+        if message is not None and not getattr(getattr(message, "flags", None), "ephemeral", False) is True:
             return await message.edit(*args, **kwargs)
         return await self._interaction.edit_original_response(*args, **kwargs)
 
@@ -152,6 +156,17 @@ def mark_modal_callback(callback: Callable[..., Any]) -> Callable[..., Any]:
     """Mark a callback whose first response is opened by a delegated method."""
     setattr(callback, _OPENS_MODAL, True)
     return callback
+
+
+def mark_manual_response(callback: Callable[..., Any]) -> Callable[..., Any]:
+    """Let callbacks own acknowledgement when their response must be private."""
+    setattr(callback, _MANUAL_RESPONSE, True)
+    return callback
+
+
+def _callback_manages_response(callback: Callable[..., Any]) -> bool:
+    nested = getattr(callback, "callback", None)
+    return any(getattr(candidate, _MANUAL_RESPONSE, False) for candidate in (callback, nested)) or _callback_opens_modal(callback)
 
 
 def _callback_opens_modal(callback: Callable[..., Any]) -> bool:
@@ -201,7 +216,7 @@ async def _run_callback(
     try:
         # Discord only accepts send_modal as the initial interaction response.
         # Do not acknowledge modal-opening callbacks with defer first.
-        if _callback_opens_modal(callback):
+        if _callback_manages_response(callback):
             result = await callback(*args, **kwargs)
             LOGGER.info(
                 "[INTERACTION] callback_completed command=%s duration_ms=%.1f modal_path=true",
@@ -265,7 +280,7 @@ async def guarded_view_task(
         # A modal must be the first response to a component interaction.
         # This check must happen before defer_if_needed; otherwise callbacks
         # that eventually open a modal fail with InteractionResponded.
-        if _callback_opens_modal(item.callback):
+        if _callback_manages_response(item.callback):
             proxy = interaction
         else:
             deferred = await defer_if_needed(interaction)
@@ -296,8 +311,9 @@ async def guarded_modal_task(
     try:
         modal._refresh_timeout()
         modal._refresh(interaction, components, resolved)
-        await defer_if_needed(interaction)
-        proxy = InteractionProxy(interaction, deferred=True)
+        private = getattr(modal, "_interaction_runtime_private_submit", False) is True
+        deferred = await defer_if_needed(interaction, ephemeral=private, thinking=private)
+        proxy = InteractionProxy(interaction, deferred=deferred)
         if await modal.interaction_check(proxy):
             await modal.on_submit(proxy)
     except Exception as error:
