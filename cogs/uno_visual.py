@@ -281,10 +281,12 @@ def render_uno_board(state: UNOState, avatars: dict[int, Image.Image] | None = N
     return render_uno(uno_snapshot(state), avatars)
 
 
-def _uno_file(public, avatars):
+def _uno_file(public, avatars, settings=None):
     from prime_games.eclipse_multiplayer import render_uno, frame_file
-    return frame_file(render_uno(public,avatars),"prime-uno-board.png",
-                      victory=public.finished and public.winner_id is not None)
+    from prime_games.studio import render_profile
+    with render_profile(settings):
+        return frame_file(render_uno(public,avatars),"prime-uno-board.png",
+                          victory=public.finished and public.winner_id is not None)
 
 class UNOHandView(discord.ui.View):
     """Private ephemeral hand; only playable cards are enabled."""
@@ -476,7 +478,7 @@ class UNOGameView(discord.ui.View):
         async with self._render_lock:
             public = uno_snapshot(self.state)
             embed = self.embed()
-            file = await asyncio.to_thread(_uno_file, public, dict(self.avatars))
+            file = await asyncio.to_thread(_uno_file, public, dict(self.avatars),getattr(self,'studio_profile',None))
             try:
                 # If another action changed the public board during rendering, its
                 # refresh will publish the newer snapshot after this lock releases.
@@ -585,6 +587,8 @@ class VisualUNO(commands.Cog):
                 await lobby_interaction.followup.send(str(exc), ephemeral=True)
                 return
             game = UNOGameView(self, state, {})
+            from prime_games.studio import profile as load_studio
+            game.studio_profile=await load_studio(guild_id,"uno_visual")
             async with self.lock:
                 if guild_id in self.games:
                     await lobby_interaction.followup.send("توجد مباراة UNO نشطة بالفعل.", ephemeral=True)
@@ -598,7 +602,7 @@ class VisualUNO(commands.Cog):
                 if isinstance(avatar, Image.Image):
                     game.avatars[int(member.id)] = avatar
             from prime_games.eclipse_multiplayer import uno_snapshot
-            image_file = await asyncio.to_thread(_uno_file, uno_snapshot(state), dict(game.avatars))
+            image_file = await asyncio.to_thread(_uno_file, uno_snapshot(state), dict(game.avatars),game.studio_profile)
             try:
                 game.message = await lobby_interaction.followup.send(embed=game.embed(), file=image_file, view=game, wait=True)
             finally:
