@@ -43,7 +43,7 @@ def parse_question_lines(raw: str) -> list[dict[str, Any]]:
         required_token = parts[2].lower() if len(parts) > 2 and parts[2] else "required"
         if style not in {"short", "paragraph", "choice", "yes_no", "attachment_url"}:
             raise ApplicationStoreError(
-                f"نوع السؤال غير صحيح في «{label[:35]}». استخدم short أو paragraph أو choice أو yes_no."
+                f"نوع السؤال غير صحيح في «{label[:35]}». استخدم short أو paragraph أو choice أو yes_no أو attachment_url."
             )
         if required_token not in {"required", "optional"}:
             raise ApplicationStoreError(
