@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 import aiosqlite
@@ -658,6 +659,15 @@ async def schedule_application_interview(
     timestamp = str(scheduled_at or "").strip()
     if not timestamp or len(timestamp) > 40:
         raise ApplicationStoreError("موعد المقابلة غير صالح.")
+    try:
+        interview_time = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except ValueError:
+        raise ApplicationStoreError("استخدم موعداً بصيغة ISO-8601.") from None
+    if interview_time.tzinfo is None or interview_time.utcoffset() is None:
+        raise ApplicationStoreError("يجب تحديد المنطقة الزمنية لموعد المقابلة.")
+    if interview_time <= datetime.now(timezone.utc):
+        raise ApplicationStoreError("موعد المقابلة يجب أن يكون في المستقبل.")
+    timestamp = interview_time.isoformat()
     if len(str(location or "")) > 200 or len(str(notes or "")) > 1000:
         raise ApplicationStoreError("تفاصيل المقابلة تتجاوز الحد المسموح.")
     async with connect() as db:
