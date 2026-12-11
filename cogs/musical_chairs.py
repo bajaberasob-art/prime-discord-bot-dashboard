@@ -1,5 +1,6 @@
 """Visual multiplayer Musical Chairs game for PRIME Discord servers."""
 from __future__ import annotations
+from prime_games.studio import studio_method
 
 import asyncio
 import logging
@@ -273,6 +274,7 @@ class MusicalChairsGameView(discord.ui.View):
                 continue
             self._avatar_cache[result[0]] = result[1]
 
+    @studio_method
     def _render_file(self) -> discord.File:
         if self.phase == "finished" and self.winner_id is not None:
             image = render_musical_chairs_victory(
@@ -525,6 +527,8 @@ class MusicalChairs(commands.Cog):
                     )
                     return
                 view = MusicalChairsGameView(self, players)
+                from prime_games.studio import profile as load_studio
+                view.studio_profile=await load_studio(guild_id,"musical_chairs")
                 view.guild_id = guild_id
                 self.active_games[guild_id] = view
             game_message = None
