@@ -106,6 +106,14 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
         board = state.get("board") or [None] * 9
         description = f"❎ **X:** <@{players[0]}>\n⭕ **O:** <@{players[1]}>\n\n"
         description += "اضغط المربع الذي تريد اللعب فيه. لا يمكن تغيير حركة بعد تسجيلها."
+        if state.get("xo_mode"):
+            size = 5 if state["xo_mode"] == "grand" else 3
+            target = 4 if size == 5 else 3
+            used = state.get("freeze_used", [])
+            description += f"\n\n**NEON BATTLE {size}×{size}** | صِل {target} رموز. أقدم قطعة تختفي عند تجاوز الحد."
+            description += f"\nتجميد X: {'مستخدم' if 'X' in used else 'جاهز'} · O: {'مستخدم' if 'O' in used else 'جاهز'}"
+            if state.get("blocked") is not None:
+                description += f"\nالخانة المجمدة: **{state['blocked'] + 1}** حتى نهاية دور الخصم."
         if status == "active":
             description += f"\n\n🎯 الدور الآن على <@{session.get('current_player_id')}>"
         elif status == "finished" and winner_id is None:
@@ -339,7 +347,7 @@ async def _game_presentation(
             "Could not render %s card for session %s; using embed fallback",
             session.get("game_key"), session.get("id")
         )
-        if session.get("game_key") != "xo":
+        if session.get("game_key") != "xo" or (session.get("state") or {}).get("xo_mode"):
             return _game_embed(session, reward=reward, reward_capped=reward_capped), None
 
     guild = interaction.guild
@@ -459,6 +467,44 @@ class GameBoardView(discord.ui.View):
                     custom_id=f"primegame:crystal:{self.session_id}:{session['version']}:{index}")
                 button.callback = self._move({"index":index,"expected_version":session["version"]})
                 self.add_item(button)
+        elif self.game_key == "xo" and state.get("xo_mode"):
+            board = state["board"]
+            size = 5 if state["xo_mode"] == "grand" else 3
+            blocked = state.get("blocked")
+            version = session["version"]
+            current = session.get("current_player_id")
+            players = session.get("players", [])
+            mark = "X" if players and current == players[0] else "O"
+            if size == 3:
+                for index, value in enumerate(board):
+                    button = discord.ui.Button(
+                        label=str(value or ("ICE" if index == blocked else index + 1)),
+                        row=index // 3,
+                        style=discord.ButtonStyle.primary if value == "X" else discord.ButtonStyle.danger if value == "O" else discord.ButtonStyle.secondary,
+                        disabled=terminal or value is not None or index == blocked,
+                        custom_id=f"primegame:xo:{self.session_id}:{version}:{index}")
+                    button.callback = self._move({"index": index, "expected_version": version})
+                    self.add_item(button)
+            elif not terminal:
+                options = [discord.SelectOption(label=f"خانة {i + 1} · {i // size + 1},{i % size + 1}", value=str(i))
+                           for i, value in enumerate(board) if value is None and i != blocked]
+                if options:
+                    placement = discord.ui.Select(placeholder="اختر خانة لوضع رمزك", options=options, row=0,
+                        custom_id=f"primegame:xo:{self.session_id}:{version}:place")
+                    async def place(interaction):
+                        await self._move({"index": int(placement.values[0]), "expected_version": version})(interaction)
+                    placement.callback = place
+                    self.add_item(placement)
+            if not terminal and blocked is None and mark not in state.get("freeze_used", []):
+                options = [discord.SelectOption(label=f"تجميد الخانة {i + 1}", value=str(i))
+                           for i, value in enumerate(board) if value is None]
+                if len(options) >= 2:
+                    freeze = discord.ui.Select(placeholder="قدرة التجميد · مرة واحدة", options=options, row=3,
+                        custom_id=f"primegame:xo:{self.session_id}:{version}:freeze")
+                    async def freeze_cell(interaction):
+                        await self._move({"kind": "freeze", "index": int(freeze.values[0]), "expected_version": version})(interaction)
+                    freeze.callback = freeze_cell
+                    self.add_item(freeze)
         elif self.game_key == "xo":
             board = state.get("board") or [None] * 9
             for index, value in enumerate(board):
@@ -646,6 +692,9 @@ class GameBoardView(discord.ui.View):
                     "not_your_turn": "انتظر دور اللاعب الآخر.",
                     "stale_game_state": "اللوحة تغيّرت، اختر من اللوحة المحدّثة.",
                     "square_taken": "هذا المربع محجوز؛ اختر مربعًا آخر.",
+                    "square_frozen": "هذه الخانة مجمدة مؤقتًا.",
+                    "freeze_active": "انتظر زوال التجميد الحالي.",
+                    "no_freeze_targets": "لا توجد خانات كافية للتجميد.",
                     "invalid_square": "المربع المحدد غير صالح.",
                     "invalid_game_state": "تعذر التحقق من حالة المباراة.",
                     "invalid_column": "اختر عمودًا صالحًا.",
@@ -1077,6 +1126,7 @@ class Games(commands.Cog):
         interaction: discord.Interaction,
         opponent: discord.Member,
         game_key: str,
+        xo_mode: str | None = None,
     ) -> None:
         if interaction.guild is None or interaction.channel is None:
             return await interaction.response.send_message(
@@ -1101,6 +1151,7 @@ class Games(commands.Cog):
                 channel_id=interaction.channel.id,
                 game_key=game_key,
                 players=[interaction.user.id, opponent.id],
+                xo_mode=xo_mode,
             )
             embed, image_file = await _game_presentation(session, interaction)
             send_options = {
@@ -1146,8 +1197,13 @@ class Games(commands.Cog):
 
     @game.command(name="xo", description="تحدّ لاعبًا في لعبة XO التفاعلية")
     @app_commands.guild_only()
-    async def xo(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
-        await self._start_duel(interaction, opponent, "xo")
+    @app_commands.choices(mode=[
+        app_commands.Choice(name="Neon Battle 3×3", value="tactical"),
+        app_commands.Choice(name="Grand Arena 5×5", value="grand"),
+        app_commands.Choice(name="Infinite Classic 3×3", value="classic"),
+    ])
+    async def xo(self, interaction: discord.Interaction, opponent: discord.Member, mode: str = "tactical") -> None:
+        await self._start_duel(interaction, opponent, "xo", None if mode == "classic" else mode)
 
     @game.command(name="connect4", description="تحدّ لاعبًا في أربعة على التوالي")
     @app_commands.guild_only()
