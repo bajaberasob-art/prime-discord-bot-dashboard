@@ -1,5 +1,6 @@
 """Power-Up Connect 4: neon 7x6 Connect Four with tactical abilities."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
 from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 
@@ -301,6 +302,20 @@ class Connect4PowerGame:
                 await interaction.response.send_message(messages.get(str(exc), "لا يمكن تنفيذ هذه الحركة."), ephemeral=True)
                 return
             self.state.selected_power[player.player_no] = None
+            for _ in range(8):
+                if self.state.winner or self.state.draw:break
+                p=self.players[self.state.current_player-1]
+                if not is_ai(p.member):break
+                available=[col for col in range(COLS) if landing_row(self.state.board,col,self.state.gravity) is not None and (self.state.frozen_column!=col or self.state.freeze_owner==p.player_no)]
+                if not available:self.state.draw=True;break
+                import copy
+                wins=[]
+                for col in available:
+                    probe=copy.deepcopy(self.state)
+                    apply_move(probe,p.player_no,col)
+                    if probe.winner==p.player_no:wins.append(col)
+                col=choose(p.member,available,preferred=wins[0] if wins else min(available,key=lambda n:abs(n-3)))
+                apply_move(self.state,p.player_no,col,used_powers=p.used_powers)
             self.finished = self.state.winner is not None or self.state.draw
             file = await asyncio.to_thread(self.file)
             embed=self.embed();embed.set_image(url=f"attachment://{file.filename}")
