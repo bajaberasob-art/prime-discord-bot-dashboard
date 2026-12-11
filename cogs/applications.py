@@ -33,6 +33,7 @@ from community_applications_store import (
     PAYMENT_REFERENCE_KEY,
     confirm_application_payment,
     rate_service_experience,
+    register_approval_vote,
     is_service_blocked,
     add_application_message,
     list_application_messages,
@@ -691,6 +692,13 @@ class Applications(commands.Cog):
         if application["status"] not in {"pending", "reviewing"}:
             return await interaction.edit_original_response(content="تمت مراجعة هذا الطلب مسبقاً.")
 
+        if decision == "approved" and application["approvals_required"] > 1 and application["status"] == "pending":
+            try:
+                count, required = await register_approval_vote(guild.id, application_id, member.id)
+            except ApplicationStoreError as error:
+                return await interaction.edit_original_response(content=str(error))
+            if count < required:
+                return await interaction.edit_original_response(content=f"تم تسجيل الموافقة. التقدم: {count}/{required}.")
         role = None
         target_member = None
         if decision == "approved" and application.get("accepted_role_id"):

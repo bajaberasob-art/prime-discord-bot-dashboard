@@ -285,6 +285,20 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await get_service_analytics(700))["average_rating"], 5)
         self.assertEqual((await get_service_analytics(701))["rating_count"], 0)
 
+    async def test_multiple_approvals_require_distinct_reviewers(self) -> None:
+        from community_applications_store import register_approval_vote
+        form = await self.create_form()
+        await update_application_form(700, form["id"], form["name"], "", 800, None, 0, form["questions"], service={"approvals_required": 2})
+        app = await submit_community_application(700, form["id"], 123, "member", {"experience": "yes"})
+        self.assertEqual(await register_approval_vote(700, app["id"], 100), (1, 2))
+        self.assertEqual(await register_approval_vote(700, app["id"], 100), (1, 2))
+        self.assertTrue(await begin_application_review(700, app["id"], 100))
+        self.assertFalse(await finish_application_review(700, app["id"], 100, "approved"))
+        self.assertTrue(await abort_application_review(700, app["id"], 100))
+        self.assertEqual(await register_approval_vote(700, app["id"], 101), (2, 2))
+        self.assertTrue(await begin_application_review(700, app["id"], 101))
+        self.assertTrue(await finish_application_review(700, app["id"], 101, "approved"))
+
     async def test_service_capacity_and_pause_are_enforced(self) -> None:
         form = await self.create_form()
         args = (700, form["id"], form["name"], "", 800, None, 0, form["questions"])

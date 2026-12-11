@@ -193,7 +193,10 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
         parsed = urlsplit(banner)
         if len(banner) > 500 or parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ApplicationStoreError("رابط البانر يجب أن يكون HTTPS.")
-    return {"featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
+    approvals_required = int(raw.get("approvals_required") or 1)
+    if not 1 <= approvals_required <= 5:
+        raise ApplicationStoreError("عدد الموافقات يجب أن يكون بين 1 و5.")
+    return {"approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
             "capacity": capacity, "banner": banner, "icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
             "payment": normalized_payment, "notifications": normalize_event_notifications(raw.get("notifications"))}
 
@@ -311,6 +314,7 @@ async def ensure_community_application_schema() -> None:
             ("refunded_at", "TEXT DEFAULT NULL"),
             ("priority", "INTEGER NOT NULL DEFAULT 0"),
             ("sla_hours_snapshot", "INTEGER NOT NULL DEFAULT 0"),
+            ("approvals_required", "INTEGER NOT NULL DEFAULT 1"),
         ):
             if column not in application_columns:
                 await db.execute(
@@ -379,6 +383,14 @@ async def ensure_community_application_schema() -> None:
                 guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, actor_id INTEGER NOT NULL,
                 reason TEXT NOT NULL DEFAULT '', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY(guild_id,user_id)
+            )
+        """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS community_service_approval_votes (
+                guild_id INTEGER NOT NULL, application_id INTEGER NOT NULL,
+                reviewer_id INTEGER NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(guild_id, application_id, reviewer_id),
+                FOREIGN KEY(application_id) REFERENCES community_applications(id) ON DELETE CASCADE
             )
         """)
         # Additive reviewer workflow tables. Existing application rows remain intact.
@@ -755,8 +767,8 @@ async def submit_community_application(
                 INSERT INTO community_applications
                     (guild_id, form_id, user_id, username, answers_json,
                      questions_snapshot_json, form_name_snapshot, accepted_role_id_snapshot,
-                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, sla_hours_snapshot, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, sla_hours_snapshot, approvals_required, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
                 """,
                 (
                     int(guild_id), int(form_id), int(user_id), str(username)[:100],
@@ -766,7 +778,7 @@ async def submit_community_application(
                     int(form["accepted_role_id"]) if form.get("accepted_role_id") else None,
                     1,
                     int(form["review_channel_id"]),
-                    json.dumps(payment, ensure_ascii=False), reference if paid else "", form["service"]["sla_hours"],
+                    json.dumps(payment, ensure_ascii=False), reference if paid else "", form["service"]["sla_hours"], form["service"]["approvals_required"],
                 ),
             )
             application_id = int(cursor.lastrowid)
@@ -794,6 +806,7 @@ async def get_community_application(guild_id: int, application_id: int) -> dict[
                         ELSE f.accepted_role_id
                    END AS accepted_role_id,
                    COALESCE(a.review_channel_id, f.review_channel_id) AS form_review_channel_id,
+                   (SELECT COUNT(*) FROM community_service_approval_votes v WHERE v.guild_id=a.guild_id AND v.application_id=a.id) AS approval_count,
                    (SELECT kind FROM community_application_messages m WHERE m.guild_id=a.guild_id AND m.application_id=a.id ORDER BY m.id DESC LIMIT 1) AS latest_message_kind
             FROM community_applications a
             JOIN community_application_forms f ON f.id = a.form_id
@@ -948,6 +961,31 @@ async def confirm_application_payment(guild_id: int, application_id: int, review
     return changed
 
 
+async def register_approval_vote(guild_id: int, application_id: int, reviewer_id: int) -> tuple[int, int]:
+    """One vote per reviewer, serialized with the pending-state check."""
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("SELECT * FROM community_applications WHERE guild_id=? AND id=?", (guild_id, application_id)) as cursor:
+            row = await cursor.fetchone()
+        if not row or row["status"] != "pending":
+            await db.rollback()
+            raise ApplicationStoreError("الطلب ليس بانتظار المراجعة.")
+        if row["payment_reference"] and not row["payment_confirmed_by"]:
+            await db.rollback()
+            raise ApplicationStoreError("يلزم التحقق من الدفع أولاً.")
+        async with db.execute("SELECT kind FROM community_application_messages WHERE guild_id=? AND application_id=? ORDER BY id DESC LIMIT 1", (guild_id, application_id)) as cursor:
+            latest = await cursor.fetchone()
+        if latest and latest["kind"] == "request":
+            await db.rollback()
+            raise ApplicationStoreError("انتظر رد العضو أولاً.")
+        await db.execute("INSERT OR IGNORE INTO community_service_approval_votes(guild_id,application_id,reviewer_id) VALUES(?,?,?)",
+                         (guild_id, application_id, reviewer_id))
+        async with db.execute("SELECT COUNT(*) FROM community_service_approval_votes WHERE guild_id=? AND application_id=?", (guild_id, application_id)) as cursor:
+            count = int((await cursor.fetchone())[0])
+        await db.commit()
+    return count, int(row["approvals_required"])
+
+
 async def begin_application_review(
     guild_id: int, application_id: int, reviewer_id: int
 ) -> bool:
@@ -987,10 +1025,11 @@ async def finish_application_review(
             SET status = ?, review_note = ?, reviewed_at = CURRENT_TIMESTAMP,
                 review_started_at = NULL
             WHERE guild_id = ? AND id = ? AND status = 'reviewing' AND reviewed_by = ?
+              AND (? = 'rejected' OR approvals_required <= 1 OR approvals_required <= (SELECT COUNT(*) FROM community_service_approval_votes v WHERE v.guild_id=community_applications.guild_id AND v.application_id=community_applications.id))
               AND (? = 'rejected' OR payment_reference = '' OR payment_confirmed_by IS NOT NULL)
               AND (? = 'rejected' OR COALESCE((SELECT kind FROM community_application_messages m WHERE m.guild_id=community_applications.guild_id AND m.application_id=community_applications.id ORDER BY m.id DESC LIMIT 1), '') != 'request')
             """,
-            (normalized, str(note or "")[:1000], int(guild_id), int(application_id), int(reviewer_id), normalized, normalized),
+            (normalized, str(note or "")[:1000], int(guild_id), int(application_id), int(reviewer_id), normalized, normalized, normalized),
         )
         changed = cursor.rowcount == 1
         await cursor.close()

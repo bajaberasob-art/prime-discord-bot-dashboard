@@ -38,6 +38,7 @@ from community_applications_store import (
     get_application_statistics,
     update_application_form,
     normalize_service_metadata,
+    register_approval_vote,
     record_external_refund,
     set_application_priority,
     get_service_analytics,
@@ -415,6 +416,13 @@ def register_community_application_routes(
         if decision == "approved" and application.get("payment_reference") and not application.get("payment_confirmed_by"):
             return json_error(409, "payment_not_confirmed")
 
+        if decision == "approved" and application["approvals_required"] > 1 and application["status"] == "pending":
+            try:
+                count, required = await register_approval_vote(guild.id, application_id, int(session["id"]))
+            except ApplicationStoreError as error:
+                return json_error(409, "approval_unavailable", fields={"approval": str(error)})
+            if count < required:
+                return web.json_response({"ok": True, "awaiting_approvals": True, "count": count, "required": required})
         role = None
         member = None
         if decision == "approved" and application.get("accepted_role_id"):
