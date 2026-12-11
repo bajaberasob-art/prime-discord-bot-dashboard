@@ -70,6 +70,14 @@ class CommunityApplicationQuestionParserTests(unittest.TestCase):
         self.assertEqual([item["style"] for item in questions], ["short", "paragraph"])
         self.assertEqual([item["required"] for item in questions], [True, False])
 
+    def test_question_parser_supports_choice_and_yes_no(self) -> None:
+        questions = parse_question_lines(
+            "مستواك؟ | choice | required | مبتدئ; متوسط; محترف\\n"
+            "هل لديك خبرة؟ | yes_no | optional"
+        )
+        self.assertEqual(questions[0]["options"], ["مبتدئ", "متوسط", "محترف"])
+        self.assertEqual(questions[1]["style"], "yes_no")
+
     def test_question_parser_rejects_unknown_style(self) -> None:
         with self.assertRaises(ApplicationStoreError):
             parse_question_lines("اسمك؟ | dropdown | required")
@@ -228,6 +236,22 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await get_application_statistics(701), {
             "pending": 0, "reviewing": 0, "approved": 0, "rejected": 0,
         })
+
+    async def test_choice_answers_must_match_configured_options(self) -> None:
+        form = await create_application_form(
+            700, "اختيار فريق", "", 800, None, 0,
+            [{"key": "level", "label": "مستواك؟", "style": "choice",
+              "required": True, "options": ["مبتدئ", "متوسط", "محترف"]}],
+            100,
+        )
+        with self.assertRaises(ApplicationStoreError):
+            await submit_community_application(
+                700, form["id"], 64, "Applicant", {"level": "خبير"},
+            )
+        saved = await submit_community_application(
+            700, form["id"], 64, "Applicant", {"level": "متوسط"},
+        )
+        self.assertEqual(saved["answers"]["level"], "متوسط")
 
     async def test_form_can_be_disabled_without_deleting_history(self) -> None:
         form = await self.create_form()
