@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import logging
 from typing import Any, Callable
 
@@ -546,6 +547,7 @@ def register_community_application_routes(
         except Exception:
             logger.exception("Application export failed in guild %s", guild.id)
             return json_error(500, "application_export_failed")
+
     @routes.post("/api/guild/{guild_id}/applications/{application_id}/assist")
     @routes.post("/api/guilds/{guild_id}/applications/{application_id}/assist")
     async def applications_ai_assist(req: web.Request) -> web.Response:
