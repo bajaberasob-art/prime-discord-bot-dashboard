@@ -19,8 +19,8 @@ class ApplicationStoreError(ValueError):
 
 
 def normalize_questions(raw_questions: Any) -> list[dict[str, Any]]:
-    if not isinstance(raw_questions, list) or not 1 <= len(raw_questions) <= 5:
-        raise ApplicationStoreError("يجب أن يحتوي النموذج على سؤال واحد إلى خمسة أسئلة.")
+    if not isinstance(raw_questions, list) or not 1 <= len(raw_questions) <= 25:
+        raise ApplicationStoreError("يجب أن يحتوي النموذج على سؤال واحد إلى 25 سؤالاً.")
     questions: list[dict[str, Any]] = []
     used_keys: set[str] = set()
     for index, raw in enumerate(raw_questions, start=1):
