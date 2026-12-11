@@ -62,6 +62,7 @@ class PartyRuntime:
         level=level or config["level"]
         from prime_games.computer_seats import LEVELS
         if type(count) is not int or not 0<=count<=config["max_bots"] or (count and not config["enabled"]) or level not in LEVELS:return await interaction.notify("عدد أو مستوى الكمبيوتر غير مسموح.")
+        if key in self.events:return await interaction.notify("توجد فعالية قائمة في هذه القناة.")
         event=Event(interaction.user.id,game,display_name=profile["name"],bots=participants(count,level))
         self.events[key]=event
         event.task=asyncio.create_task(self.run(key,event,interaction.channel,policy))
