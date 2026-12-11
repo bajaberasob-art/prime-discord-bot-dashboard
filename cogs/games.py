@@ -1466,7 +1466,7 @@ class Games(commands.Cog):
     async def shop(self,interaction:discord.Interaction) -> None:
         await open_shop(interaction)
 
-    @game.command(name="practice",description="تدرب على XO ضد خصم آلي بثلاثة مستويات")
+    @game.command(name="practice",description="اختر لعبة وعدد الخصوم الآليين ومستوى التدريب")
     async def practice(self,interaction:discord.Interaction) -> None:
         await open_practice(interaction)
 
