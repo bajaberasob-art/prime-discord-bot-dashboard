@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
 
 import aiosqlite
 
 from database import connect
+
+logger = logging.getLogger(__name__)
 
 
 class ApplicationStoreError(ValueError):
@@ -523,15 +526,19 @@ async def record_application_audit(
     details: dict[str, Any] | None = None,
 ) -> None:
     """Append an immutable, guild-scoped application workflow audit event."""
-    async with connect() as db:
-        await db.execute(
-            """INSERT INTO community_application_audit
-               (guild_id, application_id, actor_id, action, details_json)
-               VALUES (?, ?, ?, ?, ?)""",
-            (int(guild_id), int(application_id), int(actor_id), str(action)[:60],
-             json.dumps(details or {}, ensure_ascii=False)[:8000]),
-        )
-        await db.commit()
+    try:
+        async with connect() as db:
+            await db.execute(
+                """INSERT INTO community_application_audit
+                   (guild_id, application_id, actor_id, action, details_json)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (int(guild_id), int(application_id), int(actor_id), str(action)[:60],
+                 json.dumps(details or {}, ensure_ascii=False)[:8000]),
+            )
+            await db.commit()
+    except Exception:
+        # Audit persistence must never reverse or misreport a committed business action.
+        logger.exception("Could not append application audit event for guild=%s application=%s", guild_id, application_id)
 
 
 async def list_application_audit(guild_id: int, application_id: int, limit: int = 50) -> list[dict[str, Any]]:
@@ -584,6 +591,17 @@ async def set_application_reviewer(
             {"reviewer_id": int(reviewer_id)},
         )
     return changed
+
+
+async def get_application_reviewer(guild_id: int, application_id: int) -> int | None:
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT reviewer_id FROM community_application_reviewer_assignments
+               WHERE guild_id = ? AND application_id = ?""",
+            (int(guild_id), int(application_id)),
+        ) as cursor:
+            row = await cursor.fetchone()
+    return int(row["reviewer_id"]) if row else None
 
 
 async def score_community_application(
@@ -696,6 +714,11 @@ async def update_application_interview_status(
         changed = cursor.rowcount == 1
         await cursor.close()
         await db.commit()
+    if changed:
+        await record_application_audit(
+            guild_id, int(interview_id), actor_id, "interview_status_changed",
+            {"status": normalized, "interview_id": int(interview_id)},
+        )
     return changed
 
 
