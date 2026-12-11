@@ -1,5 +1,6 @@
 """Power-Up Connect 4: neon 7x6 Connect Four with tactical abilities."""
 from __future__ import annotations
+from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 
 import asyncio
@@ -259,7 +260,7 @@ class Connect4PowerGame:
             description = f"الدور: **{current.name}**\nاختر العمود 1–7 أو فعّل قدرة ثم اختر العمود. كل قدرة تُستخدم مرة واحدة."
         description += "\nالجاذبية: " + ("أعلى" if state.gravity=="up" else "أسفل")
         for player in self.players:
-            powers = [POWER_LABELS[p] for p in POWERS if p not in player.used_powers]
+            powers = [POWER_LABELS[p] for p in POWERS if p not in player.used_powers and rule_setting(self,p,True)]
             description += f"\n**{player.name}:** " + (", ".join(powers) if powers else "انتهت القدرات")
         if state.frozen_column is not None:
             description += f"\n❄️ العمود {state.frozen_column + 1} مجمّد حتى ينفّذ الخصم حركة قانونية."
@@ -268,6 +269,9 @@ class Connect4PowerGame:
     async def select_power(self, interaction: discord.Interaction, power: str) -> None:
         async with self.lock:
             player = self.by_id[int(interaction.user.id)]
+            if power not in POWERS or not rule_setting(self,power,True):
+                await interaction.response.send_message("هذه القدرة معطلة في المباراة.",ephemeral=True)
+                return
             if power in player.used_powers:
                 await interaction.response.send_message("استخدمت هذه القدرة سابقًا في المباراة.", ephemeral=True)
                 return
@@ -281,6 +285,9 @@ class Connect4PowerGame:
         async with self.lock:
             player = self.by_id[int(interaction.user.id)]
             power = self.state.selected_power.get(player.player_no)
+            if power and not rule_setting(self,power,True):
+                await interaction.response.send_message("هذه القدرة معطلة.",ephemeral=True)
+                return
             try:
                 apply_move(self.state, player.player_no, column, power=power, used_powers=player.used_powers)
             except ValueError as exc:
@@ -365,6 +372,9 @@ class Connect4Power(commands.Cog):
             game = Connect4PowerGame(self, members)
             from prime_games.studio import profile as load_studio
             game.studio_profile=await load_studio(guild_id,"connect4_power")
+            for item in game.view.children:
+                if item.custom_id and item.custom_id.startswith("c4p:power:"):
+                    item.disabled=not rule_setting(game,item.custom_id.rsplit(":",1)[-1],True)
             async with self.lock:
                 if guild_id in self.games:
                     await lobby_interaction.followup.send("توجد مباراة نشطة بالفعل.", ephemeral=True)
