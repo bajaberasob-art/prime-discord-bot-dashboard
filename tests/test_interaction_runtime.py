@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 from types import SimpleNamespace
 
 import discord
@@ -125,6 +125,28 @@ class InteractionAcknowledgementTests(unittest.IsolatedAsyncioTestCase):
         response.defer.assert_not_awaited()
         response.send_modal.assert_awaited_once()
         self.assertIsInstance(response.send_modal.await_args.args[0], ApplicationSubmissionModal)
+
+    async def test_catalog_category_selection_updates_ephemeral_view(self):
+        from cogs.applications import ApplicationFormsView
+        from interaction_runtime import guarded_view_task
+
+        form = {"id": 1, "name": "VIP", "description": "", "service": {
+            "kind": "role_sale", "category": "Roles", "payment": {"method": "free"}}}
+        view = ApplicationFormsView([form], guild_id=7, user_id=8)
+        select = next(child for child in view.children if isinstance(child, discord.ui.Select))
+        response = SimpleNamespace(is_done=Mock(return_value=False), defer=AsyncMock())
+        message = SimpleNamespace(flags=SimpleNamespace(ephemeral=True), edit=AsyncMock())
+        interaction = SimpleNamespace(guild_id=7, guild=None, user=SimpleNamespace(id=8),
+                                      response=response, followup=Mock(), message=message, data={},
+                                      edit_original_response=AsyncMock())
+        item = SimpleNamespace(callback=select.callback, _refresh_state=Mock(), _run_checks=AsyncMock(return_value=True))
+        with patch.object(type(select), "values", new_callable=PropertyMock, return_value=["1"]):
+            await guarded_view_task(view, item, interaction)
+        response.defer.assert_awaited_once_with(ephemeral=False)
+        message.edit.assert_not_awaited()
+        interaction.edit_original_response.assert_awaited_once()
+        self.assertIs(interaction.edit_original_response.await_args.kwargs["view"], view)
+        self.assertEqual([form["id"] for form in view.forms], [1])
 
     async def test_service_modal_guard_acknowledges_privately(self):
         from cogs.applications import ApplicationSubmissionModal
