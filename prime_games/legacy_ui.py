@@ -37,10 +37,16 @@ async def publish_legacy_lobby(interaction,lobby,key):
     context=LaunchContext.from_origin(interaction)
     await context.ack(public=True)
     lobby.game_name=(await game_entry(context.guild_id,"live",key))["name"]
+    from prime_games.ai_policy import policy,configure_lobby
+    configure_lobby(lobby,await policy(context.guild_id,"live",key))
     original=lobby.on_start_callback
     async def guarded(start_interaction,players):
         if not await allowed(start_interaction,key):
             raise PermissionError("arcade_launch_denied")
+        from prime_games.computer_seats import is_ai
+        latest=await policy(context.guild_id,"live",key)
+        computers=sum(is_ai(p) for p in players)
+        if computers and (not latest["enabled"] or computers>latest["max_bots"]):raise PermissionError("ai_policy_changed")
         await original(start_interaction,players)
     lobby.on_start_callback=guarded
     art=await lobby.render_lobby_file()
