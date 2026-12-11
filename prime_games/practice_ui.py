@@ -99,6 +99,10 @@ class PracticeView(discord.ui.View):
 
 async def open_practice(interaction):
     await interaction.response.defer(ephemeral=True,thinking=True)
+    if interaction.guild_id is not None:
+        from prime_games.game_catalog import game_entry
+        if not (await game_entry(interaction.guild_id,'room','xo'))['enabled']:
+            return await interaction.followup.send('لعبة XO معطلة من إدارة السيرفر.',ephemeral=True)
     view=PracticeView(interaction.user.id)
     file=await asyncio.to_thread(practice_art,view.board,view.difficulty)
     await interaction.followup.send(embed=view.embed(),file=file,view=view,ephemeral=True)

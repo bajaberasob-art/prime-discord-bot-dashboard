@@ -25,9 +25,11 @@ class ArcadeVisualRenderingTests(unittest.IsolatedAsyncioTestCase):
         self.check_png(practice_art([None]*9,"medium"),(1000,650))
 
     async def test_room_and_multiplayer_board_render(self):
-        guild=SimpleNamespace(get_member=lambda _:None)
+        from unittest.mock import AsyncMock,patch
+        guild=SimpleNamespace(id=1,get_member=lambda _:None)
         room={"id":"abc","game_key":"crystal","capacity":6,"players":[1,2,3],"host_id":1}
-        self.check_png(await room_file(room,guild),(1200,600))
+        with patch('prime_games.lobby_ui.game_entry',new=AsyncMock(return_value={'name':'صراع الكريستال'})):
+            self.check_png(await room_file(room,guild),(1200,600))
         game=registry.get("crystal")
         players=[1,2,3,4,5,6]
         session={"id":1,"game_key":"crystal","players":players,"state":game.initial_state(players),"current_player_id":1,"status":"active","winner_id":None}

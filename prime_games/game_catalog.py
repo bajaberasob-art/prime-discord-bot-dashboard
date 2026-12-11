@@ -12,7 +12,7 @@ LABELS={"live":"الألعاب الجماعية","room":"غرف المنافسا
 
 
 def storage_key(family,key):
-    if family not in FAMILIES or key not in GROUPS[family]:
+    if not isinstance(family,str) or not isinstance(key,str) or family not in FAMILIES or key not in GROUPS[family]:
         raise ValueError("invalid_game")
     # Keep existing durable and realtime enabled flags; party keys can overlap.
     return "party:"+key if family=="party" else key

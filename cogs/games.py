@@ -1254,7 +1254,11 @@ class Games(commands.Cog):
     async def handle_shortcut(self,message):
         if message.guild is None or message.author.bot or message.webhook_id is not None or not message.content.strip().startswith("."):
             return False
-        target=await resolve_guild_shortcut(message.guild.id,message.content)
+        try:
+            target=await resolve_guild_shortcut(message.guild.id,message.content)
+        except Exception:
+            logger.exception('Could not resolve arcade shortcut')
+            return False
         if target is None:return False
         group,key=target
         context=LaunchContext(message=message)
