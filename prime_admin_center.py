@@ -47,7 +47,7 @@ def register_routes(routes, *, authorize, json_error):
             _safe("knowledge", knowledge(), []),
             _safe("warnings", get_recent_warnings(guild.id, 10), []),
         )
-        latency = getattr(getattr(req.app, "bot", None), "latency", None)
+        latency = getattr(req.app.get("bot"), "latency", None)
         return web.json_response({
             "settings_revision": int(settings_snapshot.get("revision", 0) or 0),
             "guild": {
