@@ -1,5 +1,6 @@
 """Mafia Royale — configurable social-deduction game for PRIME."""
 from __future__ import annotations
+from prime_games.studio import profile_call
 
 import asyncio
 import logging
@@ -251,7 +252,7 @@ class MafiaSetupView(discord.ui.View):
         return True
 
     async def _refresh(self, interaction: discord.Interaction) -> None:
-        image_file = image_to_file(render_setup_board(self.game.settings, player_count=len(self.game.members), host_name=self.game.host_name), "mafia-setup.png")
+        image_file = image_to_file(profile_call(getattr(self.game,'studio_profile',None),render_setup_board,self.game.settings, player_count=len(self.game.members), host_name=self.game.host_name), "mafia-setup.png")
         try:
             await interaction.response.edit_message(embed=self.game.setup_embed(), attachments=[image_file], view=self)
         finally:
@@ -520,7 +521,7 @@ class MafiaGame:
                     await self._apply_voice_mutes(night=True)
                 view = MafiaActionView(self, phase="night")
                 if self.message:
-                    night_file = image_to_file(render_mafia_board(self.players, phase="night", headline="الليل الدامس", avatars=self.avatars), "mafia-night.png")
+                    night_file = image_to_file(profile_call(getattr(self,'studio_profile',None),render_mafia_board,self.players, phase="night", headline="الليل الدامس", avatars=self.avatars), "mafia-night.png")
                     try:
                         await self.message.edit(embed=discord.Embed(title=f"🌑 الليل الدامس — ليلة {self.day_number}", description="تتحرك المافيا في الظلام…", color=discord.Color.dark_purple()), attachments=[night_file], view=view)
                     finally:
@@ -585,7 +586,7 @@ class MafiaGame:
                 weather = ("\n🌧️ الطقس الليلي: " + random.choice(["ضباب كثيف غطّى الأزقة.", "عاصفة أخفت الأصوات.", "ليلة هادئة على نحو مريب."])) if self.settings.night_weather else ""
                 self.last_newspaper = f"📰 **جريدة الفجر — اليوم {self.day_number}**\n" + ("لم تقع جريمة الليلة." if not dead else "الضحايا: " + "، ".join(p.name for p in dead)) + f"\n🔎 {clue}" + (f"\n{wills}" if wills else "") + weather
                 if self.message:
-                    f = image_to_file(render_mafia_board(self.players, phase="morning", headline=self.last_newspaper[:80], avatars=self.avatars), "mafia-morning.png")
+                    f = image_to_file(profile_call(getattr(self,'studio_profile',None),render_mafia_board,self.players, phase="morning", headline=self.last_newspaper[:80], avatars=self.avatars), "mafia-morning.png")
                     await self.message.edit(content=self.last_newspaper, attachments=[f], view=MafiaActionView(self, phase="day"))
                     f.close()
                 if self.settings.auto_mute:
@@ -633,7 +634,7 @@ class MafiaGame:
         candidate = self.by_id[candidate_id]
         view = MafiaActionView(self, phase="trial", candidate_id=candidate_id)
         if self.message:
-            f = image_to_file(render_mafia_board(self.players, phase="trial", headline=f"المتهم: {candidate.name}", candidate_id=candidate_id, avatars=self.avatars), "mafia-trial.png")
+            f = image_to_file(profile_call(getattr(self,'studio_profile',None),render_mafia_board,self.players, phase="trial", headline=f"المتهم: {candidate.name}", candidate_id=candidate_id, avatars=self.avatars), "mafia-trial.png")
             await self.message.edit(content=f"⚖️ قفص الاتهام: **{candidate.name}** — أمامكم {TRIAL_SECONDS} ثانية.", attachments=[f], view=view)
             f.close()
         eligible = {p.user_id for p in self.players if p.alive and p.user_id != candidate_id}
@@ -677,8 +678,8 @@ class MafiaGame:
         self.finished = True
         if self.message:
             from prime_games.eclipse_multiplayer import frame_file
-            image = await asyncio.to_thread(render_mafia_board,self.players,phase="reveal",headline=f"انتصار: {winner}",avatars=self.avatars)
-            f = await asyncio.to_thread(frame_file,image,"mafia-reveal.png",victory=True)
+            image = await asyncio.to_thread(profile_call,getattr(self,'studio_profile',None),render_mafia_board,self.players,phase="reveal",headline=f"انتصار: {winner}",avatars=self.avatars)
+            f = await asyncio.to_thread(profile_call,getattr(self,"studio_profile",None),frame_file,image,"mafia-reveal.png",victory=True)
             try:
                 await self.message.edit(content=f"🎭 **كشف الأقنعة — الفائز: {winner}**", attachments=[f], view=None)
             finally:
@@ -878,6 +879,8 @@ class Mafia(commands.Cog):
                 await lobby_interaction.followup.send(f"المافيا تحتاج من {MIN_PLAYERS} إلى {MAX_PLAYERS} لاعبًا.", ephemeral=True)
                 return
             game = MafiaGame(self, interaction.user, members, settings=lobby.mafia_settings)
+            from prime_games.studio import profile as load_studio
+            game.studio_profile=await load_studio(guild_id,"mafia")
             async with self.lock:
                 if guild_id in self.games:
                     await lobby_interaction.followup.send("توجد مباراة نشطة بالفعل.", ephemeral=True)
@@ -890,7 +893,7 @@ class Mafia(commands.Cog):
             for member, avatar in zip(members, images):
                 if hasattr(avatar, "convert"):
                     game.avatars[int(member.id)] = avatar
-            f = image_to_file(render_setup_board(game.settings, player_count=len(members), host_name=game.host_name), "mafia-setup.png")
+            f = image_to_file(profile_call(game.studio_profile,render_setup_board,game.settings, player_count=len(members), host_name=game.host_name), "mafia-setup.png")
             try:
                 message = await lobby_interaction.followup.send(embed=game.setup_embed(), file=f, view=game.setup_view, wait=True)
             finally:
