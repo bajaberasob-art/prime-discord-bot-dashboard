@@ -1,5 +1,6 @@
 """Blind Vaults Auction game."""
 from __future__ import annotations
+from prime_games.studio_rules import setting as rule_setting
 from prime_games.studio import studio_method
 import asyncio,logging,random,math
 from dataclasses import dataclass
@@ -127,7 +128,8 @@ class BlindVaultsGame:
             if self.round.leader_id==uid:self.round.leader_id=None;self.round.current_bid=0;self.round.chosen_vault=None
             self.event.set()
     @studio_method
-    def file(self,t=10):
+    def file(self,t=None):
+        if t is None:t=rule_setting(self,'bid_seconds',10)
         from prime_games.eclipse_multiplayer import frame_file
         image=render_vault_board(self.players,round_number=self.round_number,current_bid=self.round.current_bid,leader_id=self.round.leader_id,seconds_left=t,result=self.result,avatars=self.avatars)
         return frame_file(image,"prime-blind-vaults.png",victory=bool(self.round.resolved and self.result and self.result.get("content")=="legendary"))
@@ -136,9 +138,9 @@ class BlindVaultsGame:
         if self.round.resolved and self.result:
             names={"legendary":"كنز أسطوري","normal":"مكسب عادي","trap":"فخ مفخخ"}
             text="الخزنة {}: **{}**. الفائز: {}".format(self.result["vault"],names[self.result["content"]],next((p.name for p in self.players if p.user_id==self.result.get("winner_id")),"لا أحد"))
-        else:text="الجولة {}/3 • أعلى مزايدة: {} • المتصدر: {}\n+100/+250/+500. المؤقت 10 ثوانٍ ويتجدد بحد أقصى 30 ثانية. المتصدر يختار الخزنة سرًا.".format(self.round_number,"$"+format(self.round.current_bid,","),leader.name if leader else "لا أحد")
+        else:text="الجولة {}/{} • أعلى مزايدة: {} • المتصدر: {}\n+100/+250/+500. المؤقت {} ثانية ويتجدد بحد أقصى {} ثانية. المتصدر يختار الخزنة سرًا.".format(self.round_number,rule_setting(self,"rounds",3),"$"+format(self.round.current_bid,","),leader.name if leader else "لا أحد",rule_setting(self,"bid_seconds",10),3*rule_setting(self,"bid_seconds",10))
         return discord.Embed(title="🔐 Blind Vaults Auction",description=text,color=discord.Color.purple())
-    async def refresh(self,t=10):
+    async def refresh(self,t=None):
         if not self.message:return
         f=self.file(t)
         embed=self.embed();embed.set_image(url=f"attachment://{f.filename}")
@@ -154,19 +156,20 @@ class BlindVaultsGame:
     async def run_round(self):
         try:
             clock=asyncio.get_running_loop().time
-            hard_deadline=clock()+30
-            deadline=min(clock()+10,hard_deadline)
+            seconds=rule_setting(self,'bid_seconds',10)
+            hard_deadline=clock()+3*seconds
+            deadline=min(clock()+seconds,hard_deadline)
             while clock()<deadline and not self.round.resolved:
                 self.event.clear();await self.refresh(max(0,deadline-clock()))
                 try:await asyncio.wait_for(self.event.wait(),timeout=max(.01,min(1,deadline-clock())))
                 except asyncio.TimeoutError:pass
-                else:deadline=min(clock()+10,hard_deadline)
+                else:deadline=min(clock()+seconds,hard_deadline)
             async with self.lock:
                 if self.round.leader_id is None:
                     self.round.resolved=True;self.result={"winner_id":None,"vault":0,"content":"normal","payout":0,"multiplier":self.round.multiplier}
                 else:self.result=resolve_auction_round(self.players,self.round,self.round.chosen_vault or self.rng.choice(VAULTS))
             await self.refresh(0);await asyncio.sleep(2);self.round_number+=1
-            if self.round_number>3 or not any(p.status=="active" for p in self.players):
+            if self.round_number>rule_setting(self,'rounds',3) or not any(p.status=="active" for p in self.players):
                 self.finished=True;await self.message.edit(embed=discord.Embed(title="انتهى المزاد",description=self.summary(),color=discord.Color.gold()),view=None);await self.cog.release(self);return
             self.round=AuctionRound.create(self.round_number,[p for p in self.players if p.status=="active"],self.rng)
             self.view.stop();self.view=VaultAuctionView(self)
@@ -211,7 +214,7 @@ class BlindVaults(commands.Cog):
             try:msg=await si.followup.send("🔐 بدأ مزاد الخزائن!",embed=g.embed(),file=f,view=g.view,wait=True)
             finally:f.close()
             await g.start(msg)
-        lobby=UniversalLobbyView(i.user,game_name="Blind Vaults Auction",rules="3 جولات، 3 خزائن. الكنز الأسطوري 3×–4×، الخزنة العادية +20%، والفخ يخسرك المزايدة و3 نقاط. +100/+250/+500؛ المؤقت يتجدد لعشر ثوانٍ. لاعب واحد يحصل على تلميح مؤكد كل جولة.",on_start=on_start,min_players=2,max_players=8,timeout=300,avatar_session=getattr(self.bot,"session",None))
+        lobby=UniversalLobbyView(i.user,game_name="Blind Vaults Auction",rules="عدد جولات قابل للتخصيص، 3 خزائن. الكنز الأسطوري 3×–4×، الخزنة العادية +20%، والفخ يخسرك المزايدة و3 نقاط. +100/+250/+500؛ المؤقت قابل للتخصيص. لاعب واحد يحصل على تلميح مؤكد كل جولة.",on_start=on_start,min_players=2,max_players=8,timeout=300,avatar_session=getattr(self.bot,"session",None))
         await publish_legacy_lobby(i,lobby,"blind_vaults")
 
 
