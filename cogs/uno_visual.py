@@ -277,80 +277,14 @@ class UNOState:
 
 
 def render_uno_board(state: UNOState, avatars: dict[int, Image.Image] | None = None) -> Image.Image:
-    """Draw a casino table, face-up discard, turn direction, active color and player seats."""
-    width, height = 1240, 820
-    color = COLOR_HEX.get(state.current_color, PURPLE)
-    image = create_luxury_canvas(width, height, "VISUAL MULTIPLAYER UNO",
-                                 f"ROUND • {len(state.players)} PLAYERS", accent=color).convert("RGBA")
-    draw_radial_glow(image, (620, 438), 310, color=color, max_alpha=54, blur=24)
-    draw = ImageDraw.Draw(image)
-    draw_glow_panel(image, (54, 155, 1186, 742), fill=(12, 27, 28, 245),
-                    outline=color, glow=color, radius=210, width=4)
-    draw = ImageDraw.Draw(image)
-    draw.ellipse((135, 205, 1105, 695), fill=(10, 42, 36, 255), outline="#c3a76b", width=8)
-    draw.ellipse((165, 230, 1075, 670), outline="#6b5b3b", width=3)
-    # Direction ring and current color marker.
-    draw.arc((360, 260, 880, 625), start=25 if state.direction == 1 else 205,
-             end=310 if state.direction == 1 else 490, fill=color, width=12)
-    arrow_x, arrow_y = (870, 430) if state.direction == 1 else (370, 430)
-    draw.polygon([(arrow_x, arrow_y), (arrow_x - 26, arrow_y - 18),
-                  (arrow_x - 20, arrow_y + 18)], fill=color)
-    draw.ellipse((568, 325, 672, 429), fill="#0b111a", outline=color, width=4)
-    draw.text((620, 377), "↻" if state.direction == 1 else "↺", font=_font(48, True),
-              fill=color, anchor="mm")
-    # Draw the top card.
-    _draw_uno_card(draw, 574, 430, state.top_card, scale=1.28, active_color=state.current_color)
-    draw.rounded_rectangle((470, 590, 770, 635), radius=18, fill="#101722", outline=color, width=2)
-    draw_arabic_text(draw, (620, 612), f"اللون الحالي: {COLOR_LABELS[state.current_color]}",
-                     font=_font(17, True), fill=color, anchor="mm")
-    draw_arabic_text(draw, (620, 657), f"الكومة: {len(state.draw_pile)} ورقة",
-                     font=_font(14), fill=WHITE, anchor="mm")
-
-    count = len(state.players)
-    cx, cy = width // 2, 450
-    rx, ry = 460, 230
-    for index, player in enumerate(state.players):
-        angle = (-math.pi / 2) + (2 * math.pi * index / max(1, count))
-        x = int(cx + rx * math.cos(angle))
-        y = int(cy + ry * math.sin(angle))
-        active = index == state.current_index and not state.finished
-        card_color = COLOR_HEX[state.current_color] if active else "#bda56c"
-        draw.ellipse((x - 64, y - 64, x + 64, y + 64), fill="#111827", outline=card_color, width=4)
-        avatar = (avatars or {}).get(player.user_id)
-        if avatar is not None:
-            draw_status_avatar(image, avatar, (x - 42, y - 42), 84,
-                               status="target" if active else "alive")
-        else:
-            draw.ellipse((x - 42, y - 42, x + 42, y + 42), fill="#26354b", outline=card_color, width=3)
-            draw_arabic_text(draw, (x, y), player.name[:2], font=_font(22, True), fill=WHITE, anchor="mm")
-        draw = ImageDraw.Draw(image)
-        draw.rounded_rectangle((x - 56, y + 43, x + 56, y + 72), radius=10,
-                               fill="#0b1018", outline=card_color, width=2)
-        draw_arabic_text(draw, (x, y + 57), f"{len(player.hand)} ورقة", font=_font(13, True),
-                         fill=WHITE, anchor="mm")
-        name_y = y + (78 if y < cy else -83)
-        draw_arabic_text(draw, (x, name_y), player.name[:15], font=_font(13, True),
-                         fill=GREEN if active else WHITE, anchor="mm")
-    draw_arabic_text(draw, (620, 780), "PRIME • PLAY SMART • SAY UNO", font=_font(14, True),
-                     fill=MUTED, anchor="mm")
-    return image
+    from prime_games.eclipse_multiplayer import render_uno, uno_snapshot
+    return render_uno(uno_snapshot(state), avatars)
 
 
-def _draw_uno_card(draw: ImageDraw.ImageDraw, x: int, y: int, card: UNOCard,
-                   *, scale: float = 1.0, active_color: str | None = None) -> None:
-    w, h = int(104 * scale), int(152 * scale)
-    base = COLOR_HEX.get(card.color, "#22283c")
-    draw.rounded_rectangle((x - w // 2 + 4, y - h // 2 + 6, x + w // 2 + 4, y + h // 2 + 6),
-                           radius=13, fill="#05070c")
-    draw.rounded_rectangle((x - w // 2, y - h // 2, x + w // 2, y + h // 2),
-                           radius=13, fill=base, outline="#fff1c2", width=3)
-    draw.ellipse((x - w // 3, y - h // 3, x + w // 3, y + h // 3),
-                 fill="#f9fafb", outline="#101522", width=2)
-    label = {"skip": "⊘", "reverse": "↻", "draw2": "+2", "wild": "W", "wild4": "+4"}.get(card.value, card.value)
-    ink = "#101522" if card.value not in {"wild", "wild4"} else "#ffffff"
-    draw.text((x, y), label, font=_font(max(17, int(34 * scale)), True),
-              fill=ink if card.value not in {"wild", "wild4"} else base, anchor="mm")
-
+def _uno_file(public, avatars):
+    from prime_games.eclipse_multiplayer import render_uno, frame_file
+    return frame_file(render_uno(public,avatars),"prime-uno-board.png",
+                      victory=public.finished and public.winner_id is not None)
 
 class UNOHandView(discord.ui.View):
     """Private ephemeral hand; only playable cards are enabled."""
@@ -452,6 +386,7 @@ class UNOGameView(discord.ui.View):
         self.cog, self.state, self.avatars = cog, state, avatars
         self.message: discord.Message | None = None
         self._lock = asyncio.Lock()
+        self._render_lock = asyncio.Lock()
         self.add_item(discord.ui.Button(label="🎴 أوراقي", style=discord.ButtonStyle.primary, row=0, custom_id="uno:hand"))
         self.children[-1].callback = self._hand_callback
         self.add_item(discord.ui.Button(label="➕ سحب ورقة", style=discord.ButtonStyle.secondary, row=0, custom_id="uno:draw"))
@@ -537,19 +472,26 @@ class UNOGameView(discord.ui.View):
     async def refresh_board(self):
         if not self.message:
             return
-        file = image_to_file(render_uno_board(self.state, self.avatars), "prime-uno-board.png")
-        try:
-            content = None
-            if self.state.finished:
-                winner = self.state.player(self.state.winner_id) if self.state.winner_id is not None else None
-                content = f"🏆 **فاز {winner.name} في Visual UNO!**" if winner else "انتهت الجلسة."
-                self.stop()
-                await self.cog.release(self)
-            await self.message.edit(content=content, embed=self.embed(), attachments=[file], view=None if self.state.finished else self)
-        except discord.HTTPException:
-            logger.exception("Could not refresh UNO board")
-        finally:
-            file.close()
+        from prime_games.eclipse_multiplayer import uno_snapshot
+        async with self._render_lock:
+            public = uno_snapshot(self.state)
+            embed = self.embed()
+            file = await asyncio.to_thread(_uno_file, public, dict(self.avatars))
+            try:
+                # If another action changed the public board during rendering, its
+                # refresh will publish the newer snapshot after this lock releases.
+                content = None
+                if public.finished:
+                    winner = next((p for p in public.players if p.user_id==public.winner_id),None)
+                    content = f"🏆 **فاز {winner.name} في Visual UNO!**" if winner else "انتهت الجلسة."
+                    self.stop()
+                    await self.cog.release(self)
+                embed.set_image(url=f"attachment://{file.filename}")
+                await self.message.edit(content=content,embed=embed,attachments=[file],view=None if public.finished else self)
+            except discord.HTTPException:
+                logger.exception("Could not refresh UNO board")
+            finally:
+                file.close()
 
     async def on_timeout(self):
         self.state.finished = True
@@ -655,7 +597,8 @@ class VisualUNO(commands.Cog):
             for member, avatar in zip(members, avatars):
                 if isinstance(avatar, Image.Image):
                     game.avatars[int(member.id)] = avatar
-            image_file = image_to_file(render_uno_board(state, game.avatars), "prime-uno-board.png")
+            from prime_games.eclipse_multiplayer import uno_snapshot
+            image_file = await asyncio.to_thread(_uno_file, uno_snapshot(state), dict(game.avatars))
             try:
                 game.message = await lobby_interaction.followup.send(embed=game.embed(), file=image_file, view=game, wait=True)
             finally:
