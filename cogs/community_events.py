@@ -360,9 +360,12 @@ class CommunityEvents(commands.Cog):
                 raise RuntimeError("event message could not be attached")
             self.bot.add_view(EventRSVPView(event["id"]))
             await interaction.edit_original_response(content=f"تم إنشاء الفعالية #{event['id']} ونشرها.")
-        except (ValueError, discord.Forbidden, discord.HTTPException) as error:
+        except (ValueError, discord.Forbidden, discord.HTTPException, RuntimeError) as error:
             logger.exception("Could not create community event in guild %s", interaction.guild.id)
             await interaction.edit_original_response(content=f"تعذر إنشاء الفعالية: {error}")
+        except Exception:
+            logger.exception("Unexpected community event creation failure in guild %s", interaction.guild.id)
+            await interaction.edit_original_response(content="حدث خطأ غير متوقع أثناء إنشاء الفعالية.")
 
     @app_commands.command(name="events", description="عرض الفعاليات القادمة")
     @app_commands.guild_only()
