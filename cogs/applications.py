@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from application_role_expiry import safe_subscription_role, process_role_expiries
 from application_ticket_actions import process_ticket_actions
 from application_event_embeds import publish_service_event, retry_due_service_events, send_service_decision_dm
 
@@ -377,6 +378,8 @@ async def open_service_submission(interaction, form, draft, coupon=""):
         form = {**form, "questions": submission_questions(form), "_payment_quote": payment, "_coupon": coupon}
         draft.pop(PAYMENT_REFERENCE_KEY, None)  # Never reuse an old payment reference automatically.
         details = f"السعر: {payment['amount']} {payment['currency']}\n{payment['instructions']}"
+        if form["service"].get("duration_days"):
+            details += f"\nمدة الاشتراك: {form['service']['duration_days']} يوم من القبول (لا تجديد تلقائي)."
         if payment.get("discount_percent"):
             details += f"\nخصم {payment['discount_percent']}% · السعر السابق {payment['original_amount']}"
         elif form["service"].get("promotion", {}).get("code"):
@@ -614,6 +617,7 @@ class Applications(commands.Cog):
             await queue_overdue_service_alerts()
             await retry_due_service_events(self.bot)
             await process_ticket_actions(self.bot)
+            await process_role_expiries(self.bot)
         except Exception:
             logger.exception("Service delivery worker failed")
 
@@ -734,6 +738,8 @@ class Applications(commands.Cog):
                 return await interaction.edit_original_response(
                     content="تعذر القبول: رتبة القبول غير صالحة أو أعلى من رتبة PRIME أو تنقص البوت صلاحية إدارة الرتب."
                 )
+            if application.get("duration_days_snapshot") and not safe_subscription_role(role, bot_member):
+                return await interaction.edit_original_response(content="رتبة الاشتراك غير مناسبة أو إدارية.")
             target_member = guild.get_member(int(application["user_id"]))
             if target_member is None:
                 try:
@@ -758,7 +764,7 @@ class Applications(commands.Cog):
             if role is not None and target_member is not None and role not in target_member.roles:
                 await target_member.add_roles(role, reason=f"PRIME application #{application_id} approved")
                 role_added = True
-            saved = await finish_application_review(guild.id, application_id, member.id, decision)
+            saved = await finish_application_review(guild.id, application_id, member.id, decision, role_added=role_added)
             if not saved:
                 raise RuntimeError("application review state changed before finalization")
         except Exception:

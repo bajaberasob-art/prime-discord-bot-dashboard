@@ -10,6 +10,7 @@ from typing import Any, Callable
 import discord
 from aiohttp import web
 
+from application_role_expiry import safe_subscription_role
 from application_ticket_actions import configured_ticket_categories
 from application_event_embeds import publish_service_event, send_service_decision_dm, build_service_event_embed
 
@@ -41,6 +42,7 @@ from community_applications_store import (
     normalize_service_metadata,
     register_approval_vote,
     retry_ticket_action,
+    retry_role_expiry,
     claim_application_for_reviewer,
     resolve_service_appeal,
     record_external_refund,
@@ -251,6 +253,8 @@ def register_community_application_routes(
 
         try:
             _validate_event_channels(guild, body.get("service"), bot_member)
+            if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
+                raise ApplicationStoreError("اختر رتبة اشتراك غير إدارية وقابلة للإدارة بواسطة PRIME.")
             ticket_key = normalize_service_metadata(body.get("service"))["ticket_category"]
             if ticket_key and ticket_key not in {item["key"] for item in await configured_ticket_categories(guild.id)}:
                 raise ApplicationStoreError("اختر تصنيف تذاكر موجوداً.")
@@ -326,6 +330,8 @@ def register_community_application_routes(
 
         try:
             _validate_event_channels(guild, body.get("service"), bot_member)
+            if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
+                raise ApplicationStoreError("اختر رتبة اشتراك غير إدارية وقابلة للإدارة بواسطة PRIME.")
             ticket_key = normalize_service_metadata(body.get("service"))["ticket_category"]
             if ticket_key and ticket_key not in {item["key"] for item in await configured_ticket_categories(guild.id)}:
                 raise ApplicationStoreError("اختر تصنيف تذاكر موجوداً.")
@@ -398,7 +404,7 @@ def register_community_application_routes(
         if not isinstance(body, dict):
             return json_error(400, "validation")
         action = str(body.get("action") or "").strip().lower()
-        if action not in {"approve", "reject", "confirm_payment", "request_info", "record_refund", "priority", "retry_ticket", "claim", "appeal_reopen", "appeal_deny"}:
+        if action not in {"approve", "reject", "confirm_payment", "request_info", "record_refund", "priority", "retry_ticket", "claim", "appeal_reopen", "appeal_deny", "retry_expiry"}:
             return json_error(400, "validation", fields={"action": "الإجراء يجب أن يكون approve أو reject"})
         application = await get_community_application(guild.id, application_id)
         if not application:
@@ -414,6 +420,10 @@ def register_community_application_routes(
                 return json_error(403, "reviewer_not_authorized")
             if not await claim_application_for_reviewer(guild.id, application_id, int(session["id"])):
                 return json_error(409, "already_claimed")
+            return web.json_response({"ok": True})
+        if action == "retry_expiry":
+            if not await retry_role_expiry(guild.id, application_id):
+                return json_error(409, "expiry_not_retryable")
             return web.json_response({"ok": True})
         if action == "retry_ticket":
             if not await retry_ticket_action(guild.id, application_id):
@@ -476,6 +486,8 @@ def register_community_application_routes(
                 or role >= bot_member.top_role
             ):
                 return json_error(400, "application_role_unavailable")
+            if application.get("duration_days_snapshot") and not safe_subscription_role(role, bot_member):
+                return json_error(400, "subscription_role_unavailable")
             member = guild.get_member(int(application["user_id"]))
             if member is None:
                 try:
@@ -495,7 +507,7 @@ def register_community_application_routes(
                     await member.add_roles(role, reason=f"PRIME application #{application_id} approved via dashboard")
                     role_added = True
                 saved = await finish_application_review(
-                    guild.id, application_id, int(session["id"]), decision
+                    guild.id, application_id, int(session["id"]), decision, role_added=role_added
                 )
                 if not saved:
                     raise RuntimeError("application state changed during review")

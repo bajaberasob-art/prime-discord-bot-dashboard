@@ -218,7 +218,10 @@ def normalize_service_metadata(raw: Any = None) -> dict[str, Any]:
     ticket_category = str(raw.get("ticket_category") or "").strip()
     if ticket_category and not re.fullmatch(r"[a-zA-Z0-9_-]{1,60}", ticket_category):
         raise ApplicationStoreError("مفتاح تصنيف التذكرة غير صالح.")
-    return {"promotion": promotion, "ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
+    duration_days = int(raw.get("duration_days") or 0)
+    if not 0 <= duration_days <= 3650 or (duration_days and method == "free"):
+        raise ApplicationStoreError("مدة الاشتراك من 1 إلى 3650 يوماً لخدمة مدفوعة، أو صفر لخدمة دائمة.")
+    return {"duration_days": duration_days, "promotion": promotion, "ticket_category": ticket_category, "approvals_required": approvals_required, "featured": featured, "availability": availability, "hours": hours, "sla_hours": sla_hours,
             "capacity": capacity, "banner": banner, "icon": icon, "category": category or "عام", "conditions": conditions, "position": position,
             "payment": normalized_payment, "notifications": normalize_event_notifications(raw.get("notifications"))}
 
@@ -358,6 +361,9 @@ async def ensure_community_application_schema() -> None:
             ("approvals_required", "INTEGER NOT NULL DEFAULT 1"),
             ("sla_alerted_at", "TEXT DEFAULT NULL"),
             ("cancelled_at", "TEXT DEFAULT NULL"),
+            ("duration_days_snapshot", "INTEGER NOT NULL DEFAULT 0"),
+            ("role_expires_at", "TEXT DEFAULT NULL"),
+            ("role_expiry_status", "TEXT NOT NULL DEFAULT 'disabled'"),
             ("ticket_category_snapshot", "TEXT NOT NULL DEFAULT ''"),
             ("ticket_action_status", "TEXT NOT NULL DEFAULT 'disabled'"),
             ("ticket_action_id", "INTEGER DEFAULT NULL"),
@@ -547,6 +553,8 @@ async def create_application_form(
     normalized = normalize_questions(questions)
     metadata = normalize_service_metadata(service)
     validate_service_questions(normalized, metadata)
+    if metadata["duration_days"] and not accepted_role_id:
+        raise ApplicationStoreError("حدد رتبة مخصصة للاشتراك المؤقت.")
     async with connect() as db:
         try:
             cursor = await db.execute(
@@ -604,7 +612,10 @@ async def update_application_form(
                 existing = await cur.fetchone()
             if existing is None:
                 raise ApplicationStoreError("نموذج التقديم غير موجود.")
-            validate_service_questions(normalized, metadata or normalize_service_metadata(json.loads(existing[0])))
+            effective_metadata = metadata or normalize_service_metadata(json.loads(existing[0]))
+            validate_service_questions(normalized, effective_metadata)
+            if effective_metadata["duration_days"] and not accepted_role_id:
+                raise ApplicationStoreError("حدد رتبة مخصصة للاشتراك المؤقت.")
             cursor = await db.execute(
                 """
                 UPDATE community_application_forms
@@ -827,8 +838,8 @@ async def submit_community_application(
                 INSERT INTO community_applications
                     (guild_id, form_id, user_id, username, answers_json,
                      questions_snapshot_json, form_name_snapshot, accepted_role_id_snapshot,
-                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, sla_hours_snapshot, approvals_required, ticket_category_snapshot, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                     form_snapshot_version, review_channel_id, payment_snapshot_json, payment_reference, sla_hours_snapshot, approvals_required, ticket_category_snapshot, duration_days_snapshot, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
                 """,
                 (
                     int(guild_id), int(form_id), int(user_id), str(username)[:100],
@@ -838,7 +849,7 @@ async def submit_community_application(
                     int(form["accepted_role_id"]) if form.get("accepted_role_id") else None,
                     1,
                     int(form["review_channel_id"]),
-                    json.dumps(payment, ensure_ascii=False), reference if paid else "", form["service"]["sla_hours"], form["service"]["approvals_required"], form["service"]["ticket_category"],
+                    json.dumps(payment, ensure_ascii=False), reference if paid else "", form["service"]["sla_hours"], form["service"]["approvals_required"], form["service"]["ticket_category"], form["service"]["duration_days"],
                 ),
             )
             application_id = int(cursor.lastrowid)
@@ -1062,6 +1073,9 @@ async def begin_application_review(
                 status = 'pending'
                 OR (status = 'reviewing' AND review_started_at <= datetime('now', '-5 minutes'))
               )
+              AND NOT EXISTS (SELECT 1 FROM community_applications other WHERE other.guild_id=community_applications.guild_id
+                  AND other.user_id=community_applications.user_id AND other.accepted_role_id_snapshot=community_applications.accepted_role_id_snapshot
+                  AND other.role_expiry_status='running')
             """,
             (int(reviewer_id), int(guild_id), int(application_id)),
         )
@@ -1077,6 +1091,7 @@ async def finish_application_review(
     reviewer_id: int,
     decision: str,
     note: str = "",
+    *, role_added: bool = False,
 ) -> bool:
     normalized = str(decision or "").lower()
     if normalized not in {"approved", "rejected"}:
@@ -1086,6 +1101,8 @@ async def finish_application_review(
             """
             UPDATE community_applications
             SET status = ?, review_note = ?, reviewed_at = CURRENT_TIMESTAMP,
+                role_expires_at = CASE WHEN ? = 'approved' AND duration_days_snapshot>0 THEN datetime('now','+'||duration_days_snapshot||' days') ELSE NULL END,
+                role_expiry_status = CASE WHEN ? = 'approved' AND duration_days_snapshot>0 THEN CASE WHEN ? THEN 'pending' ELSE 'protected' END ELSE 'disabled' END,
                 ticket_action_status = CASE WHEN ? = 'approved' AND ticket_category_snapshot != '' THEN 'pending' ELSE ticket_action_status END,
                 review_started_at = NULL
             WHERE guild_id = ? AND id = ? AND status = 'reviewing' AND reviewed_by = ?
@@ -1093,7 +1110,7 @@ async def finish_application_review(
               AND (? = 'rejected' OR payment_reference = '' OR payment_confirmed_by IS NOT NULL)
               AND (? = 'rejected' OR COALESCE((SELECT kind FROM community_application_messages m WHERE m.guild_id=community_applications.guild_id AND m.application_id=community_applications.id ORDER BY m.id DESC LIMIT 1), '') != 'request')
             """,
-            (normalized, str(note or "")[:1000], normalized, int(guild_id), int(application_id), int(reviewer_id), normalized, normalized, normalized),
+            (normalized, str(note or "")[:1000], normalized, normalized, int(role_added), normalized, int(guild_id), int(application_id), int(reviewer_id), normalized, normalized, normalized),
         )
         changed = cursor.rowcount == 1
         await cursor.close()
@@ -1658,3 +1675,57 @@ async def resolve_service_appeal(guild_id, application_id, reviewer_id, reopen):
         await db.commit()
     await record_application_audit(guild_id,application_id,reviewer_id,"appeal_reopened" if reopen else "appeal_denied",{})
     return True
+
+
+async def list_due_role_expiries():
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute("""SELECT a.id,a.guild_id FROM community_applications a
+            WHERE a.status='approved' AND a.role_expiry_status='pending' AND a.role_expires_at<=CURRENT_TIMESTAMP
+            AND NOT EXISTS (SELECT 1 FROM community_applications b WHERE b.guild_id=a.guild_id AND b.user_id=a.user_id
+                AND b.accepted_role_id_snapshot=a.accepted_role_id_snapshot AND b.id!=a.id
+                AND (b.status='reviewing' OR (b.status='approved' AND b.role_expires_at>CURRENT_TIMESTAMP)))
+            ORDER BY a.role_expires_at LIMIT 100""") as cursor:
+            return [dict(row) for row in await cursor.fetchall()]
+
+
+async def claim_role_expiry(guild_id, application_id):
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("SELECT * FROM community_applications WHERE guild_id=? AND id=? AND role_expiry_status='pending' AND role_expires_at<=CURRENT_TIMESTAMP", (guild_id,application_id)) as cursor:
+            row = await cursor.fetchone()
+        if not row:
+            await db.rollback()
+            return None
+        async with db.execute("""SELECT 1 FROM community_applications WHERE guild_id=? AND user_id=? AND accepted_role_id_snapshot=?
+                AND id!=? AND (status='reviewing' OR (status='approved' AND role_expires_at>CURRENT_TIMESTAMP)) LIMIT 1""",
+                (guild_id,row["user_id"],row["accepted_role_id_snapshot"],application_id)) as cursor:
+            if await cursor.fetchone():
+                await db.rollback()
+                return None
+        async with db.execute("""SELECT 1 FROM community_applications WHERE guild_id=? AND user_id=? AND accepted_role_id_snapshot=?
+                AND id!=? AND status='approved' AND duration_days_snapshot=0 LIMIT 1""",
+                (guild_id,row["user_id"],row["accepted_role_id_snapshot"],application_id)) as cursor:
+            permanent = bool(await cursor.fetchone())
+        await db.execute("UPDATE community_applications SET role_expiry_status=? WHERE guild_id=? AND id=?",
+                         ("protected" if permanent else "running",guild_id,application_id))
+        await db.commit()
+        return None if permanent else dict(row)
+
+
+async def finish_role_expiry(guild_id, application_id, status):
+    if status not in {"expired","failed","protected","uncertain"}:
+        raise ValueError("invalid expiry status")
+    async with connect() as db:
+        await db.execute("UPDATE community_applications SET role_expiry_status=? WHERE guild_id=? AND id=? AND role_expiry_status='running'",
+                         (status,guild_id,application_id))
+        await db.commit()
+
+
+async def retry_role_expiry(guild_id, application_id):
+    async with connect() as db:
+        cursor = await db.execute("UPDATE community_applications SET role_expiry_status='pending' WHERE guild_id=? AND id=? AND role_expiry_status='failed'",
+                                  (guild_id,application_id))
+        changed = cursor.rowcount == 1
+        await cursor.close()
+        await db.commit()
+    return changed

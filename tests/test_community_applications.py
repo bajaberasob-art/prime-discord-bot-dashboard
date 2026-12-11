@@ -310,6 +310,19 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await claim_application_for_reviewer(700, app["id"], 100))
         self.assertFalse(await claim_application_for_reviewer(700, app["id"], 101))
 
+    async def test_subscription_expiry_only_tracks_roles_added_by_prime(self) -> None:
+        from community_applications_store import confirm_application_payment, PAYMENT_REFERENCE_KEY, service_payment_quote
+        service={"payment":{"method":"manual","amount":"10","currency":"SAR","instructions":"Pay externally"},"duration_days":30}
+        form=await create_application_form(700,"Subscription","",800,900,0,[{"key":"q","label":"Question"}],100,service=service)
+        for user, added in ((123,True),(124,False)):
+            app=await submit_community_application(700,form["id"],user,"member",{"q":"yes",PAYMENT_REFERENCE_KEY:str(user)},expected_payment=service_payment_quote(form))
+            self.assertTrue(await confirm_application_payment(700,app["id"],100))
+            self.assertTrue(await begin_application_review(700,app["id"],100))
+            self.assertTrue(await finish_application_review(700,app["id"],100,"approved",role_added=added))
+            result=await get_community_application(700,app["id"])
+            self.assertIsNotNone(result["role_expires_at"])
+            self.assertEqual(result["role_expiry_status"],"pending" if added else "protected")
+
     async def test_coupon_price_is_quoted_before_submission_and_revalidated(self) -> None:
         from community_applications_store import service_payment_quote, PAYMENT_REFERENCE_KEY
         form = await create_application_form(700, "Coupon", "", 800, None, 0, [{"key":"q","label":"Question"}], 100, service={"payment":{"method":"manual","amount":"100","currency":"SAR","instructions":"Pay externally"},"promotion":{"percent":25,"code":"SAVE"}})

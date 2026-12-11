@@ -224,6 +224,7 @@
       formEditor.capacity.value = String(form.service?.capacity || 0);
       formEditor.banner.value = form.service?.banner || "";
       formEditor.approvalsRequired.value = String(form.service?.approvals_required || 1);
+      formEditor.durationDays.value = String(form.service?.duration_days || 0);
       formEditor.loadTicketCategories(form.service?.ticket_category || "");
       const promotion = form.service?.promotion || {};
       formEditor.discount.value = String(promotion.percent || 0);
@@ -263,6 +264,10 @@
       if (application.appeal_status === "pending") {
         card.append(el("p",{text:"اعتراض العضو: "+application.appeal_reason}));
         for(const [action,label] of [["appeal_reopen","قبول الاعتراض وإعادة فتح الطلب"],["appeal_deny","رفض الاعتراض"]]) card.append(actionButton(label,"secondary",async()=>{if(!confirm(label+"؟"))return;const response=await writeApi(endpoint+"/"+application.id+"/action",{action});if(!response.ok)return toast("تعذر معالجة الاعتراض","warn");await refresh(true);}));
+      }
+      if (application.role_expires_at) {
+        card.append(el("p",{text:"انتهاء الاشتراك: "+application.role_expires_at+" UTC · "+application.role_expiry_status}));
+        if(application.role_expiry_status==="failed") card.append(actionButton("إعادة محاولة إنهاء الاشتراك","secondary",async()=>{const result=await writeApi(endpoint+"/"+application.id+"/action",{action:"retry_expiry"});if(!result.ok)return toast("تعذرت إعادة المحاولة","warn");await refresh(true);}));
       }
       if (application.ticket_action_status && application.ticket_action_status !== "disabled") {
         card.append(el("p", {text:"فتح التذكرة: "+application.ticket_action_status+(application.ticket_action_id?" #"+application.ticket_action_id:"")}));
@@ -510,6 +515,7 @@
       const sla = el("input", { type: "number", min: "0", max: "720", value: "0", class: "prime-app-input" });
       const capacity = el("input", { type: "number", min: "0", max: "100000", value: "0", class: "prime-app-input" });
       const banner = textInput("رابط بانر الخدمة HTTPS", { maxlength: "500" });
+      const durationDays = el("input", {type:"number",min:"0",max:"3650",value:"0",class:"prime-app-input"});
       const approvalsRequired = el("input", { type: "number", min: "1", max: "5", value: "1", class: "prime-app-input" });
       const ticketCategory = el("select", { class: "prime-app-select" }, el("option", {value:"",text:"بدون تذكرة"}));
       async function loadTicketCategories(selected = "") {
@@ -625,7 +631,7 @@
           accepted_role_id: role.value || null,
           cooldown_hours: Number(cooldown.value),
           questions,
-          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), promotion: {percent:Number(discount.value),code:coupon.value,ends_at:offerEnd.value?new Date(offerEnd.value+"Z").toISOString():""}, ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
+          service: { icon: icon.value, category: category.value, conditions: conditions.value, position: Number(position.value), promotion: {percent:Number(discount.value),code:coupon.value,ends_at:offerEnd.value?new Date(offerEnd.value+"Z").toISOString():""}, duration_days: Number(durationDays.value), ticket_category: ticketCategory.value, approvals_required: Number(approvalsRequired.value), featured: featured.checked, availability: availability.value, hours: hours.value, sla_hours: Number(sla.value), capacity: Number(capacity.value), banner: banner.value, notifications: readNotifications(), payment: { method: method.value, amount: amount.value, currency: currency.value, instructions: instructions.value, url: paymentUrl.value } },
         };
         try {
           const target = editingFormId
@@ -706,6 +712,7 @@
         el("div", { class: "prime-app-form-grid" },
           field("قناة استقبال الطلبات", channel, "يجب أن تكون القناة خاصة بفريق المراجعة"),
           field("عدد الموافقات المستقلة المطلوبة", approvalsRequired),
+          field("مدة الاشتراك بالأيام (0 = دائم)", durationDays, "استخدم رتبة اشتراك مخصصة لا تمنح يدوياً أو من أنظمة أخرى. الرتب الموجودة سابقاً لا تُسحب."),
           field("فتح تذكرة بعد القبول", ticketCategory),
           field("رتبة القبول التلقائي", role, "تُمنح بعد قبول الطلب فقط، مع احترام ترتيب رتب Discord"),
           field("مدة منع إعادة التقديم (ساعة)", cooldown, "من 0 إلى 720 ساعة"),
@@ -719,7 +726,7 @@
         createButton,
       );
 
-      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
+      formEditor = { name, description, channel, role, cooldown, icon, category, conditions, position, method, amount, currency, instructions, paymentUrl, featured, availability, hours, sla, capacity, banner, discount, coupon, offerEnd, durationDays, approvalsRequired, loadTicketCategories, loadNotifications, updatePreview, submit: createButton, builder };
 
       const formList = el("div", { class: "prime-app-list" },
         ...(forms.length ? forms.map(buildFormCard) : [el("div", { class: "prime-app-empty", text: "لم تنشئ أي نموذج بعد." })]),
