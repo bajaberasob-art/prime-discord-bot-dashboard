@@ -23,9 +23,9 @@ class DashboardResponsiveHardeningTests(unittest.TestCase):
         self.assertIn('paymentFields.hidden = method.value === "free";', script)
         self.assertIn(".prime-applications-view [hidden]", styles)
         for extension in ("js", "css"):
-            asset = f"static/community-applications.{extension}?v=community-apps-ux-4"
-            self.assertIn(asset, html)
-            self.assertIn("./" + asset, worker)
+            match = re.search(rf'"(static/community-applications\.{extension}\?v=community-apps-ux-[0-9]+)"', html)
+            self.assertIsNotNone(match)
+            self.assertIn(f'"./{match.group(1)}"', worker)
 
     def test_mobile_overrides_cover_narrow_layout_and_touch_tables(self):
         styles = (ROOT / "dashboard/visual-refresh.css").read_text("utf-8")

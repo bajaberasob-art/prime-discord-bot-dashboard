@@ -219,6 +219,26 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
             created_by=100,
         )
 
+    async def test_combined_checkout_preserves_guild_member_isolation_and_live_blocks(self):
+        from community_applications_store import get_service_checkout, save_application_draft, set_service_block
+
+        form = await self.create_form()
+        await save_application_draft(700, form["id"], 101, {"experience": "private draft"})
+        loaded, blocked, draft = await get_service_checkout(700, form["id"], 101)
+        self.assertEqual(loaded["id"], form["id"])
+        self.assertFalse(blocked)
+        self.assertEqual(draft, {"experience": "private draft"})
+        self.assertEqual((await get_service_checkout(700, form["id"], 102))[2], {})
+        self.assertEqual(await get_service_checkout(701, form["id"], 101), (None, False, {}))
+        await set_service_block(700, 101, 100, True, "test")
+        self.assertEqual((await get_service_checkout(700, form["id"], 101))[1:], (True, {}))
+        await set_service_block(700, 101, 100, False)
+        await set_application_form_enabled(700, form["id"], False)
+        loaded, blocked, draft = await get_service_checkout(700, form["id"], 101)
+        self.assertFalse(loaded["enabled"])
+        self.assertFalse(blocked)
+        self.assertEqual(draft, {})
+
     async def test_personal_role_request_requires_recorded_role_and_preserves_type(self):
         from community_applications_store import record_personal_role
         questions = [
@@ -350,6 +370,35 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         app = await submit_community_application(700, form["id"], 123, "member", {"q":"yes"})
         self.assertTrue(await claim_application_for_reviewer(700, app["id"], 100))
         self.assertFalse(await claim_application_for_reviewer(700, app["id"], 101))
+
+    async def test_targeted_approval_rating_is_queued_once_after_delivery(self):
+        from community_applications_store import (
+            advance_approval_automation, list_service_deliveries, claim_service_delivery,
+            finish_service_delivery, rate_service_experience,
+        )
+        form = await create_application_form(700, "Delivery", "", 800, None, 0,
+            [{"key":"q", "label":"Question"}], 100,
+            service={"approval_actions":["dm"]})
+        app = await submit_community_application(700, form["id"], 123, "member", {"q":"yes"})
+        other = await submit_community_application(700, form["id"], 124, "other", {"q":"yes"})
+        for item in (app, other):
+            self.assertTrue(await begin_application_review(700, item["id"], 100))
+            self.assertTrue(await finish_application_review(700, item["id"], 100, "approved"))
+        self.assertEqual(await advance_approval_automation(700, app["id"]), 1)
+        self.assertEqual(await advance_approval_automation(700, app["id"]), 0)
+        rows = await list_service_deliveries(700, application_id=app["id"])
+        self.assertEqual([row["kind"] for row in rows], ["dm_approved"])
+        self.assertEqual(await list_service_deliveries(700, application_id=other["id"]), [])
+        await claim_service_delivery(rows[0]["id"])
+        await finish_service_delivery(rows[0]["id"], "sent")
+        await advance_approval_automation(700, app["id"])
+        await advance_approval_automation(700, app["id"])
+        await advance_approval_automation(700, app["id"])
+        rows = await list_service_deliveries(700, application_id=app["id"])
+        self.assertEqual([row["kind"] for row in rows], ["dm_rating", "dm_approved"])
+        self.assertFalse(await rate_service_experience(700, app["id"], 124, 5))
+        self.assertTrue(await rate_service_experience(700, app["id"], 123, 5))
+        self.assertFalse(await rate_service_experience(700, app["id"], 123, 1))
 
     async def test_ordered_approval_automation_is_persistent_and_not_duplicated(self) -> None:
         from community_applications_store import advance_approval_automation, list_service_deliveries, claim_service_delivery, finish_service_delivery

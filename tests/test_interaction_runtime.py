@@ -117,11 +117,10 @@ class InteractionAcknowledgementTests(unittest.IsolatedAsyncioTestCase):
                                       user=SimpleNamespace(id=8, roles=[]), data={}, response=response, followup=Mock())
         item = SimpleNamespace(callback=button.callback, _refresh_state=Mock(), _run_checks=AsyncMock(return_value=True))
         view = SimpleNamespace(interaction_check=AsyncMock(return_value=True), timeout=None)
-        with patch("cogs.applications.get_application_form", new=AsyncMock(return_value=form)), \
-             patch("cogs.applications.is_service_blocked", new=AsyncMock(return_value=False)), \
-             patch("cogs.applications.get_application_draft", new=AsyncMock(return_value={})), \
+        with patch("cogs.applications.get_service_checkout", new=AsyncMock(return_value=(form, False, {}))) as checkout, \
              patch("cogs.applications.safe_sale_role", return_value=True):
             await guarded_view_task(view, item, interaction)
+        checkout.assert_awaited_once_with(7, 1, 8)
         response.defer.assert_not_awaited()
         response.send_modal.assert_awaited_once()
         self.assertIsInstance(response.send_modal.await_args.args[0], ApplicationSubmissionModal)

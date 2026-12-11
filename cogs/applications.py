@@ -1,9 +1,13 @@
 """PRIME Discord application forms and staff review workflow."""
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import logging
+import time
+
+import runtime_diagnostics
 from typing import Any
 
 import discord
@@ -16,6 +20,7 @@ from application_review_permissions import may_review_application
 from application_role_expiry import safe_subscription_role, process_role_expiries
 from application_personal_roles import provision_personal_role, safe_sale_role
 from application_ticket_actions import process_ticket_actions
+from application_service_rating import ServiceRatingButton
 from application_event_embeds import publish_service_event, retry_due_service_events, send_service_decision_dm
 
 from community_applications_store import (
@@ -28,6 +33,7 @@ from community_applications_store import (
     ensure_community_application_schema,
     finish_application_review,
     get_application_form,
+    get_service_checkout,
     get_application_draft,
     save_application_draft,
     get_application_forms,
@@ -372,17 +378,21 @@ class ApplicationServiceButton(discord.ui.Button):
 
     @mark_modal_callback
     async def callback(self, interaction: discord.Interaction) -> None:
-        form = await get_application_form(interaction.guild_id, self.form_id)
+        started = time.perf_counter()
+        form, blocked, draft = await get_service_checkout(interaction.guild_id, self.form_id, interaction.user.id)
+        runtime_diagnostics.record_timing("services.checkout_read", (time.perf_counter() - started) * 1000.0)
         if not form or not form["enabled"]:
             return await interaction.response.send_message(
                 "هذه الخدمة لم تعد متاحة.", ephemeral=True,
             )
         if form.get("service", {}).get("availability") == "paused":
             return await interaction.response.send_message("الخدمة متوقفة مؤقتاً.", ephemeral=True)
-        if await is_service_blocked(interaction.guild_id, interaction.user.id):
+        if blocked:
             return await interaction.response.send_message("لا يمكنك استخدام خدمات هذا السيرفر حالياً.", ephemeral=True)
-        draft = await get_application_draft(interaction.guild_id, self.form_id, interaction.user.id)
-        await open_service_submission(interaction, form, draft)
+        try:
+            await open_service_submission(interaction, form, draft)
+        finally:
+            runtime_diagnostics.record_timing("services.checkout_response", (time.perf_counter() - started) * 1000.0)
 
 
 async def open_service_submission(interaction, form, draft, coupon=""):
@@ -645,19 +655,59 @@ class ApplicationReviewView(discord.ui.View):
 class Applications(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self._delivery_queue = asyncio.Queue(maxsize=100)
+        self._delivery_workers = []
+        self._delivery_keys = set()
 
     async def cog_load(self):
+        self.bot.add_dynamic_items(ServiceRatingButton)
+        self._delivery_workers = [asyncio.create_task(self._run_delivery_queue()) for _ in range(2)]
         self.service_delivery_worker.start()
 
     async def cog_unload(self):
         self.service_delivery_worker.cancel()
+        self.bot.remove_dynamic_items(ServiceRatingButton)
+        for worker in self._delivery_workers:
+            worker.cancel()
+        await asyncio.gather(*self._delivery_workers, return_exceptions=True)
+
+    def queue_service_delivery(self, guild_id, application_id):
+        """Wake the immediate workers; persistent DB records remain the fallback."""
+        key = (int(guild_id), int(application_id))
+        if key in self._delivery_keys:
+            return
+        try:
+            self._delivery_queue.put_nowait(key)
+        except asyncio.QueueFull:
+            logger.warning("Service delivery queue full; periodic recovery will process request %s", application_id)
+        else:
+            self._delivery_keys.add(key)
+
+    async def _run_delivery_queue(self):
+        await self.bot.wait_until_ready()
+        while True:
+            guild_id, application_id = await self._delivery_queue.get()
+            try:
+                started = time.perf_counter()
+                for _ in range(12):
+                    progress = await advance_approval_automation(guild_id, application_id)
+                    await retry_due_service_events(self.bot, guild_id, application_id)
+                    await process_ticket_actions(self.bot, guild_id, application_id)
+                    if not progress:
+                        break
+                runtime_diagnostics.record_timing("services.approval_delivery", (time.perf_counter()-started)*1000)
+            except Exception:
+                logger.exception("Immediate service delivery failed for %s", application_id)
+            finally:
+                self._delivery_keys.discard((guild_id, application_id))
+                self._delivery_queue.task_done()
 
     @tasks.loop(minutes=2)
     async def service_delivery_worker(self):
         try:
             await process_auto_assignments(self.bot)
             await queue_overdue_service_alerts()
-            for _ in range(5):
+            for _ in range(12):
                 await advance_approval_automation()
                 await retry_due_service_events(self.bot)
                 await process_ticket_actions(self.bot)
@@ -826,6 +876,9 @@ class Applications(commands.Cog):
                 content="فشلت المراجعة ولم يُسجّل القرار. أعد المحاولة بعد التأكد من صلاحيات PRIME."
             )
 
+        if decision == "approved":
+            self.queue_service_delivery(guild.id, application_id)
+        await interaction.edit_original_response(content=f"تم {'قبول' if decision == 'approved' else 'رفض'} الطلب #{application_id}.")
         event = "قبول الطلب" if decision == "approved" else "رفض الطلب"
         if decision=="rejected":
             await publish_service_event(guild, application, decision, event)
@@ -840,17 +893,12 @@ class Applications(commands.Cog):
             except discord.HTTPException:
                 logger.warning("Could not update reviewed application message %s", application_id)
 
-        try:
-            applicant = target_member or guild.get_member(int(application["user_id"]))
-            if applicant is None:
-                applicant = await guild.fetch_member(int(application["user_id"]))
-            if decision=="rejected":
+        if decision == "rejected":
+            try:
+                applicant = target_member or guild.get_member(int(application["user_id"])) or await guild.fetch_member(int(application["user_id"]))
                 await send_service_decision_dm(guild, application, applicant, decision)
-        except (discord.Forbidden, discord.NotFound, discord.HTTPException):
-            pass
-        await interaction.edit_original_response(
-            content=f"تم {'قبول' if decision == 'approved' else 'رفض'} الطلب #{application_id}."
-        )
+            except (discord.Forbidden, discord.NotFound, discord.HTTPException):
+                pass
 
     @app_commands.command(name="apply", description="افتح مركز خدمات برايم وتابع طلباتك")
     @app_commands.guild_only()
@@ -878,13 +926,17 @@ class Applications(commands.Cog):
     @app_commands.guild_only()
     @mark_modal_callback
     async def service_coupon(self, interaction: discord.Interaction, service_id: int, coupon: str) -> None:
-        form = await get_application_form(interaction.guild_id, service_id)
+        started = time.perf_counter()
+        form, blocked, draft = await get_service_checkout(interaction.guild_id, service_id, interaction.user.id)
+        runtime_diagnostics.record_timing("services.checkout_read", (time.perf_counter() - started) * 1000.0)
         if not form or not form["enabled"] or form["service"]["availability"] != "open":
             return await interaction.response.send_message("الخدمة غير متاحة.", ephemeral=True)
-        if await is_service_blocked(interaction.guild_id, interaction.user.id):
+        if blocked:
             return await interaction.response.send_message("لا يمكنك استخدام خدمات هذا السيرفر حالياً.", ephemeral=True)
-        draft = await get_application_draft(interaction.guild_id, service_id, interaction.user.id)
-        await open_service_submission(interaction, form, draft, coupon)
+        try:
+            await open_service_submission(interaction, form, draft, coupon)
+        finally:
+            runtime_diagnostics.record_timing("services.checkout_response", (time.perf_counter() - started) * 1000.0)
 
     @app_commands.command(name="service_cancel", description="إلغاء طلب مجاني لم يبدأ المشرف بمراجعته")
     @app_commands.guild_only()

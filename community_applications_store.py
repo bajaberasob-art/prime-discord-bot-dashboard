@@ -88,7 +88,8 @@ SERVICE_ICONS = ("📋", "👥", "🤝", "🛡️", "🎫", "⭐", "🛒", "💬
 
 SERVICE_EVENT_DEFAULTS = {
     "customer_rating": {"title": "★ تقييم تجربة الخدمة", "description": "الخدمة: {service}\nالطلب: #{request_id}\nالتقييم: {score}/5", "color": "#E6B84E"},
-    "dm_approved": {"title": "✦ تم قبول طلبك", "description": "تهانينا! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}\nقيّم تجربتك عبر /service_rate.", "color": "#2ECC71"},
+    "dm_rating": {"title": "كيف كانت تجربتك؟", "description": "نشكرك على استخدام {service}.\nاختر من 1 إلى 5 نجوم لتقييم تجربتك مع الطلب #{request_id}.", "color": "#E6B84E"},
+    "dm_approved": {"title": "✦ تم قبول طلبك", "description": "تهانينا! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}\nستصلك رسالة مستقلة لتقييم تجربتك.", "color": "#2ECC71"},
     "dm_rejected": {"title": "نتيجة طلبك", "description": "لم يتم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "color": "#E74C3C"},
     "score": {"title": "⭐ تقييم جديد", "description": "تم تقييم الطلب #{request_id} · {service}\nالتقييم: {score}/5", "color": "#F5B942"},
     "approved": {"title": "✦ تم قبول الطلب", "description": "تهانينا {member}! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "color": "#2ECC71"},
@@ -734,6 +735,41 @@ async def get_application_form(guild_id: int, form_id: int) -> dict[str, Any] | 
     return _decode_form(row)
 
 
+async def get_service_checkout(guild_id: int, form_id: int, user_id: int) -> tuple[dict[str, Any] | None, bool, dict[str, str]]:
+    """Fetch current form, block status and private draft in one indexed read.
+
+    No cached authorization or prices: every checkout uses current persisted
+    settings, and submission still revalidates them in its write transaction.
+    """
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT f.*,
+                       EXISTS(SELECT 1 FROM community_service_blacklist b
+                              WHERE b.guild_id=f.guild_id AND b.user_id=?) AS checkout_blocked,
+                       (SELECT d.answers_json FROM community_application_drafts d
+                        WHERE d.guild_id=f.guild_id AND d.form_id=f.id AND d.user_id=?
+                          AND f.enabled=1) AS checkout_draft
+                FROM community_application_forms f
+                WHERE f.guild_id=? AND f.id=?""",
+            (int(user_id), int(user_id), int(guild_id), int(form_id)),
+        ) as cursor:
+            row = await cursor.fetchone()
+    if row is None:
+        return None, False, {}
+    values = dict(row)
+    blocked = bool(values.pop("checkout_blocked"))
+    raw_draft = values.pop("checkout_draft")
+    draft = {}
+    if raw_draft and not blocked and values["enabled"]:
+        try:
+            decoded = json.loads(raw_draft)
+            if isinstance(decoded, dict):
+                draft = {str(key): str(value) for key, value in decoded.items()}
+        except (TypeError, ValueError):
+            pass
+    return _decode_form(values), blocked, draft
+
+
 async def get_application_forms(guild_id: int, enabled_only: bool = False) -> list[dict[str, Any]]:
     query = "SELECT * FROM community_application_forms WHERE guild_id = ?"
     params: list[Any] = [int(guild_id)]
@@ -1226,6 +1262,8 @@ async def finish_application_review(
                 if kind=="ticket" and not ticket_category:
                     continue
                 await db.execute("INSERT INTO community_service_automation_steps(guild_id,application_id,position,kind) VALUES(?,?,?,?)",(guild_id,application_id,position,kind))
+            if "dm" in actions:
+                await db.execute("INSERT INTO community_service_automation_steps(guild_id,application_id,position,kind) VALUES(?,?,?,?)",(guild_id,application_id,len(actions),"rating"))
             if "ticket" not in actions:
                 await db.execute("UPDATE community_applications SET ticket_action_status='disabled' WHERE guild_id=? AND id=?",(guild_id,application_id))
         await db.commit()
@@ -1606,12 +1644,15 @@ async def finish_service_delivery(delivery_id, status, error=""):
         await db.commit()
 
 
-async def list_service_deliveries(guild_id=None, *, due=False):
+async def list_service_deliveries(guild_id=None, *, due=False, application_id=None):
     query = "SELECT * FROM community_service_deliveries WHERE 1=1"
     args = []
     if guild_id is not None:
         query += " AND guild_id=?"
         args.append(int(guild_id))
+    if application_id is not None:
+        query += " AND application_id=?"
+        args.append(int(application_id))
     if due:
         query += " AND (status='pending' OR (status='retry' AND attempts<5 AND updated_at<=datetime('now','-2 minutes')))"
     query += " ORDER BY id " + ("ASC" if due else "DESC") + " LIMIT 100"
@@ -1653,9 +1694,9 @@ async def list_service_blocks(guild_id):
             return [dict(row) for row in await cursor.fetchall()]
 
 
-async def list_pending_ticket_actions():
+async def list_pending_ticket_actions(guild_id=None, application_id=None):
     async with connect(aiosqlite.Row) as db:
-        async with db.execute("SELECT id, guild_id FROM community_applications WHERE status='approved' AND ticket_action_status='pending' AND (NOT EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id) OR EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id AND x.kind='ticket' AND x.status IN ('waiting','failed'))) ORDER BY id LIMIT 50") as cursor:
+        async with db.execute("SELECT id, guild_id FROM community_applications WHERE status='approved' AND ticket_action_status='pending' AND (NOT EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id) OR EXISTS(SELECT 1 FROM community_service_automation_steps x WHERE x.guild_id=community_applications.guild_id AND x.application_id=community_applications.id AND x.kind='ticket' AND x.status IN ('waiting','failed'))) AND (? IS NULL OR guild_id=?) AND (? IS NULL OR id=?) ORDER BY id LIMIT 50", (guild_id,guild_id,application_id,application_id)) as cursor:
             return [dict(row) for row in await cursor.fetchall()]
 
 
@@ -1947,7 +1988,7 @@ async def auto_assign_service_request(guild_id, application_id, candidates):
     return reviewer
 
 
-async def advance_approval_automation():
+async def advance_approval_automation(guild_id=None, application_id=None):
     """Persist the next step and its delivery together; never replay ambiguous sends."""
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
@@ -1960,14 +2001,16 @@ async def advance_approval_automation():
             WHERE a.status='approved' AND p.status IN ('pending','waiting')
               AND NOT EXISTS(SELECT 1 FROM community_service_automation_steps q WHERE q.guild_id=p.guild_id AND q.application_id=p.application_id
                 AND q.position<p.position AND q.status IN ('pending','waiting'))
-            ORDER BY p.updated_at,p.application_id LIMIT 100""") as cursor:
+              AND (? IS NULL OR p.guild_id=?) AND (? IS NULL OR p.application_id=?)
+            ORDER BY p.updated_at,p.application_id LIMIT 100""", (guild_id,guild_id,application_id,application_id)) as cursor:
             rows=await cursor.fetchall()
+        changed_steps = 0
         for row in rows:
             status,delivery_id=row["status"],row["delivery_id"]
             if row["kind"]=="ticket":
                 status={"done":"done","failed":"failed","uncertain":"uncertain","disabled":"skipped"}.get(row["ticket_action_status"],"waiting")
             elif status=="pending":
-                kind={"announce":"approved","operations":"operations","dm":"dm_approved"}[row["kind"]]
+                kind={"announce":"approved","operations":"operations","dm":"dm_approved","rating":"dm_rating"}[row["kind"]]
                 cur=await db.execute("INSERT INTO community_service_deliveries(guild_id,application_id,kind,event) VALUES(?,?,?,'قبول الطلب')",
                                     (row["guild_id"],row["application_id"],kind))
                 delivery_id=cur.lastrowid
@@ -1980,17 +2023,19 @@ async def advance_approval_automation():
                 if not delivery or (delivery["status"]=="retry" and delivery["attempts"]>=5):
                     status="failed"
                 else:
-                    status={"sent":"done","skipped":"skipped","uncertain":"uncertain"}.get(delivery["status"],"waiting")
+                    status={"sent":"done","skipped":"skipped","uncertain":"uncertain","retry":"retrying"}.get(delivery["status"],"waiting")
             if status!=row["status"] or delivery_id!=row["delivery_id"]:
+                changed_steps += 1
                 await db.execute("""UPDATE community_service_automation_steps SET status=?,delivery_id=?,updated_at=CURRENT_TIMESTAMP
                     WHERE guild_id=? AND application_id=? AND position=?""",(status,delivery_id,row["guild_id"],row["application_id"],row["position"]))
         # Manual retries do not replay other steps, but their eventual outcome is reflected.
         await db.execute("""UPDATE community_service_automation_steps SET status=CASE
             WHEN (SELECT status FROM community_service_deliveries d WHERE d.id=delivery_id)='sent' THEN 'done'
             WHEN (SELECT status FROM community_service_deliveries d WHERE d.id=delivery_id)='skipped' THEN 'skipped' ELSE 'uncertain' END
-            WHERE status='failed' AND delivery_id IN (SELECT id FROM community_service_deliveries WHERE status IN ('sent','skipped','uncertain'))""")
+            WHERE status IN ('failed','retrying') AND delivery_id IN (SELECT id FROM community_service_deliveries WHERE status IN ('sent','skipped','uncertain'))""")
+        await db.execute("""UPDATE community_service_automation_steps SET status='failed' WHERE status='retrying' AND delivery_id IN (SELECT id FROM community_service_deliveries WHERE status='retry' AND attempts>=5)""")
         await db.execute("""UPDATE community_service_automation_steps SET status=(SELECT ticket_action_status FROM community_applications a
             WHERE a.guild_id=community_service_automation_steps.guild_id AND a.id=community_service_automation_steps.application_id)
             WHERE kind='ticket' AND status='failed' AND EXISTS(SELECT 1 FROM community_applications a WHERE a.guild_id=community_service_automation_steps.guild_id AND a.id=community_service_automation_steps.application_id AND a.ticket_action_status IN ('done','uncertain'))""")
         await db.commit()
-    return len(rows)
+    return changed_steps if application_id is not None else len(rows)

@@ -262,7 +262,7 @@ def register_community_application_routes(
             config = normalize_service_metadata({"notifications": {kind: body["config"]}})["notifications"][kind]
             member = guild.get_member(int(session["id"])) or await guild.fetch_member(int(session["id"]))
             sample = {"id": 123, "user_id": member.id, "form_name": "PRIME Test"}
-            embed = build_service_event_embed(config, sample, "رسالة تجريبية", score=5)
+            embed = build_service_event_embed(config, sample, "رسالة تجريبية", score=5, guild=guild)
             files=await attach_service_images(guild.id,config,embed)
             await member.send(content="معاينة تجريبية خاصة", embed=embed, files=files, allowed_mentions=discord.AllowedMentions.none())
         except (ValueError, TypeError, KeyError, ApplicationStoreError):
@@ -702,6 +702,11 @@ def register_community_application_routes(
             logger.exception("Application review failed for %s in guild %s", application_id, guild.id)
             return json_error(500, "application_review_failed")
 
+        if decision == "approved":
+            bot = req.app.get("bot")
+            cog = bot.get_cog("Applications") if bot is not None and hasattr(bot, "get_cog") else None
+            if cog is not None:
+                cog.queue_service_delivery(guild.id, application_id)
         reviewed = await get_community_application(guild.id, application_id)
         if reviewed:
             event = "قبول الطلب" if decision == "approved" else "رفض الطلب"
@@ -720,14 +725,12 @@ def register_community_application_routes(
                     await message.edit(embed=embed, view=None)
                 except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                     logger.warning("Could not update review message for application %s", application_id)
-            try:
-                applicant = member or guild.get_member(int(reviewed["user_id"]))
-                if applicant is None:
-                    applicant = await guild.fetch_member(int(reviewed["user_id"]))
-                if decision=="rejected":
+            if decision == "rejected":
+                try:
+                    applicant = member or guild.get_member(int(reviewed["user_id"])) or await guild.fetch_member(int(reviewed["user_id"]))
                     await send_service_decision_dm(guild, reviewed, applicant, decision)
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                pass
+                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                    pass
         return web.json_response({"ok": True, "application": reviewed})
 
     @routes.post("/api/guild/{guild_id}/applications/{application_id}/reviewer")

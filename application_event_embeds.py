@@ -13,7 +13,7 @@ from community_applications_store import (get_application_form, get_community_ap
 logger = logging.getLogger(__name__)
 
 
-def build_service_event_embed(config, application, event, *, score=None):
+def build_service_event_embed(config, application, event, *, score=None, guild=None):
     values = {
         "request_id": str(application["id"]),
         "service": discord.utils.escape_markdown(str(application.get("form_name", "")))[:80],
@@ -39,6 +39,17 @@ def build_service_event_embed(config, application, event, *, score=None):
         embed.set_thumbnail(url=config["thumbnail"])
     if config.get("image") and not config["image"].startswith("prime-asset:"):
         embed.set_image(url=config["image"])
+    if guild is not None:
+        icon = getattr(guild, "icon", None)
+        icon_url = str(icon.url) if icon else None
+        author = {"name": str(getattr(guild, "name", "PRIME"))[:256]}
+        if icon_url:
+            author["icon_url"] = icon_url
+            if not config.get("thumbnail"):
+                embed.set_thumbnail(url=icon_url)
+        embed.set_author(**author)
+        if not config.get("footer"):
+            embed.set_footer(text="PRIME • مركز الخدمات")
     return embed
 
 
@@ -58,20 +69,29 @@ async def deliver_service_event(guild, delivery_id):
             return False
         kind = row["kind"]
         config = form.get("service", {}).get("notifications", {}).get(kind, {})
-        if kind=="dm_approved":
+        if kind in {"dm_approved", "dm_rejected", "dm_rating"}:
             if not form["service"].get("notify_member",True):
                 status="skipped"
                 return True
             try:
-                recipient=await guild.fetch_member(int(application["user_id"]))
+                recipient=guild.get_member(int(application["user_id"])) or await guild.fetch_member(int(application["user_id"]))
             except discord.NotFound:
                 status,error="skipped","member_left"
                 return False
-            embed=build_service_event_embed(config,application,row["event"],score=row["score"])
+            embed=build_service_event_embed(config,application,row["event"],score=row["score"],guild=guild)
             files=await attach_service_images(guild.id,config,embed)
             status="uncertain"
             try:
-                await recipient.send(embed=embed,files=files,allowed_mentions=discord.AllowedMentions.none())
+                options = {}
+                if kind == "dm_rating":
+                    from application_service_rating import service_rating_view
+                    options["view"] = service_rating_view(guild.id, application["id"])
+                    if application.get("ticket_action_status") == "done" and application.get("ticket_action_id"):
+                        from database import get_ticket
+                        ticket = await get_ticket(guild.id, int(application["ticket_action_id"]))
+                        if ticket and ticket.get("channel_id"):
+                            embed.add_field(name="تذكرة متابعة الخدمة", value=f"[فتح التذكرة](https://discord.com/channels/{guild.id}/{int(ticket['channel_id'])})", inline=False)
+                await recipient.send(embed=embed,files=files,allowed_mentions=discord.AllowedMentions.none(),**options)
             except (discord.Forbidden,discord.NotFound):
                 status,error="skipped","dm_unavailable"
                 return False
@@ -96,7 +116,7 @@ async def deliver_service_event(guild, delivery_id):
         if not (permissions.view_channel and permissions.send_messages and permissions.embed_links):
             error = "missing_permissions"
             return False
-        embed = build_service_event_embed(config, application, row["event"], score=row["score"])
+        embed = build_service_event_embed(config, application, row["event"], score=row["score"], guild=guild)
         files=await attach_service_images(guild.id, config, embed)
         if files and not permissions.attach_files:
             error="missing_attach_files"
@@ -128,8 +148,8 @@ async def publish_service_event(guild, application, kind, event, *, score=None):
         return False
 
 
-async def retry_due_service_events(bot):
-    for row in await list_service_deliveries(due=True):
+async def retry_due_service_events(bot, guild_id=None, application_id=None):
+    for row in await list_service_deliveries(guild_id, due=True, application_id=application_id):
         guild = bot.get_guild(row["guild_id"])
         if guild:
             try:
@@ -146,6 +166,6 @@ async def send_service_decision_dm(guild, application, member, decision):
     settings = form.get("service", {}).get("notifications", {}) if form else {}
     kind = "dm_approved" if decision == "approved" else "dm_rejected"
     config = settings.get(kind) or normalize_event_notifications()[kind]
-    embed=build_service_event_embed(config, application, decision)
+    embed=build_service_event_embed(config, application, decision, guild=guild)
     files=await attach_service_images(guild.id,config,embed)
     await member.send(embed=embed,files=files,allowed_mentions=discord.AllowedMentions.none())
