@@ -1024,7 +1024,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v74";
+    return """const CACHE = "prime-dashboard-shell-v75";
 const STATIC = [
   "./",
   "./static/app.css?v=level-card-media-upload-1",
@@ -1047,7 +1047,8 @@ const STATIC = [
   "./static/leveling-card-assets.css?v=phase7",
   "./static/ai-control.js?v=prime-ai-free-provider-1",
   "./static/ai-magic-island.js?v=prime-ai-usage-1",
-  "./static/app.js?v=prime-control-center-2-motion2",
+  "./static/arcade-workspace.css?v=eclipse-1",
+  "./static/app.js?v=prime-arcade-control-center-1",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -1107,11 +1108,12 @@ self.addEventListener("fetch", (event) => {
 });"""
 
 
-async def read_json_body(req) -> dict:
+async def read_json_body(req, *, max_bytes=None) -> dict:
     """Read the complete bounded JSON request body before parsing it."""
-    if req.content_length is not None and req.content_length > MAX_BODY:
+    limit = MAX_BODY if max_bytes is None else max_bytes
+    if req.content_length is not None and req.content_length > limit:
         raise web.HTTPRequestEntityTooLarge(
-            max_size=MAX_BODY,
+            max_size=limit,
             actual_size=req.content_length,
             text=json.dumps({"error": "request_too_large"}),
             content_type="application/json",
@@ -1126,9 +1128,9 @@ async def read_json_body(req) -> dict:
     total = 0
     async for chunk in req.content.iter_chunked(64 * 1024):
         total += len(chunk)
-        if total > MAX_BODY:
+        if total > limit:
             raise web.HTTPRequestEntityTooLarge(
-                max_size=MAX_BODY,
+                max_size=limit,
                 actual_size=total,
                 text=json.dumps({"error": "request_too_large"}),
                 content_type="application/json",
@@ -2621,6 +2623,19 @@ def _gaming_cog():
 async def api_guild_gaming(req):
     _, guild = await authorize(req)
     from prime_games.engine import list_active_sessions
+    from prime_games.lobbies import list_lobbies
+    from prime_games.arcade_settings import game_settings
+    from prime_games.studio import profiles as studio_profiles
+    from prime_games.ai_policy import all_policies as ai_policies
+    from prime_games.rewards import get_mission_policy
+    from prime_games.party_core import settings as party_settings,party_ranks
+    from prime_games.game_catalog import catalog as arcade_catalog
+    from prime_games.geo_settings import geo_settings
+    from prime_games.stats import leaderboard
+    from prime_games.ranked import standings as ranked_standings,season as ranked_season
+    from prime_games.cosmetics import shop_catalog
+    from prime_games.world import world_enabled
+    from prime_games.tournament_bridge import scheduled_brackets
 
     sessions = await list_active_sessions(guild.id)
     games = [
@@ -2638,7 +2653,261 @@ async def api_guild_gaming(req):
     return web.json_response({
         "scrims": await get_scrims(guild.id),
         "games": games,
+        "arcade_rooms": [
+            {"id": room["id"], "game_key": room["game_key"], "capacity":room["capacity"],
+             "player_count":len(room["players"]), "locked":room.get("locked",False), "host_id":str(room["host_id"]),
+             "channel_id":str(room["channel_id"])}
+            for room in await list_lobbies(guild.id)
+        ],
+        "arcade_settings": await game_settings(guild.id),
+        "arcade_studio": await studio_profiles(guild.id),
+        "arcade_ai": await ai_policies(guild.id),
+        "arcade_ranked":{"season":ranked_season(),"rows":[{**row,"user_id":str(row["user_id"])} for row in await ranked_standings(guild.id)]},
+        "arcade_missions":await get_mission_policy(guild.id),
+        "arcade_party":await party_settings(guild.id),
+        "arcade_geo":await geo_settings(guild.id),
+        "arcade_party_games":[row for row in await arcade_catalog(guild.id) if row["family"]=="party"],
+        "arcade_party_rank":[{"user_id":str(uid),"points":points} for uid,points in await party_ranks(guild.id)],
+        "arcade_shop":await shop_catalog(guild.id),
+        "arcade_world_enabled":await world_enabled(guild.id),
+        "arcade_brackets":[{**row,"player_one_id":str(row["player_one_id"]),"player_two_id":str(row["player_two_id"]),"channel_id":str(row["channel_id"])} for row in await scheduled_brackets(guild.id)],
+        "arcade_leaderboard": [{**row,"user_id":str(row["user_id"])} for row in await leaderboard(guild.id)],
     })
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/settings')
+async def api_arcade_settings(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.arcade_settings import set_game_enabled
+    body=await read_json_body(req)
+    try:
+        await set_game_enabled(guild.id,str(body.get("game_key","")),body.get("enabled"))
+    except ValueError:
+        return json_error(400,"invalid_game_settings")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/catalog')
+async def api_arcade_catalog(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.game_catalog import save_entry
+    body=await read_json_body(req)
+    reserved=[name for command in getattr(bot_ref,"commands",()) for name in (command.name,*command.aliases)]
+    try:
+        await save_entry(guild.id,body.get("family"),body.get("game_key"),body.get("name"),body.get("aliases"),body.get("enabled"),reserved=reserved)
+    except ValueError as error:
+        return json_error(400,str(error))
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/studio')
+async def api_arcade_studio(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.studio import save_profile
+    body=await read_json_body(req)
+    try:
+        result=await save_profile(guild.id,body.get("game_key"),body)
+    except (ValueError,TypeError) as error:
+        return json_error(400,str(error))
+    return web.json_response({"ok":True,"profile":result})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/assets')
+async def api_arcade_asset(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.studio_assets import put,remove,MAX_INPUT
+    body=await read_json_body(req,max_bytes=MAX_INPUT*4//3+16384)
+    try:
+        key,kind=body.get("game_key"),body.get("kind")
+        if body.get("action")=="remove":
+            await remove(guild.id,key,kind)
+            return web.json_response({"ok":True})
+        if body.get("action")!="upload":
+            raise ValueError("invalid_asset_action")
+        result=await put(guild.id,key,kind,body.get("data"))
+        return web.json_response({"ok":True,"asset":result})
+    except (ValueError,TypeError) as error:
+        return json_error(400,str(error))
+
+
+@routes.get('/api/guild/{guild_id}/gaming/arcade/assets/{game_key}/{kind}')
+async def api_arcade_asset_get(req):
+    _,guild=await authorize(req)
+    from prime_games.studio_assets import get
+    try:
+        row=await get(guild.id,req.match_info["game_key"],req.match_info["kind"])
+    except (ValueError,TypeError):
+        return json_error(400,"invalid_asset_slot")
+    if row is None:return json_error(404,"asset_not_found")
+    return web.Response(body=row[0],content_type=row[1],headers={"Cache-Control":"private, no-store"})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/preview')
+async def api_arcade_preview(req):
+    _,guild=await authorize(req,write=True)
+    import base64
+    from prime_games.studio import profile,_color
+    from prime_games.studio_preview import preview_bytes
+    body=await read_json_body(req)
+    try:
+        key=body.get("game_key")
+        settings=await profile(guild.id,key)
+        for field in ("accent","secondary"):
+            if field in body:settings[field]=_color(body[field])
+        for field in ("motion","round_motion"):
+            if field in body:
+                if type(body[field]) is not bool:raise ValueError("invalid_motion")
+                settings[field]=body[field]
+        if "mode" in body:
+            allowed={"tactical","grand","classic"} if key=="xo" else {"classic","modern"} if settings["mode"] is not None else {None}
+            if body["mode"] not in allowed:raise ValueError("invalid_studio_mode")
+            settings["mode"]=body["mode"]
+        data,mime=await asyncio.to_thread(preview_bytes,key,settings)
+        return web.json_response({"ok":True,"mime":mime,"data":base64.b64encode(data).decode("ascii")})
+    except (ValueError,TypeError) as error:
+        return json_error(400,str(error))
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/ai')
+async def api_arcade_ai(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.ai_policy import save
+    body=await read_json_body(req)
+    try:
+        result=await save(guild.id,body.get("family"),body.get("key"),body)
+        return web.json_response({"ok":True,"policy":result})
+    except (ValueError,TypeError):
+        return json_error(400,"invalid_ai_policy")
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/reward')
+async def api_arcade_reward(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.rewards import set_reward
+    body=await read_json_body(req)
+    try:
+        await set_reward(guild.id,str(body.get("game_key","")),body.get("coins"))
+    except ValueError:
+        return json_error(400,"invalid_reward")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/geo')
+async def api_arcade_geo(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.geo_settings import save_geo_settings
+    body=await read_json_body(req)
+    try:
+        await save_geo_settings(guild.id,body)
+    except ValueError:
+        return json_error(400,"invalid_geo_settings")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/party')
+async def api_arcade_party(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.party_core import save_settings
+    body=await read_json_body(req)
+    try:
+        await save_settings(guild.id,body.get("enabled"),body.get("seconds"),body.get("rounds"))
+    except ValueError:
+        return json_error(400,"invalid_party_settings")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/missions')
+async def api_arcade_missions(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.rewards import set_mission_policy
+    body=await read_json_body(req)
+    try:
+        await set_mission_policy(guild.id,body.get("match_target"),body.get("win_target"),body.get("match_reward"),body.get("win_reward"))
+    except ValueError:
+        return json_error(400,"invalid_mission_policy")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/tournament-auto')
+async def api_arcade_tournament_auto(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.tournament_bridge import set_auto_publish
+    body=await read_json_body(req)
+    tournament_id=body.get("tournament_id")
+    if type(tournament_id) is not int or not 1<=tournament_id<=2**53-1:
+        return json_error(400,"invalid_tournament_id")
+    try:
+        await set_auto_publish(guild.id,tournament_id,str(body.get("game_key","xo")),body.get("enabled"))
+    except ValueError:
+        return json_error(400,"invalid_auto_policy")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/tournament')
+async def api_arcade_tournament(req):
+    _,guild=await authorize(req,write=True)
+    body=await read_json_body(req)
+    match_id=body.get("match_id")
+    if type(match_id) is not int or not 1<=match_id<=2**53-1:
+        return json_error(400,"invalid_match_id")
+    cog=bot_ref.get_cog("Games") if bot_ref else None
+    if cog is None:
+        return json_error(503,"gaming_unavailable")
+    try:
+        result=await cog.launch_bracket_match(guild,match_id,str(body.get("game_key","xo")))
+    except ValueError:
+        return json_error(409,"bracket_unavailable")
+    except Exception:
+        logger.exception("Dashboard tournament launch failed")
+        return json_error(500,"game_publish_failed")
+    return web.json_response({"ok":True,**result})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/world')
+async def api_arcade_world(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.world import set_world_enabled
+    body=await read_json_body(req)
+    try:
+        await set_world_enabled(guild.id,body.get("enabled"))
+    except ValueError:
+        return json_error(400,"invalid_world_policy")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/shop')
+async def api_arcade_shop(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.cosmetics import set_cosmetic
+    body=await read_json_body(req)
+    try:
+        await set_cosmetic(guild.id,str(body.get("sku","")),body.get("price"),body.get("enabled"))
+    except ValueError:
+        return json_error(400,"invalid_cosmetic")
+    return web.json_response({"ok":True})
+
+
+@routes.post('/api/guild/{guild_id}/gaming/arcade/close')
+async def api_arcade_close(req):
+    _,guild=await authorize(req,write=True)
+    from prime_games.lobbies import close_lobby_as_manager,get_lobby
+    from prime_games.lobby_ui import lobby_embed,room_lock
+    body=await read_json_body(req)
+    room_id=str(body.get("room_id",""))
+    if not re.fullmatch(r"[a-f0-9]{24}",room_id):
+        return json_error(400,"invalid_room_id")
+    async with room_lock(room_id):
+        if not await close_lobby_as_manager(room_id,guild.id):
+            return json_error(409,"room_not_waiting")
+        room=await get_lobby(room_id)
+        try:
+            channel=guild.get_channel_or_thread(room["channel_id"])
+            if channel and room["message_id"]:
+                message=await channel.fetch_message(room["message_id"])
+                await message.edit(embed=lobby_embed(room,with_image=False),attachments=[],view=None)
+        except (discord.HTTPException,AttributeError):
+            logger.warning("Closed arcade room %s but could not edit its message",room_id)
+    return web.json_response({"ok":True})
 
 
 @routes.post('/api/guild/{guild_id}/gaming/deploy')
@@ -6665,6 +6934,12 @@ async def api_status(req):
 @routes.get('/static/{name}')
 async def static_asset(req):
     name = req.match_info["name"]
+    if name.startswith("arcade-") and name.endswith(".png"):
+        from prime_games.banner_assets import banner_path
+        path = banner_path(name[len("arcade-"):-len(".png")])
+        if path is None:
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600"})
     types = {
         "app.css": "text/css",
         "ai-control.css": "text/css",
@@ -6680,6 +6955,7 @@ async def static_asset(req):
         "interactive-info-panel.css": "text/css",
         "interactive-info-panel.js": "application/javascript",
         "welcome-editor.css": "text/css",
+        "arcade-workspace.css": "text/css",
         "welcome-editor.js": "application/javascript",
         "community-applications.css": "text/css",
         "community-applications.js": "application/javascript",

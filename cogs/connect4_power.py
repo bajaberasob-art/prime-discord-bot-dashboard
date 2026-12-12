@@ -1,5 +1,8 @@
 """Power-Up Connect 4: neon 7x6 Connect Four with tactical abilities."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
+from prime_games.studio_rules import setting as rule_setting
+from prime_games.studio import studio_method
 
 import asyncio
 import logging
@@ -23,11 +26,12 @@ ROWS = 6
 COLS = 7
 EMPTY = 0
 PLAYERS = (1, 2)
-POWERS = ("heavy_anvil", "freeze_column", "disk_bomb")
+POWERS = ("heavy_anvil", "freeze_column", "disk_bomb", "gravity_shift")
 POWER_LABELS = {
     "heavy_anvil": "🔩 القرص الحديدي",
     "freeze_column": "❄️ تجميد عمود",
     "disk_bomb": "💣 قنبلة التفجير",
+    "gravity_shift": "قلب الجاذبية",
 }
 PLAYER_COLORS = {1: "#36e0d0", 2: "#ff5577"}
 
@@ -58,16 +62,17 @@ class Connect4State:
     draw: bool = False
     last_action: str = "ابدأ المباراة باختيار عمود"
     selected_power: dict[int, str | None] = field(default_factory=lambda: {1: None, 2: None})
+    gravity: str = "down"
 
 
 def new_board() -> list[list[int]]:
     return [[EMPTY for _ in range(COLS)] for _ in range(ROWS)]
 
 
-def landing_row(board: Sequence[Sequence[int]], column: int) -> int | None:
+def landing_row(board: Sequence[Sequence[int]], column: int, gravity: str = "down") -> int | None:
     if not 0 <= int(column) < COLS:
         raise ValueError("invalid_column")
-    for row in range(ROWS - 1, -1, -1):
+    for row in (range(ROWS) if gravity == "up" else range(ROWS - 1, -1, -1)):
         if board[row][column] == EMPTY:
             return row
     return None
@@ -116,6 +121,8 @@ def apply_move(
     if power == "freeze_column":
         if state.frozen_column is not None:
             raise ValueError("column_already_frozen")
+        if landing_row(state.board,column,state.gravity) is None or not any(c!=column and landing_row(state.board,c,state.gravity) is not None for c in range(COLS)):
+            raise ValueError("no_freeze_targets")
         used.add(power)
         state.frozen_column = column
         state.freeze_owner = player
@@ -123,15 +130,36 @@ def apply_move(
         state.current_player = 3 - player
         return {"player": player, "column": column, "power": power, "removed": []}
 
-    row = landing_row(state.board, column)
+    if power == "gravity_shift":
+        used.add(power)
+        state.gravity = "up" if state.gravity == "down" else "down"
+        for col in range(COLS):
+            values = [state.board[row][col] for row in range(ROWS) if state.board[row][col] != EMPTY]
+            padding = [EMPTY]*(ROWS-len(values))
+            values = values+padding if state.gravity=="up" else padding+values
+            for row,value in enumerate(values):state.board[row][col]=value
+        wins = {}
+        for mark in PLAYERS:
+            masked = [[value if value==mark else EMPTY for value in row] for row in state.board]
+            winner,cells = find_winner(masked)
+            if winner is not None:wins[winner]=cells
+        if len(wins)==2:state.draw=True
+        elif wins:state.winner,state.winning_cells=next(iter(wins.items()))
+        else:state.current_player=3-player
+        if state.frozen_column is not None and player!=state.freeze_owner:
+            state.frozen_column=None;state.freeze_owner=None
+        state.last_action="انقلبت الجاذبية"
+        return {"player":player,"column":column,"power":power,"removed":[]}
+
+    row = landing_row(state.board, column, state.gravity)
     if row is None:
         raise ValueError("column_full")
     removed: list[tuple[int, int]] = []
-    if power == "heavy_anvil" and row < ROWS - 1 and state.board[row + 1][column] != EMPTY:
-        # The anvil crushes the disk directly beneath its landing point and occupies that cell.
-        removed.append((row + 1, column))
-        state.board[row + 1][column] = EMPTY
-        row += 1
+    adjacent = row - 1 if state.gravity == "up" else row + 1
+    if power == "heavy_anvil" and 0 <= adjacent < ROWS and state.board[adjacent][column] != EMPTY:
+        removed.append((adjacent, column))
+        state.board[adjacent][column] = EMPTY
+        row = adjacent
     state.board[row][column] = player
     if power == "disk_bomb":
         for rr in range(max(0, row - 1), min(ROWS, row + 2)):
@@ -159,107 +187,26 @@ def apply_move(
     return {"player": player, "column": column, "row": row, "power": power, "removed": removed}
 
 
-def render_connect4_board(
-    players: Sequence[Connect4Player],
-    state: Connect4State,
-    avatars: dict[int, Image.Image] | None = None,
-) -> Image.Image:
-    """Render a 7x6 glassy neon board, avatar disks, freeze and victory effects."""
-    width, height = 1200, 850
-    accent = GREEN if state.winner else (PLAYER_COLORS[state.current_player] if not state.draw else PURPLE)
-    image = create_luxury_canvas(width, height, "POWER-UP CONNECT 4", "توصيل 4 بالقدرات الخارقة • شبكة 7 × 6", accent=accent).convert("RGBA")
-    draw_radial_glow(image, (600, 430), 340, color=accent, max_alpha=45, blur=28)
-    draw = ImageDraw.Draw(image)
-    draw_glow_panel(image, (175, 155, 1025, 745), fill=(9, 20, 39, 235), outline="#34466a", radius=28, glow=accent, width=3)
-    draw = ImageDraw.Draw(image)
-    board_x, board_y, cell = 210, 190, 112
-    # Soft outer neon edge and individual transparent-glass cells.
-    glow_layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow_layer)
-    gd.rounded_rectangle((board_x - 9, board_y - 9, board_x + COLS * cell + 9, board_y + ROWS * cell + 9),
-                         radius=22, outline=(54, 224, 208, 180), width=7)
-    image.alpha_composite(glow_layer.filter(ImageFilter.GaussianBlur(14)))
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((board_x, board_y, board_x + COLS * cell, board_y + ROWS * cell),
-                           radius=18, fill=(13, 28, 51, 225), outline="#36e0d0", width=3)
-    avatars = avatars or {}
-    for r in range(ROWS):
-        for c in range(COLS):
-            x, y = board_x + c * cell, board_y + r * cell
-            cx, cy = x + cell // 2, y + cell // 2
-            if state.board[r][c] == EMPTY:
-                fill = (4, 9, 21, 220)
-                draw.ellipse((cx - 42, cy - 42, cx + 42, cy + 42), fill=fill, outline="#34435d", width=3)
-            else:
-                player = state.board[r][c]
-                color = PLAYER_COLORS[player]
-                halo = Image.new("RGBA", image.size, (0, 0, 0, 0))
-                ImageDraw.Draw(halo).ellipse((cx - 43, cy - 43, cx + 43, cy + 43),
-                                             outline=color, width=8)
-                image.alpha_composite(halo.filter(ImageFilter.GaussianBlur(8)))
-                draw = ImageDraw.Draw(image)
-                draw.ellipse((cx - 42, cy - 42, cx + 42, cy + 42), fill="#111827", outline=color, width=5)
-                avatar = avatars.get(player)
-                if avatar is not None:
-                    avatar = avatar.convert("RGBA").resize((72, 72))
-                    mask = Image.new("L", (72, 72), 0)
-                    ImageDraw.Draw(mask).ellipse((0, 0, 71, 71), fill=255)
-                    image.paste(avatar, (cx - 36, cy - 36), mask)
-                    draw = ImageDraw.Draw(image)
-                    draw.ellipse((cx - 37, cy - 37, cx + 37, cy + 37), outline=color, width=3)
-                else:
-                    draw.ellipse((cx - 27, cy - 27, cx + 27, cy + 27), fill=color)
-                    draw_arabic_text(draw, (cx, cy), str(player), font=_font(24, True), fill="#07111f", anchor="mm")
-            if state.frozen_column == c:
-                frost = Image.new("RGBA", image.size, (0, 0, 0, 0))
-                fd = ImageDraw.Draw(frost)
-                fd.rectangle((x + 4, board_y + 4, x + cell - 4, board_y + ROWS * cell - 4),
-                             fill=(115, 211, 255, 30), outline=(170, 235, 255, 210), width=4)
-                for k in range(1, 5):
-                    fx, fy = x + 12 + k * 17, board_y + 24 + k * 80
-                    fd.line((fx - 7, fy, fx + 7, fy), fill=(200, 245, 255, 180), width=2)
-                    fd.line((fx, fy - 7, fx, fy + 7), fill=(200, 245, 255, 180), width=2)
-                image.alpha_composite(frost)
-                draw = ImageDraw.Draw(image)
-    if state.winning_cells:
-        centers = [(board_x + c * cell + cell // 2, board_y + r * cell + cell // 2) for r, c in state.winning_cells]
-        line = Image.new("RGBA", image.size, (0, 0, 0, 0))
-        ld = ImageDraw.Draw(line)
-        ld.line(centers, fill=(255, 255, 255, 255), width=12, joint="curve")
-        image.alpha_composite(line.filter(ImageFilter.GaussianBlur(13)))
-        image.alpha_composite(line)
-        draw = ImageDraw.Draw(image)
-        for cx, cy in centers:
-            draw.ellipse((cx - 9, cy - 9, cx + 9, cy + 9), fill="#ffffff", outline=GREEN, width=4)
-    draw = ImageDraw.Draw(image)
-    status = "تعادل" if state.draw else f"الفائز: اللاعب {state.winner}" if state.winner else f"الدور الحالي: اللاعب {state.current_player}"
-    draw_arabic_text(draw, (600, 125), status, font=_font(24, True), fill=GREEN if state.winner else accent, anchor="mm")
-    draw_arabic_text(draw, (600, 790), state.last_action[:90], font=_font(17, True), fill=WHITE, anchor="mm")
-    for player in players:
-        x = 190 if player.player_no == 1 else 770
-        color = PLAYER_COLORS[player.player_no]
-        draw_glow_panel(image, (x, 70, x + 240, 130), outline=color, glow=color, radius=16)
-        draw = ImageDraw.Draw(image)
-        draw_arabic_text(draw, (x + 120, 100), f"P{player.player_no}: {player.name[:16]}", font=_font(16, True), fill=WHITE, anchor="mm")
-        powers_left = sum(power not in player.used_powers for power in POWERS)
-        draw_arabic_text(draw, (x + 120, 145), f"القدرات المتبقية: {powers_left}/3", font=_font(13), fill=color, anchor="mm")
-    return image
-
+def render_connect4_board(players: Sequence[Connect4Player], state: Connect4State,
+                          avatars: dict[int, Image.Image] | None = None) -> Image.Image:
+    from prime_games.eclipse_phase4 import connect_power
+    return connect_power(players,state,avatars)
 
 class Connect4PowerView(discord.ui.View):
     def __init__(self, game: "Connect4PowerGame") -> None:
         super().__init__(timeout=None)
         self.game = game
         for col in range(COLS):
-            button = discord.ui.Button(label=str(col + 1), style=discord.ButtonStyle.primary, row=0, custom_id=f"c4p:col:{col}")
+            button = discord.ui.Button(label=str(col + 1), style=discord.ButtonStyle.primary, row=col//5, custom_id=f"c4p:col:{col}")
             button.callback = self._column_callback(col)
             self.add_item(button)
         for power, label, emoji in (
             ("heavy_anvil", "القرص الحديدي", "🔩"),
             ("freeze_column", "تجميد عمود", "❄️"),
             ("disk_bomb", "قنبلة التفجير", "💣"),
+            ("gravity_shift", "قلب الجاذبية", "↕️"),
         ):
-            button = discord.ui.Button(label=label, emoji=emoji, style=discord.ButtonStyle.secondary, row=1, custom_id=f"c4p:power:{power}")
+            button = discord.ui.Button(label=label, emoji=emoji, style=discord.ButtonStyle.secondary, row=2, custom_id=f"c4p:power:{power}")
             button.callback = self._power_callback(power)
             self.add_item(button)
 
@@ -300,8 +247,10 @@ class Connect4PowerGame:
         self.finished = False
         self.lock = asyncio.Lock()
 
+    @studio_method
     def file(self):
-        return image_to_file(render_connect4_board(self.players, self.state, self.avatars), "prime-connect4-power.png")
+        from prime_games.eclipse_multiplayer import frame_file
+        return frame_file(render_connect4_board(self.players,self.state,self.avatars),"prime-connect4-power.png",victory=self.state.winner is not None)
 
     def embed(self) -> discord.Embed:
         state = self.state
@@ -312,8 +261,9 @@ class Connect4PowerGame:
         else:
             current = self.players[state.current_player - 1]
             description = f"الدور: **{current.name}**\nاختر العمود 1–7 أو فعّل قدرة ثم اختر العمود. كل قدرة تُستخدم مرة واحدة."
+        description += "\nالجاذبية: " + ("أعلى" if state.gravity=="up" else "أسفل")
         for player in self.players:
-            powers = [POWER_LABELS[p] for p in POWERS if p not in player.used_powers]
+            powers = [POWER_LABELS[p] for p in POWERS if p not in player.used_powers and rule_setting(self,p,True)]
             description += f"\n**{player.name}:** " + (", ".join(powers) if powers else "انتهت القدرات")
         if state.frozen_column is not None:
             description += f"\n❄️ العمود {state.frozen_column + 1} مجمّد حتى ينفّذ الخصم حركة قانونية."
@@ -322,6 +272,9 @@ class Connect4PowerGame:
     async def select_power(self, interaction: discord.Interaction, power: str) -> None:
         async with self.lock:
             player = self.by_id[int(interaction.user.id)]
+            if power not in POWERS or not rule_setting(self,power,True):
+                await interaction.response.send_message("هذه القدرة معطلة في المباراة.",ephemeral=True)
+                return
             if power in player.used_powers:
                 await interaction.response.send_message("استخدمت هذه القدرة سابقًا في المباراة.", ephemeral=True)
                 return
@@ -335,6 +288,9 @@ class Connect4PowerGame:
         async with self.lock:
             player = self.by_id[int(interaction.user.id)]
             power = self.state.selected_power.get(player.player_no)
+            if power and not rule_setting(self,power,True):
+                await interaction.response.send_message("هذه القدرة معطلة.",ephemeral=True)
+                return
             try:
                 apply_move(self.state, player.player_no, column, power=power, used_powers=player.used_powers)
             except ValueError as exc:
@@ -344,14 +300,49 @@ class Connect4PowerGame:
                     "column_frozen": "هذا العمود مجمّد لدورك؛ اختر عمودًا آخر.",
                     "power_already_used": "استخدمت هذه القدرة سابقًا.",
                     "column_already_frozen": "يوجد عمود مجمّد بالفعل.",
+                    "no_freeze_targets": "لا يمكن تجميد عمود ممتلئ أو آخر عمود متاح.",
                 }
                 await interaction.response.send_message(messages.get(str(exc), "لا يمكن تنفيذ هذه الحركة."), ephemeral=True)
                 return
             self.state.selected_power[player.player_no] = None
+            for _ in range(8):
+                if self.state.winner or self.state.draw:break
+                p=self.players[self.state.current_player-1]
+                if not is_ai(p.member):break
+                available=[col for col in range(COLS) if landing_row(self.state.board,col,self.state.gravity) is not None and (self.state.frozen_column!=col or self.state.freeze_owner==p.player_no)]
+                if not available:self.state.draw=True;break
+                import copy
+                options=[(col,None) for col in available]
+                if p.member.difficulty=="hard":
+                    for power in POWERS:
+                        if power in p.used_powers or not rule_setting(self,power,True):continue
+                        if power=="freeze_column" and (self.state.frozen_column is not None or len(available)<2):continue
+                        options.extend((col,power) for col in available)
+                scored=[]
+                for col,power in options:
+                    probe=copy.deepcopy(self.state)
+                    try:apply_move(probe,p.player_no,col,power=power,used_powers=set(p.used_powers))
+                    except ValueError:continue
+                    if probe.winner==p.player_no:score=1000
+                    elif probe.winner:score=-1000
+                    else:
+                        score=5-abs(col-3)-(2 if power else 0)
+                        if not probe.draw:
+                            for opponent_col in range(COLS):
+                                other=copy.deepcopy(probe)
+                                try:apply_move(other,3-p.player_no,opponent_col)
+                                except ValueError:continue
+                                if other.winner==3-p.player_no:score-=100
+                    scored.append((score,col,power))
+                if not scored:self.state.draw=True;break
+                best=max(scored,key=lambda item:item[0])
+                col,power=choose(p.member,[(c,pw) for _,c,pw in scored],preferred=(best[1],best[2]))
+                apply_move(self.state,p.player_no,col,power=power,used_powers=p.used_powers)
             self.finished = self.state.winner is not None or self.state.draw
-            file = self.file()
+            file = await asyncio.to_thread(self.file)
+            embed=self.embed();embed.set_image(url=f"attachment://{file.filename}")
             try:
-                await interaction.response.edit_message(embed=self.embed(), attachments=[file], view=None if self.finished else self.view)
+                await interaction.response.edit_message(embed=embed, attachments=[file], view=None if self.finished else self.view)
             finally:
                 file.close()
             if self.finished:
@@ -367,9 +358,10 @@ class Connect4PowerGame:
         for p, avatar in zip(self.players, images):
             if isinstance(avatar, Image.Image):
                 self.avatars[p.player_no] = avatar
-        file = self.file()
+        file = await asyncio.to_thread(self.file)
+        embed=self.embed();embed.set_image(url=f"attachment://{file.filename}")
         try:
-            await message.edit(embed=self.embed(), attachments=[file], view=self.view)
+            await message.edit(embed=embed, attachments=[file], view=self.view)
         finally:
             file.close()
 
@@ -393,13 +385,21 @@ class Connect4Power(commands.Cog):
     @app_commands.command(name="connect4_power", description="ابدأ لعبة توصيل 4 بالقدرات الخارقة")
     @app_commands.guild_only()
     async def connect4_power(self, interaction: discord.Interaction) -> None:
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        from prime_games.launch_context import LaunchContext
+        interaction=LaunchContext.from_origin(interaction)
+        if not await allowed(interaction,"connect4_power"):
+            return
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message("اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
+            await interaction.notify("اللعبة متاحة داخل السيرفر فقط.")
             return
         guild_id = int(interaction.guild.id)
         async with self.lock:
             if guild_id in self.games:
-                await interaction.response.send_message("توجد مباراة توصيل 4 نشطة في هذا السيرفر.", ephemeral=True)
+                await interaction.notify("توجد مباراة توصيل 4 نشطة في هذا السيرفر.")
                 return
 
         async def on_start(lobby_interaction: discord.Interaction, members: Sequence[object]) -> None:
@@ -407,6 +407,11 @@ class Connect4Power(commands.Cog):
                 await lobby_interaction.followup.send("تحتاج المباراة إلى لاعبين اثنين بالضبط.", ephemeral=True)
                 return
             game = Connect4PowerGame(self, members)
+            from prime_games.studio import profile as load_studio
+            game.studio_profile=await load_studio(guild_id,"connect4_power")
+            for item in game.view.children:
+                if item.custom_id and item.custom_id.startswith("c4p:power:"):
+                    item.disabled=not rule_setting(game,item.custom_id.rsplit(":",1)[-1],True)
             async with self.lock:
                 if guild_id in self.games:
                     await lobby_interaction.followup.send("توجد مباراة نشطة بالفعل.", ephemeral=True)
@@ -414,7 +419,8 @@ class Connect4Power(commands.Cog):
                 self.games[guild_id] = game
             board_file = game.file()
             try:
-                message = await lobby_interaction.followup.send("⚡ بدأت مواجهة Power-Up Connect 4!", embed=game.embed(), file=board_file, view=game.view, wait=True)
+                embed=game.embed();embed.set_image(url=f"attachment://{board_file.filename}")
+                message = await lobby_interaction.followup.send("⚡ بدأت مواجهة Power-Up Connect 4!", embed=embed, file=board_file, view=game.view, wait=True)
             finally:
                 board_file.close()
             await game.start(message)
@@ -430,12 +436,7 @@ class Connect4Power(commands.Cog):
             timeout=300,
             avatar_session=getattr(self.bot, "session", None),
         )
-        lobby_file = await lobby.render_lobby_file()
-        try:
-            await interaction.response.send_message(embed=lobby.lobby_embed(), file=lobby_file, view=lobby)
-        finally:
-            lobby_file.close()
-        await lobby.bind_message(await interaction.original_response())
+        await publish_legacy_lobby(interaction,lobby,"connect4_power")
 
 
 async def setup(bot: commands.Bot) -> None:

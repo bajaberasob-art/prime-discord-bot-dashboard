@@ -9,16 +9,29 @@ import aiosqlite
 
 from database import connect
 from prime_games.registry import GameTransition, registry
+from prime_games.arcade_settings import ensure_settings_table, is_enabled
+from prime_games.cosmetics import ensure_cosmetics_schema
+from prime_games.world import ensure_world_schema
+from prime_games.tournament_bridge import ensure_tournament_link_schema,advance_linked_bracket
+from prime_games.rewards import ensure_reward_schema,reward_for,remaining_budget,MAX_DAILY_GAME_REWARD_COINS
+from prime_games.party_core import ensure_party_schema
 
 logger = logging.getLogger("PrimeGames")
 
-MAX_DAILY_GAME_REWARD_COINS = 250
 GAME_SESSION_MAX_IDLE_HOURS = 72
 
 
 async def ensure_game_schema() -> None:
     """Create additive game tables in PRIME's existing SQLite database."""
     async with connect() as db:
+        await ensure_settings_table(db)
+        await ensure_reward_schema(db)
+        await ensure_party_schema(db)
+        await ensure_cosmetics_schema(db)
+        await ensure_world_schema(db)
+        await ensure_tournament_link_schema(db)
+        from prime_games.ranked import ensure_schema as ensure_ranked_schema
+        await ensure_ranked_schema(db)
         await db.execute("""
             CREATE TABLE IF NOT EXISTS prime_game_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -146,6 +159,9 @@ async def create_session(
     channel_id: int,
     game_key: str,
     players: list[int],
+    xo_mode: str | None = None,
+    modern_classics: bool = False,
+    ranked: bool = False,
 ) -> dict[str, Any]:
     """Create a durable session; attach_message binds it to its Discord message."""
     game = registry.get(game_key)
@@ -157,8 +173,34 @@ async def create_session(
     if any(value <= 0 for value in clean_players):
         raise ValueError("invalid_player_id")
 
-    state = game.initial_state(clean_players)
+    if xo_mode is not None and game.key != "xo":
+        raise ValueError("invalid_xo_mode")
+    if xo_mode is not None and xo_mode != "server":
+        if game.key != "xo":
+            raise ValueError("invalid_xo_mode")
+        from prime_games.xo_tactical import initial_state
+        state = initial_state(xo_mode)
+    elif modern_classics and game.key != "xo":
+        state = game.initial_state(clean_players)
+    else:
+        state = game.initial_state(clean_players)
     async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        if not await is_enabled(db, guild_id, game.key):
+            raise ValueError("game_disabled")
+        if modern_classics or xo_mode=="server":
+            from prime_games.studio import local_rules
+            state=await local_rules(db,guild_id,game,clean_players,xo_mode=xo_mode)
+        if ranked:
+            from prime_games.ranked import GAMES
+            if game.key not in GAMES or len(clean_players)!=2:raise ValueError("invalid_ranked_game")
+            if game.key=="xo":
+                from prime_games.xo_tactical import initial_state
+                state=initial_state("tactical")
+            else:
+                from prime_games.classic_v2 import local_state
+                state=local_state(game,clean_players)
+            state={**state,"ranked":True}
         cur = await db.execute(
             """
             INSERT INTO prime_game_sessions
@@ -172,6 +214,9 @@ async def create_session(
             ),
         )
         session_id = int(cur.lastrowid)
+        if ranked:
+            from prime_games.ranked import register
+            await register(db,session_id,guild_id,clean_players)
         await db.commit()
         async with db.execute(
             "SELECT * FROM prime_game_sessions WHERE id = ?", (session_id,)
@@ -295,6 +340,9 @@ async def apply_action(
             await db.commit()
             return _failure("game_expired")
 
+        if "expected_version" in action and action["expected_version"] != session["version"]:
+            await db.rollback()
+            return _failure("stale_game_state")
         players = session["players"]
         if int(actor_id) not in players:
             await db.rollback()
@@ -338,22 +386,10 @@ async def apply_action(
 
         reward = 0
         reward_capped = False
-        if transition.winner_id is not None and game.reward_coins:
-            async with db.execute(
-                """
-                SELECT COALESCE(SUM(amount), 0)
-                FROM prime_game_reward_claims
-                WHERE guild_id = ? AND user_id = ?
-                  AND created_at >= datetime('now', '-24 hours')
-                """,
-                (session["guild_id"], int(transition.winner_id)),
-            ) as cur:
-                paid_last_24h = int((await cur.fetchone())[0] or 0)
-            remaining_daily_budget = max(
-                0,
-                MAX_DAILY_GAME_REWARD_COINS - paid_last_24h,
-            )
-            payout = min(int(game.reward_coins), remaining_daily_budget)
+        configured_reward=await reward_for(db,session["guild_id"],game.key)
+        if transition.winner_id is not None and configured_reward:
+            remaining_daily_budget=await remaining_budget(db,session["guild_id"],int(transition.winner_id))
+            payout=min(configured_reward,remaining_daily_budget)
             reward_cur = await db.execute(
                 """
                 INSERT OR IGNORE INTO prime_game_reward_claims
@@ -384,8 +420,14 @@ async def apply_action(
                     (session["guild_id"], int(transition.winner_id), payout),
                 )
                 reward = payout
-            reward_capped = payout < int(game.reward_coins)
+            reward_capped = payout < configured_reward
 
+        if finished:
+            from prime_games.ranked import finalize
+            await finalize(db,session,transition.winner_id,transition.is_draw)
+        bracket_advanced=False
+        if finished and transition.winner_id is not None:
+            bracket_advanced=await advance_linked_bracket(db,int(session_id),session['guild_id'],transition.winner_id)
         await db.commit()
     updated = await get_session(int(session_id))
     return {
@@ -396,4 +438,5 @@ async def apply_action(
         "finished": finished,
         "winner_id": transition.winner_id,
         "is_draw": transition.is_draw,
+        "bracket_advanced": bracket_advanced,
     }

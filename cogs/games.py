@@ -4,11 +4,12 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+from types import SimpleNamespace
 
 import discord
 from PIL import Image, ImageDraw, ImageFont
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from prime_games.engine import (
     apply_action,
@@ -23,12 +24,33 @@ from prime_games.engine import (
 )
 from prime_games.registry import registry
 from prime_games.classic_renderer import render_classic_game
+from prime_games.portal import ArcadePortalView, build_portal_embed, render_arcade_banner
+from prime_games.lobbies import ensure_lobby_schema, create_lobby, bind_lobby_message, list_lobbies, close_lobby_as_manager, quick_join, get_lobby, invite_code
+from prime_games.lobby_ui import ArcadeLobbyView, lobby_embed, room_file, room_lock
+from prime_games.stats import player_stats, leaderboard
+from prime_games.rewards import get_reward,claim_mission
+from prime_games.practice_ui import open_practice
+from prime_games.arcade_art import render_game_cover
+from prime_games.cosmetics import equipped_cosmetic
+from prime_games.shop_ui import open_shop
+from prime_games.world_ui import open_world
+from prime_games.legacy_ui import open_legacy_library
+from prime_games.party_ui import PartyRuntime,open_party_menu
+from prime_games.launch_context import LaunchContext
+from prime_games.game_catalog import catalog,game_entry,resolve_guild_shortcut,guild_shortcut_sections
+from prime_games.legacy_library import LEGACY_GAMES
+from command_policy_service import ensure_command_policy,CommandPolicyDenied
+from prime_games.tournament_bridge import create_bracket_session,pending_auto_matches
 from game_engine import image_to_file
 from cogs.card_generator import generate_xo_game_card
 
 logger = logging.getLogger("PrimeGamesCog")
 
 _GAME_TITLES = {
+    "math":"PRIME · مبارزة الحساب",
+    "sequence":"PRIME · تحدي المتتاليات",
+    "color":"PRIME · شفرة الألوان",
+    "crystal": "💎 PRIME · صراع الكريستال",
     "xo": "🎮 PRIME · XO",
     "connect4": "🔴 PRIME · أربعة على التوالي",
     "rps": "🪨 PRIME · حجر ورقة مقص",
@@ -50,6 +72,8 @@ _RPS_LABELS = {
     "rock": "🪨 حجر",
     "paper": "📄 ورقة",
     "scissors": "✂️ مقص",
+    "lizard": "🦎 سحلية",
+    "spock": "🖖 سبوك",
 }
 
 
@@ -63,10 +87,35 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
     description = ""
     color = 0x7C3AED
 
-    if game_key == "xo":
+    if game_key in {"math","sequence","color"}:
+        scores=state.get("scores",{})
+        description="\n".join(f"<@{uid}>: **{scores.get(str(uid),0)}** نقطة" for uid in players)
+        index=state.get("round",0)
+        puzzles=state.get("puzzles",[])
+        if status=="active" and index<len(puzzles):
+            puzzle=puzzles[index]
+            description+=f"\n\n**{puzzle['prompt']}**\nالدور: <@{session.get('current_player_id')}>"
+            if game_key=="color":
+                description+="\n"+" · ".join(f"{item['name']}: {item['code']}" for item in puzzle["legend"])
+    elif game_key == "crystal":
+        scores = state.get("scores", {})
+        description = "اختر بلورة من اللوحة. كل بلورة مجاورة تملكها تضيف نقطة إضافية.\\n".replace("\\n","\n")
+        description += "\n".join(f"<@{uid}>: **{scores.get(str(uid),0)}** نقطة" for uid in players)
+        description += f"\nالحركات: {state.get('moves',0)}/{state.get('max_moves',0)}"
+        if status == "active":
+            description += f"\nالدور: <@{session.get('current_player_id')}>"
+    elif game_key == "xo":
         board = state.get("board") or [None] * 9
         description = f"❎ **X:** <@{players[0]}>\n⭕ **O:** <@{players[1]}>\n\n"
         description += "اضغط المربع الذي تريد اللعب فيه. لا يمكن تغيير حركة بعد تسجيلها."
+        if state.get("xo_mode"):
+            size = 5 if state["xo_mode"] == "grand" else 3
+            target = 4 if size == 5 else 3
+            used = state.get("freeze_used", [])
+            description += f"\n\n**NEON BATTLE {size}×{size}** | صِل {target} رموز. أقدم قطعة تختفي عند تجاوز الحد."
+            description += f"\nتجميد X: {'مستخدم' if 'X' in used else 'جاهز'} · O: {'مستخدم' if 'O' in used else 'جاهز'}"
+            if state.get("blocked") is not None:
+                description += f"\nالخانة المجمدة: **{state['blocked'] + 1}** حتى نهاية دور الخصم."
         if status == "active":
             description += f"\n\n🎯 الدور الآن على <@{session.get('current_player_id')}>"
         elif status == "finished" and winner_id is None:
@@ -100,8 +149,8 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
         hp = state.get("hp") or {}
         description = (
             f"⚔️ <@{players[0]}> ضد <@{players[1]}>\n"
-            f"❤️ <@{players[0]}>: **{int(hp.get(str(players[0]), 3))}/3**"
-            f"  •  ❤️ <@{players[1]}>: **{int(hp.get(str(players[1]), 3))}/3**\n\n"
+            f"❤️ <@{players[0]}>: **{int(hp.get(str(players[0]), 3))}/{state.get('max_hp',4) if state.get('arena_v2') else 3}**"
+            f"  •  ❤️ <@{players[1]}>: **{int(hp.get(str(players[1]), 3))}/{state.get('max_hp',4) if state.get('arena_v2') else 3}**\n\n"
         )
         if status == "active":
             chosen = len(state.get("choices") or {})
@@ -177,7 +226,7 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
             elif last_round.get("winner_id") is not None:
                 description += f" — نقطة لـ <@{last_round['winner_id']}>"
         if status == "active":
-            description += f"\n\n**الجولة {int(state.get('round') or 1)} • مواجهة بثلاثة قلوب**"
+            description += f"\n\n**الجولة {int(state.get('round') or 1)} • مواجهة تكتيكية**"
             current_rolls = state.get("round_rolls") or {}
             if current_rolls:
                 rolling_player = next(iter(current_rolls))
@@ -205,7 +254,7 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
             description += (
                 f"\n\n**الجولة {round_index + 1} من {len(puzzles)}**"
                 f"\n\n🔐 رتّب الحروف: **{puzzle.get('scrambled', '')}**"
-                "\nاختر الكلمة الصحيحة من الأزرار أسفل الرسالة."
+                "\nأدخل الكلمة سرًا عبر الزر أسفل الرسالة."
                 f"\n\n🎯 الدور الآن على <@{session.get('current_player_id')}>."
             )
         elif status == "finished" and winner_id is None:
@@ -242,6 +291,22 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
         elif status == "finished" and winner_id is None:
             description += "\n\n🤝 انتهى التحدي بالتعادل."
 
+    if state.get("arena_v2"):
+        from prime_games.classic_v2 import TITLES
+        description = "**" + TITLES[game_key] + "**\n" + description
+        if game_key == "connect4":
+            description += "\nالجاذبية: " + ("أعلى" if state["gravity"] == "up" else "أسفل") + " · قلب واحد لكل لاعب."
+        elif game_key == "rps":
+            description += "\nحجر > مقص/سحلية · ورقة > حجر/سبوك · مقص > ورقة/سحلية · سحلية > سبوك/ورقة · سبوك > مقص/حجر."
+        elif game_key == "quiz" and status == "active":
+            description += f"\nقيمة السؤال: {questions[question_index].get('value',1)}"
+            removed = state.get("removed_options", {}).get(str(question_index), [])
+            if removed:
+                description += "\nخيارات مستبعدة: " + "، ".join(str(i+1) for i in removed)
+        if game_key in {"dice","rps"}:
+            description += "\nالصحة: " + " · ".join(f"<@{p}> {state['hp'][str(p)]}/{state.get('max_hp',4)}" for p in players)
+        if state.get("arena_event"):
+            description += "\n⚡ " + state["arena_event"]
     if status == "finished":
         if winner_id is not None:
             description += f"\n\n🏆 **الفائز: <@{winner_id}>**"
@@ -265,18 +330,24 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
         color = 0x64748B
 
     embed = discord.Embed(
-        title=_GAME_TITLES.get(game_key, "🎮 PRIME · لعبة"),
+        title=f"PRIME · {session['display_name']}" if session.get("display_name") else _GAME_TITLES.get(game_key, "🎮 PRIME · لعبة"),
         description=description,
         color=color,
     )
-    reward_value = registry.get(game_key).reward_coins
     embed.set_footer(
-        text=f"PRIME GAME #{session['id']} • مكافأة الفوز {reward_value} عملة قبل حد الـ24 ساعة"
+        text=f"PRIME GAME #{session['id']} • المكافأة حسب سياسة السيرفر وحد الـ24 ساعة"
     )
     return embed
 
 
-async def _game_presentation(
+async def _game_presentation(session,interaction,**kwargs):
+    from prime_games.studio import KEYS,profile,render_profile
+    settings=await profile(session["guild_id"],session["game_key"]) if session["game_key"] in KEYS else None
+    with render_profile(settings):
+        return await _game_presentation_unscoped(session,interaction,**kwargs)
+
+
+async def _game_presentation_unscoped(
     session: dict,
     interaction: discord.Interaction,
     *,
@@ -284,6 +355,8 @@ async def _game_presentation(
     reward_capped: bool = False,
 ) -> tuple[discord.Embed, discord.File | None]:
     """Render every legacy game as a premium Pillow card."""
+    profile=await game_entry(session["guild_id"],"room",session["game_key"])
+    session={**session,"display_name":profile["name"]}
     try:
         image = await render_classic_game(
             session,
@@ -292,14 +365,29 @@ async def _game_presentation(
             avatar_timeout=2.0,
         )
         embed = _game_embed(session, reward=reward, reward_capped=reward_capped)
+        if session.get("game_key") in {"xo", "connect4", "memory", "dice", "rps", "quiz", "word"} and session.get("status") == "finished" and session.get("winner_id") is not None:
+            try:
+                import io
+                from prime_games.visual_kit import victory_gif
+                data = await asyncio.to_thread(victory_gif, image)
+                if data:
+                    embed.set_image(url="attachment://prime-victory.gif")
+                    return embed, discord.File(io.BytesIO(data), filename="prime-victory.gif")
+            except Exception:
+                logger.debug("Victory animation unavailable; using PNG", exc_info=True)
+        if session.get("game_key") in {"xo","connect4","memory","dice","rps","quiz","word"} and session.get("status")=="active":
+            from prime_games.eclipse_multiplayer import frame_file
+            file=await asyncio.to_thread(frame_file,image,"prime-classic-game.png")
+            embed.set_image(url=f"attachment://{file.filename}")
+            return embed,file
         embed.set_image(url="attachment://prime-classic-game.png")
-        return embed, image_to_file(image, "prime-classic-game.png")
+        return embed, await asyncio.to_thread(image_to_file, image, "prime-classic-game.png")
     except Exception:
         logger.exception(
             "Could not render %s card for session %s; using embed fallback",
             session.get("game_key"), session.get("id")
         )
-        if session.get("game_key") != "xo":
+        if session.get("game_key") != "xo" or (session.get("state") or {}).get("xo_mode"):
             return _game_embed(session, reward=reward, reward_capped=reward_capped), None
 
     guild = interaction.guild
@@ -347,16 +435,17 @@ class WordAnswerModal(discord.ui.Modal, title="🔐 إدخال شفرة الخز
         required=True,
     )
 
-    def __init__(self, session_id: int):
+    def __init__(self, session_id: int, version=None):
         super().__init__(timeout=120)
         self.session_id = int(session_id)
+        self.version = version
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             outcome = await apply_action(
                 self.session_id, interaction.user.id,
-                {"answer_text": str(self.answer.value).strip()},
+                {"answer_text": str(self.answer.value).strip(), **({"expected_version": self.version} if self.version is not None else {})},
             )
         except Exception:
             logger.exception("Word modal submission failed for session %s", self.session_id)
@@ -399,10 +488,66 @@ class GameBoardView(discord.ui.View):
         super().__init__(timeout=None)
         self.session_id = int(session["id"])
         self.game_key = str(session.get("game_key") or "xo")
+        self.arena_version = session["version"] if (session.get("state") or {}).get("arena_v2") else None
         state = session.get("state") or {}
         terminal = session.get("status") != "active"
 
-        if self.game_key == "xo":
+        if self.game_key in {"math","sequence","color"}:
+            index=state.get("round",0)
+            puzzles=state.get("puzzles",[])
+            if index<len(puzzles):
+                for i,option in enumerate(puzzles[index]["options"]):
+                    button=discord.ui.Button(label=str(option),style=discord.ButtonStyle.primary,row=0,disabled=terminal,custom_id=f"primegame:{self.game_key}:{self.session_id}:{session['version']}:{i}")
+                    button.callback=self._move({"answer":i,"expected_version":session["version"]})
+                    self.add_item(button)
+        elif self.game_key == "crystal":
+            for index,owner in enumerate(state.get("owners", [])):
+                button = discord.ui.Button(
+                    label=f"{index+1} · {state['values'][index]}",
+                    style=discord.ButtonStyle.secondary if owner is None else discord.ButtonStyle.primary,
+                    row=index//4,disabled=terminal or owner is not None,
+                    custom_id=f"primegame:crystal:{self.session_id}:{session['version']}:{index}")
+                button.callback = self._move({"index":index,"expected_version":session["version"]})
+                self.add_item(button)
+        elif self.game_key == "xo" and state.get("xo_mode"):
+            board = state["board"]
+            size = 5 if state["xo_mode"] == "grand" else 3
+            blocked = state.get("blocked")
+            version = session["version"]
+            current = session.get("current_player_id")
+            players = session.get("players", [])
+            mark = "X" if players and current == players[0] else "O"
+            if size == 3:
+                for index, value in enumerate(board):
+                    button = discord.ui.Button(
+                        label=str(value or ("ICE" if index == blocked else index + 1)),
+                        row=index // 3,
+                        style=discord.ButtonStyle.primary if value == "X" else discord.ButtonStyle.danger if value == "O" else discord.ButtonStyle.secondary,
+                        disabled=terminal or value is not None or index == blocked,
+                        custom_id=f"primegame:xo:{self.session_id}:{version}:{index}")
+                    button.callback = self._move({"index": index, "expected_version": version})
+                    self.add_item(button)
+            elif not terminal:
+                options = [discord.SelectOption(label=f"خانة {i + 1} · {i // size + 1},{i % size + 1}", value=str(i))
+                           for i, value in enumerate(board) if value is None and i != blocked]
+                if options:
+                    placement = discord.ui.Select(placeholder="اختر خانة لوضع رمزك", options=options, row=0,
+                        custom_id=f"primegame:xo:{self.session_id}:{version}:place")
+                    async def place(interaction):
+                        await self._move({"index": int(placement.values[0]), "expected_version": version})(interaction)
+                    placement.callback = place
+                    self.add_item(placement)
+            if not terminal and state.get("studio_rules",{}).get("freeze",True) and blocked is None and mark not in state.get("freeze_used", []):
+                options = [discord.SelectOption(label=f"تجميد الخانة {i + 1}", value=str(i))
+                           for i, value in enumerate(board) if value is None]
+                if len(options) >= 2:
+                    freeze = discord.ui.Select(placeholder="قدرة التجميد · مرة واحدة", options=options, row=3,
+                        custom_id=f"primegame:xo:{self.session_id}:{version}:freeze")
+                    async def freeze_cell(interaction):
+                        await self._move({"kind": "freeze", "index": int(freeze.values[0]), "expected_version": version})(interaction)
+                    freeze.callback = freeze_cell
+                    self.add_item(freeze)
+        elif self.game_key == "xo":
             board = state.get("board") or [None] * 9
             for index, value in enumerate(board):
                 label = str(value) if value else str(index + 1)
@@ -437,6 +582,8 @@ class GameBoardView(discord.ui.View):
 
         elif self.game_key == "rps":
             for choice, label in _RPS_LABELS.items():
+                if not state.get("arena_v2") and choice in {"lizard", "spock"}:
+                    continue
                 button = discord.ui.Button(label=label, style=discord.ButtonStyle.primary,
                     disabled=terminal or str(session.get("current_player_id")) in (state.get("choices") or {}),
                     custom_id=f"primegame:rps:{self.session_id}:{choice}")
@@ -449,7 +596,7 @@ class GameBoardView(discord.ui.View):
                 ("shield", "🛡️ درع", discord.ButtonStyle.primary),
             ):
                 button = discord.ui.Button(label=label, style=style,
-                    disabled=terminal or ability in used.get(actor, []) or actor in (state.get("choices") or {}),
+                    disabled=terminal or state.get("studio_rules",{}).get(ability) is False or ability in used.get(actor, []) or actor in (state.get("choices") or {}),
                     row=1, custom_id=f"primegame:rps:{self.session_id}:{ability}")
                 button.callback = self._move({"ability": ability})
                 self.add_item(button)
@@ -478,7 +625,7 @@ class GameBoardView(discord.ui.View):
                 label="🃏 بطاقة الفخ / الخلط",
                 style=discord.ButtonStyle.danger,
                 row=4,
-                disabled=terminal or bool((state.get("trap_used") or {}).get(str(session.get("current_player_id")), False)) or state.get("pending_index") is not None,
+                disabled=terminal or state.get("studio_rules",{}).get("trap") is False or bool((state.get("trap_used") or {}).get(str(session.get("current_player_id")), False)) or state.get("pending_index") is not None,
                 custom_id=f"primegame:memory:{self.session_id}:trap",
             )
             trap_button.callback = self._move({"trap": True})
@@ -496,7 +643,7 @@ class GameBoardView(discord.ui.View):
                 used = state.get("abilities_used") or {}
                 actor = str(session.get("current_player_id"))
                 rolls = state.get("round_rolls") or {}
-                disabled = terminal
+                disabled = terminal or state.get("studio_rules",{}).get(ability) is False
                 if action.get("roll") and actor in rolls: disabled = True
                 if action.get("reroll") and (actor not in rolls or "reroll" in used.get(actor, [])): disabled = True
                 if action.get("lock") and (actor not in rolls or actor in set(state.get("committed") or [])): disabled = True
@@ -517,13 +664,13 @@ class GameBoardView(discord.ui.View):
                     custom_id=f"primegame:word:{self.session_id}:modal",
                 )
                 async def open_word_modal(interaction: discord.Interaction) -> None:
-                    await interaction.response.send_modal(WordAnswerModal(self.session_id))
+                    await interaction.response.send_modal(WordAnswerModal(self.session_id, self.arena_version))
                 answer_button.callback = open_word_modal
                 self.add_item(answer_button)
                 hint_button = discord.ui.Button(
                     label="💡 كشف حرف",
                     style=discord.ButtonStyle.secondary,
-                    row=0, disabled=terminal or str(round_index) in (state.get("hints") or {}),
+                    row=0, disabled=terminal or state.get("studio_rules",{}).get("hint") is False or str(round_index) in (state.get("hints") or {}),
                     custom_id=f"primegame:word:{self.session_id}:hint",
                 )
                 hint_button.callback = self._move({"hint": True})
@@ -539,13 +686,37 @@ class GameBoardView(discord.ui.View):
                         label=f"{index + 1}. {str(option)[:70]}",
                         style=discord.ButtonStyle.secondary,
                         row=index // 2,
-                        disabled=terminal,
+                        disabled=terminal or index in state.get("removed_options", {}).get(str(question_index), []),
                         custom_id=f"primegame:quiz:{self.session_id}:{index}",
                     )
                     button.callback = self._move({"answer": index})
                     self.add_item(button)
 
+        if state.get("arena_v2"):
+            power_labels = {"connect4": ("flip", "قلب الجاذبية"), "memory": ("boost", "مضاعفة الزوج"),
+                            "dice": ("heal", "استعادة قلب"), "rps": ("heal", "استعادة قلب"),
+                            "quiz": ("fifty", "حذف إجابتين"), "word": ("reveal", "كشف حرفين")}
+            power, label = power_labels[self.game_key]
+            actor = str(session.get("current_player_id"))
+            disabled = terminal or state.get("studio_rules",{}).get(power) is False or power in state.get("arena_used", {}).get(actor, [])
+            if power == "heal":
+                disabled = disabled or state["hp"].get(actor, state.get("max_hp",4))>=state.get("max_hp",4)
+            if power == "boost":
+                disabled = disabled or state.get("pending_index") is not None
+            if power == "reveal":
+                disabled = disabled or str(state["round_index"]) in state.get("hints", {})
+            button = discord.ui.Button(label=label, style=discord.ButtonStyle.success,
+                row=4, disabled=disabled, custom_id=f"primegame:{self.game_key}:{self.session_id}:arena:{power}")
+            button.callback = self._move({"arena_power": power})
+            self.add_item(button)
+            # Capture a version for newly published v2 controls, without changing old game IDs.
+            for item in self.children:
+                if isinstance(item, discord.ui.Button) and item.custom_id:
+                    item.custom_id += f":v{session['version']}"
+
     def _move(self, action: dict):
+        if self.arena_version is not None:
+            action = {**action, "expected_version": self.arena_version}
         async def callback(interaction: discord.Interaction) -> None:
             await interaction.response.defer()
             try:
@@ -587,7 +758,11 @@ class GameBoardView(discord.ui.View):
                     "game_expired": f"انتهت صلاحية اللعبة بعد {GAME_SESSION_MAX_IDLE_HOURS} ساعة من عدم النشاط. ابدأ مباراة جديدة.",
                     "not_a_player": "أنت لست أحد لاعبي هذه المباراة.",
                     "not_your_turn": "انتظر دور اللاعب الآخر.",
+                    "stale_game_state": "اللوحة تغيّرت، اختر من اللوحة المحدّثة.",
                     "square_taken": "هذا المربع محجوز؛ اختر مربعًا آخر.",
+                    "square_frozen": "هذه الخانة مجمدة مؤقتًا.",
+                    "freeze_active": "انتظر زوال التجميد الحالي.",
+                    "no_freeze_targets": "لا توجد خانات كافية للتجميد.",
                     "invalid_square": "المربع المحدد غير صالح.",
                     "invalid_game_state": "تعذر التحقق من حالة المباراة.",
                     "invalid_column": "اختر عمودًا صالحًا.",
@@ -601,6 +776,8 @@ class GameBoardView(discord.ui.View):
                     "invalid_roll": "اضغط زر رمي النرد.",
                     "already_rolled": "سُجلت رميتك بالفعل في هذه الجولة.",
                     "ability_used": "استخدمت هذه القدرة مسبقًا في المواجهة.",
+                    "ability_disabled": "هذه القدرة معطلة في قواعد المباراة.",
+                    "ability_unavailable": "لا يمكن استعمال القدرة في هذه المرحلة.",
                     "ability_after_choice": "لا يمكن استخدام القدرة بعد تثبيت اختيارك.",
                     "ability_after_lock": "لا يمكن استخدام القدرة بعد تثبيت الرمية.",
                     "trap_used": "استخدمت بطاقة الفخ بالفعل.",
@@ -795,9 +972,44 @@ class Games(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.party=PartyRuntime()
+        self._shortcut_active=set()
+
+    async def _send_arcade_portal(self, interaction: discord.Interaction) -> None:
+        """Open the new visual arcade hub without removing legacy /game commands."""
+        if interaction.guild is None:
+            await interaction.response.send_message(
+                "مركز الألعاب متاح داخل السيرفرات فقط.", ephemeral=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            profiles={r["key"]:r for r in await catalog(interaction.guild_id) if r["family"]=="room"}
+            view=ArcadePortalView(self._start_duel,profiles=profiles,on_room=self._open_room,on_stats=self._show_stats,on_rank=self._show_rank,on_practice=open_practice,on_quick_join=self._quick_join,on_private=self._open_private_room,on_shop=open_shop,on_world=open_world,on_legacy=self._open_party)
+            banner=await asyncio.to_thread(render_arcade_banner)
+            await interaction.followup.send(
+                embed=build_portal_embed(game_key=view.selected_game,reward_coins=await get_reward(interaction.guild.id,view.selected_game),profiles=profiles),
+                file=banner,
+                view=view,
+                ephemeral=True,
+            )
+        except Exception:
+            logger.exception("Failed to render PRIME ARCADE portal for guild %s", interaction.guild_id)
+            await interaction.followup.send(
+                "تعذر فتح مركز الألعاب الآن. حاول مرة أخرى بعد قليل.",
+                ephemeral=True,
+            )
+
+    @app_commands.command(name="arcade", description="افتح منصة PRIME ARCADE التفاعلية")
+    @app_commands.guild_only()
+    async def arcade(self, interaction: discord.Interaction) -> None:
+        await self._send_arcade_portal(interaction)
 
     async def cog_load(self) -> None:
         await ensure_game_schema()
+        await ensure_lobby_schema()
+        for lobby in await list_lobbies(include_started=True):
+            self.bot.add_view(ArcadeLobbyView(lobby["id"], self._publish_room_match), message_id=lobby["message_id"])
 
         # Expire abandoned games after 72 hours, but keep handlers registered for
         # old buttons even when a message cannot be edited or its channel is gone.
@@ -832,11 +1044,164 @@ class Games(commands.Cog):
                 message_id=int(session["message_id"]),
             )
 
+        if not self.auto_publish_matches.is_running():
+            self.auto_publish_matches.start()
+
+    def cog_unload(self):
+        self.auto_publish_matches.cancel()
+        self.party.cancel_all()
+
+    @tasks.loop(seconds=60)
+    async def auto_publish_matches(self):
+        try:
+            pending=await pending_auto_matches()
+        except Exception:
+            logger.exception("Arcade tournament auto-publication query failed")
+            return
+        for match in pending:
+            guild=self.bot.get_guild(match["guild_id"])
+            if guild is None or getattr(guild,"unavailable",False):
+                continue
+            try:
+                await self.launch_bracket_match(guild,match["id"],match["game_key"],automatic=True)
+            except ValueError:
+                continue
+            except Exception:
+                logger.exception("Auto-publication failed for bracket match %s; staff may retry",match["id"])
+
+    @auto_publish_matches.before_loop
+    async def before_auto_publish_matches(self):
+        await self.bot.wait_until_ready()
+
+    async def _show_stats(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return await interaction.response.send_message("الإحصائيات متاحة داخل السيرفر.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        stats=await player_stats(interaction.guild.id,interaction.user.id)
+        cosmetic=await equipped_cosmetic(interaction.guild.id,interaction.user.id)
+        embed=discord.Embed(title="PRIME ARCADE | ملف اللاعب",color=cosmetic["color"] if cosmetic else 0x7459EF)
+        if cosmetic:
+            embed.description=f"**{cosmetic['name']}**"
+        embed.set_author(name=interaction.user.display_name,icon_url=interaction.user.display_avatar.url)
+        for key,label in (("matches","المباريات"),("wins","الانتصارات"),("losses","الخسائر"),("draws","التعادل"),("coins","مكافآت اللعب")):
+            embed.add_field(name=label,value=str(stats[key]))
+        from prime_games.ranked import player_rank
+        rank=await player_rank(interaction.guild_id,interaction.user.id)
+        embed.add_field(name="Ranked · "+rank["season"],value=f"{rank['tier']} · {rank['rating']} RP · {rank['matches']} مباراة",inline=False)
+        if rank["season_title"]:embed.add_field(name="لقب موسم سابق",value=rank["season_title"],inline=False)
+        daily=stats["daily"]
+        lines=[]
+        for key,label,metric in (("match","إكمال المباريات","matches"),("win","تحقيق الانتصارات","wins")):
+            target=daily[key+"_target"]
+            status="تم الاستلام" if key in daily["claimed"] else f"{daily[key+'_reward']} عملة" if daily[key+"_reward"] else "دون مكافأة"
+            lines.append(f"{label}: {min(daily[metric],target)}/{target} · {status}")
+        embed.add_field(name="تحديات اليوم (UTC)",value="\n".join(lines)+"\nاستلم المكافآت عبر /game claim_mission",inline=False)
+        embed.add_field(name="الإنجازات",value=" · ".join(stats["achievements"]) or "لم تحصل على إنجاز بعد",inline=False)
+        embed.set_footer(text="تحديات المحرك المحفوظ • المكافآت ضمن حد 250 عملة كل 24 ساعة")
+        await interaction.followup.send(embed=embed,ephemeral=True)
+
+    async def _show_rank(self, interaction: discord.Interaction) -> None:
+        if interaction.guild is None:
+            return await interaction.response.send_message("التصنيف متاح داخل السيرفر.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        rows=await leaderboard(interaction.guild.id)
+        description="\n".join(f"**#{i+1}** <@{row['user_id']}> — {row['wins']} انتصار" for i,row in enumerate(rows))
+        embed=discord.Embed(title="PRIME ARCADE | تصنيف السيرفر",description=description or "لا توجد مباريات مكتملة حتى الآن.",color=0xF1BE55)
+        await interaction.followup.send(embed=embed,ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+
+    async def _quick_join(self,interaction:discord.Interaction,game_key:str) -> None:
+        if interaction.guild is None or interaction.channel is None:
+            return await interaction.response.send_message("البحث متاح داخل السيرفر فقط.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        room=None
+        try:
+            room=await quick_join(interaction.guild.id,interaction.channel.id,interaction.user.id,game_key)
+            if room is None:
+                return await interaction.followup.send("لا توجد غرفة شاغرة لهذه اللعبة في القناة. استخدم إنشاء غرفة عامة.",ephemeral=True)
+            async with room_lock(room["id"]):
+                current=await get_lobby(room["id"])
+                message=await interaction.channel.fetch_message(room["message_id"])
+                if current["status"]=="waiting":
+                    view=ArcadeLobbyView(current["id"],self._publish_room_match)
+                    try:
+                        image=await room_file(current,interaction.guild)
+                    except Exception:
+                        logger.exception("Quick-join room art failed")
+                        image=None
+                    await message.edit(embed=lobby_embed(current,with_image=image is not None),attachments=[image] if image else [],view=view,allowed_mentions=discord.AllowedMentions.none())
+                    self.bot.add_view(view,message_id=message.id)
+                elif current["status"]!="started":
+                    return await interaction.followup.send("أغلقت الغرفة أثناء البحث. حاول مجدداً.",ephemeral=True)
+            await interaction.followup.send(f"غرفتك: {message.jump_url}",ephemeral=True)
+        except ValueError:
+            await interaction.followup.send("البحث غير متاح لهذه اللعبة.",ephemeral=True)
+        except discord.NotFound:
+            if room:
+                await close_lobby_as_manager(room["id"],interaction.guild.id)
+            await interaction.followup.send("حذفت رسالة الغرفة. ابحث مرة أخرى.",ephemeral=True)
+        except Exception:
+            logger.exception("Arcade quick join failed")
+            await interaction.followup.send("تعذر عرض الغرفة؛ تحقق من لوحة القناة.",ephemeral=True)
+
+    async def _open_private_room(self,interaction:discord.Interaction,game_key:str) -> None:
+        await self._open_room(interaction,game_key,private=True)
+
+    async def _open_room(self, interaction: discord.Interaction, game_key: str, *, private=False) -> None:
+        interaction=LaunchContext.from_origin(interaction)
+        if interaction.guild is None or interaction.channel is None:
+            return await interaction.notify("الغرف متاحة داخل السيرفر فقط.")
+        await interaction.ack()
+        if private and interaction.interaction is None:
+            return await interaction.notify("الغرف الخاصة متاحة من القائمة التفاعلية فقط.")
+        lobby = None
+        message = None
+        try:
+            game = registry.get(game_key)
+            code=invite_code() if private else None
+            lobby = await create_lobby(interaction.guild.id, interaction.channel.id, interaction.user.id, game.key, game.max_players,code=code)
+            lobby["display_name"]=(await game_entry(interaction.guild.id,"room",game.key))["name"]
+            try:
+                artwork = await room_file(lobby, interaction.guild)
+            except Exception:
+                logger.exception("Room artwork unavailable")
+                artwork = None
+            view = ArcadeLobbyView(lobby["id"], self._publish_room_match)
+            kwargs = {"embed": lobby_embed(lobby, with_image=artwork is not None), "view": view,
+                      "allowed_mentions": discord.AllowedMentions.none()}
+            if artwork:
+                kwargs["file"] = artwork
+            message = await interaction.channel.send(**kwargs)
+            if not await bind_lobby_message(lobby["id"], interaction.guild.id, message.id):
+                raise RuntimeError("room message binding failed")
+            self.bot.add_view(view, message_id=message.id)
+            info=f"تم إنشاء غرفة {lobby['display_name']} بنجاح. {message.jump_url}"
+            if code:
+                info+=f"\nرمز الدعوة: `{code}`\nأرسله فقط لمن تريد دعوته. اللوحة مرئية لأعضاء القناة، لكن الانضمام مقفل بالرمز."
+            await interaction.notify(info)
+        except Exception:
+            logger.exception("Room publication failed")
+            if lobby:
+                await close_lobby_as_manager(lobby["id"], interaction.guild.id)
+            if message:
+                try:
+                    await message.edit(view=None)
+                except discord.HTTPException:
+                    pass
+            await interaction.notify("تعذر نشر الغرفة.")
+
+    async def _publish_room_match(self, interaction: discord.Interaction, session: dict) -> None:
+        embed, artwork = await _game_presentation(session, interaction)
+        view = GameBoardView(session)
+        await interaction.message.edit(embed=embed, attachments=[artwork] if artwork else [], view=view)
+        self.bot.add_view(view, message_id=interaction.message.id)
+
     async def _start_duel(
         self,
         interaction: discord.Interaction,
         opponent: discord.Member,
         game_key: str,
+        xo_mode: str | None = None,
+        *, ranked: bool = False,
     ) -> None:
         if interaction.guild is None or interaction.channel is None:
             return await interaction.response.send_message(
@@ -851,7 +1216,8 @@ class Games(commands.Cog):
                 "اللعب ضد البوت غير متاح في هذه النسخة.", ephemeral=True
             )
 
-        await interaction.response.defer(ephemeral=True, thinking=True)
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True, thinking=True)
         session = None
         message = None
         game_name = registry.get(game_key).name
@@ -861,6 +1227,9 @@ class Games(commands.Cog):
                 channel_id=interaction.channel.id,
                 game_key=game_key,
                 players=[interaction.user.id, opponent.id],
+                xo_mode=xo_mode,
+                modern_classics=True,
+                ranked=ranked,
             )
             embed, image_file = await _game_presentation(session, interaction)
             send_options = {
@@ -906,8 +1275,14 @@ class Games(commands.Cog):
 
     @game.command(name="xo", description="تحدّ لاعبًا في لعبة XO التفاعلية")
     @app_commands.guild_only()
-    async def xo(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
-        await self._start_duel(interaction, opponent, "xo")
+    @app_commands.choices(mode=[
+        app_commands.Choice(name="Neon Battle 3×3", value="tactical"),
+        app_commands.Choice(name="Grand Arena 5×5", value="grand"),
+        app_commands.Choice(name="Infinite Classic 3×3", value="classic"),
+        app_commands.Choice(name="Server default", value="server"),
+    ])
+    async def xo(self, interaction: discord.Interaction, opponent: discord.Member, mode: str = "server") -> None:
+        await self._start_duel(interaction, opponent, "xo", None if mode == "classic" else mode)
 
     @game.command(name="connect4", description="تحدّ لاعبًا في أربعة على التوالي")
     @app_commands.guild_only()
@@ -939,25 +1314,270 @@ class Games(commands.Cog):
     async def word(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "word")
 
-    @game.command(name="list", description="عرض قائمة ألعاب PRIME بصورة منظمة وتصنيفات")
-    async def list_games(self, interaction: discord.Interaction) -> None:
-        # Acknowledge before generating/encoding the Pillow asset. This keeps
-        # the Discord 3-second interaction deadline independent of image work.
-        await interaction.response.defer(ephemeral=True, thinking=True)
+    async def launch_bracket_match(self,guild,bracket_match_id,game_key,*,automatic=False):
+        session_id=await create_bracket_session(guild.id,bracket_match_id,game_key,automatic=automatic)
+        session=await get_session(session_id)
+        message=None
         try:
-            banner = await asyncio.to_thread(_game_catalog_banner)
-            await interaction.followup.send(
-                embed=_game_catalog_embed("all"),
-                file=banner,
-                view=GameCatalogView(),
-                ephemeral=True,
-            )
+            channel=guild.get_channel_or_thread(session["channel_id"])
+            if channel is None:
+                channel=await guild.fetch_channel(session["channel_id"])
+            if not hasattr(channel,"send"):
+                raise ValueError("invalid_channel")
+            presentation=SimpleNamespace(guild=guild,client=self.bot)
+            embed,art=await _game_presentation(session,presentation)
+            embed.description=(embed.description or "")+"\n\nبطولة PRIME · الفائز يتأهل تلقائياً. التعادل يتطلب إعادة المباراة."
+            view=GameBoardView(session)
+            kwargs={"embed":embed,"view":view,"allowed_mentions":discord.AllowedMentions.none()}
+            if art:
+                kwargs["file"]=art
+            message=await channel.send(**kwargs)
+            if not await attach_message(session_id,message.id):
+                raise RuntimeError("bracket_message_binding_failed")
+            self.bot.add_view(view,message_id=message.id)
+            return {"session_id":session_id,"message_url":message.jump_url}
         except Exception:
-            logger.exception("Failed to render /game list for guild %s", interaction.guild_id)
-            await interaction.followup.send(
-                "تعذر تجهيز قائمة الألعاب المصوّرة الآن. حاول مرة أخرى بعد قليل.",
-                ephemeral=True,
-            )
+            await cancel_session(session_id,guild_id=guild.id)
+            if message:
+                try:
+                    await message.edit(view=None)
+                except discord.HTTPException:
+                    pass
+            raise
+
+    @game.command(name="tournament_match",description="نشر مباراة من جدول بطولة PRIME وتأهيل الفائز آلياً")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_events=True)
+    async def tournament_match(self,interaction:discord.Interaction,match_id:str,game_key:str="xo") -> None:
+        if not match_id.isdigit() or len(match_id)>18:
+            return await interaction.response.send_message("معرف مباراة البطولة غير صالح.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        try:
+            result=await self.launch_bracket_match(interaction.guild,int(match_id),game_key)
+            await interaction.followup.send(f"تم نشر مباراة البطولة: {result['message_url']}",ephemeral=True)
+        except ValueError:
+            await interaction.followup.send("المباراة غير متاحة، أو بدأت مسبقاً، أو اللعبة معطلة.",ephemeral=True)
+        except Exception:
+            logger.exception("Tournament game launch failed")
+            await interaction.followup.send("تعذر نشر مباراة البطولة.",ephemeral=True)
+
+    @game.command(name="replay",description="افتح غرفة جديدة لنفس اللعبة بعد انتهاء مباراة")
+    @app_commands.guild_only()
+    async def replay(self,interaction:discord.Interaction,session_id:str) -> None:
+        if not session_id.isdigit() or len(session_id)>18:
+            return await interaction.response.send_message("معرف غير صالح.",ephemeral=True)
+        session=await get_session(int(session_id))
+        if not session or session["guild_id"]!=interaction.guild_id or interaction.user.id not in session["players"] or session["status"]!="finished":
+            return await interaction.response.send_message("لا توجد مباراة مكتملة تخصك بهذا الرقم.",ephemeral=True)
+        await self._open_room(interaction,session["game_key"])
+
+    @game.command(name="claim_mission",description="استلام مكافأة تحدي PRIME ARCADE اليومي")
+    @app_commands.guild_only()
+    @app_commands.choices(mission=[app_commands.Choice(name="إكمال المباريات",value="match"),app_commands.Choice(name="تحقيق الانتصارات",value="win")])
+    async def claim_daily_mission(self,interaction:discord.Interaction,mission:str) -> None:
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        try:
+            amount=await claim_mission(interaction.guild_id,interaction.user.id,mission)
+            await interaction.followup.send(f"تم إيداع {amount} عملة في محفظتك.",ephemeral=True)
+        except ValueError as error:
+            messages={"already_claimed":"استلمت هذه المكافأة اليوم.","mission_disabled":"لا توجد مكافأة مفعلة لهذا التحدي.","mission_incomplete":"أكمل التحدي أولاً.","daily_cap":"وصلت إلى حد مكافآت اللعب خلال 24 ساعة."}
+            await interaction.followup.send(messages.get(str(error),"تعذر استلام المكافأة."),ephemeral=True)
+
+    async def _open_party(self,interaction):
+        await open_party_menu(interaction,self.party)
+
+    async def handle_shortcut(self,message):
+        if message.guild is None or message.author.bot or message.webhook_id is not None or not message.content.strip().startswith("."):
+            return False
+        try:
+            target=await resolve_guild_shortcut(message.guild.id,message.content)
+        except Exception:
+            logger.exception('Could not resolve arcade shortcut')
+            return False
+        if target is None:return False
+        group,key=target
+        context=LaunchContext(message=message)
+        # The shortcut is an alternate entry point, not a policy bypass.
+        policy_names=([key] if group=="live" else
+                      ["game party","game geo"] if group=="party" and key=="geo" else
+                      ["game party",f"game {key}"] if group=="party" else
+                      ["arcade","game list",f"game {key}"] if group=="room" else
+                      ["game party_stop"] if key=="stop" else ["arcade","game list"])
+        lock_key=(context.guild_id,context.channel_id)
+        if key!="stop" and lock_key in self._shortcut_active:
+            await context.notify("هناك أمر لعبة قيد التنفيذ. حاول بعد قليل.")
+            return True
+        if key!="stop":self._shortcut_active.add(lock_key)
+        try:
+            for name in policy_names:
+                await ensure_command_policy(context.guild_id,name,context.user,context.channel_id)
+            if group!="utility" and not (await game_entry(context.guild_id,group,key))["enabled"]:
+                await context.notify("هذه اللعبة معطلة من إدارة السيرفر.")
+                return True
+            if group=="live":
+                cog=self.bot.get_cog(LEGACY_GAMES[key][1])
+                if cog is None:
+                    await context.notify("هذه اللعبة غير محملة حالياً.")
+                else:
+                    await cog.launch_arcade(context)
+            elif group=="room":
+                await self._open_room(context,key)
+            elif group=="party":
+                await self.party.open(context,key)
+            elif key=="stop":
+                await self.party.stop(context)
+            else:
+                embed=discord.Embed(title="PRIME ARCADE | اختصارات الألعاب",description="اكتب الاختصار في الروم مباشرة. ألعاب الغرف تفتح لوبي، وألعاب الروم تبدأ فوراً (Geo Hunt يفتح لوبي).",color=0x7893AD)
+                async for label,lines in guild_shortcut_sections(context.guild_id):
+                    embed.add_field(name=label,value=lines,inline=False)
+                await context.publish(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+        except CommandPolicyDenied:
+            await context.notify("هذا الأمر معطل أو غير مسموح لك في هذه القناة.")
+        except discord.HTTPException:
+            logger.warning("Arcade shortcut could not send Discord message",exc_info=True)
+        except Exception:
+            logger.exception("Arcade shortcut failed")
+            try:await context.notify("تعذر تشغيل اللعبة الآن.")
+            except discord.HTTPException:pass
+        finally:
+            if key!="stop":self._shortcut_active.discard(lock_key)
+        return True
+
+    @commands.Cog.listener()
+    async def on_message(self,message):
+        if not message.content.strip().startswith("."):
+            await self.party.on_message(message)
+
+    @game.command(name="party",description="ألعاب الروم السريعة والخرائط والأعلام")
+    @app_commands.guild_only()
+    async def party_menu(self,interaction:discord.Interaction) -> None:
+        await self._open_party(interaction)
+
+    @game.command(name="geo",description="تحدي تخمين الدول من صور حقيقية مع خرائط ونقاط")
+    @app_commands.guild_only()
+    async def geo_hunt(self,interaction:discord.Interaction) -> None:
+        await self.party.open(interaction,"geo")
+
+    @game.command(name="party_ai",description="فعالية روم ودية ضد الكمبيوتر")
+    @app_commands.guild_only()
+    @app_commands.choices(level=[app_commands.Choice(name="سهل",value="easy"),app_commands.Choice(name="متوسط",value="medium"),app_commands.Choice(name="صعب",value="hard"),app_commands.Choice(name="مختلط",value="mixed")])
+    async def party_ai(self,interaction:discord.Interaction,game_key:str,count:app_commands.Range[int,1,7]=1,level:str="mixed") -> None:
+        await self.party.open(interaction,game_key,bot_count=count,level=level)
+
+    @game.command(name="party_stop",description="إيقاف فعالية ألعاب الروم")
+    @app_commands.guild_only()
+    async def party_stop(self,interaction:discord.Interaction) -> None:
+        await self.party.stop(interaction)
+
+    @game.command(name="world",description="مواجهة عالمية خاصة مع لاعب من سيرفر آخر")
+    @app_commands.guild_only()
+    async def world(self,interaction:discord.Interaction) -> None:
+        await open_world(interaction)
+
+    @game.command(name="shop",description="متجر ألقاب ومظاهر PRIME ARCADE")
+    @app_commands.guild_only()
+    async def shop(self,interaction:discord.Interaction) -> None:
+        await open_shop(interaction)
+
+    @game.command(name="ranked",description="تحدٍ تنافسي بموافقة الطرفين")
+    @app_commands.guild_only()
+    @app_commands.choices(game_key=[app_commands.Choice(name=k,value=k) for k in ("xo","connect4","rps","quiz","memory","dice","word")])
+    async def ranked(self,interaction:discord.Interaction,opponent:discord.Member,game_key:str="xo") -> None:
+        from prime_games.ranked_ui import challenge
+        await challenge(self,interaction,opponent,game_key)
+
+    @game.command(name="season",description="ترتيب الموسم التنافسي الشهري")
+    @app_commands.guild_only()
+    async def season_rank(self,interaction:discord.Interaction) -> None:
+        from prime_games.ranked import standings,season
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        rows=await standings(interaction.guild_id)
+        desc="\n".join(f"#{i+1} <@{row['user_id']}> · **{row['rating']}** · {row['tier']}" for i,row in enumerate(rows)) or "لا توجد مباريات تنافسية هذا الشهر."
+        await interaction.followup.send(embed=discord.Embed(title="PRIME RANKED | "+season(),description=desc,color=0xD8B46A),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+
+    @game.command(name="history",description="سجل مبارياتك المكتملة وإعادة المواجهة")
+    @app_commands.guild_only()
+    async def game_history(self,interaction:discord.Interaction) -> None:
+        from prime_games.ranked import history
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        rows=await history(interaction.guild_id,interaction.user.id)
+        desc="\n".join(f"#{row['id']} · {registry.get(row['game_key']).name} · {'Ranked' if row['rated_at'] else 'Casual'} · {'فوز' if row['winner_id']==interaction.user.id else 'تعادل' if row['result']=='draw' else 'خسارة'}" for row in rows) or "لا توجد مباريات مكتملة."
+        await interaction.followup.send(embed=discord.Embed(title="PRIME | سجل المباريات",description=desc+"\n\nإعادة المباراة: /game replay · المشاهدة: /game watch",color=0x8465EF),ephemeral=True)
+
+    @game.command(name="smart",description="غرفة ودية عامة مع خصوم الكمبيوتر")
+    async def smart(self,interaction:discord.Interaction) -> None:
+        from prime_games.smart_room import open_smart_room
+        await open_smart_room(interaction)
+
+    @game.command(name="practice",description="اختر لعبة وعدد الخصوم الآليين ومستوى التدريب")
+    async def practice(self,interaction:discord.Interaction) -> None:
+        await open_practice(interaction)
+
+    @game.command(name="watch",description="مشاهدة مباراة عامة محفوظة دون المشاركة فيها")
+    @app_commands.guild_only()
+    async def watch_game(self,interaction:discord.Interaction,session_id:str) -> None:
+        if not session_id.isdigit() or len(session_id)>18:
+            return await interaction.response.send_message("رقم المباراة غير صالح.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        session=await get_session(int(session_id))
+        unavailable="لا توجد مباراة عامة متاحة لك بهذا الرقم."
+        if not session or session["guild_id"]!=interaction.guild_id or not session["message_id"]:
+            return await interaction.followup.send(unavailable,ephemeral=True)
+        try:
+            channel=interaction.guild.get_channel_or_thread(session["channel_id"])
+            if channel is None:
+                channel=await interaction.guild.fetch_channel(session["channel_id"])
+            if not isinstance(interaction.user,discord.Member):
+                return await interaction.followup.send(unavailable,ephemeral=True)
+            permissions=channel.permissions_for(interaction.user)
+            if not permissions.view_channel or not permissions.read_message_history:
+                return await interaction.followup.send(unavailable,ephemeral=True)
+            if isinstance(channel,discord.Thread) and channel.is_private() and not permissions.manage_threads:
+                try:
+                    await channel.fetch_member(interaction.user.id)
+                except discord.HTTPException:
+                    return await interaction.followup.send(unavailable,ephemeral=True)
+            message=await channel.fetch_message(session["message_id"])
+            await interaction.followup.send(f"شاهد المباراة من لوحتها الأصلية: {message.jump_url}",ephemeral=True)
+        except (discord.HTTPException,AttributeError):
+            await interaction.followup.send(unavailable,ephemeral=True)
+
+    @game.command(name="resume",description="استعد لوحة مباراة محفوظة")
+    @app_commands.guild_only()
+    async def resume(self,interaction:discord.Interaction,session_id:str) -> None:
+        if not session_id.isdigit() or len(session_id)>18:
+            return await interaction.response.send_message("رقم المباراة غير صالح.",ephemeral=True)
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        session=await get_session(int(session_id))
+        if not session or session["guild_id"]!=interaction.guild_id or interaction.user.id not in session["players"] or not session["message_id"]:
+            return await interaction.followup.send("لا توجد مباراة متاحة لك بهذا الرقم.",ephemeral=True)
+        try:
+            channel=interaction.guild.get_channel_or_thread(session["channel_id"])
+            if channel is None:
+                channel=await interaction.client.fetch_channel(session["channel_id"])
+            permissions=channel.permissions_for(interaction.user)
+            if not permissions.view_channel or not permissions.read_message_history:
+                return await interaction.followup.send("لا تملك صلاحية الوصول إلى قناة المباراة.",ephemeral=True)
+            message=await channel.fetch_message(session["message_id"])
+            embed,artwork=await _game_presentation(session,interaction)
+            view=GameBoardView(session)
+            await message.edit(embed=embed,attachments=[artwork] if artwork else [],view=view)
+            if session["status"]=="active":
+                self.bot.add_view(view,message_id=message.id)
+            await interaction.followup.send(f"تم تحديث لوحة المباراة: {message.jump_url}",ephemeral=True)
+        except (discord.HTTPException,AttributeError):
+            await interaction.followup.send("تعذر استعادة لوحة المباراة.",ephemeral=True)
+
+    @game.command(name="crystal", description="أنشئ غرفة صراع الكريستال حتى ستة لاعبين")
+    @app_commands.guild_only()
+    async def crystal(self, interaction: discord.Interaction) -> None:
+        await self._open_room(interaction, "crystal")
+
+    @game.command(name="list", description="فتح منصة ألعاب PRIME التفاعلية")
+    async def list_games(self, interaction: discord.Interaction) -> None:
+        # Keep the old /game list entry point working, but route it to the new
+        # visual portal so existing server guides and shortcuts do not break.
+        await self._send_arcade_portal(interaction)
 
 
 async def setup(bot: commands.Bot) -> None:

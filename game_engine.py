@@ -244,6 +244,8 @@ async def get_circular_avatar(
     URL failures return a placeholder rather than aborting a game.
     """
     size = max(24, min(int(size), 512))
+    from prime_games.computer_seats import is_ai,ai_avatar
+    if is_ai(user):return ai_avatar(user,size)
     name = _safe_text(getattr(user, "display_name", getattr(user, "name", "?")), 2)
     avatar = _placeholder_avatar(size, name)
     url = None
@@ -513,6 +515,8 @@ class UniversalLobbyView(discord.ui.View):
         self.leave_button.disabled = self.closed or int(self.host.id) not in self.players
         self.join_button.disabled = self.closed or len(self.players) >= self.max_players
         self.start_button.disabled = self.closed or len(self.players) < self.min_players
+        for item in self.children:
+            if getattr(item,"row",None) in (3,4):item.disabled=self.closed
         self.rules_button.disabled = self.closed
 
     @discord.ui.button(label="انضمام", style=discord.ButtonStyle.success, emoji="🎮", row=0)
@@ -522,7 +526,7 @@ class UniversalLobbyView(discord.ui.View):
                 await interaction.response.send_message("تم إغلاق اللوبي.", ephemeral=True)
                 return
             user = interaction.user
-            if not isinstance(user, discord.Member):
+            if not isinstance(user, discord.Member) or user.bot:
                 await interaction.response.send_message("هذه اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
                 return
             if int(user.id) in self.players:
@@ -713,6 +717,9 @@ class UniversalLobbyView(discord.ui.View):
             ),
             color=discord.Color.from_rgb(168, 85, 247),
         )
+        from prime_games.computer_seats import is_ai
+        computers=[m.name for m in self.players.values() if is_ai(m)]
+        if computers:embed.add_field(name="خصوم الكمبيوتر · غير مصنف",value=" · ".join(computers)[:1024],inline=False)
         embed.set_footer(text="PRIME • Multiplayer Arcade")
         return embed
 

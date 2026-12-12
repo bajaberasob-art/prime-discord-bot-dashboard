@@ -13,7 +13,7 @@ logger = logging.getLogger("CommandRegistration")
 # disabled. Keep new feature commands here so they are not silently omitted
 # from production registrations.
 PRIME_SELECTIVE_COMMANDS = (
-    "game", "tournament", "mafia", "musical_chairs", "roulette_royale",
+    "game", "arcade", "tournament", "mafia", "musical_chairs", "roulette_royale",
     "uno_visual", "buckshot", "bank_heist", "blind_vaults", "connect4_power",
     "apply", "services", "sanctions", "event_create", "events", "event_cancel",
     "event_reward", "report_member", "reports_pending", "report_view",

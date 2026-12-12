@@ -1,5 +1,8 @@
 """Buckshot Roulette: a tactical, visual multiplayer survival game for PRIME."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
+from prime_games.studio_rules import setting as rule_setting
+from prime_games.studio import studio_method
 
 import asyncio
 import logging
@@ -14,7 +17,7 @@ from PIL import Image, ImageDraw
 from game_engine import (
     CYAN, GREEN, MUTED, PURPLE, RED, WHITE, _font, draw_arabic_text,
     create_luxury_canvas, draw_glow_panel, draw_radial_glow, image_to_file,
-    UniversalLobbyView,
+    UniversalLobbyView, get_circular_avatar,
 )
 
 logger = logging.getLogger("PrimeBuckshot")
@@ -96,50 +99,34 @@ def apply_item(player: "BuckshotPlayer", item: str) -> bool:
 
 def render_buckshot_board(players: list[BuckshotPlayer], *, shells_left: int,
                           live_left: int, round_number: int, current_id: int | None,
-                          last_event: str = "اختر قرارك التكتيكي") -> Image.Image:
-    width, height = 1200, 760
-    image = create_luxury_canvas(width, height, "الروليت الروسي التكتيكي | BUCKSHOT",
-                                 f"ROUND {round_number} • لا تثق بالحظ وحده", accent="#ef4444").convert("RGBA")
-    draw_radial_glow(image, (width // 2, 330), 280, color="#dc2626", max_alpha=60, blur=22)
-    draw = ImageDraw.Draw(image)
-    draw_glow_panel(image, (55, 165, 1145, 390), fill=(12, 16, 29, 230),
-                    outline="#7f1d1d", radius=26, glow="#ef4444", width=2)
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((430, 205, 770, 350), radius=24, fill="#171d2d", outline="#ef4444", width=3)
-    draw_arabic_text(draw, (600, 238), "MAGAZINE", font=_font(22, True), fill=RED, anchor="mm")
-    draw_arabic_text(draw, (600, 282), f"{shells_left} طلقات متبقية", font=_font(19, True), fill=WHITE, anchor="mm")
-    draw_arabic_text(draw, (600, 317), f"تقدير الطلقات الحية: {live_left}", font=_font(15), fill="#fca5a5", anchor="mm")
-    draw_arabic_text(draw, (600, 365), last_event[:68], font=_font(16, True), fill=CYAN, anchor="mm")
-    alive = [p for p in players if p.alive]
-    for index, player in enumerate(players):
-        x = 55 + (index % 3) * 370
-        y = 430 + (index // 3) * 145
-        active = player.user_id == current_id and player.alive
-        border = "#f87171" if active else (GREEN if player.alive else "#555b68")
-        fill = (25, 28, 43, 245) if player.alive else (35, 37, 45, 230)
-        draw.rounded_rectangle((x, y, x+345, y+125), radius=18, fill=fill, outline=border, width=3 if active else 2)
-        name_color = WHITE if player.alive else "#9ca3af"
-        draw_arabic_text(draw, (x+22, y+27), player.name[:24], font=_font(19, True), fill=name_color)
-        hp_text = "♥ " * player.hp + "♡ " * (3-player.hp)
-        draw_arabic_text(draw, (x+22, y+62), hp_text.strip(), font=_font(19, True), fill=RED if player.hp <= 1 else "#fb7185")
-        state = "دورك الآن" if active else ("على قيد الحياة" if player.alive else "مقصى")
-        if player.handcuffed and player.alive:
-            state += " • مقيّد"
-        if player.inventory and player.alive:
-            state += " • أدوات: " + ",".join(player.inventory)
-        draw_arabic_text(draw, (x+22, y+96), state, font=_font(14), fill=CYAN if active else MUTED)
-    draw_arabic_text(draw, (600, 730), "PRIME • TACTICAL SURVIVAL", font=_font(13, True), fill=MUTED, anchor="mm")
-    return image
-
+                          last_event: str = "اختر قرارك التكتيكي",
+                          avatars: dict[int, Image.Image] | None = None) -> Image.Image:
+    from prime_games.eclipse_multiplayer import render_buckshot, buckshot_snapshot
+    return render_buckshot(buckshot_snapshot(players),shells_left=shells_left,live_left=live_left,
+                           round_number=round_number,current_id=current_id,last_event=last_event,avatars=avatars)
 
 class BuckshotTurnView(discord.ui.View):
     def __init__(self, game: "BuckshotGame", current_id: int) -> None:
-        super().__init__(timeout=TURN_SECONDS)
+        super().__init__(timeout=rule_setting(game,'turn_seconds',TURN_SECONDS))
         self.game = game
         self.current_id = current_id
         self.choice: tuple[str, int | None] | None = None
+        targets = [p for p in game.players if p.alive and p.user_id != current_id]
+        if targets:
+            select = discord.ui.Select(placeholder="اختر خصمك مباشرة", row=2, options=[discord.SelectOption(label=p.name[:100], value=str(p.user_id)) for p in targets])
+            async def choose_target(interaction):
+                target = game.by_id.get(int(select.values[0]))
+                if target is None or not target.alive:
+                    await interaction.response.send_message("الهدف غير متاح.", ephemeral=True)
+                    return
+                await self._choose(interaction, "opponent", target.user_id)
+            select.callback = choose_target
+            self.add_item(select)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if self.is_finished() or self.choice is not None or self.game.finished:
+            await interaction.response.send_message("انتهى هذا الدور.", ephemeral=True)
+            return False
         if interaction.user.id != self.current_id:
             await interaction.response.send_message("هذا ليس دورك.", ephemeral=True)
             return False
@@ -153,8 +140,8 @@ class BuckshotTurnView(discord.ui.View):
         self.choice = (action, target_id)
         for child in self.children:
             child.disabled = True
-        await interaction.response.edit_message(view=self)
         self.stop()
+        await interaction.response.edit_message(view=self)
 
     @discord.ui.button(label="أطلق على نفسك", style=discord.ButtonStyle.danger, emoji="🎯", row=0)
     async def shoot_self(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -238,14 +225,15 @@ class BuckshotGame:
         self.message: discord.Message | None = None
         self.last_event = "بدأت المواجهة. اختر قرارك بحذر."
         self.saw_armed: set[int] = set()
+        self.avatars: dict[int, Image.Image] = {}
 
+    @studio_method
     def _render(self, current_id: int | None = None):
-        if not self.shells:
-            self.shells = load_shells()
         image = render_buckshot_board(self.players, shells_left=len(self.shells),
                                       live_left=sum(self.shells), round_number=self.round_number,
-                                      current_id=current_id, last_event=self.last_event)
-        return image_to_file(image, filename="buckshot.png")
+                                      current_id=current_id, last_event=self.last_event, avatars=self.avatars)
+        from prime_games.eclipse_multiplayer import frame_file
+        return frame_file(image,"buckshot.png",victory=self.finished and sum(p.alive for p in self.players)==1)
 
     def _embed(self, text: str) -> discord.Embed:
         alive = sum(p.alive for p in self.players)
@@ -256,9 +244,11 @@ class BuckshotGame:
         self.last_event = text
         if self.message is None:
             return
-        file = self._render(current_id)
+        file = await asyncio.to_thread(self._render,current_id)
+        embed=self._embed(text)
+        embed.set_image(url=f"attachment://{file.filename}")
         try:
-            await self.message.edit(embed=self._embed(text), attachments=[], file=file, view=view)
+            await self.message.edit(embed=embed, attachments=[file], view=view)
         finally:
             file.close()
 
@@ -287,8 +277,21 @@ class BuckshotGame:
                     continue
 
                 view = BuckshotTurnView(self, player.user_id)
-                await self._update(f"دور {player.name}: أمامك {TURN_SECONDS} ثانية.", player.user_id, view)
-                await view.wait()
+                await self._update(f"دور {player.name}: أمامك {rule_setting(self,'turn_seconds',TURN_SECONDS)} ثانية.", player.user_id, view)
+                if is_ai(player.member):
+                    await asyncio.sleep(min(response_delay(player.member),rule_setting(self,"turn_seconds",TURN_SECONDS)/2))
+                    # Simulated decisions use public state only, not concealed round order.
+                    candidates=[p.user_id for p in self.players if p.alive and p.user_id!=player.user_id]
+                    # Use the existing fictional arena item rules, not concealed information.
+                    if player.member.difficulty!="easy" and player.hp<MAX_HP:apply_item(player,"cigarettes")
+                    preferred=max(candidates,key=lambda uid:self.by_id[uid].hp) if candidates and player.member.style=="aggressive" else min(candidates,key=lambda uid:self.by_id[uid].hp) if candidates else None
+                    view.choice=("opponent",choose(player.member,candidates,preferred=preferred))
+                else:
+                    try:
+                        await asyncio.wait_for(view.wait(), timeout=rule_setting(self,'turn_seconds',TURN_SECONDS))
+                    except asyncio.TimeoutError:
+                        await view.on_timeout()
+                view.stop()
                 action, target_id = view.choice or ("opponent", None)
                 if action == "self":
                     target = player
@@ -375,8 +378,16 @@ class Buckshot(commands.Cog):
     @app_commands.command(name="buckshot", description="ابدأ الروليت الروسي التكتيكي")
     @app_commands.guild_only()
     async def buckshot(self, interaction: discord.Interaction) -> None:
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        from prime_games.launch_context import LaunchContext
+        interaction=LaunchContext.from_origin(interaction)
+        if not await allowed(interaction,"buckshot"):
+            return
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message("هذه اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
+            await interaction.notify("هذه اللعبة متاحة داخل السيرفر فقط.")
             return
 
         async def on_start(start_interaction: discord.Interaction, members: list[discord.Member]) -> None:
@@ -387,12 +398,17 @@ class Buckshot(commands.Cog):
                     await start_interaction.followup.send("هناك مباراة Buckshot نشطة في هذا السيرفر.", ephemeral=True)
                     return
                 game = BuckshotGame(self, members)
+                from prime_games.studio import profile as load_studio
+                game.studio_profile=await load_studio(guild_id,"buckshot")
                 game.guild_id = guild_id
                 self.active_games[guild_id] = game
-            file = game._render()
+            results = await asyncio.gather(*(get_circular_avatar(p.member,70,session=getattr(self.bot,"session",None),timeout=2.0) for p in game.players),return_exceptions=True)
+            game.avatars = {p.user_id:a for p,a in zip(game.players,results) if isinstance(a,Image.Image)}
+            file = await asyncio.to_thread(game._render)
+            embed=game._embed("استعدوا.");embed.set_image(url=f"attachment://{file.filename}")
             try:
                 game.message = await start_interaction.followup.send(
-                    "🔴 بدأت المواجهة التكتيكية!", embed=game._embed("استعدوا."),
+                    "🔴 بدأت المواجهة التكتيكية!", embed=embed,
                     file=file, wait=True,
                 )
             finally:
@@ -411,9 +427,7 @@ class Buckshot(commands.Cog):
             on_start=on_start, min_players=MIN_PLAYERS, max_players=MAX_PLAYERS,
             timeout=300, avatar_session=getattr(self.bot, "session", None),
         )
-        await interaction.response.send_message(embed=lobby.lobby_embed(),
-                                                file=await lobby.render_lobby_file(), view=lobby)
-        await lobby.bind_message(await interaction.original_response())
+        await publish_legacy_lobby(interaction,lobby,"buckshot")
 
 
 async def setup(bot: commands.Bot) -> None:

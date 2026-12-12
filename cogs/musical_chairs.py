@@ -1,5 +1,8 @@
 """Visual multiplayer Musical Chairs game for PRIME Discord servers."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
+from prime_games.studio_rules import setting as rule_setting
+from prime_games.studio import studio_method
 
 import asyncio
 import logging
@@ -72,216 +75,22 @@ def resolve_round(
 
 
 def render_musical_chairs_image(
-    players: Sequence[object],
-    *,
-    alive_ids: Sequence[int],
-    seated_ids: Sequence[int] = (),
-    eliminated_ids: Sequence[int] = (),
-    round_number: int = 1,
-    phase: str = "music",
-    chair_count: int = 0,
-    winner_id: int | None = None,
-    avatars: dict[int, Image.Image] | None = None,
-    chair_assignments: dict[int, int] | None = None,
-    active_chair_indices: set[int] | None = None,
+    players: Sequence[object], *, alive_ids: Sequence[int], seated_ids: Sequence[int] = (),
+    eliminated_ids: Sequence[int] = (), round_number: int = 1, phase: str = "music",
+    chair_count: int = 0, winner_id: int | None = None, avatars: dict[int, Image.Image] | None = None,
+    chair_assignments: dict[int, int] | None = None, active_chair_indices: set[int] | None = None,
+    decoy_indices: set[int] | None = None,
 ) -> Image.Image:
-    """Render the game board, green chair grid, player states and winner."""
-    player_list = list(players)
-    alive = {int(value) for value in alive_ids}
-    seated = {int(value) for value in seated_ids}
-    eliminated = {int(value) for value in eliminated_ids}
-    assignments = chair_assignments or {}
-    active_chairs = active_chair_indices or set()
-    avatar_map = avatars or {}
-    columns = 4
-    rows = max(1, (len(player_list) + columns - 1) // columns)
-    width = 1200
-    height = max(820, 620 + rows * 108)
-    if phase == "music":
-        subtitle = f"ROUND {round_number} • الموسيقى تعمل 🎵"
-    elif phase == "seating":
-        subtitle = f"ROUND {round_number} • توقفت الموسيقى! اجلس بسرعة"
-    elif phase == "result":
-        subtitle = f"ROUND {round_number} • نتيجة الجولة"
-    else:
-        subtitle = "🏆 انتهت اللعبة"
-    image = create_base_canvas(width, height, "الكراسي الموسيقية", subtitle).convert("RGBA")
-    draw = ImageDraw.Draw(image)
-    draw_arabic_text(
-        draw,
-        (width - 54, 143),
-        f"اللاعبون الباقون: {len(alive)}   •   الكراسي: {chair_count}",
-        font=_font(20, True),
-        fill=CYAN,
-        anchor="ra",
-    )
-
-    # Neon arena ring; player avatars orbit the dark central stage.
-    cx, cy, radius = 300, 360, 205
-    halo = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    ImageDraw.Draw(halo).ellipse((cx-radius-12, cy-radius-12, cx+radius+12, cy+radius+12),
-                                 outline=(54, 224, 208, 180), width=10)
-    image.alpha_composite(halo.filter(ImageFilter.GaussianBlur(20)))
-    draw = ImageDraw.Draw(image)
-    draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius), fill="#0b1222",
-                 outline="#36e0d0" if phase == "seating" else "#8b5cf6", width=4)
-    draw.ellipse((cx-65, cy-65, cx+65, cy+65), fill="#101a2c", outline="#f7c76a", width=3)
-    draw_arabic_text(draw, (cx, cy-8), "MUSIC" if phase == "music" else "SIT!",
-                     font=_font(22, True), fill="#36e0d0" if phase == "seating" else WHITE, anchor="mm")
-    draw_arabic_text(draw, (cx, cy+22), f"{len(alive)} لاعبين", font=_font(14, True), fill=MUTED, anchor="mm")
-
-    # Show players orbiting the arena; eliminated players are greyed outside the ring.
-    for index, player in enumerate(player_list):
-        user_id = int(getattr(player, "id", 0))
-        name = str(getattr(player, "display_name", getattr(player, "name", "?")))
-        angle = math.tau * index / max(1, len(player_list)) - math.pi / 2
-        orbit = 166 if user_id in alive else 236
-        ax = int(cx + math.cos(angle) * orbit - 18)
-        ay = int(cy + math.sin(angle) * orbit - 18)
-        avatar = avatar_map.get(user_id)
-        if avatar is not None and user_id in alive:
-            draw_status_avatar(image, avatar, (ax, ay), 36,
-                               status="shield" if user_id in seated and phase in {"seating", "result"} else "alive")
-        else:
-            draw = ImageDraw.Draw(image)
-            fill = "#343946" if user_id not in alive else "#282044"
-            edge = "#737b91" if user_id not in alive else PURPLE
-            draw.ellipse((ax, ay, ax+36, ay+36), fill=fill, outline=edge, width=2)
-            draw_arabic_text(draw, (ax+18, ay+18), name[:1] or "?", font=_font(15, True),
-                             fill="#a1a1aa" if user_id not in alive else WHITE, anchor="mm")
-
-    # A visible 5x5 chair grid complements the individual Discord chair buttons.
-    names = {
-        int(getattr(player, "id", 0)): str(
-            getattr(player, "display_name", getattr(player, "name", f"Player {getattr(player, 'id', 0)}"))
-        )
-        for player in player_list
-    }
-    grid_x, grid_y, cell_w, cell_h, gap = 690, 185, 88, 55, 8
-    for index in range(25):
-        column, row = index % 5, index // 5
-        x, y = grid_x + column * (cell_w + gap), grid_y + row * (cell_h + gap)
-        occupant = assignments.get(index)
-        occupied = occupant is not None
-        active = phase == "seating" and index in active_chairs and not occupied
-        if phase == "music":
-            fill, outline = "#303744", "#737b91"
-        elif active:
-            fill, outline = "#14532d", "#4ade80"
-        elif occupied:
-            fill, outline = "#123e48", CYAN
-        else:
-            fill, outline = "#202735", "#4b5563"
-        draw.rounded_rectangle((x, y, x+cell_w, y+cell_h), radius=9, fill=fill, outline=outline, width=3 if active or occupied else 2)
-        draw.rounded_rectangle((x+8, y+7, x+cell_w-8, y+27), radius=5,
-                               fill="#166534" if active else "#1f2937")
-        label = f"كرسي {index+1}" if not occupied else "محجوز"
-        draw_arabic_text(draw, (x+cell_w//2, y+41), label, font=_font(10, True),
-                         fill=WHITE if active or occupied else "#c0c5d0", anchor="mm")
-        if occupied:
-            owner_id = int(occupant)
-            owner = names.get(owner_id, str(occupant))[:8]
-            owner_avatar = avatar_map.get(owner_id)
-            if owner_avatar is not None:
-                draw_status_avatar(
-                    image, owner_avatar, (x+3, y+15), 24,
-                    status="winner" if owner_id == winner_id else "shield",
-                )
-                draw = ImageDraw.Draw(image)
-                draw_arabic_text(draw, (x+cell_w//2+8, y+16), owner, font=_font(9, True), fill=CYAN, anchor="mm")
-            else:
-                draw_arabic_text(draw, (x+cell_w//2, y+16), owner, font=_font(9, True), fill=CYAN, anchor="mm")
-
-    avatars = avatars or {}
-    for index, player in enumerate(player_list):
-        user_id = int(getattr(player, "id", 0))
-        name = str(getattr(player, "display_name", getattr(player, "name", f"Player {user_id}")))
-        column, row = index % columns, index // columns
-        x, y = 54 + column * 278, 620 + row * 108
-        is_alive = user_id in alive
-        if user_id == winner_id:
-            outline, status, status_color = GREEN, "الفائز 🏆", GREEN
-        elif user_id in eliminated:
-            outline, status, status_color = RED, "خرج من اللعبة", RED
-        elif user_id in seated and phase in {"seating", "result"}:
-            outline, status, status_color = CYAN, "حجز كرسيًا 🪑", CYAN
-        elif not is_alive:
-            outline, status, status_color = RED, "خرج من اللعبة", RED
-        else:
-            outline = PURPLE if is_alive else PANEL_EDGE
-            status = "جاهز للجلوس" if phase == "seating" else "في المنافسة"
-            status_color = MUTED
-        draw.rounded_rectangle(
-            (x, y, x + 260, y + 106),
-            radius=16,
-            fill="#171d2d",
-            outline=outline,
-            width=3 if user_id == winner_id else 2,
-        )
-        avatar = avatars.get(user_id)
-        if avatar is not None:
-            image.alpha_composite(avatar.convert("RGBA"), (x + 14, y + 20))
-        else:
-            draw.ellipse((x + 14, y + 20, x + 76, y + 82), fill="#29233f", outline=outline, width=2)
-            initial = (name.strip()[:1] or "?").upper()
-            draw_arabic_text(draw, (x + 45, y + 51), initial, font=_font(24, True), fill=WHITE, anchor="mm")
-        draw_arabic_text(draw, (x + 88, y + 27), name[:20], font=_font(17, True), fill=WHITE)
-        draw_arabic_text(draw, (x + 88, y + 61), status, font=_font(14), fill=status_color)
-    draw_arabic_text(draw, (width // 2, height - 25), "PRIME • VISUAL MULTIPLAYER", font=_font(13, True), fill=MUTED, anchor="mm")
-    return image
+    from prime_games.eclipse_multiplayer import render_chairs
+    return render_chairs(players,alive_ids=alive_ids,seated_ids=seated_ids,eliminated_ids=eliminated_ids,
+                         round_number=round_number,phase=phase,chair_count=chair_count,winner_id=winner_id,
+                         avatars=avatars,chair_assignments=chair_assignments,
+                         active_chair_indices=active_chair_indices,decoy_indices=decoy_indices)
 
 
-def render_musical_chairs_victory(
-    players: Sequence[object],
-    winner_id: int,
-    round_number: int,
-    avatars: dict[int, Image.Image] | None = None,
-) -> Image.Image:
-    """Render a premium gold champion screen after the final round."""
-    width, height = 1240, 760
-    image = create_luxury_canvas(width, height, "الكراسي الموسيقية | CHAMPION",
-                                 f"تتويج البطل - بعد {round_number} جولات", accent="#ffca60").convert("RGBA")
-    cx, cy = width // 2, 330
-    draw_radial_glow(image, (cx, cy), 260, color="#ffb72e", max_alpha=88, blur=24)
-    ray_layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    ray_draw = ImageDraw.Draw(ray_layer)
-    for index in range(32):
-        angle = math.tau * index / 32
-        ray_draw.line((cx, cy, cx + math.cos(angle) * 210, cy + math.sin(angle) * 175),
-                      fill=(255, 202, 96, 24), width=2)
-    ray_mask = Image.new("L", image.size, 0)
-    ImageDraw.Draw(ray_mask).rounded_rectangle((278, 180, 962, 680), radius=28, fill=255)
-    ray_layer.putalpha(Image.composite(ray_layer.getchannel("A"), Image.new("L", image.size, 0), ray_mask))
-    image.alpha_composite(ray_layer)
-    draw_glow_panel(image, (270, 170, 970, 690), fill=(10, 12, 28, 232),
-                    outline="#a87927", radius=34, glow="#ffca60", width=3)
-    draw = ImageDraw.Draw(image)
-    crown = [(cx-78, 198), (cx-52, 239), (cx-20, 182), (cx+8, 234),
-             (cx+52, 191), (cx+78, 244), (cx-78, 244)]
-    draw.polygon(crown, fill="#d99a2b", outline="#fff0bd", width=4)
-    draw.rounded_rectangle((cx-79, 240, cx+79, 260), radius=6,
-                           fill="#a66a18", outline="#ffe4a0", width=3)
-    winner = next((p for p in players if int(getattr(p, "id", 0)) == int(winner_id)), None)
-    name = str(getattr(winner, "display_name", getattr(winner, "name", "الفائز")))[:28]
-    avatar = (avatars or {}).get(int(winner_id))
-    if avatar is not None:
-        draw_status_avatar(image, avatar, (cx-82, 282), 164, status="winner")
-    else:
-        draw.ellipse((cx-82, 282, cx+82, 446), fill="#282044", outline="#ffca60", width=4)
-        draw_arabic_text(draw, (cx, 364), name[:1], font=_font(64, True), fill=WHITE, anchor="mm")
-    draw = ImageDraw.Draw(image)
-    draw_arabic_text(draw, (cx, 474), name, font=_font(38, True), fill=WHITE, anchor="mm")
-    draw.rounded_rectangle((cx-140, 508, cx+140, 554), radius=20,
-                           fill=(76, 47, 12, 245), outline="#ffca60", width=2)
-    draw_arabic_text(draw, (cx, 531), "ملك الكراسي", font=_font(23, True), fill="#ffdf8b", anchor="mm")
-    for index, (label, value) in enumerate([("الجولات", str(round_number)), ("الناجون", "01"), ("اللقب", "CHAMPION")]):
-        x = 335 + index * 195
-        draw.rounded_rectangle((x, 590, x+180, 640), radius=14,
-                               fill=(24, 25, 48, 245), outline="#9a722e", width=2)
-        draw_arabic_text(draw, (x+90, 605), value, font=_font(16, True), fill=CYAN, anchor="mm")
-        draw_arabic_text(draw, (x+90, 626), label, font=_font(13, True), fill=MUTED, anchor="mm")
-    return image
-
+def render_musical_chairs_victory(players, winner_id, round_number, avatars=None):
+    from prime_games.eclipse_multiplayer import chairs_victory
+    return chairs_victory(players,winner_id,round_number,avatars)
 
 def eliminate_early_press(alive_ids: Sequence[int], user_id: int) -> tuple[list[int], bool]:
     """Return the living players after a premature click and whether it eliminated them."""
@@ -320,6 +129,8 @@ class MusicalChairsGameView(discord.ui.View):
         self.chair_count = len(ids) - 1
         self.chair_assignments: dict[int, int] = {}
         self.active_chair_indices: set[int] = set()
+        self.decoy_indices: set[int] = set()
+        self.decoy_penalty: dict[int, float] = {}
         self.chair_buttons: dict[int, discord.ui.Button] = {}
         self.phase = "music"
         self.closed = False
@@ -355,11 +166,12 @@ class MusicalChairsGameView(discord.ui.View):
             self.add_item(button)
 
     def _make_chair_callback(self, chair_index: int):
+        round_number = self.round_number
         async def callback(interaction: discord.Interaction) -> None:
             user_id = int(interaction.user.id)
             early_elimination = False
             async with self._lock:
-                if self.closed or self.phase in {"resolving", "result", "finished"}:
+                if self.closed or round_number != self.round_number or self.phase in {"resolving", "result", "finished"}:
                     return await interaction.response.send_message("انتهت هذه الجولة؛ انتظر الجولة التالية.", ephemeral=True)
                 if user_id not in self.alive_ids:
                     return await interaction.response.send_message("لم تعد ضمن اللاعبين المتنافسين.", ephemeral=True)
@@ -372,6 +184,12 @@ class MusicalChairsGameView(discord.ui.View):
                         self._rebuild_chair_buttons()
                         self._update_controls()
                 elif self.phase == "seating":
+                    now = asyncio.get_running_loop().time()
+                    if self.decoy_penalty.get(user_id, 0) > now:
+                        return await interaction.response.send_message("انتظر لحظة بعد الكرسي الوهمي.", ephemeral=True)
+                    if chair_index in self.decoy_indices:
+                        self.decoy_penalty[user_id] = now + 1.2
+                        return await interaction.response.send_message("كرسي وهمي! انتظر 1.2 ثانية ثم اختر كرسيًا أخضر.", ephemeral=True)
                     if chair_index not in self.active_chair_indices:
                         return await interaction.response.send_message("هذا الكرسي غير متاح في هذه الجولة.", ephemeral=True)
                     if user_id in self.seated_ids:
@@ -405,7 +223,7 @@ class MusicalChairsGameView(discord.ui.View):
             button.disabled = (
                 self.closed
                 or self.phase not in {"music", "seating"}
-                or (self.phase == "seating" and (not active or occupant is not None))
+                or (self.phase == "seating" and ((not active and chair_index not in self.decoy_indices) or occupant is not None))
             )
             if occupant is not None:
                 player = self.players.get(int(occupant))
@@ -414,6 +232,9 @@ class MusicalChairsGameView(discord.ui.View):
             elif self.phase == "music":
                 button.label = f"كرسي {chair_index + 1}"
                 button.style = discord.ButtonStyle.secondary
+            elif self.phase == "seating" and chair_index in self.decoy_indices:
+                button.label = f"⚠️ كرسي {chair_index + 1}"
+                button.style = discord.ButtonStyle.danger
             elif active:
                 button.label = f"🟩 كرسي {chair_index + 1}"
                 button.style = discord.ButtonStyle.success
@@ -455,12 +276,14 @@ class MusicalChairsGameView(discord.ui.View):
                 continue
             self._avatar_cache[result[0]] = result[1]
 
+    @studio_method
     def _render_file(self) -> discord.File:
         if self.phase == "finished" and self.winner_id is not None:
             image = render_musical_chairs_victory(
                 list(self.players.values()), self.winner_id, max(1, self.round_number), self._avatar_cache
             )
-            return image_to_file(image, "prime-musical-chairs-champion.png")
+            from prime_games.eclipse_multiplayer import frame_file
+            return frame_file(image, "prime-musical-chairs-champion.png", victory=True)
         image = render_musical_chairs_image(
             list(self.players.values()),
             alive_ids=self.alive_ids,
@@ -473,6 +296,7 @@ class MusicalChairsGameView(discord.ui.View):
             avatars=self._avatar_cache,
             chair_assignments=self.chair_assignments,
             active_chair_indices=self.active_chair_indices,
+            decoy_indices=self.decoy_indices,
         )
         return image_to_file(image, "prime-musical-chairs.png")
 
@@ -485,12 +309,12 @@ class MusicalChairsGameView(discord.ui.View):
             title = f"🪑 الجولة {self.round_number}: الكراسي متاحة!"
             description = (
                 f"اضغط زر الجلوس بسرعة. يوجد **{self.chair_count}** كرسيًا و"
-                f"**{len(self.alive_ids)}** لاعبًا. أول من يجلس يحتفظ بمكانه."
+                f"**{len(self.alive_ids)}** لاعبًا. اختر الأخضر فقط؛ الكرسي الوهمي الأحمر يؤخرك 1.2 ثانية."
             )
             color = 0x36E0D0
         elif self.phase in {"resolving", "result"}:
             title = f"📣 نتيجة الجولة {self.round_number}"
-            out_mentions = [f"<@{user_id}>" for user_id in self._last_round_eliminated]
+            out_mentions = [f"{actor_label(user_id)}" for user_id in self._last_round_eliminated]
             description = (
                 "خرج من المنافسة: " + ", ".join(out_mentions)
                 if out_mentions else "لم يخرج أي لاعب في هذه الجولة."
@@ -498,7 +322,7 @@ class MusicalChairsGameView(discord.ui.View):
             color = 0xFF5577 if out_mentions else 0x35E68B
         elif self.phase == "finished":
             title = "🏆 انتهت الكراسي الموسيقية!"
-            description = f"الفائز هو <@{self.winner_id}>! مبروك الفوز."
+            description = f"الفائز هو {actor_label(self.winner_id)}! مبروك الفوز."
             color = 0x35E68B
         else:
             title = "🎮 الكراسي الموسيقية"
@@ -506,7 +330,7 @@ class MusicalChairsGameView(discord.ui.View):
             color = 0x64748B
 
         embed = discord.Embed(title=title, description=description, color=color)
-        alive_mentions = ", ".join(f"<@{user_id}>" for user_id in self.alive_ids)
+        alive_mentions = ", ".join(f"{actor_label(user_id)}" for user_id in self.alive_ids)
         if alive_mentions and self.phase != "finished":
             embed.add_field(name="المتنافسون", value=alive_mentions[:1024], inline=False)
         embed.set_footer(text=f"PRIME • الجولة {self.round_number} • Visual Musical Chairs")
@@ -517,10 +341,12 @@ class MusicalChairsGameView(discord.ui.View):
             return
         self._update_controls()
         file = self._render_file()
+        embed = self._embed()
+        embed.set_image(url=f"attachment://{file.filename}")
         try:
             await self.message.edit(
                 content=None,
-                embed=self._embed(),
+                embed=embed,
                 attachments=[file],
                 view=self,
             )
@@ -542,6 +368,8 @@ class MusicalChairsGameView(discord.ui.View):
                     self.chair_assignments = {}
                     self.chair_count = len(self.alive_ids) - 1
                     self.active_chair_indices = set()
+                    self.decoy_indices = set()
+                    self.decoy_penalty = {}
                     self._seat_event = asyncio.Event()
                     self._last_round_eliminated = []
                     self._rebuild_chair_buttons()
@@ -556,13 +384,29 @@ class MusicalChairsGameView(discord.ui.View):
                         break
                     self.phase = "seating"
                     self.active_chair_indices = set(random.sample(range(25), min(self.chair_count, 25)))
+                    self.decoy_indices = set(random.sample(sorted(set(range(25))-self.active_chair_indices), min(2,25-len(self.active_chair_indices))))
                     self._update_controls()
                 await self._edit_board()
 
+                async def seat_ai(member,round_no):
+                    await asyncio.sleep(min(response_delay(member),self.seating_seconds*.85))
+                    async with self._lock:
+                        if self.closed or self.round_number!=round_no or self.phase!="seating" or member.id not in self.alive_ids or member.id in self.seated_ids:return
+                        free=sorted(self.active_chair_indices-self.chair_assignments.keys())
+                        if not free:return
+                        if member.difficulty=="easy" and random.random()<.2:return
+                        self.chair_assignments[random.choice(free)]=member.id;self.seated_ids.append(member.id)
+                        if len(self.seated_ids)>=self.chair_count:self.phase="resolving";self._seat_event.set()
+                        self._update_controls()
+                    await self._edit_board()
+                jobs=[asyncio.create_task(seat_ai(p,self.round_number)) for p in self.players.values() if is_ai(p) and p.id in self.alive_ids]
                 try:
                     await asyncio.wait_for(self._seat_event.wait(), timeout=self.seating_seconds)
                 except asyncio.TimeoutError:
                     pass
+                finally:
+                    for job in jobs:job.cancel()
+                    await asyncio.gather(*jobs,return_exceptions=True)
 
                 async with self._lock:
                     if self.closed:
@@ -570,7 +414,7 @@ class MusicalChairsGameView(discord.ui.View):
                     # If nobody reacts, simulate a fair scramble: fill all but one chair.
                     if not self.seated_ids and self.alive_ids:
                         self.seated_ids = random.sample(self.alive_ids, min(self.chair_count, len(self.alive_ids)))
-                        self.chair_assignments = {index: user_id for index, user_id in enumerate(self.seated_ids)}
+                        self.chair_assignments = dict(zip(sorted(self.active_chair_indices), self.seated_ids))
                     survivors, eliminated = resolve_round(self.alive_ids, self.seated_ids)
                     if not survivors and self.alive_ids:
                         survivors = random.sample(self.alive_ids, min(self.chair_count, len(self.alive_ids))) or [random.choice(self.alive_ids)]
@@ -671,14 +515,20 @@ class MusicalChairs(commands.Cog):
     )
     @app_commands.guild_only()
     async def musical_chairs(self, interaction: discord.Interaction) -> None:
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        from prime_games.launch_context import LaunchContext
+        interaction=LaunchContext.from_origin(interaction)
+        if not await allowed(interaction,"musical_chairs"):
+            return
         if interaction.guild is None:
-            return await interaction.response.send_message(
-                "هذه اللعبة متاحة داخل السيرفر فقط.", ephemeral=True
-            )
+            return await interaction.notify(
+                "هذه اللعبة متاحة داخل السيرفر فقط.")
         if not isinstance(interaction.user, discord.Member):
-            return await interaction.response.send_message(
-                "تعذر تحديد حسابك داخل السيرفر.", ephemeral=True
-            )
+            return await interaction.notify(
+                "تعذر تحديد حسابك داخل السيرفر.")
 
         async def on_start(
             start_interaction: discord.Interaction,
@@ -694,15 +544,21 @@ class MusicalChairs(commands.Cog):
                     )
                     return
                 view = MusicalChairsGameView(self, players)
+                from prime_games.studio import profile as load_studio
+                view.studio_profile=await load_studio(guild_id,"musical_chairs")
+                view.music_min_seconds=rule_setting(view,"music_min_seconds",MUSIC_MIN_SECONDS)
+                view.music_max_seconds=rule_setting(view,"music_max_seconds",MUSIC_MAX_SECONDS)
+                view.seating_seconds=rule_setting(view,"seating_seconds",SEATING_SECONDS)
                 view.guild_id = guild_id
                 self.active_games[guild_id] = view
             game_message = None
             try:
                 game_file = view._render_file()
+                embed=view._embed();embed.set_image(url=f"attachment://{game_file.filename}")
                 try:
                     game_message = await start_interaction.followup.send(
                         "🎵 بدأت الكراسي الموسيقية! راقب اللوحة وانتظر توقف الموسيقى.",
-                        embed=view._embed(),
+                        embed=embed,
                         file=game_file,
                         view=view,
                         wait=True,
@@ -735,13 +591,7 @@ class MusicalChairs(commands.Cog):
             timeout=300,
             avatar_session=getattr(self.bot, "session", None),
         )
-        await interaction.response.send_message(
-            embed=lobby.lobby_embed(),
-            file=await lobby.render_lobby_file(),
-            view=lobby,
-        )
-        lobby_message = await interaction.original_response()
-        await lobby.bind_message(lobby_message)
+        await publish_legacy_lobby(interaction,lobby,"musical_chairs")
 
 
 async def setup(bot: commands.Bot) -> None:

@@ -1,5 +1,8 @@
 """Roulette Royale: a visual, turn-based survival game for PRIME."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
+from prime_games.studio_rules import setting as rule_setting
+from prime_games.studio import studio_method
 
 import asyncio
 import logging
@@ -87,208 +90,25 @@ def apply_eliminations(
 
 def render_royale_victory(players: dict[int, RoyalePlayer], winner_id: int,
                          round_number: int, avatars: dict[int, Image.Image] | None = None) -> Image.Image:
-    """Render a dedicated royal victory screen with layered gold illumination."""
-    width, height = 1240, 760
-    image = create_luxury_canvas(width, height, "روليت الملوك | CHAMPION",
-                                 f"تتويج البطل - بعد {round_number} جولات", accent="#ffca60").convert("RGBA")
-    draw_radial_glow(image, (width // 2, 315), 300, color="#ffb72e", max_alpha=96, blur=24)
-    draw = ImageDraw.Draw(image)
-    cx, cy = width // 2, 315
-    # Draw the rays on a separate layer and clip them to the inner frame.
-    ray_layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    ray_draw = ImageDraw.Draw(ray_layer)
-    for i in range(32):
-        angle = math.tau * i / 32
-        ray_draw.line((cx, cy, cx + math.cos(angle) * 230, cy + math.sin(angle) * 200), fill=(255, 202, 96, 28), width=2)
-    ray_mask = Image.new("L", image.size, 0)
-    ImageDraw.Draw(ray_mask).rounded_rectangle((278, 183, 962, 682), radius=30, fill=255)
-    ray_layer.putalpha(Image.composite(ray_layer.getchannel("A"), Image.new("L", image.size, 0), ray_mask))
-    image.alpha_composite(ray_layer)
-    winner = players.get(int(winner_id))
-    name = winner.name if winner else "الفائز"
-    draw_glow_panel(image, (270, 175, 970, 690), fill=(10, 12, 28, 232), outline="#a87927", radius=34, glow="#ffca60", width=3)
-    draw = ImageDraw.Draw(image)
-    crown = [(cx-78, 180), (cx-52, 222), (cx-20, 164), (cx+8, 218), (cx+52, 173), (cx+78, 228), (cx-78, 228)]
-    draw.polygon(crown, fill="#d99a2b", outline="#fff0bd", width=4)
-    draw.line(crown + [crown[0]], fill="#fff0bd", width=3, joint="curve")
-    draw.rounded_rectangle((cx-79, 224, cx+79, 244), radius=6, fill="#a66a18", outline="#ffe4a0", width=3)
-    for px, py in [(cx-52, 208), (cx-20, 178), (cx+8, 208), (cx+52, 190)]:
-        draw.ellipse((px-6, py-6, px+6, py+6), fill="#f5fbff", outline="#fff0bd", width=2)
-    avatar = (avatars or {}).get(int(winner_id))
-    avatar_size, ax, ay = 176, cx-88, 265
-    halo = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    ImageDraw.Draw(halo).ellipse((ax-25, ay-25, ax+avatar_size+25, ay+avatar_size+25), fill=(255, 178, 35, 90))
-    image.alpha_composite(halo.filter(ImageFilter.GaussianBlur(28)))
-    draw = ImageDraw.Draw(image)
-    draw.ellipse((ax-13, ay-13, ax+avatar_size+13, ay+avatar_size+13), outline="#ffca60", width=8)
-    draw.ellipse((ax-4, ay-4, ax+avatar_size+4, ay+avatar_size+4), outline="#fff0bd", width=3)
-    if avatar is not None:
-        draw_status_avatar(image, avatar, (ax, ay), avatar_size, status="winner")
-    else:
-        draw.ellipse((ax, ay, ax+avatar_size, ay+avatar_size), fill="#282044", outline="#ffca60", width=4)
-        draw_arabic_text(draw, (cx, ay+avatar_size//2), name[:1], font=_font(64, True), fill=WHITE, anchor="mm")
-    draw = ImageDraw.Draw(image)
-    draw_arabic_text(draw, (cx, 490), name[:28], font=_font(38, True), fill=WHITE, anchor="mm")
-    draw.rounded_rectangle((cx-140, 522, cx+140, 568), radius=20, fill=(76, 47, 12, 245), outline="#ffca60", width=2)
-    draw_arabic_text(draw, (cx, 545), "ملك الساحة", font=_font(23, True), fill="#ffdf8b", anchor="mm")
-    for index, (label, value) in enumerate([("الجولات", str(round_number)), ("الناجون", "01"), ("اللقب", "CHAMPION")]):
-        x = 335 + index * 195
-        draw.rounded_rectangle((x, 605, x+180, 655), radius=14, fill=(24, 25, 48, 245), outline="#9a722e", width=2)
-        draw_arabic_text(draw, (x+90, 620), value, font=_font(16, True), fill=CYAN, anchor="mm")
-        draw_arabic_text(draw, (x+90, 641), label, font=_font(13, True), fill=MUTED, anchor="mm")
-    return image
+    from prime_games.eclipse_phase4 import royal_victory
+    return royal_victory(players,winner_id,round_number,avatars)
 
 
-def render_roulette_board(
-    players: dict[int, RoyalePlayer],
-    *,
-    alive_ids: Iterable[int],
-    round_number: int,
-    target_id: int | None = None,
-    spin_angle: float = 0.0,
-    event_text: str | None = None,
-    avatars: dict[int, Image.Image] | None = None,
-    obscure_wheel: bool = False,
-    winner_id: int | None = None,
-) -> Image.Image:
-    """Draw the wheel and a readable alive/eliminated status panel with Pillow."""
-    alive = set(int(v) for v in alive_ids)
-    all_players = list(players.values())
-    living = [p for p in all_players if p.user_id in alive]
-    width, height = 1240, 760
-    image = create_luxury_canvas(
-        width, height, "روليت الملوك | ROULETTE ROYALE",
-        f"الجولة {round_number} - آخر لاعب يبقى هو الملك", accent=PURPLE,
-    ).convert("RGBA")
-    draw = ImageDraw.Draw(image)
-    cx, cy, radius = 385, 430, 260
-    wheel_halo = Image.new("RGBA", image.size, (0, 0, 0, 0))
-    ImageDraw.Draw(wheel_halo).ellipse(
-        (cx-radius-13, cy-radius-13, cx+radius+13, cy+radius+13),
-        outline="#36e0d0", width=12,
-    )
-    image.alpha_composite(wheel_halo.filter(ImageFilter.GaussianBlur(18)))
-    draw = ImageDraw.Draw(image)
-    draw.ellipse((cx-radius-10, cy-radius-10, cx+radius+10, cy+radius+10),
-                 fill="#080a12", outline="#f7c76a", width=5)
-    if living:
-        step = 360.0 / len(living)
-        # Draw slices using a stable start angle; the needle's angle determines the stop.
-        for index, player in enumerate(living):
-            start = -90 + spin_angle + index * step
-            end = start + step
-            color = WHEEL_COLORS[index % len(WHEEL_COLORS)]
-            draw.pieslice((cx-radius, cy-radius, cx+radius, cy+radius),
-                          start=start, end=end, fill=color, outline="#f4f6ff", width=2)
-            mid = math.radians((start + end) / 2)
-            tx = cx + math.cos(mid) * radius * 0.67
-            ty = cy + math.sin(mid) * radius * 0.67
-            avatar = (avatars or {}).get(player.user_id)
-            if avatar and not obscure_wheel:
-                size = 52
-                avatar_status = (
-                    "target" if player.user_id == target_id else
-                    "shield" if player.shield else "alive"
-                )
-                draw_status_avatar(
-                    image, avatar, (int(tx-size/2), int(ty-size/2)), size,
-                    status=avatar_status,
-                )
-                draw = ImageDraw.Draw(image)
-            if not obscure_wheel:
-                label = player.name[:12]
-                draw_arabic_text(draw, (int(cx + math.cos(mid) * radius * 0.43),
-                                        int(cy + math.sin(mid) * radius * 0.43)),
-                                 label, font=_font(13, True), fill=WHITE, anchor="mm")
-        draw.ellipse((cx-58, cy-58, cx+58, cy+58), fill="#0b1020", outline=WHITE, width=3)
-        draw_arabic_text(draw, (cx, cy-5), "ROYALE", font=_font(18, True), fill=CYAN, anchor="mm")
-        # Gold needle with a soft halo, aligned to the wheel's selected sector.
-        needle_glow = Image.new("RGBA", image.size, (0, 0, 0, 0))
-        ImageDraw.Draw(needle_glow).polygon(
-            [(cx, cy-radius-32), (cx-22, cy-radius+10), (cx+22, cy-radius+10)],
-            fill=(255, 202, 96, 210),
-        )
-        image.alpha_composite(needle_glow.filter(ImageFilter.GaussianBlur(9)))
-        draw = ImageDraw.Draw(image)
-        draw.polygon([(cx, cy-radius-32), (cx-22, cy-radius+10), (cx+22, cy-radius+10)],
-                     fill="#ffca60", outline="#fff0bd")
-        draw.ellipse((cx-8, cy-radius-25, cx+8, cy-radius-9), fill=WHITE)
-    else:
-        draw_arabic_text(draw, (cx, cy), "لا يوجد لاعبون", font=_font(22, True), fill=WHITE, anchor="mm")
-
-    # Side panel lists every participant, with dead players greyed out.
-    panel_x, panel_y, panel_w = 720, 150, 460
-    draw_glow_panel(
-        image, (panel_x, panel_y, panel_x + panel_w, 685),
-        fill=(11, 16, 34, 245), outline=PANEL_EDGE, radius=22, glow=PURPLE, width=2,
-    )
-    draw = ImageDraw.Draw(image)
-    draw_arabic_text(draw, (panel_x+panel_w-24, panel_y+25),
-                     f"الأحياء: {len(living)} / {len(all_players)}", font=_font(22, True),
-                     fill=GREEN, anchor="ra")
-    for index, player in enumerate(all_players):
-        y = panel_y + 72 + index * 43
-        is_alive = player.alive
-        is_target = player.user_id == target_id
-        bg = "#2b1b35" if is_target else ("#132a25" if is_alive else "#252936")
-        fg = "#a1a1aa" if not is_alive else (RED if is_target else WHITE)
-        draw.rounded_rectangle((panel_x+16, y-12, panel_x+panel_w-16, y+27),
-                               radius=9, fill=bg, outline=RED if is_target else PANEL_EDGE, width=2 if is_target else 1)
-        avatar = (avatars or {}).get(player.user_id)
-        if avatar:
-            avatar_status = (
-                "eliminated" if not is_alive else
-                "target" if is_target else
-                "shield" if player.shield else "alive"
-            )
-            draw_status_avatar(
-                image, avatar, (panel_x+24, y-8), 30, status=avatar_status,
-            )
-            draw = ImageDraw.Draw(image)
-        status = ("مقصى" if not is_alive else
-                  "الملك" if player.user_id == winner_id else
-                  "صاحب الدور" if is_target else
-                  "مدرع" if player.shield else "في الساحة")
-        pill_colors = {"مقصى": "#3b4050", "الملك": "#5a3b12",
-                       "صاحب الدور": "#5b3510", "مدرع": "#123e48", "في الساحة": "#12382d"}
-        pill_edges = {"مقصى": "#737b91", "الملك": "#ffca60",
-                      "صاحب الدور": "#ffd166", "مدرع": CYAN, "في الساحة": GREEN}
-        pill_box = (panel_x + panel_w - 150, y - 7, panel_x + panel_w - 22, y + 22)
-        draw.rounded_rectangle(pill_box, radius=9, fill=pill_colors[status],
-                               outline=pill_edges[status], width=1)
-        draw_arabic_text(draw, ((pill_box[0]+pill_box[2])//2, y+7), status,
-                         font=_font(12, True), fill=WHITE if is_alive else "#c2c6d0", anchor="mm")
-        if player.shield and is_alive:
-            sx, sy = panel_x + panel_w - 170, y + 7
-            draw.polygon([(sx, sy-10), (sx+9, sy-6), (sx+8, sy+4),
-                          (sx, sy+11), (sx-8, sy+4), (sx-9, sy-6)],
-                         fill=CYAN, outline="#e0fbff")
-        name_limit = 18
-        draw_arabic_text(draw, (panel_x+68, y+6), player.name[:name_limit],
-                         font=_font(15, True), fill=fg, anchor="lm")
-    if event_text:
-        draw.rounded_rectangle((52, 680, 680, 720), radius=12, fill="#321a39", outline=PURPLE, width=2)
-        draw_arabic_text(draw, (366, 700), event_text[:75], font=_font(15, True),
-                         fill="#f5d0fe", anchor="mm")
-    if obscure_wheel:
-        draw.rounded_rectangle((cx-radius+35, cy-radius+105, cx+radius-35, cy+radius-105),
-                               radius=20, fill="#111827", outline=PURPLE, width=4)
-        draw_arabic_text(draw, (cx, cy), "العاصفة العمياء\nتفاصيل العجلة مخفية",
-                         font=_font(21, True), fill=WHITE, anchor="mm")
-    if target_id is not None:
-        target = players.get(target_id)
-        if target:
-            draw.rounded_rectangle((55, 155, 680, 205), radius=12, fill="#20152d", outline=PURPLE, width=2)
-            draw_arabic_text(draw, (367, 180), f"المستهدف: {target.name[:28]}",
-                             font=_font(19, True), fill=WHITE, anchor="mm")
-    return image
-
+def render_roulette_board(players: dict[int,RoyalePlayer], *, alive_ids: Iterable[int], round_number: int,
+                          target_id: int | None = None, spin_angle: float = 0.0, event_text: str | None = None,
+                          avatars: dict[int,Image.Image] | None = None, obscure_wheel: bool = False,
+                          winner_id: int | None = None) -> Image.Image:
+    from prime_games.eclipse_phase4 import roulette,royal_victory
+    if winner_id is not None:
+        return royal_victory(players,winner_id,round_number,avatars)
+    return roulette(players,alive_ids=alive_ids,round_number=round_number,target_id=target_id,
+                    spin_angle=spin_angle,event_text=event_text,avatars=avatars,obscure_wheel=obscure_wheel)
 
 class RoyaleTurnView(discord.ui.View):
     """The active target's private action controls for the current 15-second turn."""
 
     def __init__(self, game: "RouletteRoyaleGame", target_id: int) -> None:
-        super().__init__(timeout=TURN_SECONDS)
+        super().__init__(timeout=rule_setting(game,'turn_seconds',TURN_SECONDS))
         self.game = game
         self.target_id = int(target_id)
         self.action = "eliminate"
@@ -322,7 +142,7 @@ class RoyaleTurnView(discord.ui.View):
             if value == "none":
                 await interaction.response.send_message("لا يوجد هدف متاح.", ephemeral=True)
                 return
-            if self.action not in {"eliminate", "gamble", "breaker"}:
+            if self.action not in {"eliminate", "gamble", "breaker", "chain"}:
                 await interaction.response.send_message("اختر مهارة تتطلب هدفًا أولًا.", ephemeral=True)
                 return
             chosen = self.game.players[int(value)]
@@ -349,10 +169,12 @@ class RoyaleTurnView(discord.ui.View):
             ("gamble", "مقامرة 50/50", discord.ButtonStyle.primary),
             ("breaker", "كاسر الدروع", discord.ButtonStyle.danger),
             ("pass", "تمرير العجلة", discord.ButtonStyle.secondary),
+            ("chain", "ربط المصير", discord.ButtonStyle.secondary),
+            ("reverse", "انعكاس الحظ", discord.ButtonStyle.danger),
         ]
         for index, (skill, label, style) in enumerate(specs):
             button = discord.ui.Button(label=label, style=style, row=1 + index // 3)
-            button.disabled = skill in self.game.players[self.target_id].used_skills
+            button.disabled = skill in self.game.players[self.target_id].used_skills or (skill == "chain" and (len(self.game.alive_ids) < 3 or bool(getattr(self.game, "_fate_pair", None))))
             button.callback = self._make_skill_callback(skill)
             self.add_item(button)
         confirm = discord.ui.Button(label="تأكيد القرار", emoji="⚔️", style=discord.ButtonStyle.danger, row=3)
@@ -405,8 +227,14 @@ class RoyaleTurnView(discord.ui.View):
                 await interaction.response.send_message("تمرير العجلة وإعادة تدويرها الآن.", ephemeral=True)
                 await self.game.resolve_turn(self.target_id, action="pass")
                 return
+            if skill == "chain" and (len(self.game.alive_ids) < 3 or getattr(self.game, "_fate_pair", None)):
+                await interaction.response.send_message("ربط المصير غير متاح الآن.", ephemeral=True)
+                return
             self.action = skill
             self.choice_id = None
+            if skill == "reverse":
+                await interaction.response.send_message("أكد انعكاس الحظ: فرصة لاستهداف خصمين عشوائيين أو خسارة دورك.", ephemeral=True)
+                return
             select = next((item for item in self.children if isinstance(item, discord.ui.Select)), None)
             if select is not None:
                 candidates = [p for p in self.game.players.values() if p.alive and p.user_id != self.target_id
@@ -421,7 +249,7 @@ class RoyaleTurnView(discord.ui.View):
     async def _confirm(self, interaction: discord.Interaction) -> None:
         if not await self._authorize(interaction):
             return
-        if self.action in {"eliminate", "gamble", "breaker"} and self.choice_id is None:
+        if self.action in {"eliminate", "gamble", "breaker", "chain"} and self.choice_id is None:
             await interaction.response.send_message("اختر هدفًا من القائمة أولًا.", ephemeral=True)
             return
         if not self._claim_decision():
@@ -488,6 +316,7 @@ class RouletteRoyaleGame:
             else:
                 self.avatars[result[0]] = result[1]
 
+    @studio_method
     def _render(self, target_id: int | None = None, angle: float = 0, obscure: bool = False) -> discord.File:
         if self.finished and len(self.alive_ids) == 1:
             image = render_royale_victory(
@@ -499,7 +328,8 @@ class RouletteRoyaleGame:
                 target_id=target_id, spin_angle=angle, event_text=self.event_text,
                 avatars=self.avatars, obscure_wheel=obscure,
             )
-        return image_to_file(image, "prime-roulette-royale.png")
+        from prime_games.eclipse_multiplayer import frame_file
+        return frame_file(image,"prime-roulette-royale.png",victory=self.finished and len(self.alive_ids)==1)
 
     def _embed(self, text: str) -> discord.Embed:
         alive = [f"<@{uid}>" for uid in self.alive_ids]
@@ -511,7 +341,7 @@ class RouletteRoyaleGame:
         embed.add_field(name="الجولة", value=str(max(1, self.round_number)), inline=True)
         if self.event_text:
             embed.add_field(name="حدث العالم", value=self.event_text[:1024], inline=True)
-        embed.set_footer(text="PRIME • Roulette Royale • القرار خلال 15 ثانية")
+        embed.set_footer(text="PRIME • Roulette Royale • مدة القرار قابلة للتخصيص")
         return embed
 
     async def _update_board(self, text: str, *, target_id: int | None = None,
@@ -519,9 +349,11 @@ class RouletteRoyaleGame:
                             view: discord.ui.View | None = None) -> None:
         if self.message is None:
             return
-        file = self._render(target_id, angle, obscure)
+        file = await asyncio.to_thread(self._render,target_id,angle,obscure)
+        embed=self._embed(text)
+        embed.set_image(url=f"attachment://{file.filename}")
         try:
-            await self.message.edit(content=None, embed=self._embed(text),
+            await self.message.edit(content=None, embed=embed,
                                     attachments=[file], view=view)
         except discord.HTTPException:
             logger.exception("Could not update Roulette Royale board")
@@ -549,7 +381,7 @@ class RouletteRoyaleGame:
             angle = start_angle * (1.0 - eased) + final_angle * eased
             await self._update_board("تدور العجلة... لحظات ويُكشف المستهدف!", angle=angle)
             await asyncio.sleep(SPIN_FRAME_DELAY)
-        await self._update_board(f"توقفت العجلة على <@{target_id}>!", target_id=target_id)
+        await self._update_board(f"توقفت العجلة على {actor_label(target_id)}!", target_id=target_id)
 
     async def _reroll_target(self, target_id: int) -> None:
         if self.finished or target_id not in self.alive_ids:
@@ -558,10 +390,10 @@ class RouletteRoyaleGame:
         self.current_target = target_id
         view = RoyaleTurnView(self, target_id)
         self._turn_view = view
-        await self._update_board(f"الدور ينتقل إلى <@{target_id}>! أمامك {TURN_SECONDS} ثانية.",
+        await self._update_board(f"الدور ينتقل إلى {actor_label(target_id)}! أمامك {rule_setting(self,'turn_seconds',TURN_SECONDS)} ثانية.",
                                  target_id=target_id, view=view)
         try:
-            await asyncio.wait_for(self._wait_until_turn_resolved(view), timeout=TURN_SECONDS + 1)
+            await asyncio.wait_for(self._wait_until_turn_resolved(view), timeout=rule_setting(self,'turn_seconds',TURN_SECONDS) + 1)
         except asyncio.TimeoutError:
             # Watchdog fallback; the View timeout normally claims the turn at 15 seconds.
             if view._claim_decision():
@@ -590,13 +422,13 @@ class RouletteRoyaleGame:
                 view = RoyaleTurnView(self, target_id)
                 self._turn_view = view
                 await self._update_board(
-                    f"دور <@{target_id}>! أمامك **{TURN_SECONDS} ثانية** لاختيار قرارك. "
+                    f"دور {actor_label(target_id)}! أمامك **{rule_setting(self,'turn_seconds',TURN_SECONDS)} ثانية** لاختيار قرارك. "
                     "عدم اتخاذ قرار يعني الطرد تلقائيًا.",
                     target_id=target_id, view=view,
                 )
                 # Wait for the view's timeout or for a callback to resolve the turn.
                 try:
-                    await asyncio.wait_for(self._wait_until_turn_resolved(view), timeout=TURN_SECONDS + 1)
+                    await asyncio.wait_for(self._wait_until_turn_resolved(view), timeout=rule_setting(self,'turn_seconds',TURN_SECONDS) + 1)
                 except asyncio.TimeoutError:
                     if view._claim_decision():
                         await self.resolve_turn(target_id, action="timeout")
@@ -623,6 +455,18 @@ class RouletteRoyaleGame:
                 await self.cog._release_game(self)
 
     async def _wait_until_turn_resolved(self, view: RoyaleTurnView) -> None:
+        player=self.players[view.target_id]
+        if is_ai(player.member):
+            await asyncio.sleep(min(response_delay(player.member),rule_setting(self,"turn_seconds",TURN_SECONDS)/2))
+            if not view._claim_decision():return
+            opponents=[uid for uid in self.alive_ids if uid!=view.target_id]
+            shields=[uid for uid in opponents if self.players[uid].shield]
+            allowed=[a for a in ("eliminate","gamble","reverse","pass","shield","breaker") if a not in player.used_skills and (a!="breaker" or shields) and (a!="shield" or not player.shield)]
+            preferred="breaker" if shields and "breaker" in allowed else "shield" if player.member.style=="cautious" and "shield" in allowed else "eliminate"
+            action=choose(player.member,allowed,preferred=preferred) or "timeout"
+            if action=="shield":player.shield=True;player.used_skills.add("shield")
+            await self.resolve_turn(view.target_id,action=action,choice_id=random.choice(shields if action=="breaker" else opponents) if opponents else None)
+            return
         while not view.resolved and not self.finished:
             await asyncio.sleep(0.1)
 
@@ -638,15 +482,15 @@ class RouletteRoyaleGame:
             message = ""
             if action == "timeout":
                 eliminated, broken = apply_eliminations(self.players, [target_id])
-                message = f"⏰ انتهى الوقت! {'انكسر الدرع وأنقذ' if broken else 'تم طرد'} <@{target_id}>."
+                message = f"⏰ انتهى الوقت! {'انكسر الدرع وأنقذ' if broken else 'تم طرد'} {actor_label(target_id)}."
             elif action == "shield":
-                message = f"🛡️ <@{target_id}> فعّل الدرع، وسيصد محاولة طرد واحدة في الجولة القادمة."
+                message = f"🛡️ {actor_label(target_id)} فعّل الدرع، وسيصد محاولة طرد واحدة في الجولة القادمة."
             elif action == "pass":
                 actor.used_skills.add("pass")
                 candidates = [uid for uid in self.alive_ids if uid != target_id]
                 if candidates:
                     self._pending_pass_target = random.choice(candidates)
-                    message = f"تم تمرير العجلة؛ الدور ينتقل إلى <@{self._pending_pass_target}>."
+                    message = f"تم تمرير العجلة؛ الدور ينتقل إلى {actor_label(self._pending_pass_target)}."
                 else:
                     message = "لا يوجد لاعب آخر لإعادة تدوير العجلة."
             elif action == "eliminate":
@@ -656,7 +500,7 @@ class RouletteRoyaleGame:
                 else:
                     actor.used_skills.add("eliminate")
                     eliminated, broken = apply_eliminations(self.players, [choice_id])
-                    message = f"<@{target_id}> اختار إقصاء <@{choice_id}>."
+                    message = f"{actor_label(target_id)} اختار إقصاء {actor_label(choice_id)}."
             elif action == "breaker":
                 if choice_id is None or choice_id not in self.players or not self.players[choice_id].alive or not self.players[choice_id].shield:
                     eliminated, broken = apply_eliminations(self.players, [target_id])
@@ -666,7 +510,7 @@ class RouletteRoyaleGame:
                     self.players[choice_id].shield = False
                     self.players[choice_id].alive = False
                     eliminated = [choice_id]
-                    message = f"كاسر الدروع اخترق درع <@{choice_id}> وأقصاه."
+                    message = f"كاسر الدروع اخترق درع {actor_label(choice_id)} وأقصاه."
             elif action == "gamble":
                 if choice_id is None or choice_id not in self.players or not self.players[choice_id].alive or choice_id == target_id:
                     eliminated, broken = apply_eliminations(self.players, [target_id])
@@ -676,19 +520,20 @@ class RouletteRoyaleGame:
                     if random.random() < 0.5:
                         eliminated, broken = apply_eliminations(self.players, [choice_id])
                         actor.shield = True
-                        message = f"نجحت المقامرة: أُقصي <@{choice_id}> وحصلت على درع."
+                        message = f"نجحت المقامرة: أُقصي {actor_label(choice_id)} وحصلت على درع."
                     else:
                         eliminated, broken = apply_eliminations(self.players, [target_id])
-                        message = f"فشلت المقامرة؛ أُقصي <@{target_id}>."
+                        message = f"فشلت المقامرة؛ أُقصي {actor_label(target_id)}."
             elif action == "chain":
-                if choice_id is None or choice_id not in self.players or not self.players[choice_id].alive or choice_id == target_id:
+                if len(self.alive_ids) < 3 or getattr(self, "_fate_pair", None) or choice_id is None or choice_id not in self.players or not self.players[choice_id].alive or choice_id == target_id:
                     message = "🔗 لم يعد هدف الربط متاحًا؛ لم تُستهلك المهارة."
                 else:
                     actor.used_skills.add("chain")
                     self.players[choice_id].used_skills.add("_fate_link")
                     actor.used_skills.add("_fate_link")
                     self._fate_pair = (target_id, choice_id)
-                    message = f"🔗 ارتبط مصير <@{target_id}> و<@{choice_id}> في الجولة القادمة."
+                    self._fate_round = self.round_number
+                    message = f"🔗 ارتبط مصير {actor_label(target_id)} و{actor_label(choice_id)} في الجولة القادمة."
             elif action == "reverse":
                 actor.used_skills.add("reverse")
                 if random.random() < 0.5:
@@ -700,19 +545,17 @@ class RouletteRoyaleGame:
                     )
                 else:
                     eliminated, broken = apply_eliminations(self.players, [target_id])
-                    message = f"💥 فشلت المقامرة! {'انكسر درعك' if broken else f'تم طرد <@{target_id}>'}."
+                    message = f"💥 فشلت المقامرة! {'انكسر درعك' if broken else f'تم طرد {actor_label(target_id)}'}."
             else:
                 logger.warning("Unknown Roulette Royale action: %s", action)
                 eliminated, broken = apply_eliminations(self.players, [target_id])
                 message = "⚠️ تعذر فهم القرار؛ تم تطبيق الطرد التلقائي."
             self._last_eliminated.extend(eliminated)
             self.alive_ids = [uid for uid in self.alive_ids if self.players[uid].alive]
-            if hasattr(self, "_fate_pair"):
-                first, second = self._fate_pair
-                if action != "chain" and self.round_number >= getattr(self, "_fate_round", self.round_number):
-                    # Fate pair is checked after a normal resolution below.
-                    pass
-            self._apply_fate_link(message_parts=None)
+            link_messages: list[str] = []
+            self._apply_fate_link(message_parts=link_messages)
+            if link_messages:
+                message += "\n" + "\n".join(link_messages)
             self._turn_view = None
             self._last_message_text = message
         await self._update_board(message, target_id=target_id)
@@ -732,8 +575,8 @@ class RouletteRoyaleGame:
         first, second = pair
         first_alive = self.players[first].alive
         second_alive = self.players[second].alive
-        if first_alive != second_alive:
-            victim = second if first_alive else first
+        if first_alive != second_alive and len(self.alive_ids) > 1:
+            victim = first if first_alive else second
             self.players[victim].alive = False
             if victim in self.alive_ids:
                 self.alive_ids.remove(victim)
@@ -742,6 +585,8 @@ class RouletteRoyaleGame:
                 message_parts.append(f"🔗 انكسر رباط المصير وأُخرج <@{victim}>.")
         # Fate-link is explicitly for the next round only, whether or not it
         # triggered, so it cannot unexpectedly eliminate someone later.
+        self.players[first].used_skills.discard("_fate_link")
+        self.players[second].used_skills.discard("_fate_link")
         self._fate_pair = None
         self._fate_round = None
 
@@ -806,8 +651,16 @@ class RouletteRoyale(commands.Cog):
                           description="ابدأ لعبة روليت الملوك البصرية متعددة اللاعبين")
     @app_commands.guild_only()
     async def roulette_royale(self, interaction: discord.Interaction) -> None:
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        from prime_games.launch_context import LaunchContext
+        interaction=LaunchContext.from_origin(interaction)
+        if not await allowed(interaction,"roulette_royale"):
+            return
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message("هذه اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
+            await interaction.notify("هذه اللعبة متاحة داخل السيرفر فقط.")
             return
 
         async def on_start(start_interaction: discord.Interaction, members: list[discord.Member]) -> None:
@@ -823,14 +676,17 @@ class RouletteRoyale(commands.Cog):
                     )
                     return
                 game = RouletteRoyaleGame(self, members)
+                from prime_games.studio import profile as load_studio
+                game.studio_profile=await load_studio(guild_id,"roulette_royale")
                 game.guild_id = guild_id
                 self.active_games[guild_id] = game
             game_message = None
             try:
                 initial = game._render()
+                embed=game._embed("بدأت اللعبة!");embed.set_image(url=f"attachment://{initial.filename}")
                 try:
                     game_message = await start_interaction.followup.send(
-                        "👑 استعدوا لروليت الملوك!", embed=game._embed("بدأت اللعبة!"),
+                        "👑 استعدوا لروليت الملوك!", embed=embed,
                         file=initial, wait=True,
                     )
                 finally:
@@ -859,10 +715,7 @@ class RouletteRoyale(commands.Cog):
             on_start=on_start, min_players=MIN_PLAYERS, max_players=MAX_PLAYERS,
             timeout=300, avatar_session=getattr(self.bot, "session", None),
         )
-        await interaction.response.send_message(embed=lobby.lobby_embed(),
-                                                file=await lobby.render_lobby_file(), view=lobby)
-        lobby_message = await interaction.original_response()
-        await lobby.bind_message(lobby_message)
+        await publish_legacy_lobby(interaction,lobby,"roulette_royale")
 
 
 async def setup(bot: commands.Bot) -> None:

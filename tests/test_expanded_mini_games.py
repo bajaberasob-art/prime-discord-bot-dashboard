@@ -8,10 +8,10 @@ class ExpandedMiniGameTests(unittest.TestCase):
     def setUp(self):
         self.players = [1101, 2202]
 
-    def test_registry_exposes_all_four_playable_games(self):
+    def test_registry_exposes_all_eleven_playable_games(self):
         self.assertEqual(
             {game.key for game in registry.all()},
-            {"xo", "connect4", "rps", "quiz", "memory", "dice", "word"},
+            {"xo", "connect4", "rps", "quiz", "memory", "dice", "word", "crystal", "math", "sequence", "color"},
         )
         self.assertEqual(registry.get("xo").reward_coins, 25)
         self.assertEqual(registry.get("connect4").reward_coins, 20)
@@ -20,6 +20,8 @@ class ExpandedMiniGameTests(unittest.TestCase):
         self.assertEqual(registry.get("memory").reward_coins, 20)
         self.assertEqual(registry.get("dice").reward_coins, 15)
         self.assertEqual(registry.get("word").reward_coins, 15)
+        self.assertEqual(registry.get("crystal").reward_coins, 20)
+        self.assertEqual(registry.get("crystal").max_players, 6)
 
     def test_connect_four_finds_horizontal_winner(self):
         game = registry.get("connect4")

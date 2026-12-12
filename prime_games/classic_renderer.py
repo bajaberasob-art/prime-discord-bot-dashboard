@@ -34,7 +34,9 @@ async def render_classic_game(
 ) -> Image.Image:
     """Fetch player avatars concurrently and offload Pillow drawing from the event loop."""
     key = str(session.get("game_key") or "xo")
-    players = [int(value) for value in session.get("players") or []][:2]
+    players = [int(value) for value in session.get("players") or []]
+    if key not in {"crystal","math","sequence","color"}:
+        players = players[:2]
     names = [_player_name(guild, user_id) for user_id in players]
 
     async def load_avatar(user_id: int) -> Image.Image:
@@ -47,6 +49,15 @@ async def render_classic_game(
         )
 
     avatars = await asyncio.gather(*(load_avatar(user_id) for user_id in players))
+    if key in {"xo", "connect4", "memory", "dice", "rps", "quiz", "word"}:
+        from prime_games.eclipse_boards import RENDERERS
+        return await asyncio.to_thread(RENDERERS[key], session, names, avatars)
+    if key in {"math","sequence","color"}:
+        from prime_games.challenge_renderer import render_challenge
+        return await asyncio.to_thread(render_challenge,session,names,avatars)
+    if key == "crystal":
+        from prime_games.crystal_renderer import render_crystal_clash
+        return await asyncio.to_thread(render_crystal_clash, session, names, avatars)
     return await asyncio.to_thread(_render_classic_game_sync, session, names, avatars)
 
 
@@ -66,6 +77,9 @@ def _render_classic_game_sync(
               "word": "WORD VAULT BREAKER", "dice": "TACTICAL DICE DUEL",
               "rps": "TACTICAL ARENA DUEL", "quiz": "PRIME KNOWLEDGE ARENA",
               "connect4": "CONNECT FOUR POWER"}
+    if state.get("arena_v2"):
+        from prime_games.classic_v2 import TITLES
+        titles.update(TITLES)
     image = create_luxury_canvas(1200, 760, titles.get(key, "PRIME ARENA"),
                                  f"SESSION #{session.get('id', '?')}  •  {session.get('status', 'active').upper()}",
                                  accent=accent)
@@ -134,33 +148,35 @@ def _render_classic_game_sync(
         rolls = last.get("rolls") or state.get("round_rolls") or {}
         hp = state.get("hp") or {}
         for i, uid in enumerate(players):
-            value = max(0, min(3, int(hp.get(str(uid), 3))))
+            maximum = 4 if state.get("arena_v2") else 3
+            value = max(0, min(maximum, int(hp.get(str(uid), 3))))
             x1, x2 = (300, 500) if i == 0 else (700, 900)
             draw.rounded_rectangle((x1, 285, x2, 310), 10, fill="#252b42", outline=accent, width=2)
             if value:
-                draw.rounded_rectangle((x1 + 3, 288, x1 + 3 + int((x2-x1-6)*value/3), 307), 7, fill=GREEN if value > 1 else RED)
-            _text(draw, ((x1+x2)//2, 270), f"HP {value}/3", 18, WHITE, anchor="mm")
+                draw.rounded_rectangle((x1 + 3, 288, x1 + 3 + int((x2-x1-6)*value/maximum), 307), 7, fill=GREEN if value > 1 else RED)
+            _text(draw, ((x1+x2)//2, 270), f"HP {value}/{maximum}", 18, WHITE, anchor="mm")
         _text(draw, (600, 340), "VS", 60, RED, anchor="mm", bold=True)
         for i, uid in enumerate(players):
             roll = rolls.get(str(uid), "—")
             x = 390 if i == 0 else 810
             _text(draw, (x, 425), f"🎲  {roll}", 48, CYAN if i == 0 else RED, anchor="mm", bold=True)
-        _text(draw, (600, 530), f"ROUND {int(state.get('round') or 1)} • THREE-HEART DUEL", 25, WHITE, anchor="mm")
+        _text(draw, (600, 530), f"ROUND {int(state.get('round') or 1)} • TACTICAL DUEL", 25, WHITE, anchor="mm")
         _text(draw, (600, 585), "ROLL • READ • OUTPLAY", 18, MUTED, anchor="mm")
     elif key == "rps":
-        choices = state.get("choices") or {}
-        if str(session.get("status") or "").lower() != "active" and not choices:
+        choices = {}
+        if str(session.get("status") or "").lower() != "active":
             choices = (state.get("last_round") or {}).get("choices") or {}
         hp = state.get("hp") or {}
         for i, uid in enumerate(players):
-            value = max(0, min(3, int(hp.get(str(uid), 3))))
+            maximum = 4 if state.get("arena_v2") else 3
+            value = max(0, min(maximum, int(hp.get(str(uid), 3))))
             x1, x2 = (300, 500) if i == 0 else (700, 900)
             draw.rounded_rectangle((x1, 285, x2, 310), 10, fill="#252b42", outline=accent, width=2)
             if value:
-                draw.rounded_rectangle((x1 + 3, 288, x1 + 3 + int((x2-x1-6)*value/3), 307), 7, fill=GREEN if value > 1 else RED)
-            _text(draw, ((x1+x2)//2, 270), f"HP {value}/3", 18, WHITE, anchor="mm")
+                draw.rounded_rectangle((x1 + 3, 288, x1 + 3 + int((x2-x1-6)*value/maximum), 307), 7, fill=GREEN if value > 1 else RED)
+            _text(draw, ((x1+x2)//2, 270), f"HP {value}/{maximum}", 18, WHITE, anchor="mm")
         _text(draw, (600, 340), "VS", 64, RED, anchor="mm", bold=True)
-        labels = {"rock": "ROCK", "paper": "PAPER", "scissors": "SCISSORS"}
+        labels = {"rock": "ROCK", "paper": "PAPER", "scissors": "SCISSORS", "lizard": "LIZARD", "spock": "SPOCK"}
         for i, uid in enumerate(players):
             x = 390 if i == 0 else 810
             choice = labels.get(str(choices.get(str(uid), "")), "SEALED")
@@ -174,13 +190,19 @@ def _render_classic_game_sync(
             _text(draw, (600, 300), f"QUESTION {idx+1}/{len(questions)}", 24, accent, anchor="mm")
             _text(draw, (600, 355), str(q.get("question", ""))[:80], 25, WHITE, anchor="mm")
             for i, option in enumerate(q.get("options") or []):
-                _text(draw, (600, 430 + i * 46), f"{i+1}. {option}", 22, WHITE, anchor="mm")
+                removed = i in state.get("removed_options", {}).get(str(idx), [])
+                _text(draw, (600, 430 + i * 46), f"{i+1}. {option}" if not removed else f"{i+1}. —", 22, MUTED if removed else WHITE, anchor="mm")
     elif key == "connect4":
         board = list(state.get("board") or [None] * 42)
         for i, mark in enumerate(board):
             x, y = 390 + (i % 7) * 60, 260 + (i // 7) * 54
             color = "#ff5b83" if mark == "R" else "#ffd166" if mark == "Y" else "#30364d"
-            draw.ellipse((x, y, x + 42, y + 42), fill=color, outline=accent, width=2)
+            won = i in state.get("winning_line", [])
+            draw.ellipse((x, y, x + 42, y + 42), fill=color, outline=GREEN if won else accent, width=5 if won else 2)
+        if state.get("arena_v2"):
+            _text(draw, (600, 225), "GRAVITY UP" if state.get("gravity") == "up" else "GRAVITY DOWN", 22, accent, anchor="mm")
+    if state.get("arena_event"):
+        _text(draw, (600, 635), state["arena_event"], 18, GREEN, anchor="mm")
     status = str(session.get("status") or "active").upper()
     winner = session.get("winner_id")
     if status == "FINISHED" and winner is None:

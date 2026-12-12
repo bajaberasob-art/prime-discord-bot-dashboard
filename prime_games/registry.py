@@ -70,6 +70,9 @@ def _reduce_xo_action(
     actor_id: int,
     action: dict[str, Any],
 ) -> GameTransition:
+    if state.get("xo_mode"):
+        from prime_games.xo_tactical import reduce_action
+        return reduce_action(state, players, actor_id, action)
     board = list(state.get("board") or [])
     if len(board) != 9:
         raise ValueError("invalid_game_state")
@@ -562,6 +565,17 @@ def _reduce_word_action(state: dict[str, Any], players: list[int], actor_id: int
 
 
 
+def _arena_reducer(key, legacy):
+    def reduce(state, players, actor, action):
+        from prime_games.studio_rules import check_action
+        check_action(state,action)
+        if state.get("arena_v2"):
+            from prime_games.classic_v2 import reduce_v2
+            return reduce_v2(key, state, players, actor, action, legacy)
+        return legacy(state, players, actor, action)
+    return reduce
+
+
 registry = GameRegistry()
 registry.register(GameDefinition(
     key="xo", name="XO · تيك تاك تو", min_players=2, max_players=2,
@@ -569,25 +583,45 @@ registry.register(GameDefinition(
 ))
 registry.register(GameDefinition(
     key="connect4", name="أربعة على التوالي", min_players=2, max_players=2,
-    reward_coins=20, initial_state=_initial_connect4_state, reduce_action=_reduce_connect4_action,
+    reward_coins=20, initial_state=_initial_connect4_state, reduce_action=_arena_reducer("connect4", _reduce_connect4_action),
 ))
 registry.register(GameDefinition(
     key="rps", name="حجر ورقة مقص", min_players=2, max_players=2,
-    reward_coins=10, initial_state=_initial_rps_state, reduce_action=_reduce_rps_action,
+    reward_coins=10, initial_state=_initial_rps_state, reduce_action=_arena_reducer("rps", _reduce_rps_action),
 ))
 registry.register(GameDefinition(
     key="quiz", name="تحدّي المعلومات", min_players=2, max_players=2,
-    reward_coins=15, initial_state=_initial_quiz_state, reduce_action=_reduce_quiz_action,
+    reward_coins=15, initial_state=_initial_quiz_state, reduce_action=_arena_reducer("quiz", _reduce_quiz_action),
 ))
 registry.register(GameDefinition(
     key="memory", name="تحدّي الذاكرة", min_players=2, max_players=2,
-    reward_coins=20, initial_state=_initial_memory_state, reduce_action=_reduce_memory_action,
+    reward_coins=20, initial_state=_initial_memory_state, reduce_action=_arena_reducer("memory", _reduce_memory_action),
 ))
 registry.register(GameDefinition(
     key="dice", name="مبارزة النرد", min_players=2, max_players=2,
-    reward_coins=15, initial_state=_initial_dice_state, reduce_action=_reduce_dice_action,
+    reward_coins=15, initial_state=_initial_dice_state, reduce_action=_arena_reducer("dice", _reduce_dice_action),
 ))
 registry.register(GameDefinition(
     key="word", name="فكّ الكلمة", min_players=2, max_players=2,
-    reward_coins=15, initial_state=_initial_word_state, reduce_action=_reduce_word_action,
+    reward_coins=15, initial_state=_initial_word_state, reduce_action=_arena_reducer("word", _reduce_word_action),
 ))
+
+
+# Arcade expansion: standalone reducers share the existing persistence/wallet.
+from prime_games.crystal_clash import initial_state as _initial_crystal, reduce_action as _reduce_crystal
+
+registry.register(GameDefinition(
+    key="crystal", name="صراع الكريستال", min_players=2, max_players=6,
+    reward_coins=20, initial_state=_initial_crystal, reduce_action=_reduce_crystal,
+))
+
+
+# Skill challenge games use a common reducer, independent puzzle modules.
+from prime_games import math_duel, sequence_rush, color_cipher
+for _key,_name,_module in (
+    ("math","مبارزة الحساب",math_duel),
+    ("sequence","تحدي المتتاليات",sequence_rush),
+    ("color","شفرة الألوان",color_cipher),
+):
+    registry.register(GameDefinition(key=_key,name=_name,min_players=2,max_players=4,
+        reward_coins=10,initial_state=_module.initial_state,reduce_action=_module.reduce_action))

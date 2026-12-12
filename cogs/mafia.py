@@ -1,5 +1,8 @@
 """Mafia Royale — configurable social-deduction game for PRIME."""
 from __future__ import annotations
+from prime_games.computer_seats import is_ai,choose,response_delay,actor_label
+from prime_games.studio_rules import setting as rule_setting
+from prime_games.studio import profile_call
 
 import asyncio
 import logging
@@ -230,62 +233,14 @@ def check_victory(players: Sequence[MafiaPlayer]) -> str | None:
 
 
 def render_setup_board(settings: MafiaSettings, *, player_count: int, host_name: str = "المضيف") -> Image.Image:
-    image = create_luxury_canvas(1200, 850, "MAFIA ROYALE", "لوحة تخصيص الأدوار والقواعد", accent=PURPLE).convert("RGBA")
-    draw = ImageDraw.Draw(image)
-    draw_glow_panel(image, (45, 145, 1155, 785), fill=(12, 16, 29, 235), outline="#49376b", glow=PURPLE, radius=26)
-    draw = ImageDraw.Draw(image)
-    draw_arabic_text(draw, (1100, 105), f"المضيف: {host_name} • اللاعبون: {player_count}", font=_font(18, True), fill=CYAN, anchor="ra")
-    for index, role in enumerate(ROLE_ORDER):
-        col, row = index % 2, index // 2
-        x, y = 75 + col * 550, 170 + row * 99
-        active = role in settings.enabled_roles
-        color = GREEN if active else "#667085"
-        draw_glow_panel(image, (x, y, x + 510, y + 78), fill=(18, 26, 42, 225), outline=color, glow=color if active else "#29324a", radius=14, width=2)
-        draw = ImageDraw.Draw(image)
-        draw_arabic_text(draw, (x + 490, y + 23), ROLE_LABELS[role], font=_font(18, True), fill=WHITE if active else MUTED, anchor="ra")
-        draw_arabic_text(draw, (x + 490, y + 54), "مفعّل" if active else "معطّل", font=_font(13, True), fill=color, anchor="ra")
-    options = [
-        ("🌧️ الطقس الليلي", settings.night_weather),
-        ("📰 الأدلة الجنائية", settings.forensic_newspaper),
-        ("🎙️ الميوت التلقائي", settings.auto_mute),
-    ]
-    for index, (label, active) in enumerate(options):
-        x = 85 + index * 365
-        draw.rounded_rectangle((x, 700, x + 330, 750), radius=12, fill="#142536", outline=GREEN if active else "#667085", width=2)
-        draw_arabic_text(draw, (x + 165, 725), f"{label}: {'ON' if active else 'OFF'}", font=_font(14, True), fill=WHITE, anchor="mm")
-    return image
+    from prime_games.eclipse_phase4 import mafia_setup
+    return mafia_setup(settings,ROLE_ORDER,ROLE_LABELS,player_count,host_name)
 
 
 def render_mafia_board(players: Sequence[MafiaPlayer], *, phase: str, headline: str = "",
                        candidate_id: int | None = None, avatars: dict[int, Image.Image] | None = None) -> Image.Image:
-    titles = {"night": "الليل الدامس", "morning": "جريدة جريمة الفجر", "trial": "قفص الاتهام • ميزان العدالة", "reveal": "كشف الأقنعة"}
-    accent = RED if phase in {"night", "trial"} else CYAN
-    image = create_luxury_canvas(1200, 800, "MAFIA ROYALE", titles.get(phase, "MAFIA ROYALE"), accent=accent).convert("RGBA")
-    draw_radial_glow(image, (600, 370), 300, color=accent, max_alpha=45, blur=24)
-    draw = ImageDraw.Draw(image)
-    draw_glow_panel(image, (45, 155, 1155, 710), fill=(11, 15, 27, 235), outline=accent, glow=accent, radius=25)
-    draw = ImageDraw.Draw(image)
-    draw_arabic_text(draw, (600, 125), headline[:100], font=_font(22, True), fill=WHITE, anchor="mm")
-    avatars = avatars or {}
-    for index, player in enumerate(players):
-        col, row = index % 4, index // 4
-        x, y = 70 + col * 275, 190 + row * 145
-        alive_color = GREEN if player.alive else "#6b7280"
-        outline = RED if player.user_id == candidate_id else alive_color
-        draw.rounded_rectangle((x, y, x + 250, y + 122), radius=15, fill="#171d2d", outline=outline, width=3)
-        avatar = avatars.get(player.user_id)
-        if avatar is not None:
-            image.alpha_composite(avatar.convert("RGBA").resize((54, 54)), (x + 12, y + 20))
-        else:
-            draw.ellipse((x + 12, y + 20, x + 66, y + 74), fill="#29233f", outline=outline, width=2)
-        draw = ImageDraw.Draw(image)
-        draw_arabic_text(draw, (x + 78, y + 30), player.name[:17], font=_font(15, True), fill=WHITE if player.alive else MUTED)
-        draw_arabic_text(draw, (x + 78, y + 65), "على قيد الحياة" if player.alive else "ميت", font=_font(13), fill=alive_color)
-        if phase == "reveal":
-            draw_arabic_text(draw, (x + 125, y + 100), ROLE_LABELS[player.role], font=_font(13, True), fill=PURPLE, anchor="mm")
-    draw_arabic_text(draw, (600, 755), "PRIME • SOCIAL DEDUCTION", font=_font(13, True), fill=MUTED, anchor="mm")
-    return image
-
+    from prime_games.eclipse_phase4 import mafia
+    return mafia(players,phase=phase,headline=headline,candidate_id=candidate_id,avatars=avatars,labels=ROLE_LABELS)
 
 class MafiaSetupView(discord.ui.View):
     def __init__(self, game: "MafiaGame"):
@@ -299,7 +254,7 @@ class MafiaSetupView(discord.ui.View):
         return True
 
     async def _refresh(self, interaction: discord.Interaction) -> None:
-        image_file = image_to_file(render_setup_board(self.game.settings, player_count=len(self.game.members), host_name=self.game.host_name), "mafia-setup.png")
+        image_file = image_to_file(profile_call(getattr(self.game,'studio_profile',None),render_setup_board,self.game.settings, player_count=len(self.game.members), host_name=self.game.host_name), "mafia-setup.png")
         try:
             await interaction.response.edit_message(embed=self.game.setup_embed(), attachments=[image_file], view=self)
         finally:
@@ -399,7 +354,7 @@ class LastWillModal(discord.ui.Modal, title="وصية الموت • Last Will")
 
 class MafiaActionView(discord.ui.View):
     def __init__(self, game: "MafiaGame", *, phase: str, candidate_id: int | None = None):
-        super().__init__(timeout=TRIAL_SECONDS if phase == "trial" else 90)
+        super().__init__(timeout=rule_setting(game,"trial_seconds",TRIAL_SECONDS) if phase == "trial" else rule_setting(game,"night_seconds",90))
         self.game = game
         self.phase = phase
         self.candidate_id = candidate_id
@@ -409,6 +364,9 @@ class MafiaActionView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         player = self.game.by_id.get(int(interaction.user.id))
+        if self.is_finished() or self.game.finished:
+            await interaction.response.send_message("انتهت هذه المرحلة.", ephemeral=True)
+            return False
         if not player or not player.alive:
             await interaction.response.send_message("المشاركة متاحة للاعبين الأحياء فقط.", ephemeral=True)
             return False
@@ -445,6 +403,15 @@ class MafiaActionView(discord.ui.View):
     async def will_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.send_modal(LastWillModal(self.game, int(interaction.user.id)))
 
+    @discord.ui.button(label="ملفي السري", style=discord.ButtonStyle.secondary, row=2)
+    async def private_dossier(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        player = self.game.by_id[int(interaction.user.id)]
+        history = self.game.investigations.get(player.user_id, [])
+        text = f"دورك: **{ROLE_LABELS[player.role]}**\n{ROLE_DESCRIPTIONS[player.role]}"
+        if history:
+            text += "\n\nسجل التحقيقات:\n" + "\n".join(history[-8:])
+        await interaction.response.send_message(text[:1900], ephemeral=True)
+
     @discord.ui.button(label="🌙 اختر هدفًا", style=discord.ButtonStyle.primary, row=1)
     async def target_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if self.phase != "night":
@@ -455,6 +422,9 @@ class MafiaActionView(discord.ui.View):
             await interaction.response.send_message("لا يوجد هدف متاح.", ephemeral=True)
             return
         player = self.game.by_id[int(interaction.user.id)]
+        if player.role not in MAFIA_ROLES and player.role not in {"doctor", "detective", "vigilante", "veteran"}:
+            await interaction.response.send_message("دورك لا يملك إجراء ليليًا.", ephemeral=True)
+            return
         if player.role == "veteran":
             if player.veteran_alerts <= 0:
                 await interaction.response.send_message("استهلكت وضعيتي التأهب.", ephemeral=True)
@@ -487,7 +457,13 @@ class MafiaTargetSelect(discord.ui.Select):
         if int(interaction.user.id) != self.user_id:
             await interaction.response.send_message("هذه القائمة ليست لك.", ephemeral=True)
             return
-        self.action_view.actions[self.user_id] = int(self.values[0])
+        if not await self.action_view.interaction_check(interaction):
+            return
+        target = self.action_view.game.by_id.get(int(self.values[0]))
+        if not target or not target.alive:
+            await interaction.response.send_message("الهدف غير متاح.", ephemeral=True)
+            return
+        self.action_view.actions[self.user_id] = target.user_id
         await interaction.response.send_message("تم حفظ اختيارك سريًا.", ephemeral=True)
         self.action_view._event.set()
 
@@ -508,6 +484,7 @@ class MafiaGame:
         self.day_number = 0
         self.setup_view = MafiaSetupView(self)
         self.last_newspaper = ""
+        self.investigations: dict[int, list[str]] = {}
         self._lock = asyncio.Lock()
 
     def setup_embed(self) -> discord.Embed:
@@ -522,6 +499,7 @@ class MafiaGame:
         self.started = True
         # Secret role assignment is sent privately; members who block DMs can still play from the shared action UI.
         for player in self.players:
+            if is_ai(player.member):continue
             try:
                 awaitable = player.member.send(
                     f"🎭 دورك في Mafia Royale: **{ROLE_LABELS[player.role]}**\\n{ROLE_DESCRIPTIONS[player.role]}"
@@ -546,7 +524,7 @@ class MafiaGame:
                     await self._apply_voice_mutes(night=True)
                 view = MafiaActionView(self, phase="night")
                 if self.message:
-                    night_file = image_to_file(render_mafia_board(self.players, phase="night", headline="الليل الدامس", avatars=self.avatars), "mafia-night.png")
+                    night_file = image_to_file(profile_call(getattr(self,'studio_profile',None),render_mafia_board,self.players, phase="night", headline="الليل الدامس", avatars=self.avatars), "mafia-night.png")
                     try:
                         await self.message.edit(embed=discord.Embed(title=f"🌑 الليل الدامس — ليلة {self.day_number}", description="تتحرك المافيا في الظلام…", color=discord.Color.dark_purple()), attachments=[night_file], view=view)
                     finally:
@@ -559,7 +537,13 @@ class MafiaGame:
                         or (p.role == "veteran" and p.veteran_alerts > 0)
                     )
                 }
-                deadline = asyncio.get_running_loop().time() + 90
+                from prime_games.computer_seats import nomination
+                for p in living:
+                    if not is_ai(p.member) or p.user_id not in required:continue
+                    allies=[q.user_id for q in living if q.role in MAFIA_ROLES] if p.role in MAFIA_ROLES else []
+                    target=p.user_id if p.role in {"doctor","veteran"} else nomination(p.member,p.user_id,[q.user_id for q in living],allies)
+                    if target:view.actions[p.user_id]=target
+                deadline = asyncio.get_running_loop().time() + rule_setting(self,"night_seconds",90)
                 while not required.issubset(view.actions):
                     remaining = deadline - asyncio.get_running_loop().time()
                     if remaining <= 0:
@@ -569,7 +553,8 @@ class MafiaGame:
                         await asyncio.wait_for(view._event.wait(), timeout=remaining)
                     except asyncio.TimeoutError:
                         break
-                actions = view.actions
+                view.stop()
+                actions = dict(view.actions)
                 mafia_target = next((actions[p.user_id] for p in self.players if p.alive and p.role == "godfather" and p.user_id in actions), None)
                 if mafia_target is None:
                     mafia_target = next((actions[p.user_id] for p in self.players if p.alive and p.role in MAFIA_ROLES and p.user_id in actions), None)
@@ -597,8 +582,11 @@ class MafiaGame:
                         _, detective_id, verdict = event.split(":", 2)
                         detective = self.by_id.get(int(detective_id))
                         if detective:
+                            target = self.by_id.get(detective_target)
+                            label = target.name if target else "مشتبه به"
+                            self.investigations.setdefault(detective.user_id, []).append(f"ليلة {self.day_number}: {label} — " + ("يبدو من المافيا" if verdict == "mafia" else "يبدو بريئًا"))
                             try:
-                                await detective.member.send("🔍 نتيجة تحقيقك: " + ("المشتبه به يبدو من المافيا." if verdict == "mafia" else "المشتبه به يبدو بريئًا."))
+                                if not is_ai(detective.member):await detective.member.send("🔍 نتيجة تحقيقك: " + ("المشتبه به يبدو من المافيا." if verdict == "mafia" else "المشتبه به يبدو بريئًا."))
                             except (discord.HTTPException, AttributeError):
                                 logger.debug("Could not DM investigation result", exc_info=True)
                 dead = [p for p in self.players if p.user_id in result["deaths"]]
@@ -607,13 +595,13 @@ class MafiaGame:
                 weather = ("\n🌧️ الطقس الليلي: " + random.choice(["ضباب كثيف غطّى الأزقة.", "عاصفة أخفت الأصوات.", "ليلة هادئة على نحو مريب."])) if self.settings.night_weather else ""
                 self.last_newspaper = f"📰 **جريدة الفجر — اليوم {self.day_number}**\n" + ("لم تقع جريمة الليلة." if not dead else "الضحايا: " + "، ".join(p.name for p in dead)) + f"\n🔎 {clue}" + (f"\n{wills}" if wills else "") + weather
                 if self.message:
-                    f = image_to_file(render_mafia_board(self.players, phase="morning", headline=self.last_newspaper[:80], avatars=self.avatars), "mafia-morning.png")
+                    f = image_to_file(profile_call(getattr(self,'studio_profile',None),render_mafia_board,self.players, phase="morning", headline=self.last_newspaper[:80], avatars=self.avatars), "mafia-morning.png")
                     await self.message.edit(content=self.last_newspaper, attachments=[f], view=MafiaActionView(self, phase="day"))
                     f.close()
                 if self.settings.auto_mute:
                     await self._apply_voice_mutes(night=False)
                 for player in self.players:
-                    if player.alive and player.silenced:
+                    if player.alive and player.silenced and not is_ai(player.member):
                         try:
                             await player.member.timeout(timedelta(seconds=60), reason="Mafia Royale: Silencer role")
                         except (discord.Forbidden, discord.HTTPException, AttributeError):
@@ -626,8 +614,17 @@ class MafiaGame:
                 day_view = MafiaDayView(self)
                 if self.message:
                     await self.message.edit(content=self.last_newspaper + "\n\nرشّحوا المشتبه به عبر أزرار التصويت.", view=day_view)
+                bots=[p for p in self.players if p.alive and is_ai(p.member)]
+                if bots and self.message:
+                    statements={"cautious":"خلونا نراجع الأدلة قبل التصويت.","aggressive":"لازم نحسم الترشيح هذه الجولة.","strategic":"أفضل مقارنة الأدلة بالتصويت السابق.","random":"قد يكون التوقع الأول خاطئًا."}
+                    dialogue="\n".join(f"**{p.name}:** {statements[p.member.style]}" for p in bots[:3])
+                    await self.message.edit(content=self.last_newspaper+"\n\n💬 نقاش الكمبيوتر:\n"+dialogue+"\n\nرشّحوا المشتبه به.",view=day_view)
                 eligible_voters = {p.user_id for p in self.players if p.alive}
-                deadline = asyncio.get_running_loop().time() + 60
+                for p in self.players:
+                    if p.alive and is_ai(p.member):
+                        allies=[q.user_id for q in self.players if q.alive and q.role in MAFIA_ROLES] if p.role in MAFIA_ROLES else []
+                        day_view.votes[p.user_id]=nomination(p.member,p.user_id,list(eligible_voters),allies)
+                deadline = asyncio.get_running_loop().time() + rule_setting(self,"day_seconds",60)
                 while not eligible_voters.issubset(day_view.votes):
                     remaining = deadline - asyncio.get_running_loop().time()
                     if remaining <= 0:
@@ -637,6 +634,7 @@ class MafiaGame:
                         await asyncio.wait_for(day_view.event.wait(), timeout=remaining)
                     except asyncio.TimeoutError:
                         break
+                day_view.stop()
                 candidate = day_view.top_candidate()
                 if candidate is not None:
                     await self.run_trial(candidate)
@@ -654,11 +652,16 @@ class MafiaGame:
         candidate = self.by_id[candidate_id]
         view = MafiaActionView(self, phase="trial", candidate_id=candidate_id)
         if self.message:
-            f = image_to_file(render_mafia_board(self.players, phase="trial", headline=f"المتهم: {candidate.name}", candidate_id=candidate_id, avatars=self.avatars), "mafia-trial.png")
-            await self.message.edit(content=f"⚖️ قفص الاتهام: **{candidate.name}** — أمامكم {TRIAL_SECONDS} ثانية.", attachments=[f], view=view)
+            f = image_to_file(profile_call(getattr(self,'studio_profile',None),render_mafia_board,self.players, phase="trial", headline=f"المتهم: {candidate.name}", candidate_id=candidate_id, avatars=self.avatars), "mafia-trial.png")
+            await self.message.edit(content=f"⚖️ قفص الاتهام: **{candidate.name}** — أمامكم {rule_setting(self,'trial_seconds',TRIAL_SECONDS)} ثانية.", attachments=[f], view=view)
             f.close()
         eligible = {p.user_id for p in self.players if p.alive and p.user_id != candidate_id}
-        deadline = asyncio.get_running_loop().time() + TRIAL_SECONDS
+        for p in self.players:
+            if p.user_id in eligible and is_ai(p.member):
+                # Town AI must not inspect the candidate's concealed role.
+                allied=p.role in MAFIA_ROLES and candidate.role in MAFIA_ROLES
+                view.votes[p.user_id]=choose(p.member,['execute','spare'],preferred='spare' if allied or p.member.style=='cautious' else 'execute')
+        deadline = asyncio.get_running_loop().time() + rule_setting(self,'trial_seconds',TRIAL_SECONDS)
         while not eligible.issubset(view.votes):
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
@@ -668,6 +671,7 @@ class MafiaGame:
                 await asyncio.wait_for(view._event.wait(), timeout=remaining)
             except asyncio.TimeoutError:
                 break
+        view.stop()
         result = tally_trial(view.votes, candidate_id=candidate_id, living_ids={p.user_id for p in self.players if p.alive})
         if result["executed"]:
             candidate.alive = False
@@ -696,7 +700,9 @@ class MafiaGame:
     async def end_game(self, winner: str) -> None:
         self.finished = True
         if self.message:
-            f = image_to_file(render_mafia_board(self.players, phase="reveal", headline=f"انتصار: {winner}", avatars=self.avatars), "mafia-reveal.png")
+            from prime_games.eclipse_multiplayer import frame_file
+            image = await asyncio.to_thread(profile_call,getattr(self,'studio_profile',None),render_mafia_board,self.players,phase="reveal",headline=f"انتصار: {winner}",avatars=self.avatars)
+            f = await asyncio.to_thread(profile_call,getattr(self,"studio_profile",None),frame_file,image,"mafia-reveal.png",victory=True)
             try:
                 await self.message.edit(content=f"🎭 **كشف الأقنعة — الفائز: {winner}**", attachments=[f], view=None)
             finally:
@@ -708,7 +714,7 @@ class MafiaGame:
 
 class MafiaDayView(discord.ui.View):
     def __init__(self, game: MafiaGame):
-        super().__init__(timeout=60)
+        super().__init__(timeout=rule_setting(game,'day_seconds',60))
         self.game = game
         self.votes: dict[int, int] = {}
         self.event = asyncio.Event()
@@ -722,6 +728,18 @@ class MafiaDayView(discord.ui.View):
             return
         await interaction.response.send_modal(LastWillModal(self.game, player.user_id))
 
+    @discord.ui.button(label="ملفي السري", style=discord.ButtonStyle.secondary, row=2)
+    async def dossier_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        player = self.game.by_id.get(int(interaction.user.id))
+        if not player or not player.alive or self.is_finished():
+            await interaction.response.send_message("غير متاح.", ephemeral=True)
+            return
+        history = self.game.investigations.get(player.user_id, [])
+        text = f"دورك: **{ROLE_LABELS[player.role]}**\n{ROLE_DESCRIPTIONS[player.role]}"
+        if history:
+            text += "\n\n" + "\n".join(history[-8:])
+        await interaction.response.send_message(text[:1900], ephemeral=True)
+
     def top_candidate(self) -> int | None:
         if not self.votes:
             return None
@@ -729,16 +747,25 @@ class MafiaDayView(discord.ui.View):
         for target in self.votes.values():
             if target in self.game.by_id and self.game.by_id[target].alive:
                 counts[target] = counts.get(target, 0) + 1
-        return max(counts, key=counts.get) if counts else None
+        if not counts:
+            return None
+        highest = max(counts.values())
+        leaders = [uid for uid, count in counts.items() if count == highest]
+        abstentions = sum(target == 0 for target in self.votes.values())
+        return leaders[0] if len(leaders) == 1 and highest > abstentions else None
 
 
 class MafiaNominationSelect(discord.ui.Select):
     def __init__(self, view: MafiaDayView):
         self.mafia_view = view
         options = [discord.SelectOption(label=p.name[:100], value=str(p.user_id)) for p in view.game.players if p.alive]
-        super().__init__(placeholder="رشّح لاعبًا للمحاكمة", min_values=1, max_values=1, options=options[:25])
+        options = options[:24] + [discord.SelectOption(label="امتناع عن الترشيح", value="0")]
+        super().__init__(placeholder="رشّح لاعبًا للمحاكمة", min_values=1, max_values=1, options=options)
 
     async def callback(self, interaction: discord.Interaction) -> None:
+        if self.mafia_view.is_finished() or self.mafia_view.game.finished:
+            await interaction.response.send_message("انتهى التصويت.", ephemeral=True)
+            return
         player = self.mafia_view.game.by_id.get(int(interaction.user.id))
         if not player or not player.alive:
             await interaction.response.send_message("التصويت للأحياء فقط.", ephemeral=True)
@@ -853,13 +880,21 @@ class Mafia(commands.Cog):
     @app_commands.command(name="mafia", description="ابدأ المافيا الملكية")
     @app_commands.guild_only()
     async def mafia(self, interaction: discord.Interaction) -> None:
+        await self.launch_arcade(interaction)
+
+    async def launch_arcade(self, interaction: discord.Interaction):
+        from prime_games.legacy_ui import allowed,publish_legacy_lobby
+        from prime_games.launch_context import LaunchContext
+        interaction=LaunchContext.from_origin(interaction)
+        if not await allowed(interaction,"mafia"):
+            return
         if interaction.guild is None or not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message("اللعبة متاحة داخل السيرفر فقط.", ephemeral=True)
+            await interaction.notify("اللعبة متاحة داخل السيرفر فقط.")
             return
         guild_id = int(interaction.guild.id)
         async with self.lock:
             if guild_id in self.games:
-                await interaction.response.send_message("توجد مباراة مافيا نشطة في هذا السيرفر.", ephemeral=True)
+                await interaction.notify("توجد مباراة مافيا نشطة في هذا السيرفر.")
                 return
 
         async def on_start(lobby_interaction: discord.Interaction, members: Sequence[discord.Member]) -> None:
@@ -867,6 +902,8 @@ class Mafia(commands.Cog):
                 await lobby_interaction.followup.send(f"المافيا تحتاج من {MIN_PLAYERS} إلى {MAX_PLAYERS} لاعبًا.", ephemeral=True)
                 return
             game = MafiaGame(self, interaction.user, members, settings=lobby.mafia_settings)
+            from prime_games.studio import profile as load_studio
+            game.studio_profile=await load_studio(guild_id,"mafia")
             async with self.lock:
                 if guild_id in self.games:
                     await lobby_interaction.followup.send("توجد مباراة نشطة بالفعل.", ephemeral=True)
@@ -879,7 +916,7 @@ class Mafia(commands.Cog):
             for member, avatar in zip(members, images):
                 if hasattr(avatar, "convert"):
                     game.avatars[int(member.id)] = avatar
-            f = image_to_file(render_setup_board(game.settings, player_count=len(members), host_name=game.host_name), "mafia-setup.png")
+            f = image_to_file(profile_call(game.studio_profile,render_setup_board,game.settings, player_count=len(members), host_name=game.host_name), "mafia-setup.png")
             try:
                 message = await lobby_interaction.followup.send(embed=game.setup_embed(), file=f, view=game.setup_view, wait=True)
             finally:
@@ -887,12 +924,7 @@ class Mafia(commands.Cog):
             game.message = message
 
         lobby = MafiaLobbyView(interaction.user, on_start=on_start, avatar_session=getattr(self.bot, "session", None))
-        f = await lobby.render_lobby_file()
-        try:
-            await interaction.response.send_message(embed=lobby.lobby_embed(), file=f, view=lobby)
-        finally:
-            f.close()
-        await lobby.bind_message(await interaction.original_response())
+        await publish_legacy_lobby(interaction,lobby,"mafia")
 
 
 async def setup(bot: commands.Bot) -> None:

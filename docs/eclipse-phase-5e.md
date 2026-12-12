@@ -1,0 +1,8 @@
+# PRIME AI Academy / phase V-E
+The requested live session recovery phase V-D is cancelled by owner direction. Existing durable room/session behavior remains unchanged.
+
+The /game practice command and portal's AI training button open a private academy. Choose any of 13 supported game engines, a number of simulated opponents from 1 to the engine's capacity minus one, and easy/medium/hard. It uses the real game reducers, rules, visual renderers and owner-only Discord interactions; no external AI API, fake Discord accounts, database session, wallet or ranking writes. AI moves are bounded and offloaded; hidden memory cards are learned only through turns; RPS uses independent choices; knowledge games simulate different answer accuracy. XO supports existing tactical/grand settings, not the old exhaustive minimax policy in the new academy.
+
+Supported: seven classic duels (one AI), Crystal Clash (up to five), Math/Sequence/Color (up to three each), UNO (up to seven), Connect4 Power (one). UNO uses real hands and draw/play/wild logic; Connect4 Power uses its actual power reducer.
+
+This phase does not yet insert computer seats into public mixed-human lobbies. Mafia, Roulette, Chairs, Buckshot, Heist, Vaults and the 15 party games require their own policies/adapters and are not selectable. Difficulty is lightweight strategy, not an LLM, and varies by game; skill games simulate knowledge. Training matches are private and transient; 400 actions and 100 consecutive AI actions are safety limits. Tests are added for capacity, action legality, actual renderers, rules and privacy. Live verification and CI remain required.

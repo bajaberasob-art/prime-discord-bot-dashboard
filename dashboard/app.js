@@ -64,7 +64,23 @@
     ticketSettings: null,
     ticketPermissions: {},
     gaming: [],
+    arcadeTab: sessionStorage.getItem("prime-arcade-tab") || "overview",
+    arcadeFilters: {query:"",family:"all",expanded:"",studio:"",studioTab:"visual",ai:""},
     gameSessions: [],
+    arcadeRooms: [],
+    arcadeSettings: [],
+    arcadeStudio: [],
+    arcadeAI: [],
+    arcadeRanked: {season:"",rows:[]},
+    arcadeMissions: {},
+    arcadeParty: {},
+    arcadeGeo: {},
+    arcadePartyGames: [],
+    arcadePartyRank: [],
+    arcadeShop: [],
+    arcadeWorldEnabled: false,
+    arcadeBrackets: [],
+    arcadeLeaderboard: [],
     clanOps: {
       applications: [],
       roster: [],
@@ -844,7 +860,7 @@
     controlCenter: { label: "مركز الإدارة", icon: "▦", hint: "PRIME Control Center" },
     reputation: { label: "سمعة الأعضاء", icon: "✧", hint: "Member Reputation" },
     tickets: { label: "التذاكر", icon: "▣", hint: "Help Desk" },
-    gaming: { label: "السكريمات", icon: "◉", hint: "Gaming Ops" },
+    gaming: { label: "مركز الألعاب", icon: "◉", hint: "PRIME ARCADE" },
     subscriptions: { label: "الاشتراكات", icon: "◈", hint: "Subscription Control" },
     clan: { label: "الكلان والتنافس", icon: "♛", hint: "Clan Ops" },
     broadcast: { label: "استوديو البث", icon: "✦", hint: "Broadcast Studio" },
@@ -6705,6 +6721,11 @@
     );
   }
   function gamingView() {
+    const filters=state.arcadeFilters;
+    const games=[...state.arcadeSettings,...state.arcadePartyGames.map(g=>({...g,runtime:"party"}))];
+    const gameName=key=>games.find(g=>g.key===key)?.name||String(key||"لعبة");
+    const familyName={room:"غرف تنافسية",live:"ألعاب جماعية",party:"ألعاب الروم"};
+    const panel=(title,desc,...nodes)=>el("section",{class:"arcade-panel"},el("header",{class:"arcade-panel-head"},el("h3",{text:title}),el("p",{text:desc})),...nodes);
     const channels = state.meta?.channels || [];
     const channelOptions = channels
       .map((channel) => el("option", {
@@ -6801,7 +6822,7 @@
       }));
     } else {
       state.gameSessions.forEach((session) => {
-        const gameLabel = String(session.game_key || "game").toLowerCase() === "xo" ? "XO" : String(session.game_key || "GAME").toUpperCase();
+        const gameLabel = gameName(session.game_key);
         const players = (session.players || []).map((id, index) => `لاعب ${index + 1}: ${id}`).join(" · ");
         const turn = session.current_player_id
           ? `الدور الحالي: ${session.current_player_id}`
@@ -6818,14 +6839,342 @@
         ));
       });
     }
-    return el("section", { id: "view-gaming", class: "gaming-view" },
-      el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / GAMING OPS` }), el("h1", { text: "Gaming, Scrims & Esports" }), el("p", { text: "أنشئ لوحات سكريم تفاعلية، راقب الحجوزات، وأرسل بيانات الغرف من مكان واحد." })),
-      card("نشر لوحة جديدة", form),
-      el("div", { class: "section-intro compact-intro" }, el("h2", { text: "اللوحات المحفوظة" }), el("p", { text: "الحجوزات تُحفظ وتستمر بعد إعادة تشغيل البوت." })),
-      list,
-      el("div", { class: "section-intro compact-intro" }, el("h2", { text: "مباريات الألعاب التفاعلية" }), el("p", { text: "جلسات الألعاب محفوظة وتُستعاد أزرارها بعد إعادة تشغيل البوت." })),
-      gameList,
-    );
+    const rooms = el("div", { class: "gaming-list" });
+    if (!state.arcadeRooms.length) rooms.append(el("p",{class:"muted",text:"لا توجد غرف انتظار نشطة. افتح /arcade من Discord."}));
+    state.arcadeRooms.forEach(room => {
+      const button = el("button",{class:"btn",type:"button",text:"إغلاق الغرفة",onClick:async()=>{
+        if(!confirm("إغلاق غرفة الانتظار؟")) return;
+        try {
+          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/close`,{room_id:room.id});
+          if(!response.ok) {toast("تعذر إغلاق الغرفة");return;}
+          await refreshGaming();
+        } catch(error) {toast("تعذر إغلاق الغرفة");}
+      }});
+      rooms.append(el("article",{class:"overview-panel gaming-card"},
+        el("h3",{text:gameName(room.game_key)}),
+        el("p",{class:"muted",text:`${room.player_count}/${room.capacity} لاعب · ${room.locked?"بدعوة":"عامة"} · قناة ${room.channel_id}`}),button));
+    });
+    const arcadeBanner = (key, title) => el("img", {
+      src: `static/arcade-${encodeURIComponent(key)}.png`,
+      alt: title, loading: "lazy", decoding: "async",
+      class:"arcade-cover-image",
+      onError: event => { event.currentTarget.hidden=true; },
+    });
+    const controls=el("div",{class:"arcade-catalog"});
+    const catalogGrid=el("div",{class:"arcade-catalog-grid"});
+    const rewardList=el("div",{class:"arcade-reward-grid"});
+    const visibleCount=el("span",{class:"arcade-muted"});
+    const emptySearch=el("p",{class:"arcade-empty",text:"لا توجد ألعاب تطابق البحث."});
+    const search=el("input",{type:"search",value:filters.query,placeholder:"ابحث باسم اللعبة أو الاختصار…","aria-label":"البحث عن لعبة"});
+    const family=el("select",{"aria-label":"فئة الألعاب"},...[[ "all","كل الألعاب"],["live","الجماعية"],["room","غرف المنافسات"],["party","ألعاب الروم"]].map(([value,text])=>el("option",{value,text,selected:filters.family===value})));
+    const gameCards=[];
+    const filterGames=()=>{
+      filters.query=search.value;filters.family=family.value;
+      let count=0;
+      gameCards.forEach(({card,game})=>{
+        const q=search.value.trim().toLowerCase();
+        card.hidden=(family.value!=="all"&&game.family!==family.value)||Boolean(q&&![game.name,game.key,...(game.aliases||[])].join(" ").toLowerCase().includes(q));
+        if(!card.hidden)count++;
+      });
+      visibleCount.textContent=count+" من "+games.length+" لعبة";
+      emptySearch.hidden=count!==0;
+    };
+    search.addEventListener("input",filterGames);
+    family.addEventListener("change",filterGames);
+    controls.append(el("div",{class:"arcade-toolbar"},search,family,visibleCount),el("p",{class:"arcade-help",text:"افتح إعدادات اللعبة لتعديل اسمها واختصاراتها. افصل الاختصارات بفاصلة. تعطيل اللعبة يمنع بدء مباريات جديدة ولا يحذف السجلات."}),catalogGrid,emptySearch);
+    games.forEach(game=>{
+      const name=el("input",{type:"text",maxLength:64,value:game.name});
+      const aliases=el("input",{type:"text",value:(game.aliases||[]).map(a=>"."+a).join("، "),placeholder:".مافيا، .mafia"});
+      const enabled=el("input",{type:"checkbox",checked:game.enabled});
+      const save=el("button",{class:"btn",type:"button",text:"حفظ اللعبة",onClick:async()=>{
+        const list=aliases.value.split(/[,،]/).map(x=>x.trim().replace(/^\./,"")).filter(Boolean);
+        if(!name.value.trim()||name.value.trim().length>64||list.length>8)return toast("تحقق من الاسم والاختصارات (8 كحد أقصى)");
+        try{
+          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/catalog`,{family:game.family,game_key:game.key,name:name.value.trim(),aliases:list,enabled:enabled.checked});
+          if(!response.ok)return toast("تعذر الحفظ: تحقق من الاسم أو تعارض الاختصارات");
+          await refreshGaming();
+        }catch(error){toast("تعذر حفظ اللعبة");}
+      }});
+      const reset=el("button",{class:"btn",type:"button",text:"استعادة الاسم والاختصارات الأصلية",onClick:()=>{
+        name.value=game.default_name;
+        aliases.value=game.default_aliases.map(a=>"."+a).join("، ");
+      }});
+      const rewardInput=el("input",{type:"number",min:0,max:100,step:1,value:game.reward_coins??0,"aria-label":"مكافأة الفوز"});
+      const rewardSave=el("button",{class:"btn",type:"button",text:"حفظ المكافأة",onClick:async()=>{
+        try{
+          const coins=Number(rewardInput.value);
+          if(rewardInput.value.trim()===""||!Number.isInteger(coins)||coins<0||coins>100)return toast("المكافأة من 0 إلى 100");
+          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/reward`,{game_key:game.key,coins});
+          if(!response.ok)return toast("تعذر حفظ المكافأة");
+          await refreshGaming();
+        }catch(error){toast("تعذر حفظ المكافأة");}
+      }});
+      const key=game.family+":"+game.key;
+      const edit=el("details",{class:"arcade-game-edit",open:filters.expanded===key},el("summary",{text:"إعدادات اللعبة"}),el("div",{class:"arcade-game-form"},el("label",{},"اسم العرض",name),el("label",{},"اختصارات التشغيل",aliases),el("label",{},enabled," السماح باللعب"),el("div",{class:"arcade-actions"},save,reset)));
+      edit.addEventListener("toggle",()=>{if(edit.open)filters.expanded=key;else if(filters.expanded===key)filters.expanded="";});
+      const gameCard=el("article",{class:"arcade-game-card"},
+        el("div",{class:"arcade-cover"},el("strong",{text:game.key.toUpperCase().replaceAll("_"," ")}),game.runtime==="party"?null:arcadeBanner(game.key,game.name)),
+        el("div",{class:"arcade-game-info"},el("div",{class:"arcade-game-meta"},el("span",{text:familyName[game.family]||"ألعاب"}),el("span",{class:game.enabled?"arcade-on":"arcade-off",text:game.enabled?"مفعلة":"معطلة"})),el("h3",{text:game.name}),el("p",{class:"muted",text:game.runtime==="party"?"منافسة داخل القناة":game.min_players+"–"+game.max_players+" لاعب"}),el("p",{class:"arcade-aliases",text:(game.aliases||[]).map(a=>"."+a).join(" · ")||"بدون اختصارات"})),edit);
+      gameCards.push({card:gameCard,game});catalogGrid.append(gameCard);
+      if(game.runtime==="durable")rewardList.append(el("article",{class:"arcade-reward-item"},el("strong",{text:game.name}),el("label",{},"عملات لكل فوز",rewardInput),rewardSave));
+    });
+    filterGames();
+    const studio=el("div",{class:"gaming-list"});
+    const studioSelect=el("select",{"aria-label":"اختر لعبة للاستوديو"},...state.arcadeStudio.map(p=>el("option",{value:p.game_key,text:gameName(p.game_key),selected:p.game_key===filters.studio})));
+    const studioFields=el("div",{class:"arcade-studio-fields"});
+    const loadStudio=()=>{
+      studioFields.replaceChildren();
+      const p=state.arcadeStudio.find(g=>g.game_key===studioSelect.value);
+      if(!p){studioFields.append(el("p",{class:"arcade-empty",text:"لا توجد ألعاب متاحة للاستوديو."}));return;}
+      filters.studio=p.game_key;
+      const useAccent=el("input",{type:"checkbox",checked:Boolean(p.accent)});
+      const useSecondary=el("input",{type:"checkbox",checked:Boolean(p.secondary)});
+      const accent=el("input",{type:"color",value:p.accent||"#53e6f6"});
+      const secondary=el("input",{type:"color",value:p.secondary||"#fa77aa"});
+      const motion=el("input",{type:"checkbox",checked:p.motion!==false});
+      const mode=el("select",{},...(p.game_key==="xo"?[["tactical","Neon Battle 3×3"],["grand","Grand Arena 5×5"],["classic","Classic"]]:[["modern","Eclipse — القدرات الجديدة"],["classic","القواعد الكلاسيكية"]]).map(([value,text])=>el("option",{value,text,selected:p.mode===value})));
+      const roundMotion=el("input",{type:"checkbox",checked:p.round_motion===true});
+      const preview=el("div",{style:"padding:24px;border:1px solid #53667f;border-radius:16px;min-height:100px;background:#101d32;color:white"},el("strong",{text:"PRIME ECLIPSE"}),el("p",{text:"معاينة الألوان التقريبية"}));
+      const paint=()=>{preview.style.borderColor=useAccent.checked?accent.value:"#53667f";preview.style.background="linear-gradient(135deg,"+(useAccent.checked?accent.value+"55":"#101d32")+","+(useSecondary.checked?secondary.value+"44":"#151d31")+")";};
+      for(const input of [useAccent,useSecondary,accent,secondary])input.addEventListener("input",paint);
+      paint();
+      const ruleLabels={freeze:"تجميد الخانات",move_cap:"حد الحركات (0 = تلقائي)",flip:"قلب الجاذبية",boost:"مضاعفة الزوج",trap:"خلط البطاقات",heal:"استعادة الصحة",double:"ضربة مزدوجة",shield:"درع",reroll:"إعادة الرمي",critical:"الضربة الحرجة",health:"الصحة الابتدائية (النمط المطور)",round_cap:"الحد الأقصى للجولات (النمط المطور)",fifty:"حذف إجابتين",rounds:"عدد الجولات (النمط المطور للكلاسيكية)",hint:"كشف حرف",reveal:"كشف حرفين",night_seconds:"مدة الليل (ثانية)",day_seconds:"مدة النهار (ثانية)",trial_seconds:"مدة المحاكمة (ثانية)",turn_seconds:"مدة القرار (ثانية)",bid_seconds:"نافذة المزايدة (ثانية)",heavy_anvil:"القرص الحديدي",freeze_column:"تجميد عمود",disk_bomb:"قنبلة اللعبة",gravity_shift:"قلب الجاذبية",swap:"تبديل ورقة UNO",idle_seconds:"مهلة عدم النشاط (ثانية)",music_min_seconds:"أقل مدة للموسيقى",music_max_seconds:"أطول مدة للموسيقى",seating_seconds:"مدة اختيار الكرسي"};
+      const ruleControls={};
+      const ruleBox=el("div",{class:"arcade-form-grid"},el("h3",{text:"قواعد المباراة والقدرات"}),el("p",{class:"muted",text:"تطبق على المباريات المحلية الجديدة. الحقول المرتبطة بالنمط المطور لا تغير القواعد الكلاسيكية أو البطولات."}));
+      Object.entries(p.rule_fields||{}).forEach(([key,spec])=>{
+        const value=p.rules?.[key]??spec.default;
+        const input=spec.type==="bool"?el("input",{type:"checkbox",checked:value}):el("input",{type:"number",min:spec.min,max:spec.max,step:spec.step,value});
+        ruleControls[key]={input,spec};
+        ruleBox.append(el("label",{},ruleLabels[key]||key,input));
+      });
+      ruleBox.append(el("button",{class:"btn",type:"button",text:"استعادة القواعد الافتراضية",onClick:()=>{Object.values(ruleControls).forEach(({input,spec})=>{if(spec.type==="bool")input.checked=spec.default;else input.value=spec.default;});}}));
+      const actualPreview=el("img",{alt:"معاينة محرك ECLIPSE",style:"width:100%;height:auto;border-radius:14px;display:none"});
+      const selectedVisuals=()=>({game_key:p.game_key,accent:useAccent.checked?accent.value:null,secondary:useSecondary.checked?secondary.value:null,motion:motion.checked,round_motion:roundMotion.checked,mode:p.mode===null?null:mode.value});
+      const previewButton=el("button",{class:"btn",type:"button",text:"معاينة فعلية للوحة اللعبة",onClick:async()=>{
+        previewButton.disabled=true;
+        try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/preview`,selectedVisuals());
+          if(!response.ok)return toast("تعذر إنشاء المعاينة");
+          const result=await readJson(response,{});
+          if(!["image/jpeg","image/gif"].includes(result.mime)||typeof result.data!=="string")return toast("تعذر قراءة المعاينة");
+          actualPreview.src="data:"+result.mime+";base64,"+result.data;actualPreview.style.display="block";
+        }catch(error){toast("تعذر إنشاء المعاينة");}finally{previewButton.disabled=false;}
+      }});
+      const assetBox=el("div",{class:"arcade-assets"},el("h3",{text:"PRIME ASSET STUDIO"}),el("p",{class:"muted",text:"رفع حتى 4MiB. الغلاف ثابت، والخلفية المتحركة تُختصر إلى ستة إطارات. تحفظ الأصول مباشرة لهذا السيرفر."}));
+      for(const [kind,label] of [["background","خلفية لوحة اللعب"],["cover","غلاف اللعبة"]]){
+        const meta=p.assets?.[kind];
+        const picker=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp,image/gif"});
+        const status=el("p",{class:"muted",text:meta?Math.ceil(meta.size/1024)+" KiB · "+meta.frames+" إطار":kind==="background"&&p.has_background?"خلفية قديمة محفوظة":"التصميم الأصلي"});
+        const thumbnail=meta?el("img",{src:`api/guild/${state.guild.id}/gaming/arcade/assets/${p.game_key}/${kind}`,alt:label,loading:"lazy",style:"width:100%;max-width:320px;height:auto;border-radius:10px"}):null;
+        const uploadAsset=el("button",{class:"btn",type:"button",text:"رفع "+label,onClick:async()=>{
+          const file=picker.files?.[0];if(!file)return toast("اختر ملفًا");
+          if(file.size>4*1024*1024)return toast("الحد الأقصى 4MiB");
+          uploadAsset.disabled=true;
+          try{const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});
+            const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/assets`,{action:"upload",game_key:p.game_key,kind,data:String(data).split(",")[1]});
+            if(!response.ok)return toast("تعذر رفع الأصل: تحقق من حجم الصورة أو حصة التخزين");
+            await refreshGaming();
+          }catch(error){toast("تعذر رفع الأصل");}finally{uploadAsset.disabled=false;}
+        }});
+        const removeAsset=el("button",{class:"btn",type:"button",text:"استعادة الأصل الافتراضي",onClick:async()=>{
+          try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/assets`,{action:"remove",game_key:p.game_key,kind});if(!response.ok)return toast("تعذر الحذف");await refreshGaming();}catch(error){toast("تعذر الحذف");}
+        }});
+        assetBox.append(el("article",{class:"arcade-asset"},el("h4",{text:label}),status,thumbnail,picker,el("div",{class:"arcade-actions"},uploadAsset,removeAsset)));
+      }
+      const saveStudio=el("button",{class:"btn",type:"button",text:"حفظ إعدادات Game Studio",onClick:async()=>{
+        const body=selectedVisuals();
+        body.rules={};
+        for(const [key,{input,spec}] of Object.entries(ruleControls)){
+          const value=spec.type==="bool"?input.checked:Number(input.value);
+          if(spec.type!=="bool"&&(input.value.trim()===""||!Number.isInteger(value)||value<spec.min||value>spec.max||(value-spec.min)%spec.step!==0))return toast("تحقق من "+(ruleLabels[key]||key));
+          body.rules[key]=value;
+        }
+        try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/studio`,body);if(!response.ok)return toast("تعذر الحفظ: تحقق من الألوان والصورة");await refreshGaming();}catch(error){toast("تعذر حفظ Game Studio");}
+      }});
+      const visual=el("div",{class:"arcade-two-col"},el("div",{class:"arcade-stack"},preview,previewButton,actualPreview),el("div",{class:"arcade-form-grid"},el("label",{},useAccent," لون أساسي مخصص",accent),el("label",{},useSecondary," لون ثانوي مخصص",secondary),el("label",{},motion," تفعيل GIF للانتصار والحركة"),el("label",{},roundMotion," حركة اللوحة أثناء اللعب")));
+      const rules=el("div",{class:"arcade-stack"},p.mode===null?null:el("label",{},"نمط اللعب الافتراضي للمباريات الجديدة",mode),ruleBox);
+      const sections={visual,rules,assets:assetBox};
+      const tabs=el("div",{class:"arcade-inner-nav",role:"group","aria-label":"أقسام الاستوديو"});
+      const content=el("div",{class:"arcade-inner-content"});
+      const show=key=>{if(!sections[key])key="visual";filters.studioTab=key;content.replaceChildren(sections[key]);for(const button of tabs.children)button.setAttribute("aria-pressed",String(button.dataset.key===key));};
+      for(const [key,title] of [["visual","المظهر والحركة"],["rules","القواعد والقدرات"],["assets","الأغلفة والخلفيات"]])tabs.append(el("button",{type:"button","data-key":key,text:title,onClick:()=>show(key)}));
+      saveStudio.classList.add("primary");
+      studioFields.append(tabs,content,el("div",{class:"arcade-savebar"},el("p",{class:"muted",text:"حفظ المظهر والقواعد معًا؛ الملفات تحفظ مباشرة عند رفعها أو حذفها."}),saveStudio));
+      show(filters.studioTab);
+    };
+    studioSelect.addEventListener("change",loadStudio);
+    studio.append(el("label",{},"اختر اللعبة",studioSelect),el("p",{class:"arcade-help",text:"التخصيص لهذا السيرفر فقط. الجماعية تطبقه في المباراة الجديدة؛ الكلاسيكية عند تحديث اللوحة. قواعد البطولات والعالم لا تتغير."}),studioFields);
+    loadStudio();
+    const aiBox=el("div",{class:"gaming-list"});
+    const aiSelect=el("select",{},...state.arcadeAI.map((p,i)=>el("option",{value:String(i),selected:filters.ai===p.family+":"+p.key,text:(familyName[p.family]||"ألعاب")+" · "+gameName(p.key)})));
+    const aiFields=el("div",{class:"arcade-form-grid"});
+    const showAI=()=>{
+      aiFields.replaceChildren();
+      const p=state.arcadeAI[Number(aiSelect.value)];if(!p){aiFields.append(el("p",{class:"arcade-empty",text:"لا توجد إعدادات كمبيوتر متاحة."}));return;}
+      filters.ai=p.family+":"+p.key;
+      const enabled=el("input",{type:"checkbox",checked:p.enabled});
+      const maximum=el("input",{type:"number",min:0,max:p.capacity,step:1,value:p.max_bots});
+      const count=el("input",{type:"number",min:0,max:p.capacity,step:1,value:p.default_bots});
+      const level=el("select",{},...([["easy","سهل"],["medium","متوسط"],["hard","صعب"],["mixed","مختلط"]].map(([value,text])=>el("option",{value,text,selected:p.level===value}))));
+      const save=el("button",{class:"btn",type:"button",text:"حفظ سياسة الكمبيوتر",onClick:async()=>{
+        const max=Number(maximum.value),n=Number(count.value);
+        if(!Number.isInteger(max)||!Number.isInteger(n)||n<0||n>max||max>p.capacity)return toast("تحقق من عدد المقاعد");
+        try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/ai`,{family:p.family,key:p.key,enabled:enabled.checked,max_bots:max,default_bots:n,level:level.value});
+          if(!response.ok)return toast("تعذر حفظ الإعدادات");await refreshGaming();
+        }catch(error){toast("تعذر حفظ السياسة");}
+      }});
+      aiFields.append(el("label",{},enabled," السماح بالكمبيوتر"),el("label",{},"أقصى عدد ("+p.capacity+")",maximum),el("label",{},"العدد الافتراضي",count),el("label",{},"الصعوبة",level),save);
+    };
+    aiSelect.addEventListener("change",showAI);
+    aiBox.append(el("p",{class:"muted",text:"الكمبيوتر محلي وشخصياته متنوعة. المباريات معه ودية ولا تمنح تصنيفًا أو عملات. عدد افتراضي صفر يحافظ على المباريات العادية. /game smart للغرف المختلطة، /game party_ai للروم."}),aiSelect,aiFields);showAI();
+    const partyEnabled=el("input",{type:"checkbox",checked:state.arcadeParty.enabled!==false});
+    const partySeconds=el("input",{type:"number",min:10,max:90,step:1,value:state.arcadeParty.seconds??30});
+    const partyRounds=el("input",{type:"number",min:1,max:10,step:1,value:state.arcadeParty.rounds??5});
+    const party=el("div",{class:"gaming-list"},
+      el("p",{text:"PRIME PARTY · ألعاب مباشرة لكل أعضاء الروم. شغّل /game party من Discord."}),
+      el("label",{},partyEnabled," تفعيل ألعاب الروم"),
+      el("label",{},"مدة الجولة بالثواني",partySeconds),
+      el("label",{},"عدد الجولات (حتى المتاح في بنك الأسئلة)",partyRounds),
+      el("button",{class:"btn",type:"button",text:"حفظ إعدادات الروم",onClick:async()=>{
+        const seconds=Number(partySeconds.value),rounds=Number(partyRounds.value);
+        if(!Number.isInteger(seconds)||seconds<10||seconds>90||!Number.isInteger(rounds)||rounds<1||rounds>10)return toast("تحقق من وقت الجولة وعدد الجولات");
+        try{
+          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/party`,{enabled:partyEnabled.checked,seconds,rounds});
+          if(!response.ok)return toast("تعذر حفظ ألعاب الروم");
+          await refreshGaming();
+        }catch(error){toast("تعذر حفظ ألعاب الروم");}
+      }}),
+      el("p",{class:"muted",text:"تعديل الأسماء والاختصارات والتفعيل من تبويب مكتبة الألعاب."}),
+      el("h3",{text:"متصدرو ألعاب الروم"}),...state.arcadePartyRank.map((row,i)=>el("p",{text:`#${i+1} · ${row.user_id} · ${row.points} نقطة`})));
+    const geo=el("div",{class:"gaming-list"});
+    const geoFields={};
+    for(const [key,label,min,max,def] of [["rounds","الجولات",1,10,6],["seconds","وقت التخمين بالثواني",10,90,30],["lobby_seconds","مدة اللوبي",15,120,45],["points","أقصى نقاط الجولة",10,1000,1000],["cutoff_km","المسافة التي تصبح عندها النقاط صفراً (كم)",500,10000,5000]]){
+      const input=el("input",{type:"number",min,max,step:1,value:state.arcadeGeo[key]??def});
+      geoFields[key]={input,min,max};geo.append(el("label",{},label,input));
+    }
+    const hints=el("input",{type:"checkbox",checked:state.arcadeGeo.hints!==false});
+    const source=el("select",{},el("option",{value:"auto",text:"Mapillary عند توفر المفتاح + Wikimedia احتياطي",selected:state.arcadeGeo.source!=="commons"}),el("option",{value:"commons",text:"Wikimedia Commons فقط",selected:state.arcadeGeo.source==="commons"}));
+    geo.append(el("label",{},hints," السماح بالتلميحات (خصم 25%)"),el("label",{},"مصدر الصور",source),el("p",{class:"muted",text:"1–8 لاعبين · يبدأ حتى بلاعب واحد · عدم الإجابة = صفر · النقاط منفصلة عن العملات · Mapillary يحتاج MAPILLARY_ACCESS_TOKEN في بيئة الاستضافة."}),el("button",{class:"btn",type:"button",text:"حفظ Geo Hunt",onClick:async()=>{
+      const body={hints:hints.checked,source:source.value};
+      for(const [key,{input,min,max}] of Object.entries(geoFields)){
+        const value=Number(input.value);
+        if(!Number.isInteger(value)||value<min||value>max)return toast("تحقق من إعدادات Geo Hunt");
+        body[key]=value;
+      }
+      try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/geo`,body);if(!response.ok)return toast("تعذر حفظ Geo Hunt");await refreshGaming();}catch(error){toast("تعذر حفظ Geo Hunt");}
+    }}));
+    const missions=el("div",{class:"gaming-list"});
+    const missionInputs={};
+    for(const [key,label,min,max,def] of [["match_target","عدد المباريات المطلوب",1,20,3],["win_target","عدد الانتصارات المطلوب",1,10,1],["match_reward","مكافأة تحدي المباريات",0,50,0],["win_reward","مكافأة تحدي الانتصارات",0,50,0]]){
+      const input=el("input",{type:"number",min,max,step:1,value:state.arcadeMissions[key]??def});
+      missionInputs[key]={input,min,max};
+      missions.append(el("label",{},el("span",{text:label}),input));
+    }
+    missions.append(el("p",{class:"muted",text:"الصفر يعطل المكافأة. التحديات تتجدد عند منتصف الليل UTC، والحد المشترك 250 عملة لكل لاعب خلال 24 ساعة. تسري سياسة المكافأة على نتيجة المباراة وقت انتهائها."}),el("button",{class:"btn",type:"button",text:"حفظ التحديات",onClick:async()=>{
+      const body={};
+      for(const [key,{input,min,max}] of Object.entries(missionInputs)){
+        const value=Number(input.value);
+        if(input.value.trim()===""||!Number.isInteger(value)||value<min||value>max)return toast("تحقق من قيم التحديات");
+        body[key]=value;
+      }
+      try{
+        const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/missions`,body);
+        if(!response.ok)return toast("تعذر حفظ التحديات");
+        await refreshGaming();
+      }catch(error){toast("تعذر حفظ التحديات");}
+    }}));
+    const shop=el("div",{class:"gaming-list"});
+    state.arcadeShop.forEach(item=>{
+      const price=el("input",{type:"number",min:0,max:10000,value:item.price});
+      const enabled=el("input",{type:"checkbox",checked:item.enabled});
+      const save=el("button",{class:"btn",type:"button",text:"حفظ المنتج",onClick:async()=>{
+        try{
+          const amount=Number(price.value);
+          if(!Number.isInteger(amount)||amount<0||amount>10000) return toast("السعر غير صالح");
+          const result=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/shop`,{sku:item.sku,price:amount,enabled:enabled.checked});
+          if(!result.ok) return toast("تعذر حفظ المنتج");
+          await refreshGaming();
+        }catch(error){toast("تعذر حفظ المنتج");}
+      }});
+      shop.append(el("article",{class:"overview-panel gaming-card"},el("h3",{text:item.name}),el("label",{},el("span",{text:"السعر"}),price),el("label",{},enabled,el("span",{text:"متاح للشراء"})),save));
+    });
+    const brackets=el("div",{class:"gaming-list"});
+    if(!state.arcadeBrackets.length) brackets.append(el("p",{class:"muted",text:"لا توجد مواجهات مجدولة. افتح بطولة في Discord ثم ولّد جدول الإقصاء."}));
+    const configuredTournaments=new Set();
+    state.arcadeBrackets.forEach(match=>{
+      const select=el("select",{},...state.arcadeSettings.filter(g=>g.enabled&&g.runtime!=="realtime"&&g.min_players<=2&&g.max_players>=2).map(g=>el("option",{value:g.key,text:g.name})));
+      const launch=el("button",{class:"btn",type:"button",disabled:Boolean(match.active_session_id),text:match.active_session_id?"المباراة نشطة":"نشر المباراة",onClick:async()=>{
+        try{
+          const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/tournament`,{match_id:match.id,game_key:select.value});
+          if(!response.ok)return toast("تعذر نشر المباراة");
+          await refreshGaming();
+        }catch(error){toast("تعذر نشر المباراة");}
+      }});
+      if(!configuredTournaments.has(match.tournament_id)){
+        configuredTournaments.add(match.tournament_id);
+        const autoGame=el("select",{},...state.arcadeSettings.filter(g=>g.runtime!=="realtime"&&g.min_players<=2&&g.max_players>=2&&(g.enabled||g.key===match.auto_game_key)).map(g=>el("option",{value:g.key,text:g.name,selected:g.key===match.auto_game_key})));
+        const auto=el("input",{type:"checkbox",checked:Boolean(match.auto_enabled)});
+        brackets.append(el("article",{class:"overview-panel gaming-card"},el("h3",{text:match.title+" · النشر الآلي"}),el("label",{},auto,"نشر المواجهات الجديدة تلقائياً"),autoGame,el("p",{class:"muted",text:"يفحص البوت الجدول كل دقيقة. التعادل أو تعذر النشر يتطلب إعادة يدوية."}),el("button",{class:"btn",type:"button",text:"حفظ السياسة",onClick:async()=>{
+          try{
+            const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/tournament-auto`,{tournament_id:match.tournament_id,game_key:autoGame.value,enabled:auto.checked});
+            if(!response.ok)return toast("تعذر حفظ السياسة");
+            await refreshGaming();
+          }catch(error){toast("تعذر حفظ السياسة");}
+        }})));
+      }
+      brackets.append(el("article",{class:"overview-panel gaming-card"},el("h3",{text:match.title}),el("p",{text:`جولة ${match.round_number} · مواجهة ${match.match_number} · ${match.player_one_id} ضد ${match.player_two_id}`}),select,launch));
+    });
+    const ranks=el("div",{class:"gaming-list"});
+    if(!state.arcadeLeaderboard.length) ranks.append(el("p",{class:"muted",text:"لا توجد نتائج مكتملة بعد"}));
+    state.arcadeLeaderboard.forEach((player,i)=>ranks.append(el("p",{text:`#${i+1} · ${player.user_id} · ${player.wins} انتصار`})));
+    const tabs=[
+      ["overview","◈","قاعة الألعاب","نظرة عامة، الغرف النشطة ودليل البداية"],
+      ["library","▦","مكتبة الألعاب","الأسماء والاختصارات والتفعيل"],
+      ["studio","✦","استوديو التصميم","المظهر والحركة والقواعد والأصول"],
+      ["ai","◎","الكمبيوتر","العدد والصعوبة لكل لعبة"],
+      ["party","◉","ألعاب الروم وGeo","الجولات والأسئلة والتخمين"],
+      ["ranked","◇","المنافسات والبطولات","المواسم والترتيب والمواجهات"],
+      ["rewards","✧","المكافآت والمتجر","العملات والتحديات والمظاهر"],
+      ["scrims","⚑","السكريمات","النشر والتسجيل وإدارة الفرق"]
+    ];
+    const nav=el("nav",{class:"arcade-nav","aria-label":"أقسام مركز الألعاب"});
+    const heading=el("h2",{class:"arcade-page-title"});
+    const description=el("p",{class:"muted"});
+    const body=el("div",{class:"arcade-page-body",id:"arcade-page-body"});
+    const main=el("div",{class:"arcade-main"});
+    const open=(key,focus=false)=>{
+      const tab=tabs.find(t=>t[0]===key)||tabs[0];
+      state.arcadeTab=tab[0];sessionStorage.setItem("prime-arcade-tab",tab[0]);
+      heading.textContent=tab[2];description.textContent=tab[3];
+      body.replaceChildren(...pages[tab[0]]);
+      for(const button of nav.children)button.setAttribute("aria-current",button.dataset.key===tab[0]?"page":"false");
+      if(focus){heading.tabIndex=-1;heading.focus({preventScroll:true});main.scrollIntoView({block:"start",behavior:"instant"});}
+    };
+    const metric=(name,n,detail)=>el("div",{class:"arcade-metric"},el("span",{text:name}),el("strong",{text:String(n)}),el("small",{text:detail}));
+    const quick=(key,title,desc)=>el("button",{class:"arcade-quick",type:"button",onClick:()=>open(key,true)},el("strong",{text:title}),el("span",{text:desc}),el("span",{class:"arcade-arrow",text:"‹","aria-hidden":"true"}));
+    const commands=el("div",{class:"arcade-command-grid"},...[
+      ["/arcade","فتح قاعة الألعاب في Discord"],["/game list","استعراض المكتبة"],["/game practice","تدريب خاص"],["/game smart","غرفة مع الأصدقاء والكمبيوتر"],["/game party","ألعاب الروم"],["/game party_ai","الروم مع الكمبيوتر"],["/game ranked","تحدٍ تنافسي"],["/game season","ترتيب الموسم"]
+    ].map(([cmd,desc])=>el("div",{class:"arcade-command"},el("code",{text:cmd,dir:"ltr"}),el("span",{text:desc}))));
+    const rankedRows=el("div",{class:"arcade-rank-list"});
+    if(!state.arcadeRanked.rows.length)rankedRows.append(el("p",{class:"arcade-empty",text:"لا توجد نتائج تنافسية في هذا الموسم."}));
+    state.arcadeRanked.rows.forEach((r,i)=>rankedRows.append(el("div",{class:"arcade-rank-row"},el("span",{text:"#"+(i+1)}),el("div",{},el("strong",{text:String(r.user_id)}),el("small",{text:r.matches+" مباراة"})),el("span",{class:"arcade-tier",text:r.tier}),el("strong",{text:r.rating+" RP"}))));
+    const world=el("div",{class:"arcade-stack"},el("p",{class:"muted",text:"المواجهات العالمية خاصة بلا شات أو كشف للسيرفرات."}),el("button",{class:"btn",type:"button",text:state.arcadeWorldEnabled?"تعطيل البحث العالمي":"تفعيل البحث العالمي",onClick:async()=>{try{const response=await writeApi(`api/guild/${state.guild.id}/gaming/arcade/world`,{enabled:!state.arcadeWorldEnabled});if(!response.ok)return toast("تعذر حفظ السياسة");await refreshGaming();}catch(error){toast("تعذر حفظ السياسة");}}}));
+    const pages={
+      overview:[el("div",{class:"arcade-metrics"},metric("الألعاب",games.length,"إجمالي المكتبة"),metric("المفعّلة",games.filter(g=>g.enabled).length,"متاحة للبدء"),metric("غرف الانتظار",state.arcadeRooms.length,"غرف المحرك المحفوظ"),metric("المباريات",state.gameSessions.length,"جلسات المحرك المحفوظ")),
+        panel("ابدأ من هنا","انتقل مباشرة إلى المكان الذي تحتاجه.",el("div",{class:"arcade-two-col"},quick("library","إدارة الألعاب","الأسماء والاختصارات والتفعيل"),quick("studio","تصميم اللعبة","الألوان والقواعد والأغلفة"),quick("ai","خصوم الكمبيوتر","العدد والصعوبة"),quick("ranked","المنافسات","الموسم والبطولات"))),
+        el("div",{class:"arcade-two-col"},panel("غرف الانتظار","الغرف المحفوظة الظاهرة في الداشبورد.",rooms),panel("المباريات النشطة","الجلسات المحفوظة فقط، وليست جميع المباريات اللحظية.",gameList)),panel("دليل أوامر Discord","أوامر التشغيل حسب صلاحيات السيرفر.",commands)],
+      library:[panel("مكتبة الألعاب","إعدادات كل لعبة داخل بطاقتها؛ مكافآت الفوز في قسم المكافآت.",controls)],
+      studio:[panel("PRIME GAME STUDIO","اختر لعبة ثم المظهر أو القواعد أو ملفات التصميم.",studio)],
+      ai:[panel("PRIME AI","سياسة مستقلة لكل لعبة؛ تسري على المباريات الجديدة.",aiBox)],
+      party:[el("div",{class:"arcade-two-col"},panel("PRIME PARTY","وقت الجولة وعددها وتفعيل ألعاب القناة.",party),panel("GEO HUNT","وقت التخمين واللوبي والنقاط ومصدر الصور.",geo))],
+      ranked:[panel("PRIME RANKED · "+(state.arcadeRanked.season||"الموسم الحالي"),"نقاط Elo للمواجهات البشرية المقبولة من الطرفين.",rankedRows),el("div",{class:"arcade-two-col"},panel("المتصدرون المحليون","نتائج محرك الألعاب المحفوظ.",ranks),panel("المنافسات العالمية","سياسة المطابقة بين السيرفرات.",world)),panel("البطولات","المواجهات المجدولة والنشر الآلي.",brackets)],
+      rewards:[panel("مكافآت الفوز","من 0 إلى 100 عملة لكل فوز في الألعاب المحفوظة المدعومة.",rewardList),el("div",{class:"arcade-two-col"},panel("التحديات اليومية","الأهداف والمكافآت.",missions),panel("متجر المظاهر","الأسعار وإتاحة المنتجات.",shop))],
+      scrims:[panel("نشر لوحة سكريم","اختر اللعبة والقناة والمقاعد ثم انشر التسجيل في Discord.",form),panel("اللوحات المحفوظة","تابع الفرق والحجوزات وأرسل بيانات الغرف.",list)]
+    };
+    for(const [key,icon,title] of tabs)nav.append(el("button",{type:"button","data-key":key,"aria-controls":"arcade-page-body",onClick:()=>open(key,true)},el("span",{class:"arcade-nav-icon","aria-hidden":"true",text:icon}),el("span",{text:title})));
+    main.append(el("header",{class:"arcade-page-head"},el("div",{},heading,description),el("button",{type:"button",class:"btn ghost",text:"تحديث البيانات",onClick:async e=>{const button=e.currentTarget;button.disabled=true;try{await refreshGaming();}finally{button.disabled=false;}}})),body);
+    const root=el("section",{id:"view-gaming",class:"gaming-view prime-arcade-workspace",dir:"rtl"},el("header",{class:"arcade-hero"},el("div",{},el("span",{class:"arcade-kicker",text:"PRIME / ECLIPSE"}),el("h1",{text:"قاعة الألعاب"}),el("p",{text:"مركز إدارة ألعاب "+String(state.guild?.name||"السيرفر")+" — التصميم والمنافسات والمكافآت في مساحة واحدة."})),el("div",{class:"arcade-emblem","aria-hidden":"true"},el("strong",{text:"P"}),el("small",{text:"ARCADE"}))),el("div",{class:"arcade-layout"},nav,main));
+    open(state.arcadeTab);
+    return root;
   }
   async function refreshGaming() {
     if (!state.guild?.id) return;
@@ -6835,10 +7184,24 @@
         const payload = await readJson(response, { scrims: [], games: [] });
         state.gaming = payload.scrims || [];
         state.gameSessions = payload.games || [];
+        state.arcadeRooms = payload.arcade_rooms || [];
+        state.arcadeSettings = payload.arcade_settings || [];
+        state.arcadeStudio = payload.arcade_studio || [];
+        state.arcadeAI = payload.arcade_ai || [];
+        state.arcadeRanked = payload.arcade_ranked || {season:"",rows:[]};
+        state.arcadeMissions = payload.arcade_missions || {};
+        state.arcadeParty = payload.arcade_party || {};
+        state.arcadeGeo = payload.arcade_geo || {};
+        state.arcadePartyGames = payload.arcade_party_games || [];
+        state.arcadePartyRank = payload.arcade_party_rank || [];
+        state.arcadeShop = payload.arcade_shop || [];
+        state.arcadeWorldEnabled = Boolean(payload.arcade_world_enabled);
+        state.arcadeBrackets = payload.arcade_brackets || [];
+        state.arcadeLeaderboard = payload.arcade_leaderboard || [];
         if (state.activeView === "gaming") renderPage();
       }
     } catch (error) {
-      if (error.message !== "unauth") toast("تعذر تحديث مركز السكريمات");
+      if (error.message !== "unauth") toast("تعذر تحديث مركز الألعاب");
     }
   }
   async function openCredentialPrompt(scrimId) {
@@ -11706,6 +12069,21 @@
     state.commandSearch = "";
     state.tickets = { active: [], archive: [], kpis: [], canned: [] };
     state.gaming = [];
+    state.gameSessions = [];
+    state.arcadeRooms = [];
+    state.arcadeSettings = [];
+    state.arcadeStudio = [];
+    state.arcadeAI = [];
+    state.arcadeRanked = {season:"",rows:[]};
+    state.arcadeMissions = {};
+    state.arcadeParty = {};
+    state.arcadeGeo = {};
+    state.arcadePartyGames = [];
+    state.arcadePartyRank = [];
+    state.arcadeShop = [];
+    state.arcadeWorldEnabled = false;
+    state.arcadeBrackets = [];
+    state.arcadeLeaderboard = [];
     state.clanOps = { applications: [], roster: [], scrims: [], dropdown: { config: {}, categories: [] } };
     state.broadcast = {
       history: [],
@@ -11880,6 +12258,21 @@
       state.stats = stats?.counts ? stats : meta.stats || stats;
       state.actions = actions.actions || [];
       state.gaming = gaming.scrims || [];
+      state.gameSessions = gaming.games || [];
+      state.arcadeRooms = gaming.arcade_rooms || [];
+      state.arcadeSettings = gaming.arcade_settings || [];
+      state.arcadeStudio = gaming.arcade_studio || [];
+      state.arcadeAI = gaming.arcade_ai || [];
+      state.arcadeRanked = gaming.arcade_ranked || {season:"",rows:[]};
+      state.arcadeMissions = gaming.arcade_missions || {};
+      state.arcadeParty = gaming.arcade_party || {};
+      state.arcadeGeo = gaming.arcade_geo || {};
+      state.arcadePartyGames = gaming.arcade_party_games || [];
+      state.arcadePartyRank = gaming.arcade_party_rank || [];
+      state.arcadeShop = gaming.arcade_shop || [];
+      state.arcadeWorldEnabled = Boolean(gaming.arcade_world_enabled);
+      state.arcadeBrackets = gaming.arcade_brackets || [];
+      state.arcadeLeaderboard = gaming.arcade_leaderboard || [];
       state.clanOps = {
         applications: clanApplications.applications || [],
         roster: clanRoster.roster || [],
