@@ -2115,7 +2115,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v70";
+    return """const CACHE = "prime-dashboard-shell-v71";
 const STATIC = [
   "./",
   "./static/app.css?v=level-card-media-upload-1",
@@ -2133,7 +2133,8 @@ const STATIC = [
   "./static/leveling-card-assets.css?v=phase7",
   "./static/ai-control.js?v=prime-ai-free-provider-1",
   "./static/ai-magic-island.js?v=prime-ai-usage-1",
-  "./static/app.js?v=prime-card-anime-cinematic-2",
+  "./static/arcade-workspace.css?v=eclipse-1",
+  "./static/app.js?v=prime-arcade-workspace-1",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
