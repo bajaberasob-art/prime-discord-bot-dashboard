@@ -6827,7 +6827,7 @@
     studio.append(el("label",{},"اختر اللعبة",studioSelect),el("p",{class:"arcade-help",text:"التخصيص لهذا السيرفر فقط. الجماعية تطبقه في المباراة الجديدة؛ الكلاسيكية عند تحديث اللوحة. قواعد البطولات والعالم لا تتغير."}),studioFields);
     loadStudio();
     const aiBox=el("div",{class:"gaming-list"});
-    const aiSelect=el("select",{},...state.arcadeAI.map((p,i)=>el("option",{value:String(i),selected:filters.ai===p.family+":"+p.key,text:({room:"غرف",live:"جماعية",party:"روم"}[p.family])+" · "+(p.family==="party"?state.arcadePartyGames.find(g=>g.key===p.key)?.name:state.arcadeSettings.find(g=>g.key===p.key)?.name||p.key)})));
+    const aiSelect=el("select",{},...state.arcadeAI.map((p,i)=>el("option",{value:String(i),selected:filters.ai===p.family+":"+p.key,text:(familyName[p.family]||"ألعاب")+" · "+gameName(p.key)})));
     const aiFields=el("div",{class:"arcade-form-grid"});
     const showAI=()=>{
       aiFields.replaceChildren();
@@ -6993,7 +6993,7 @@
       scrims:[panel("نشر لوحة سكريم","اختر اللعبة والقناة والمقاعد ثم انشر التسجيل في Discord.",form),panel("اللوحات المحفوظة","تابع الفرق والحجوزات وأرسل بيانات الغرف.",list)]
     };
     for(const [key,icon,title] of tabs)nav.append(el("button",{type:"button","data-key":key,"aria-controls":"arcade-page-body",onClick:()=>open(key,true)},el("span",{class:"arcade-nav-icon","aria-hidden":"true",text:icon}),el("span",{text:title})));
-    main.append(el("header",{class:"arcade-page-head"},el("div",{},heading,description),el("button",{type:"button",class:"btn ghost",text:"تحديث البيانات",onClick:async e=>{e.currentTarget.disabled=true;try{await refreshGaming();}finally{e.currentTarget && (e.currentTarget.disabled=false);}}})),body);
+    main.append(el("header",{class:"arcade-page-head"},el("div",{},heading,description),el("button",{type:"button",class:"btn ghost",text:"تحديث البيانات",onClick:async e=>{const button=e.currentTarget;button.disabled=true;try{await refreshGaming();}finally{button.disabled=false;}}})),body);
     const root=el("section",{id:"view-gaming",class:"gaming-view prime-arcade-workspace",dir:"rtl"},el("header",{class:"arcade-hero"},el("div",{},el("span",{class:"arcade-kicker",text:"PRIME / ECLIPSE"}),el("h1",{text:"قاعة الألعاب"}),el("p",{text:"مركز إدارة ألعاب "+String(state.guild?.name||"السيرفر")+" — التصميم والمنافسات والمكافآت في مساحة واحدة."})),el("div",{class:"arcade-emblem","aria-hidden":"true"},el("strong",{text:"P"}),el("small",{text:"ARCADE"}))),el("div",{class:"arcade-layout"},nav,main));
     open(state.arcadeTab);
     return root;
