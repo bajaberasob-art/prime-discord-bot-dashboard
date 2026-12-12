@@ -16,10 +16,12 @@ from database import (
     claim_ticket,
     unclaim_ticket,
     close_ticket,
+    close_ticket_if_idle,
     create_ticket,
     escalate_ticket,
     add_ticket_note,
     get_active_tickets,
+    get_tickets_due_auto_close,
     get_ticket_archive,
     get_ticket,
     get_staff_kpis,
@@ -1122,11 +1124,143 @@ class Community(commands.Cog):
         self.counters: dict[int, dict[str, int]] = {}
         self.update_counters_task.start()
         self.reminder_task.start()
+        self.ticket_auto_close_task.start()
         logger.info("Community counter updater initialized.")
 
     def cog_unload(self):
         self.update_counters_task.cancel()
         self.reminder_task.cancel()
+        self.ticket_auto_close_task.cancel()
+
+    @tasks.loop(minutes=5)
+    async def ticket_auto_close_task(self):
+        """Close only tickets still waiting for the member beyond its idle window."""
+        bot_user_id = getattr(getattr(self.bot, "user", None), "id", None)
+        if not bot_user_id:
+            return
+        for guild in tuple(getattr(self.bot, "guilds", ())):
+            try:
+                config = await get_ticket_config(guild.id) or {}
+                idle_minutes = int(config.get("auto_close_minutes") or 0)
+                if idle_minutes <= 0:
+                    continue
+                due_tickets = await get_tickets_due_auto_close(guild.id, idle_minutes)
+            except Exception:
+                logger.exception(
+                    "[TICKET_AUTO_CLOSE] Could not load settings or due tickets for guild %s",
+                    guild.id,
+                )
+                continue
+
+            for ticket in due_tickets:
+                channel = guild.get_channel(int(ticket["channel_id"]))
+                if not isinstance(channel, discord.TextChannel):
+                    logger.warning(
+                        "[TICKET_AUTO_CLOSE] Skipping ticket %s: transcript channel is unavailable",
+                        ticket["id"],
+                    )
+                    continue
+                try:
+                    text, content_html = await self._build_transcript(channel, ticket)
+                    reason = (
+                        f"أُغلقت تلقائياً بعد {idle_minutes} دقيقة من انتظار رد صاحب التذكرة."
+                    )
+                    # The conditional update is the final authority. If a member
+                    # replies while the transcript is being built, the status
+                    # changes and this close attempt safely loses the race.
+                    closed = await close_ticket_if_idle(
+                        guild.id,
+                        int(ticket["id"]),
+                        int(bot_user_id),
+                        idle_minutes,
+                        reason,
+                    )
+                    if not closed:
+                        continue
+
+                    text += f"\n\nClose reason: {reason}"
+                    content_html = content_html.replace(
+                        "</body></html>",
+                        f"<hr><p><strong>سبب الإغلاق:</strong> {html.escape(reason)}</p></body></html>",
+                    )
+                    try:
+                        await save_ticket_transcript(
+                            closed["id"], closed["guild_id"], closed["channel_id"],
+                            text, content_html,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "[TICKET_AUTO_CLOSE] Could not persist transcript for ticket %s",
+                            closed["id"],
+                        )
+                    try:
+                        await save_ticket_log(
+                            closed["id"],
+                            closed["guild_id"],
+                            "auto_closed",
+                            staff_id=int(bot_user_id),
+                            metadata={"reason": reason, "idle_minutes": idle_minutes},
+                        )
+                    except Exception:
+                        logger.exception(
+                            "[TICKET_AUTO_CLOSE] Could not write audit log for ticket %s",
+                            closed["id"],
+                        )
+                    try:
+                        await channel.edit(
+                            name=f"archived-ticket-{closed['id']}"[:100],
+                            topic="Archived ticket • automatically closed after member inactivity",
+                        )
+                    except (discord.Forbidden, discord.HTTPException):
+                        logger.warning(
+                            "[TICKET_AUTO_CLOSE] Could not archive channel %s",
+                            channel.id,
+                        )
+                    self._schedule_ticket_channel_deletion(channel, closed["id"])
+
+                    member = guild.get_member(int(closed["user_id"]))
+                    if member is None:
+                        try:
+                            member = await self.bot.fetch_user(int(closed["user_id"]))
+                        except (discord.NotFound, discord.HTTPException):
+                            member = None
+                    if member is not None:
+                        try:
+                            await member.send(
+                                f"أُغلقت تذكرتك رقم #{closed['id']} تلقائياً لعدم وصول رد خلال {idle_minutes} دقيقة.\n"
+                                "أرفقنا نسخة من المحادثة:",
+                                files=[
+                                    discord.File(
+                                        io.BytesIO(content_html.encode("utf-8")),
+                                        filename=f"ticket-{closed['id']}.html",
+                                    ),
+                                    discord.File(
+                                        io.BytesIO(text.encode("utf-8")),
+                                        filename=f"ticket-{closed['id']}.txt",
+                                    ),
+                                ],
+                                view=PersistentDMRatingView(
+                                    closed["id"], closed["guild_id"], closed["user_id"]
+                                ),
+                            )
+                        except (discord.Forbidden, discord.HTTPException):
+                            logger.info(
+                                "[TICKET_AUTO_CLOSE] Could not DM transcript for ticket %s",
+                                closed["id"],
+                            )
+                    logger.info(
+                        "[TICKET_AUTO_CLOSE] Closed ticket %s in guild %s after %s idle minutes",
+                        closed["id"], guild.id, idle_minutes,
+                    )
+                except Exception:
+                    logger.exception(
+                        "[TICKET_AUTO_CLOSE] Failed to close ticket %s in guild %s",
+                        ticket["id"], guild.id,
+                    )
+
+    @ticket_auto_close_task.before_loop
+    async def before_ticket_auto_close(self):
+        await self.bot.wait_until_ready()
 
     async def deploy_ticket_panel(
         self,
@@ -1705,18 +1839,25 @@ class Community(commands.Cog):
             return await itx.response.send_message(
                 "🔒 فتح التذاكر متاح داخل السيرفرات فقط.", ephemeral=True
             )
-        if await is_ticket_user_blacklisted(guild.id, itx.user.id):
-            return await itx.response.send_message(
+        return await self.open_ticket_for_member(guild, itx.user, itx.channel, category, subject, details,
+                                                 intake_data, notify=itx.response.send_message)
+
+    async def open_ticket_for_member(self, guild, member, source_channel, category, subject, details,
+                                     intake_data=None, *, notify, reuse_existing=False, service_request=None):
+        if await is_ticket_user_blacklisted(guild.id, member.id):
+            return await notify(
                 "⛔ لا يمكنك فتح تذكرة حالياً. تواصل مع إدارة السيرفر إذا كنت ترى أن هذا بالخطأ.",
                 ephemeral=True,
             )
         existing = await get_active_ticket_for_user_category(
             guild.id,
-            itx.user.id,
+            member.id,
             category["key"],
         )
+        if existing and reuse_existing:
+            return existing
         if existing:
-            return await itx.response.send_message(
+            return await notify(
                 f"📌 لديك تذكرة مفتوحة في قسم «{category['label']}» بالفعل.",
                 ephemeral=True,
             )
@@ -1725,10 +1866,10 @@ class Community(commands.Cog):
             parent = guild.get_channel(int(category["category_id"]))
             if not isinstance(parent, discord.CategoryChannel):
                 parent = None
-        if parent is None and isinstance(itx.channel, discord.TextChannel):
-            parent = itx.channel.category
-        safe_name = re.sub(r"[^a-zA-Z0-9-]+", "-", itx.user.name.lower()).strip("-")
-        safe_name = (safe_name or f"user-{itx.user.id}")[:80]
+        if parent is None and isinstance(source_channel, discord.TextChannel):
+            parent = source_channel.category
+        safe_name = re.sub(r"[^a-zA-Z0-9-]+", "-", member.name.lower()).strip("-")
+        safe_name = (safe_name or f"user-{member.id}")[:80]
         channel_name = f"ticket-{safe_name}"[:100]
         existing_names = {
             str(item.name).casefold()
@@ -1736,10 +1877,10 @@ class Community(commands.Cog):
             if getattr(item, "name", None)
         }
         if channel_name.casefold() in existing_names:
-            channel_name = f"ticket-{safe_name[:85]}-{itx.user.id}"[:100]
+            channel_name = f"ticket-{safe_name[:85]}-{member.id}"[:100]
         overwrites = {
             guild.default_role: discord.PermissionOverwrite(view_channel=False),
-            itx.user: discord.PermissionOverwrite(
+            member: discord.PermissionOverwrite(
                 view_channel=True,
                 send_messages=True,
                 read_message_history=True,
@@ -1772,7 +1913,7 @@ class Community(commands.Cog):
             ticket = await create_ticket(
                 guild.id,
                 channel.id,
-                itx.user.id,
+                member.id,
                 category["key"],
                 category["label"],
                 subject,
@@ -1786,11 +1927,21 @@ class Community(commands.Cog):
                 await channel.delete(reason="Duplicate active ticket prevented")
             except (discord.Forbidden, discord.HTTPException):
                 logger.warning("Could not remove duplicate ticket channel %s", channel.id)
-            return await itx.response.send_message(
+            return await notify(
                 f"📌 لديك تذكرة مفتوحة في قسم «{category['label']}» بالفعل.",
                 ephemeral=True,
             )
         embed = self._ticket_embed(ticket)
+        if service_request is not None:
+            embed.title = "🎫 تذكرة متابعة الخدمة"
+            icon = getattr(guild, "icon", None)
+            if icon:
+                embed.set_author(name=guild.name, icon_url=str(icon.url))
+                embed.set_thumbnail(url=str(icon.url))
+            else:
+                embed.set_author(name=guild.name)
+            embed.add_field(name="طلب الخدمة", value=f"#{int(service_request)} · تم القبول", inline=False)
+            embed.set_footer(text="PRIME • مركز الخدمات")
         if category.get("welcome_msg"):
             embed.add_field(
                 name="رسالة القسم",
@@ -1802,7 +1953,7 @@ class Community(commands.Cog):
             f"<@&{role_id}>" for role_id in ping_role_ids if str(role_id).isdigit()
         )
         message = await channel.send(
-            content=ping_mentions or itx.user.mention,
+            content=ping_mentions or member.mention,
             embed=embed,
             view=StreamlinedTicketControlsView(),
             allowed_mentions=discord.AllowedMentions(users=True, roles=True, everyone=False),
@@ -1811,7 +1962,7 @@ class Community(commands.Cog):
             await message.pin()
         except (AttributeError, discord.Forbidden, discord.HTTPException):
             logger.debug("Unable to pin ticket control message", exc_info=True)
-        await itx.response.send_message(
+        await notify(
             f"✅ تم فتح تذكرتك: {channel.mention}", ephemeral=True
         )
         analytics = self.bot.get_cog("Analytics")
@@ -1820,10 +1971,10 @@ class Community(commands.Cog):
                 guild,
                 "🎫 فتح تذكرة",
                 f"تم فتح تذكرة جديدة في {channel.mention}.",
-                actor=itx.user,
+                actor=member,
                 fields=[
                     ("🎫 التذكرة", f"#{ticket['id']}", True),
-                    ("👤 صاحب التذكرة", itx.user.mention, True),
+                    ("👤 صاحب التذكرة", member.mention, True),
                     ("📂 التصنيف", category["label"], True),
                     ("📝 الموضوع", subject, False),
                 ],

@@ -80,6 +80,58 @@ class CommunityTicketTests(unittest.IsolatedAsyncioTestCase):
         view = __import__("cogs.community", fromlist=["TicketSelectView"]).TicketSelectView(categories, 700)
         self.assertEqual(str(view.children[0].options[0].emoji), token)
 
+    async def test_auto_close_only_targets_stale_tickets_waiting_for_the_member(self):
+        tickets = {}
+        for user_id, status in ((61, "active"), (62, "waiting_staff"), (63, "waiting_user")):
+            ticket = await database.create_ticket(
+                700, 301 + user_id, user_id, "support", "الدعم",
+                "Subject", "Details", ["9"],
+            )
+            tickets[status] = ticket
+            await database.set_ticket_status(700, ticket["id"], status)
+
+        async with database.connect() as db:
+            for ticket in tickets.values():
+                await db.execute(
+                    "UPDATE tickets SET waiting_since = datetime('now', '-30 minutes') WHERE guild_id = ? AND id = ?",
+                    (700, ticket["id"]),
+                )
+            await db.commit()
+
+        due = await database.get_tickets_due_auto_close(700, 10)
+        self.assertEqual([item["id"] for item in due], [tickets["waiting_user"]["id"]])
+
+        closed = await database.close_ticket_if_idle(
+            700, tickets["waiting_user"]["id"], 999, 10, "Auto-close test",
+        )
+        self.assertEqual(closed["status"], "closed")
+        self.assertIsNone(await database.close_ticket_if_idle(
+            700, tickets["waiting_user"]["id"], 999, 10, "Repeated close",
+        ))
+
+    async def test_auto_close_loses_race_when_member_replies(self):
+        ticket = await database.create_ticket(
+            700, 390, 64, "support", "الدعم", "Subject", "Details", ["9"],
+        )
+        await database.set_ticket_status(700, ticket["id"], "waiting_user")
+        async with database.connect() as db:
+            await db.execute(
+                "UPDATE tickets SET waiting_since = datetime('now', '-30 minutes') WHERE guild_id = ? AND id = ?",
+                (700, ticket["id"]),
+            )
+            await db.commit()
+
+        self.assertEqual(
+            [item["id"] for item in await database.get_tickets_due_auto_close(700, 10)],
+            [ticket["id"]],
+        )
+        await database.record_ticket_user_message(700, ticket["id"])
+        closed = await database.close_ticket_if_idle(
+            700, ticket["id"], 999, 10, "Auto-close test",
+        )
+        self.assertIsNone(closed)
+        self.assertEqual((await database.get_ticket(700, ticket["id"]))["status"], "waiting_staff")
+
     async def test_deploy_panel_and_staff_kpi_helpers_persist_data(self):
         bot = FakeBot()
         cog = Community.__new__(Community)

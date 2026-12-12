@@ -87,6 +87,7 @@
       scrims: [],
       dropdown: { config: {}, categories: [] },
     },
+    communityApplicationsCleanup: null,
     broadcast: {
       history: [],
       draft: {
@@ -363,6 +364,129 @@
   }
   const redirect = () => location.assign("login");
   const app = $("#app");
+  // Decorative effects only. Keep data, focus and event targets on the original controls.
+  const motion = (() => {
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)") ?? { matches: true };
+    const fine = window.matchMedia?.("(hover: hover) and (pointer: fine)") ?? { matches: false };
+    const enabled = () => !reduced.matches && !!Element.prototype.animate;
+    const cards = ".overview-pro-kpi, .overview-pro-card, .dashboard-bento-card, .overview-metric, .overview-panel, .card, .prime-ai-card, .command-metric, .ticket-next-metric, .theme-preset";
+    const stats = ".overview-live-counter, .overview-metric > strong, .dashboard-bento-stat > strong, .command-metric > strong, .ticket-next-metric > strong, .subscription-stat-card > strong";
+    let observer, previous = new Map(), lastScope, lightFrame;
+    function count(node, from, to, formatted) {
+      const start = performance.now();
+      const final = node.textContent;
+      // Never replace the actual value used by the dashboard or screen readers.
+      function tick(now) {
+        const t = Math.min(1, Math.max(0, (now - start) / 440));
+        if (t === 1 || !node.isConnected || reduced.matches || node.textContent !== final) {
+          delete node.dataset.primeCount;
+          return;
+        }
+        const value = Math.round(to + (from - to) * (1 - t) ** 3);
+        node.dataset.primeCount = formatted ? value.toLocaleString("en-US") : String(value);
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    }
+    function page(main, entering) {
+      observer?.disconnect();
+      const scope = [state.guild?.id, state.activeView].join("/");
+      if (scope !== lastScope) previous.clear();
+      lastScope = scope;
+      const next = new Map();
+      main.querySelectorAll(stats).forEach((node, i) => {
+        const raw = node.dataset.counterValue ?? node.textContent;
+        if (!/^(0|[1-9]\d{0,8})$/.test(raw)) return;
+        const value = Number(raw);
+        const key = i + ":" + (node.previousElementSibling || node.nextElementSibling)?.textContent;
+        const old = previous.get(key) ?? 0;
+        next.set(key, value);
+        if (enabled() && old !== value) count(node, old, value, node.dataset.counterValue != null);
+      });
+      previous = next;
+      if (!enabled() || !entering || !window.IntersectionObserver) return;
+      observer = new IntersectionObserver((entries, watch) => {
+        let order = 0;
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          watch.unobserve(entry.target);
+          if (!enabled() || entry.target.matches(":focus-within")) continue;
+          entry.target.animate([{ opacity: .62, translate: "0 9px" }, { opacity: 1, translate: "0 0" }],
+            { duration: 290, delay: Math.min(order++, 5) * 36, fill: "backwards", easing: "ease-out" });
+        }
+      }, { rootMargin: "0px 0px 18px" });
+      main.querySelectorAll(cards).forEach(node => {
+        if (!node.parentElement.closest(cards)) observer.observe(node);
+      });
+    }
+    function marker(view) {
+      if (!enabled()) return;
+      const current = $(".workspace-nav .nav-item.active");
+      const target = Array.from(document.querySelectorAll(".workspace-nav [data-nav-view]"))
+        .find(item => item.dataset.navView === view);
+      if (!current || !target || current === target) return;
+      const y = current.getBoundingClientRect().top - target.getBoundingClientRect().top;
+      target.style.setProperty("--prime-slide", y + "px");
+    }
+    function wave(event, theme = false) {
+      if (!enabled()) return;
+      const button = event.target.closest("button:enabled");
+      if (!button) return;
+      const rect = button.getBoundingClientRect();
+      const x = event.detail || event.type === "pointerdown" ? event.clientX : rect.left + rect.width / 2;
+      const y = event.detail || event.type === "pointerdown" ? event.clientY : rect.top + rect.height / 2;
+      const effect = el("span", { class: "prime-wave", "aria-hidden": "true" });
+      const size = theme ? Math.hypot(innerWidth, innerHeight) : Math.hypot(rect.width, rect.height);
+      Object.assign(effect.style, theme ? { inset: "0", background: "var(--blue)" } : {
+        left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px",
+        borderRadius: getComputedStyle(button).borderRadius, background: "var(--text)"
+      });
+      const center = (theme ? x : x - rect.left) + "px " + (theme ? y : y - rect.top) + "px";
+      document.body.append(effect);
+      const animation = effect.animate([
+        { clipPath: "circle(0px at " + center + ")", opacity: theme ? .34 : .19 },
+        { clipPath: "circle(" + size + "px at " + center + ")", opacity: 0 }
+      ], { duration: theme ? 540 : 360, easing: "ease-out" });
+      animation.onfinish = animation.oncancel = () => effect.remove();
+    }
+    document.addEventListener("pointerdown", event => {
+      if (event.button === 0 && event.isPrimary && event.target.closest("#app button, .dock button, .modal button")) wave(event);
+    }, { passive: true });
+    function themeChange(event, theme) {
+      if (!event || !enabled() || !document.startViewTransition) {
+        applyDashboardTheme(theme);
+        if (event) wave(event, true);
+        return;
+      }
+      const root = document.documentElement;
+      const box = event.currentTarget.getBoundingClientRect();
+      const x = event.detail ? event.clientX : box.left + box.width / 2;
+      const y = event.detail ? event.clientY : box.top + box.height / 2;
+      root.style.setProperty("--prime-origin", x + "px " + y + "px");
+      // Only the palette is deferred. Never replay a stale selection after a rapid click.
+      document.startViewTransition(() => {
+        applyDashboardTheme(state.themeDirty ? state.themeDraft : state.themeSaved);
+      });
+    }
+    document.addEventListener("pointermove", event => {
+      if (!fine.matches || !enabled() || event.pointerType !== "mouse" || lightFrame) return;
+      const card = event.target.closest(cards);
+      if (!card) return;
+      lightFrame = requestAnimationFrame(() => {
+        lightFrame = 0;
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty("--light-x", event.clientX - rect.left + "px");
+        card.style.setProperty("--light-y", event.clientY - rect.top + "px");
+      });
+    }, { passive: true });
+    function saved() {
+      const dock = $(".dock");
+      if (!dock || dock.classList.contains("show")) return;
+      dock.classList.add("prime-saved");
+      setTimeout(() => dock.classList.remove("prime-saved"), 1450);
+    }
+    return { page, marker, saved, themeChange };
+  })();
   // API and feedback
   function toast(message, type = "error", life = 4000) {
     const old = $(".toast");
@@ -370,8 +494,12 @@
     const t = el("div", {
       class: `toast ${type}`,
       role: "status",
-      text: message,
+      text: type === "success" ? String(message).replace(/^✅\s*/, "") : message,
     });
+    if (life > 0) {
+      t.dataset.timed = "true";
+      t.style.setProperty("--life", life + "ms");
+    }
     document.body.append(t);
     if (life) setTimeout(() => t.remove(), life);
   }
@@ -412,13 +540,14 @@
   }
   async function writeApi(url, body, retry = true) {
     try {
+      const multipart = body instanceof FormData;
       const options = {
         method: "POST",
         headers: {
-          "Content-Type": "application/json",
+          ...(multipart ? {} : {"Content-Type": "application/json"}),
           "X-CSRF-Token": state.session.csrf,
         },
-        body: JSON.stringify(body),
+        body: multipart ? body : JSON.stringify(body),
       };
       let response = await api(url, options);
       if (response.status === 403 && retry) {
@@ -728,6 +857,8 @@
   }
   const viewLabels = {
     overview: { label: "نظرة عامة", icon: "⌂", hint: "مركز القيادة" },
+    controlCenter: { label: "مركز الإدارة", icon: "▦", hint: "PRIME Control Center" },
+    reputation: { label: "سمعة الأعضاء", icon: "✧", hint: "Member Reputation" },
     tickets: { label: "التذاكر", icon: "▣", hint: "Help Desk" },
     gaming: { label: "مركز الألعاب", icon: "◉", hint: "PRIME ARCADE" },
     subscriptions: { label: "الاشتراكات", icon: "◈", hint: "Subscription Control" },
@@ -744,6 +875,7 @@
     leveling: { label: "المستويات", icon: "✦", hint: "Levels" },
     economy: { label: "الاقتصاد", icon: "◌", hint: "Economy" },
     community: { label: "المجتمع", icon: "◎", hint: "Community" },
+    applications: { label: "التقديمات", icon: "▤", hint: "Applications" },
     ai: { label: "الذكاء الاصطناعي", icon: "✧", hint: "AI Tools" },
     talk: { label: "Talk", icon: "◉", hint: "محادثة PRIME" },
     appearance: { label: "المظهر الشخصي", icon: "◐", hint: "Personal Theme" },
@@ -777,6 +909,7 @@
     // Tear down every live overlay before changing the page. This must happen
     // before renderPage so a stale scrim cannot capture the next tap/back gesture.
     closeNavigationOverlays();
+    motion.marker(view);
     state.activeView = view;
     sessionStorage.setItem("dashboard-view", view);
     document.querySelectorAll("[data-nav-view]").forEach((item) => {
@@ -841,6 +974,55 @@
     renderMatches();
     input.focus();
   }
+  const navPaths = {
+    overview: "M3 10 12 3 21 10V21H15V14H9V21H3Z",
+    controlCenter: "M3 3H10V13H3ZM14 3H21V9H14ZM3 17H10V21H3ZM14 13H21V21H14Z",
+    reputation: "M12 2 15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z",
+    tickets: "M3 5H21V9A3 3 0 0 0 21 15V19H3V15A3 3 0 0 0 3 9ZM14 8V10M14 14V16",
+    gaming: "M8 6H16Q20 6 21 13T17 18L15 16H9L7 18Q2 21 3 13T8 6ZM6 11H10M8 9V13M15 12H15.2M18 10H18.2",
+    subscriptions: "M2 5H22V19H2ZM2 10H22M6 15H10",
+    clan: "M3 6 8 11 12 4 16 11 21 6 19 17H5ZM6 21H18",
+    broadcast: "M9 8 16 12 9 16ZM5 6Q0 12 5 18M19 6Q24 12 19 18",
+    announcements: "M3 9H8L20 4V18L8 14H3ZM6 14 8 21H11L10 15M8 9V14",
+    interactiveInfo: "M3 3H20V10M3 3V18H9M11 11 21 15 17 17 15 21Z",
+    tempVoice: "M8 11V6A4 4 0 0 1 16 6V11A4 4 0 0 1 8 11ZM4 11A8 8 0 0 0 20 11M12 19V22",
+    commands: "M3 4H21V20H3ZM7 9 10 12 7 15M13 15H17",
+    onboarding: "M6 7A4 4 0 1 0 14 7A4 4 0 1 0 6 7M2 21Q3 11 16 16M19 7V13M16 10H22",
+    security: "M12 2 21 6Q21 18 12 22Q3 18 3 6ZM8 12 11 15 16 9",
+    moderation: "M2 12Q12 -3 22 12Q12 27 2 12ZM9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12",
+    analytics: "M4 3V20H21M9 16V11M14 16V5M19 16V8",
+    leveling: "M4 12 12 5 20 12M4 19 12 12 20 19",
+    economy: "M3 7A9 4 0 1 0 21 7A9 4 0 1 0 3 7V17A9 4 0 0 0 21 17V7M3 12A9 4 0 0 0 21 12",
+    community: "M4 8A4 4 0 1 0 12 8A4 4 0 1 0 4 8M2 20Q8 9 15 20M16 4Q23 8 16 12M17 15Q21 16 22 20",
+    applications: "M8 5H4V22H20V5H16M8 3H16V7H8ZM8 12H16M8 17H13",
+    ai: "M10 3Q11 12 19 13Q11 14 10 22Q9 14 2 13Q9 12 10 3ZM19 2V8M16 5H22",
+    talk: "M3 4H21V17H10L4 21V17H3ZM8 9H16M8 13H13",
+    appearance: "M2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12M12 2V22M16 8V16",
+    settings: "M10 2H14L15 5L17 6L20 5L22 9L20 11V13L22 15L20 19L17 18L15 19L14 22H10L9 19L7 18L4 19L2 15L4 13V11L2 9L4 5L7 6L9 5ZM8.5 12A3.5 3.5 0 1 0 15.5 12A3.5 3.5 0 1 0 8.5 12",
+    backup: "M12 3V15M7 10 12 15 17 10M3 15V21H21V15",
+    system: "M2 12H7L10 4 14 20 17 12H22",
+  };
+  function navGlyph(view, fallback) {
+    const icon = el("span", { class: "nav-icon", "aria-hidden": "true" });
+    if (!navPaths[view]) {
+      icon.textContent = fallback;
+      return icon;
+    }
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", "19");
+    svg.setAttribute("height", "19");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("stroke-linecap", "round");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", navPaths[view]);
+    svg.append(path);
+    icon.append(svg);
+    return icon;
+  }
   function navButton(view) {
     const meta = viewLabels[view];
     return el(
@@ -852,7 +1034,7 @@
         "aria-current": state.activeView === view ? "page" : "false",
         onClick: () => navigateView(view),
       },
-      el("span", { class: "nav-icon", text: meta.icon, "aria-hidden": "true" }),
+      navGlyph(view, meta.icon),
       el("span", { class: "nav-copy" }, el("b", { text: meta.label }), el("small", { text: meta.hint })),
     );
   }
@@ -921,9 +1103,12 @@
       navButton("security"),
       navButton("moderation"),
       navButton("analytics"),
+      navButton("controlCenter"),
+      navButton("reputation"),
       navButton("leveling"),
       navButton("economy"),
       navButton("community"),
+      navButton("applications"),
       navButton("ai"),
       navButton("talk"),
       navButton("appearance"),
@@ -935,7 +1120,7 @@
     const moreButton = el(
       "button",
       {
-         class: `nav-item ${["onboarding", "gaming", "subscriptions", "clan", "security", "moderation", "analytics", "leveling", "economy", "community", "ai", "talk", "appearance", "settings", "backup", "system", "tempVoice", "interactiveInfo"].includes(state.activeView) ? "active" : ""}`,
+         class: `nav-item ${["onboarding", "gaming", "subscriptions", "clan", "security", "moderation", "analytics", "controlCenter", "reputation", "leveling", "economy", "community", "applications", "ai", "talk", "appearance", "settings", "backup", "system", "tempVoice", "interactiveInfo"].includes(state.activeView) ? "active" : ""}`,
         type: "button",
         "aria-expanded": "false",
         onClick: () => {
@@ -5458,16 +5643,9 @@
     );
     drawOverviewTrafficChart($("#overview-traffic-chart"));
     document.querySelectorAll(".overview-live-counter").forEach((counter) => {
-      const target = Number(counter.dataset.counterValue);
-      if (!Number.isFinite(target)) return;
-      const started = performance.now();
-      const tick = (now) => {
-        const progress = Math.min(1, (now - started) / 650);
-        const eased = 1 - Math.pow(1 - progress, 3);
-        counter.textContent = Math.round(target * eased).toLocaleString("en-US");
-        if (progress < 1) requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
+      if (counter.dataset.counterValue) {
+        counter.textContent = Number(counter.dataset.counterValue).toLocaleString("en-US");
+      }
     });
   }
   function operationsView(view) {
@@ -11028,10 +11206,10 @@
       status.classList.toggle("is-dirty", state.themeDirty);
     }
   }
-  function setThemeDraft(nextTheme) {
+  function setThemeDraft(nextTheme, event) {
     state.themeDraft = nextTheme;
     state.themeDirty = true;
-    applyDashboardTheme(nextTheme);
+    motion.themeChange(event, nextTheme);
     syncThemeEditor();
   }
   async function saveDashboardTheme() {
@@ -11109,7 +11287,7 @@
         "data-theme-preset": id,
         "aria-pressed": String(currentTheme.preset === id),
         style: `--swatch-primary:${theme.primary};--swatch-secondary:${theme.secondary}`,
-        onClick: () => setThemeDraft(clone(theme)),
+        onClick: event => setThemeDraft(clone(theme), event),
       },
         el("span", { class: "theme-preset-swatches", "aria-hidden": "true" },
           el("i"), el("i"), el("i")),
@@ -11237,6 +11415,18 @@
       state.aiControlCleanup();
       state.aiControlCleanup = null;
     }
+    if (typeof state.communityApplicationsCleanup === "function") {
+      state.communityApplicationsCleanup();
+      state.communityApplicationsCleanup = null;
+    }
+    if (typeof state.adminCenterCleanup === "function") {
+      state.adminCenterCleanup();
+      state.adminCenterCleanup = null;
+    }
+    if (typeof state.reputationCleanup === "function") {
+      state.reputationCleanup();
+      state.reputationCleanup = null;
+    }
     main.replaceChildren();
     if (state.newer) {
       const n = el("div", {
@@ -11257,8 +11447,35 @@
       main.append(n);
     }
     const view = state.activeView;
+    // Animate only section changes. Keep form redraws still.
+    const entering = main.dataset.primeSection !== view;
+    if (entering) {
+      main.dataset.primeSection = view;
+      if (main.animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        main.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 210, easing: "ease-out" });
+        queueMicrotask(() => {
+          const heading = main.querySelector(".section-intro, h1");
+          heading?.animate([{ translate: "0 7px" }, { translate: "0 0" }],
+            { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" });
+        });
+      }
+    }
     document.body.classList.toggle("leveling-route", view === "leveling");
     if (view === "overview") main.append(enhancedOverviewView());
+    else if (view === "controlCenter") {
+      const host = el("section", { id: "view-control-center" });
+      main.append(host);
+      if (!state.guild) host.append(el("div", { class: "notice", text: "اختر سيرفرًا لفتح مركز الإدارة." }));
+      else if (!window.PrimeAdminCenter?.mount) host.append(el("div", { class: "notice", text: "تعذر تحميل مركز الإدارة." }));
+      else state.adminCenterCleanup = window.PrimeAdminCenter.mount(host, { guildId: String(state.guild.id), api, writeApi, readJson, toast });
+    }
+    else if (view === "reputation") {
+      const host = el("section", { id: "view-member-reputation" });
+      main.append(host);
+      if (!state.guild) host.append(el("div", { class: "notice", text: "اختر سيرفرًا لإدارة سمعة الأعضاء." }));
+      else if (!window.PrimeMemberReputation?.mount) host.append(el("div", { class: "notice", text: "تعذر تحميل وحدة سمعة الأعضاء." }));
+      else state.reputationCleanup = window.PrimeMemberReputation.mount(host, { guildId: String(state.guild.id), api, writeApi, readJson, toast });
+    }
     else if (view === "tickets") main.append(ticketsViewNextGen());
     else if (view === "commands") main.append(commandsView());
     else if (view === "gaming") main.append(gamingView());
@@ -11307,6 +11524,25 @@
         host.append(el("p", { class: "notice", text: "اختر سيرفرًا لفتح إعدادات الرومات المؤقتة." }));
       }
     }
+    else if (view === "applications") {
+      const host = el("section", { id: "view-community-applications", class: "prime-applications-view" });
+      main.append(host);
+      if (!state.guild) {
+        host.append(el("div", { class: "notice", role: "status", text: "اختر سيرفرًا أولًا حتى تتمكن من إدارة التقديمات." }));
+      } else if (!window.PrimeCommunityApplications?.mount) {
+        host.append(el("div", { class: "notice", role: "alert", text: "تعذّر تحميل وحدة إدارة التقديمات. حدّث الصفحة وحاول مجدداً." }));
+      } else {
+        state.communityApplicationsCleanup = window.PrimeCommunityApplications.mount(host, {
+          guildId: String(state.guild.id),
+          api,
+          writeApi,
+          readJson,
+          toast,
+          channels: Array.isArray(state.meta?.channels) ? state.meta.channels : [],
+          roles: Array.isArray(state.meta?.roles) ? state.meta.roles : [],
+        });
+      }
+    }
     else if (view === "onboarding") main.append(onboardingView());
     else if (view === "security") main.append(securityView());
     else if (view === "analytics") main.append(analyticsView());
@@ -11340,6 +11576,7 @@
     renderDock();
     renderDynamic();
     drawDashboardCharts();
+    motion.page(main, entering);
   }
   function renderDynamic() {
     Object.keys(state.fields).forEach((k) => {
@@ -11347,7 +11584,11 @@
       if (x) x.textContent = state.fields[k];
     });
     const d = $(".dock");
-    if (d) d.classList.toggle("show", dirty() || onboardingDirty());
+    if (d) {
+      const pending = dirty() || onboardingDirty();
+      if (pending) d.classList.remove("prime-saved");
+      d.classList.toggle("show", pending);
+    }
     const onboardingSave = $(".onboarding-save");
     if (onboardingSave) onboardingSave.disabled = !onboardingDirty() || state.saving || !state.online;
     document.querySelectorAll(".onboarding-test").forEach((button) => {
@@ -11424,6 +11665,7 @@
         navigator.vibrate?.([15, 30, 15]);
         toast("✅ تم تطبيق التحديثات فورياً على السيرفر", "success", 3500);
         renderPage();
+        motion.saved();
       } else if (r.status === 400) {
         state.fields = data.fields || {};
         toast("يرجى مراجعة الحقول المعلّمة");
@@ -11483,6 +11725,7 @@
         navigator.vibrate?.([15, 30, 15]);
         toast("✅ تم حفظ إعدادات الدخول وتطبيقها فورياً", "success", 3500);
         renderPage();
+        motion.saved();
         return true;
       }
       if (r.status === 400) {
