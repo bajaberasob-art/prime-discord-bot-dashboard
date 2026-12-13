@@ -62,5 +62,28 @@ class TestP1Local(unittest.TestCase):
         self.assertEqual(parse(f'اسجن <@{A}>', addressed=True, reply_id=B).status, 'clarify')
 
 
+    def test_taught_alias_is_bounded(self):
+        from prime_p1_local import parse_taught_intent, validate_local_aliases
+        result = parse_taught_intent(f'هجد <@{A}> عشر دقايق', addressed=True, aliases='هجد=timeout')
+        self.assertEqual((result.command, result.arguments), ('timeout', A + ' 10'))
+        self.assertEqual(parse_taught_intent(f'هجد <@{A}> 10m', addressed=False, aliases='هجد=timeout').status, 'unmatched')
+        self.assertNotEqual(parse_taught_intent(f'هجد <@{A}> 10m؟', addressed=True, aliases='هجد=timeout').status, 'ready')
+        for raw in ('لا=timeout', 'قفل=ban', 'هجد=unknown', 'هجد=timeout\nهجد=ban', 'هجد=timeout\nهجد شوي=ban'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                validate_local_aliases(raw)
+
+    def test_named_target_requires_unique_exact_match(self):
+        from types import SimpleNamespace as NS
+        from prime_p1_local import parse_named_intent
+        a = NS(id=A, name='أحمد', display_name='أحمد')
+        b = NS(id=B, name='خالد', display_name='خالد')
+        result = parse_named_intent('عط أحمد تايم أوت ١٠ دقايق', [a, b])
+        self.assertEqual((result.command, result.arguments), ('timeout', A + ' 10'))
+        self.assertEqual(parse_named_intent('اطرد أحمد', [a, b], reply_id=B).status, 'clarify')
+        duplicate = NS(id=B, name='خالد', display_name='أحمد')
+        self.assertEqual(parse_named_intent('اطرد أحمد', [a, duplicate]).status, 'clarify')
+        self.assertNotEqual(parse_named_intent('لا تطرد أحمد', [a]).status, 'ready')
+
+
 if __name__ == '__main__':
     unittest.main()
