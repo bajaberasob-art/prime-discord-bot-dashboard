@@ -85,5 +85,18 @@ class TestP1Local(unittest.TestCase):
         self.assertNotEqual(parse_named_intent('لا تطرد أحمد', [a]).status, 'ready')
 
 
+    def test_all_wake_names_share_the_same_parser(self):
+        from prime_p1_local import strip_p1_wake
+        for name in ("P1", "p1", "PRIME", "prime", "Prime", "برايم",
+                     "يا برايم", "يا p1", "Hey PRIME", "P1:"):
+            with self.subTest(name=name):
+                called, prompt = strip_p1_wake(name + " نظف آخر ٢٠ رسالة")
+                self.assertTrue(called)
+                self.assertEqual(parse(prompt, addressed=called).arguments, "20")
+        self.assertEqual(strip_p1_wake("برايم"), (True, ""))
+        for text in ("P10 نظف 20", "primer نظف 20", "برايمات", "قلت برايم نظف 20"):
+            self.assertEqual(strip_p1_wake(text), (False, text))
+
+
 if __name__ == '__main__':
     unittest.main()
