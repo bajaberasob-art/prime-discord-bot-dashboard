@@ -136,7 +136,7 @@ class ProfileCommands(commands.Cog):
             attachment.close()
             image.close()
 
-    @app_commands.command(name="profile", description="عرض بطاقة البروفايل المستقلة عن بطاقة اللفل")
+    @app_commands.command(name="profile", description="عرض البروفايل")
     @app_commands.guild_only()
     @app_commands.describe(member="العضو المطلوب، أو اتركه فارغاً لعرض بطاقتك")
     async def profile_slash(
