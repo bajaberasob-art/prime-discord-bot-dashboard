@@ -615,6 +615,29 @@ class P1Router:
         if getattr(message, "attachments", None) or getattr(message, "stickers", None):
             await self.reply(message, "أرسل الطلب النصي دون مرفقات.")
             return True
+        # Ask the local language model only when deterministic recognition did
+        # not understand the wording. Never reinterpret a blocked action or a
+        # pending confirmation, and never call a provider for an action.
+        semantic_attempted = False
+        semantic_text = None
+        semantic_query = None
+        if (local_conversation and not is_followup and not repeat and not preference
+                and not entry and not game_name and batch is None and reminder is None
+                and prompt.strip() and not service_intent(prompt)
+                and (plan.status == "unmatched" or (plan.status == "clarify" and not plan.command))):
+            try:
+                current_config = (await prime_ai_control.get_control_settings(message.guild.id))["config"]
+                if current_config.get("natural_commands", {}).get("local_neural", False):
+                    from prime_p1_semantic import interpret
+                    semantic_attempted = True
+                    interpreted = await interpret(prompt, current_config, reply_id=member_id)
+                    if interpreted:
+                        if interpreted.plan is not None:
+                            plan = interpreted.plan
+                        semantic_text = interpreted.text
+                        semantic_query = interpreted.query
+            except Exception:
+                log.warning("P1 semantic interpretation unavailable", exc_info=False)
         if preference:
             self.sessions.pop(key)
             from prime_p1_preferences import handle
@@ -721,7 +744,8 @@ class P1Router:
                 elif plan.command == "slowmode":
                     label = f"ضبط التمهل إلى {plan.arguments} ثانية"
                 else:
-                    label = {"clear": f"حذف آخر {plan.arguments} رسالة قبل رسالة الطلب",
+                    label = {"untimeout": f"فك كتم العضو <@{plan.arguments}>",
+                             "clear": f"حذف آخر {plan.arguments} رسالة قبل رسالة الطلب",
                              "timeout": f"كتم العضو <@{plan.arguments.split()[0]}> لمدة {plan.arguments.split()[-1]} دقيقة",
                              "lockdown": "قفل القناة" if plan.arguments == "true" else "فتح القناة"}[plan.command]
                 view = ConfirmView(self, message, plan)
@@ -743,6 +767,8 @@ class P1Router:
                     answer = await knowledge_answer(message.guild, actor, prompt, fuzzy=True)
                 else:
                     answer = await knowledge_answer(message.guild, actor, prompt)
+                if not answer and semantic_query:
+                    answer = await knowledge_answer(message.guild, actor, semantic_query)
             except Exception:
                 log.exception("P1 knowledge lookup failed")
                 answer = None
@@ -753,7 +779,9 @@ class P1Router:
             except Exception:
                 config = {}
             natural = config.get("natural_commands", {})
-            if actor is not None and not answer and (explicit_p1 or local_conversation) and prompt.strip() and natural.get("local_neural", False):
+            if actor is not None and not answer and semantic_text and natural.get("local_neural", False):
+                answer = "رد لغوي محلي (تجريبي؛ لم يُنفّذ أي إجراء):\n" + semantic_text
+            if actor is not None and not answer and not semantic_attempted and (explicit_p1 or local_conversation) and prompt.strip() and natural.get("local_neural", False):
                 try:
                     from prime_p1_neural import answer as neural_answer
                     generated = await neural_answer(prompt, config)
@@ -761,7 +789,7 @@ class P1Router:
                         answer = "رد لغوي محلي (تجريبي؛ لم يُنفّذ أي إجراء):\n" + generated
                 except Exception:
                     log.warning("P1 neural path unavailable", exc_info=False)
-            if actor is not None and not answer and explicit_p1 and prompt.strip():
+            if actor is not None and not answer and explicit_p1 and prompt.strip() and not semantic_attempted:
                 try:
                     answer = await isolated_general_answer(self.bot, message.guild.id, prompt, config)
                 except Exception:
