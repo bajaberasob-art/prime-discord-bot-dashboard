@@ -289,6 +289,51 @@ async def delete_source(guild_id: int, source_id: int) -> bool:
     return cursor.rowcount == 1
 
 
+async def export_sources(guild_id):
+    """Manager-only caller exports current sources; no user memories or history."""
+    await _ensure_schema()
+    async with database.connect(aiosqlite.Row) as db:
+        async with db.execute("""
+            SELECT title,source_url,content,enabled FROM prime_ai_knowledge_sources
+            WHERE guild_id=? ORDER BY source_id LIMIT ?
+        """, (int(guild_id), MAX_SOURCES_PER_GUILD)) as cur:
+            sources = [dict(row) for row in await cur.fetchall()]
+    for source in sources:
+        source["enabled"] = bool(source["enabled"])
+    return {"format": "prime-knowledge-v1", "sources": sources}
+
+
+async def import_sources(guild_id, actor_id, bundle):
+    """All-or-nothing import; imported sources always require explicit activation."""
+    if not isinstance(bundle, dict) or bundle.get("format") != "prime-knowledge-v1":
+        raise KnowledgeBaseError("invalid_knowledge_bundle")
+    items = bundle.get("sources")
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_SOURCES_PER_GUILD:
+        raise KnowledgeBaseError("invalid_knowledge_bundle")
+    cleaned = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise KnowledgeBaseError("invalid_knowledge_bundle")
+        cleaned.append(validate_source(item.get("title"), item.get("content"), item.get("source_url", "")))
+    await _ensure_schema()
+    async with database.connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("SELECT COUNT(*) FROM prime_ai_knowledge_sources WHERE guild_id=?", (int(guild_id),)) as cur:
+            count = int((await cur.fetchone())[0])
+        if count + len(cleaned) > MAX_SOURCES_PER_GUILD:
+            await db.rollback()
+            raise KnowledgeBaseError("knowledge_source_limit_reached")
+        now = _now()
+        await db.executemany("""
+            INSERT INTO prime_ai_knowledge_sources
+                (guild_id,title,source_url,content,enabled,created_by,created_at,updated_at)
+            VALUES (?,?,?,?,0,?,?,?)
+        """, [(int(guild_id), item["title"], item["source_url"], item["content"], int(actor_id), now, now)
+              for item in cleaned])
+        await db.commit()
+    return len(cleaned)
+
+
 async def _snapshot_revision(db, guild_id, source_id):
     """Save the previous state in the same transaction as the edit."""
     keys = (int(guild_id), int(source_id))
