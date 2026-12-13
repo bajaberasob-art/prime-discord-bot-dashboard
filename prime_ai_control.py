@@ -269,6 +269,11 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
     "natural_commands": {
         "enabled": True,
         "local_enabled": True,
+        "local_name": "P1",
+        "local_tone": "friendly",
+        "local_color": "#6366F1",
+        "local_format": "text",
+        "local_general_fallback": False,
         "clarification_behavior": "ask",
         "unknown_command_behavior": "respond",
     },
@@ -664,6 +669,13 @@ def normalize_control_settings(
         not isinstance(natural, dict)
         or not isinstance(natural.get("enabled"), bool)
         or not isinstance(natural.get("local_enabled"), bool)
+        or not isinstance(natural.get("local_general_fallback"), bool)
+        or not isinstance(natural.get("local_name"), str)
+        or not re.fullmatch(r"[\w \u0600-\u06ff-]{1,24}", natural["local_name"])
+        or natural.get("local_tone") not in {"friendly", "formal", "gaming"}
+        or not isinstance(natural.get("local_color"), str)
+        or not re.fullmatch(r"#[0-9a-fA-F]{6}", natural["local_color"])
+        or natural.get("local_format") not in {"text", "embed", "image"}
         or natural.get("clarification_behavior") not in {"ask", "show_matches"}
         or natural.get("unknown_command_behavior") not in {"respond", "ignore"}
     ):
