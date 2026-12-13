@@ -13,7 +13,7 @@ import prime_ai_control
 import prime_ai_runtime
 import prime_ai_service
 import prime_ai_knowledge
-from prime_p1_local import LocalIntent, normalize, parse_local_intent, parse_taught_intent
+from prime_p1_local import LocalIntent, normalize, parse_local_intent, parse_taught_intent, parse_named_intent
 
 log = logging.getLogger(__name__)
 TTL = 120
@@ -386,8 +386,12 @@ class P1Router:
         else:
             replied = getattr(referenced, "author", None)
             member_id = str(replied.id) if replied and not replied.bot and getattr(replied, "guild", None) == message.guild else None
-            plan = parse_taught_intent(prompt, addressed=True, reply_id=member_id,
-                                       aliases=(local_settings or {}).get("local_aliases", "") if explicit_p1 else "")
+            aliases = (local_settings or {}).get("local_aliases", "") if explicit_p1 else ""
+            members = getattr(message.guild, "members", ())
+            if explicit_p1 and getattr(message.guild, "chunked", False) and len(members) <= 5000:
+                plan = parse_named_intent(prompt, members, reply_id=member_id, aliases=aliases)
+            else:
+                plan = parse_taught_intent(prompt, addressed=True, reply_id=member_id, aliases=aliases)
         if is_followup and plan.status == "unmatched":
             self.sessions.pop(key)
             plan = continuation(pending.plan, prompt)
@@ -492,7 +496,11 @@ async def local_preview(bot, guild, actor, channel, prompt):
     """Read-only local sandbox. No provider, command callback, or confirmation."""
     raw = re.sub(r"^\s*(?:يا\s+)?p1(?=$|[\s,،:;.!؟?])[\s,،:;]*", "", prompt, flags=re.I)
     config = (await prime_ai_control.get_control_settings(guild.id))["config"]
-    plan = parse_taught_intent(raw, addressed=True, aliases=config.get("natural_commands", {}).get("local_aliases", ""))
+    aliases = config.get("natural_commands", {}).get("local_aliases", "")
+    members = getattr(guild, "members", ())
+    plan = (parse_named_intent(raw, members, aliases=aliases)
+            if getattr(guild, "chunked", False) and len(members) <= 5000
+            else parse_taught_intent(raw, addressed=True, aliases=aliases))
     if plan.status == "unmatched":
         topic = topic_for(raw)
         return {"intent": "LOCAL_KNOWLEDGE" if topic else "UNMATCHED",
