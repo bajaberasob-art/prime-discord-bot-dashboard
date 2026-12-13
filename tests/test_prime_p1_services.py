@@ -37,6 +37,37 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(parse_local_intent(f"لا تكتم مايك <@{A}>", addressed=True).status, "ready")
         self.assertNotEqual(parse_local_intent("تمهل 999999 دقيقة", addressed=True).status, "ready")
 
+    def test_role_actions_exact_mentions_and_confirm(self):
+        role = "223456789012345678"
+        give = parse_local_intent(f"عط <@{A}> رتبة <@&{role}>", addressed=True)
+        take = parse_local_intent(f"اسحب رتبة <@&{role}> من <@{A}>", addressed=True)
+        self.assertEqual((give.command, give.arguments, give.confirm), ("give_role", A + " " + role, True))
+        self.assertEqual((take.command, take.arguments, take.confirm), ("take_role", A + " " + role, True))
+        self.assertNotEqual(parse_local_intent(f"عط <@{A}> رتبة ادارة", addressed=True).status, "ready")
+        self.assertNotEqual(parse_local_intent(f"لا تعط <@{A}> <@&{role}>", addressed=True).status, "ready")
+
+    def test_channel_composite_allowlist(self):
+        for phrase in ("قفل الشات ثم تمهل 10 ثواني", "تمهل 5 ثواني ثم افتح الشات", "نظف 20 ثم افتح الشات"):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(len(parse_composite(phrase, addressed=True)), 2)
+        self.assertEqual(parse_composite(f"قفل الشات ثم اطرد <@{A}>", addressed=True), ())
+
+    def test_read_context_and_native_routes(self):
+        from prime_p1_services import contextual_query, canonical_query
+        self.assertEqual(contextual_query("وضح أكثر", "القوانين"), "القوانين")
+        self.assertIsNone(contextual_query("اطرد فلان", "القوانين"))
+        self.assertEqual(canonical_query("كم رصيدي", None), "رصيدي")
+        self.assertEqual(entry_command("افتح متجر الألعاب"), "game shop")
+        self.assertEqual(entry_command("اعرض بطاقة مستواي"), "rank")
+        self.assertIsNone(entry_command("افتح متجر الألعاب ثم احظر العضو"))
+
+    def test_unrelated_question_skips_member_iteration(self):
+        from prime_p1_local import parse_named_intent
+        class NeverIterate:
+            def __iter__(self):
+                raise AssertionError("unrelated question must not scan members")
+        self.assertEqual(parse_named_intent("ما اسم السيرفر", NeverIterate()).status, "unmatched")
+
     async def test_self_level_uses_scoped_read(self):
         with patch("database.get_user_level", new_callable=AsyncMock, return_value={"text_level": 3, "text_xp": 150}) as read:
             answer = await service_answer(NS(id=101, chunked=False), NS(id=202), "level", AsyncMock())
