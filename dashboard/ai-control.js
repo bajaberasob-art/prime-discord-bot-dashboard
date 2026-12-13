@@ -1173,9 +1173,9 @@
       p1Automation.content.append(
         controlToggle("natural_commands.local_general_fallback", "مزود مجاني احتياطي للأسئلة العامة المعتمدة فقط", natural.local_general_fallback === true),
         controlToggle("natural_commands.local_digest", "تقرير إداري يومي خاص لمالك السيرفر", natural.local_digest === true),
-        controlToggle("natural_commands.local_composite", "السماح بمجموعة قفل الشات ثم تنظيفه", natural.local_composite === true),
+        controlToggle("natural_commands.local_composite", "السماح بمجموعات القفل والتنظيف والتمهل والفتح", natural.local_composite === true),
         controlToggle("natural_commands.local_reminders", "تذكيرات شخصية مجدولة بالخاص", natural.local_reminders === true),
-        controlToggle("natural_commands.local_extended_actions", "التحكم الصوتي والتمهل", natural.local_extended_actions === true),
+        controlToggle("natural_commands.local_extended_actions", "التحكم الصوتي والتمهل ومنح وسحب الرتب غير الحساسة", natural.local_extended_actions === true),
         controlToggle("natural_commands.local_preferences", "حفظ طريقة عرض العضو بموافقته لمدة 30 يوماً", natural.local_preferences === true)
       );
       const p1Dialect = controlDisclosure("قاموس اللهجات", "تعليم P1 اختصارات محلية جديدة دون تعديل الأوامر الأصلية.", true);
