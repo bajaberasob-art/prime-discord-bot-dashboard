@@ -535,14 +535,14 @@ class Moderation(commands.Cog):
             "actor": itx.user.mention,
             **(values or {}),
         }
-        plan = response_presentation(policy, key, text, values=replacements)
+        plan = response_presentation(policy, key, text, values=replacements, command_key=key)
         text = plan["description"]
         style = policy.get("response_style", "default")
         payload = {"allowed_mentions": discord.AllowedMentions.none(), "ephemeral": plan["ephemeral"]}
-        if style == "embed" or (style == "default" and key == "timeout"):
+        if not plan["compact"] and style != "silent":
             payload["embed"] = discord.Embed(description=text, color=color)
         else:
-            payload["content"] = text
+            payload["content"] = plan["content"]
         try:
             if itx.response.is_done():
                 message = await itx.followup.send(wait=True, **payload)
