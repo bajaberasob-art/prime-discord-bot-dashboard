@@ -351,6 +351,8 @@ class P1Router:
             re.search(r"^(?:وين|اين|كيف|متى|وش|ايش|ما|هل|كم|ماهي|ما هي)(?:\s|$)", normalize(prompt))
             or prompt.rstrip().endswith(("؟", "?"))
         )
+        if local_question and plan.status != "ready" and not is_followup:
+            plan = LocalIntent("unmatched")
         if plan.status == "unmatched" and not explicit_p1 and not local_question:
             return False
         utilities = self.bot.get_cog("Utilities")
@@ -411,3 +413,34 @@ class P1Router:
             else:
                 await self.reply(message, "معك P1. أقدر أساعدك بأوامر الإدارة ومعلومات السيرفر المعتمدة." if not prompt.strip() else "ما عندي جواب محلي مؤكد لهذا الطلب.")
         return True
+
+
+async def local_preview(bot, guild, actor, channel, prompt):
+    """Read-only local sandbox. No provider, command callback, or confirmation."""
+    raw = re.sub(r"^\s*(?:يا\s+)?p1(?=$|[\s,،:;.!؟?])[\s,،:;]*", "", prompt, flags=re.I)
+    plan = parse_local_intent(raw, addressed=True)
+    if plan.status == "unmatched":
+        topic = topic_for(raw)
+        return {"intent": "LOCAL_KNOWLEDGE" if topic else "UNMATCHED",
+                "clarification": "معرفة محلية: " + topic if topic else "المحرك المحلي لم يتعرف على الطلب.",
+                "steps": [], "permission_decisions": [], "local_engine": True,
+                "context_preview": {"channel": channel.name, "target_candidates": 0}}
+    result = {"intent": "LOCAL_ACTION", "clarification": plan.question, "local_engine": True,
+              "steps": [], "permission_decisions": [],
+              "context_preview": {"channel": channel.name, "target_candidates": 0}}
+    if plan.status != "ready":
+        return result
+    from types import SimpleNamespace
+    original = SimpleNamespace(guild=guild, channel=channel, author=actor)
+    result["steps"] = [{"name": "/" + plan.command, "arguments": {"input": plan.arguments,
+                        "confirmation": plan.confirm or plan.command in {"timeout", "lockdown"}}}]
+    try:
+        utilities, fresh, target = await P1Router(bot)._authorize(original, plan)
+        command = utilities._registered_command(plan.command)
+        # The native policy interceptor acknowledges interactions and may send
+        # messages. Preview must not call it. Report this limit explicitly.
+        result["permission_decisions"] = [{"allowed": False,
+            "reason": "نجحت الفحوص المحلية؛ سياسة الأمر الأصلية تُفحص عند التنفيذ فقط."}]
+    except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan):
+        result["permission_decisions"] = [{"allowed": False, "reason": "الصلاحيات أو سياسة السيرفر لا تسمح."}]
+    return result
