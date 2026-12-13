@@ -61,6 +61,20 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry_command("اعرض بطاقة مستواي"), "rank")
         self.assertIsNone(entry_command("افتح متجر الألعاب ثم احظر العضو"))
 
+    async def test_game_name_uses_current_enabled_catalog_and_unique_alias(self):
+        from prime_p1_services import game_request, game_shortcut
+        self.assertEqual(game_request("شغل لعبة مافيا"), "مافيا")
+        self.assertIsNone(game_request("شغل لعبة مافيا؟"))
+        rows = [{"name": "مافيا", "key": "mafia", "family": "live", "aliases": ["مافيا"], "enabled": True}]
+        with patch("prime_games.game_catalog.catalog", new_callable=AsyncMock, return_value=rows), \
+             patch("prime_games.game_catalog.resolve_guild_shortcut", new_callable=AsyncMock, return_value=("live", "mafia")):
+            self.assertEqual(await game_shortcut(1, "مافيا"), ".مافيا")
+            rows[0]["enabled"] = False
+            self.assertIsNone(await game_shortcut(1, "مافيا"))
+            rows[0]["enabled"] = True
+            rows.append(dict(rows[0], family="party"))
+            self.assertIsNone(await game_shortcut(1, "مافيا"))
+
     def test_unrelated_question_skips_member_iteration(self):
         from prime_p1_local import parse_named_intent
         class NeverIterate:
