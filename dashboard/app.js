@@ -1065,6 +1065,39 @@
       ...Object.keys(pending).map(key=>el("article",{class:"pc3-compare-row"},el("strong",{text:key}),el("small",{text:"قبل: "+format(state.baseline[key])}),el("span",{text:"بعد: "+format(pending[key])}))),
       !Object.keys(pending).length?el("p",{text:"لا توجد تعديلات معلّقة في الإعدادات العامة والترحيب."}):null));
   }
+  async function pc3OpenHistory() {
+    const guildId=state.guild?.id;
+    if(!guildId)return;
+    const host=el("div",{class:"pc3-layout-list",role:"status",text:"جارٍ تحميل سجل التعديلات…"});
+    pc3Dialog("سجل تعديلات الإعدادات",host);
+    try {
+      const response=await api("api/guild/"+guildId+"/settings/history");
+      if(!response.ok)throw Error("history");
+      const data=await readJson(response,{});
+      if(state.guild?.id!==guildId||!host.isConnected)return;
+      const rows=Array.isArray(data.history)?data.history:[];
+      const format=v=>typeof v==="object"?JSON.stringify(v):String(v??"—");
+      host.replaceChildren(...rows.map((row,i)=>{
+        const canUndo=i===0&&row.revision===state.revision;
+        const button=el("button",{type:"button",class:"pc3-tool-button",disabled:!canUndo,text:"استعادة القيم السابقة",onClick:async()=>{
+          if(state.guild?.id!==guildId||dirty()||onboardingDirty()||state.saving){toast("احفظ تعديلاتك أو ألغها أولاً","warn");return;}
+          if(!window.confirm("استعادة قيم آخر تعديل؟ سيُسجّل التراجع كتعديل جديد."))return;
+          button.disabled=true;
+          try {
+            const result=await writeApi("api/guild/"+guildId+"/settings/history/undo",{id:row.id,revision:row.revision});
+            const payload=await readJson(result,{});
+            if(!result.ok||!payload.ok){toast("تعذر التراجع؛ قد تكون الإعدادات تغيرت أو لم تعد صالحة","warn");return;}
+            if(state.guild?.id!==guildId)return;
+            if(payload.revision>=state.revision)adopt(payload,true);
+            host.closest("dialog")?.close();renderPage();toast("تمت استعادة القيم السابقة","success");
+          }catch{toast("تعذر الاتصال","warn");}finally{button.disabled=false;}
+        }});
+        return el("article",{class:"pc3-compare-row"},el("strong",{text:"إصدار "+row.revision}),el("small",{text:"المشرف: "+row.actor_id+" · "+row.created_at}),
+          ...Object.keys(row.before||{}).map(key=>el("div",{},el("b",{text:key}),el("small",{text:"قبل: "+format(row.before[key])}),el("span",{text:"بعد: "+format(row.after[key])}))),
+          canUndo?button:null);
+      }),!rows.length?el("p",{text:"لا توجد تغييرات مسجلة بعد."}):null);
+    }catch{if(host.isConnected)host.textContent="تعذر تحميل السجل. حاول مجدداً.";}
+  }
   function pc3ToggleFocus() {
     const active=app.classList.toggle("pc3-focus");
     if(active)closeNavigationOverlays();
@@ -1085,6 +1118,7 @@
         el("button", { class: "pc3-tool-button", type: "button", text: "بحث الأقسام", onClick: openCommandPalette, title:"Ctrl+K" }),
         el("button",{class:"pc3-tool-button pc3-focus-toggle",type:"button",text:"تركيز","aria-pressed":String(app.classList.contains("pc3-focus")),onClick:pc3ToggleFocus}),
         el("button",{class:"pc3-tool-button",type:"button",text:"مراجعة التعديلات",onClick:pc3CompareDraft}),
+        el("button",{class:"pc3-tool-button",type:"button",text:"سجل التعديلات",onClick:pc3OpenHistory}),
         el("button",{class:"pc3-tool-button",type:"button",text:"المساعد الذكي",onClick:()=>navigateView("talk")}),
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-density": "", "aria-pressed": String(workspaceDensity() === "compact"), text: workspaceDensity() === "compact" ? "عرض مريح" : "عرض مدمج", onClick: toggleWorkspaceDensity }),
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-notices": "", text: currentNotices().some(item => item.unread) ? `الإشعارات (${currentNotices().filter(item => item.unread).length})` : "الإشعارات", onClick: openWorkspaceNotices }),
