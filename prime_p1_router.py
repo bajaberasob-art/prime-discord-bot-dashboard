@@ -387,6 +387,9 @@ class P1Router:
             return False
         try:
             # Exactly the same command checks, callback, receipts and logs as Slash.
+            if plan.command == "clear":
+                return await utilities._execute_alias_command(fresh, plan.command, plan.arguments,
+                                                              resolved_member=target, purge_before=message.id)
             return await utilities._execute_alias_command(fresh, plan.command, plan.arguments, resolved_member=target)
         except Exception:
             log.exception("P1 command dispatch failed; no retry")
@@ -544,7 +547,7 @@ class P1Router:
                 await self.reply(message, "الأوامر المركبة متوقفة أو لا تسمح بها الصلاحيات.")
                 return True
             view = ConfirmView(self, message, batch)
-            view.message = await self.reply(message, f"**تأكيد المجموعة:** قفل القناة ثم حذف آخر {batch[1].arguments} رسالة وقت التنفيذ. إذا فشلت خطوة يتوقف التنفيذ دون تراجع تلقائي.", view=view)
+            view.message = await self.reply(message, f"**تأكيد المجموعة:** قفل القناة ثم حذف آخر {batch[1].arguments} رسالة قبل رسالة الطلب. إذا فشلت خطوة يتوقف التنفيذ دون تراجع تلقائي.", view=view)
             return True
         # Record recognition, not action success. Do not store prompts, member
         # identifiers, targets, channel IDs, or source content in these metrics.
@@ -578,7 +581,7 @@ class P1Router:
                 elif plan.command == "slowmode":
                     label = f"ضبط التمهل إلى {plan.arguments} ثانية"
                 else:
-                    label = {"clear": f"حذف آخر {plan.arguments} رسالة وقت التأكيد",
+                    label = {"clear": f"حذف آخر {plan.arguments} رسالة قبل رسالة الطلب",
                              "timeout": f"كتم العضو <@{plan.arguments.split()[0]}> لمدة {plan.arguments.split()[-1]} دقيقة",
                              "lockdown": "قفل القناة" if plan.arguments == "true" else "فتح القناة"}[plan.command]
                 view = ConfirmView(self, message, plan)
