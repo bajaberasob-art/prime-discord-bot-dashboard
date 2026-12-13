@@ -1134,7 +1134,7 @@
         controlToggle("activation.reply", "التفعيل عند الرد على PRIME", cfg.activation && cfg.activation.reply),
         controlToggle(
           "activation.wake_word",
-          "الاستجابة عند النداء «يا برايم» أو Hey Prime",
+          "الاستجابة عند النداء P1 / p1 / PRIME / برايم",
           !cfg.activation || cfg.activation.wake_word !== false,
         ),
         controlToggle(
