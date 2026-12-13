@@ -748,11 +748,13 @@ class Moderation(commands.Cog):
         )
         try:
             deleted = await itx.channel.purge(limit=amount, check=message_filter)
+            set_command_outcome(itx, CommandOutcome.SUCCESS)
             await itx.followup.send(
                 f"🧹 تم مسح **{len(deleted)}** رسالة.",
                 ephemeral=True,
             )
         except (discord.Forbidden, discord.HTTPException):
+            set_command_outcome(itx, CommandOutcome.FAILURE)
             await itx.followup.send(
                 "❌ تعذر الحذف، تحقق من الصلاحيات.",
                 ephemeral=True,
@@ -765,6 +767,7 @@ class Moderation(commands.Cog):
         overwrite.send_messages = False if lock else None
         overwrite.send_messages_in_threads = False if lock else None
         await itx.channel.set_permissions(itx.guild.default_role, overwrite=overwrite)
+        set_command_outcome(itx, CommandOutcome.SUCCESS)
         await itx.response.send_message(
             embed=discord.Embed(
                 title="🔒 أُغلق الروم" if lock else "🔓 فُتح الروم",
