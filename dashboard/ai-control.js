@@ -2658,6 +2658,49 @@
       }
     }
 
+    async function exportKnowledge() {
+      try {
+        const response = ensureOk(await request("GET", guildPath + "/knowledge-export"));
+        const data = await responseJson(response);
+        if (data.format !== "prime-knowledge-v1" || !Array.isArray(data.sources)) throw new Error("invalid_response");
+        const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: "application/json"}));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "prime-knowledge.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setToast("تم تجهيز نسخة المعرفة. احفظها في مكان خاص.", "success");
+      } catch (_) {
+        state.knowledgeSaveError = "تعذر تصدير المعرفة.";
+        render();
+      }
+    }
+
+    async function importKnowledge(file) {
+      if (!file || state.knowledgeSaving) return;
+      state.knowledgeSaveError = "";
+      if (file.size > 2 * 1024 * 1024) {
+        state.knowledgeSaveError = "حجم الملف أكبر من 2 ميجابايت.";
+        render();
+        return;
+      }
+      state.knowledgeSaving = true;
+      try {
+        const bundle = JSON.parse(await file.text());
+        if (bundle.format !== "prime-knowledge-v1" || !Array.isArray(bundle.sources)) throw new Error("صيغة الملف غير مدعومة.");
+        if (!window.confirm("استيراد " + bundle.sources.length + " مصدر كمصادر متوقفة؟ راجعها وفعّلها يدوياً.")) return;
+        const response = ensureOk(await request("POST", guildPath + "/knowledge-import", bundle));
+        const data = await responseJson(response);
+        if (!data.ok) throw new Error("تعذر استيراد المصادر.");
+        setToast("تم استيراد " + data.count + " مصدر متوقف.", "success");
+      } catch (_) {
+        state.knowledgeSaveError = "تعذر استيراد الملف. تحقق من الصيغة والحد الأقصى للمصادر.";
+      } finally {
+        state.knowledgeSaving = false;
+        if (!state.disposed) await loadKnowledge();
+      }
+    }
+
     function renderKnowledgeCard() {
       const card = el("section", "prime-ai-card");
       card.setAttribute("aria-labelledby", "prime-ai-knowledge-title");
@@ -2673,6 +2716,19 @@
         state.knowledgeLoading,
       ));
       card.append(heading);
+      const transfer = el("div", "prime-ai-actions");
+      transfer.append(button("تصدير JSON", "export-knowledge", "prime-ai-button prime-ai-button-secondary", state.knowledgeSaving));
+      const picker = el("input");
+      picker.type = "file";
+      picker.accept = ".json,application/json";
+      picker.hidden = true;
+      picker.addEventListener("change", () => importKnowledge(picker.files[0]));
+      const importButton = el("button", "prime-ai-button prime-ai-button-secondary", "استيراد JSON");
+      importButton.type = "button";
+      importButton.disabled = state.knowledgeSaving;
+      importButton.addEventListener("click", () => picker.click());
+      transfer.append(importButton, picker);
+      card.append(transfer);
       card.append(el(
         "p",
         "prime-ai-help",
@@ -3290,6 +3346,7 @@
         }
       } else if (action === "save-settings") saveSettings();
       else if (action === "reload-knowledge") loadKnowledge();
+      else if (action === "export-knowledge") exportKnowledge();
       else if (action === "edit-knowledge") loadKnowledgeSource(target.dataset.sourceId);
       else if (action === "knowledge-history") loadKnowledgeHistory(target.dataset.sourceId);
       else if (action === "restore-knowledge-revision") restoreKnowledgeRevision(target.dataset.sourceId, target.dataset.revisionId);
