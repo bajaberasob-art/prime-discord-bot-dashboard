@@ -649,6 +649,8 @@ class AITools(commands.Cog):
                     if snapshot["config"].get("natural_commands", {}).get("local_digest", False):
                         from prime_p1_digest import send_daily_digest
                         await send_daily_digest(guild, snapshot["config"])
+                    from prime_p1_preferences import prune
+                    await prune(guild.id, enabled=snapshot["config"].get("natural_commands", {}).get("local_preferences", False))
                     if snapshot["config"].get("natural_commands", {}).get("local_reminders", False):
                         from prime_p1_reminders import deliver_due
                         await deliver_due(guild, snapshot["config"])
