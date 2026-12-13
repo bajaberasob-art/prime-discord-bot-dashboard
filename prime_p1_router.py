@@ -166,15 +166,31 @@ async def knowledge_answer(guild, actor, prompt):
     # same-guild permission checks, never copied text or external URLs.
     if not topic:
         return None
-    ranked = await prime_ai_knowledge.retrieve(guild.id, _TOPIC_SEARCH[topic], limit=4)
-    for item in ranked:
+    candidates = []
+    live_messages = {}
+    # Filter permissions BEFORE ranking, and rank only live, authorized text.
+    # Bound remote fetches per question; administrators can narrow sources by title.
+    sources = await prime_ai_knowledge.list_sources(guild.id)
+    for item in sources[:12]:
+        if not item.get("enabled"):
+            continue
         match = _LINK.fullmatch(str(item.get("source_url") or ""))
         if not match or int(match[1]) != guild.id or not match[3]:
             continue
         message = await _live_message(guild, actor, match[2], match[3])
         if message is None or not message.content.strip():
             continue
-        # Use the live source, not the saved copy; do not interpret its content.
+        candidates.append({"source_id": item["source_id"], "title": item["title"],
+                           "source_url": message.jump_url, "content": message.content, "enabled": True})
+        live_messages[item["source_id"]] = message
+    ranked = prime_ai_knowledge.rank_sources(_TOPIC_SEARCH[topic], candidates, limit=4)
+    for item in ranked:
+        message = live_messages[item["source_id"]]
+        # Recheck the source permissions and current content immediately before delivery.
+        current_actor = await guild.fetch_member(actor.id)
+        message = await _live_message(guild, current_actor, message.channel.id, message.id)
+        if not message or not message.content.strip():
+            continue
         excerpt = discord.utils.escape_markdown(message.content.strip()[:1000])
         return f"من المصدر المعتمد:\n{excerpt}\n\n{message.jump_url}"
     return "ما عندي معلومة مؤكدة ومتاحة لك عن هذا الموضوع حالياً."
@@ -270,8 +286,10 @@ class P1Router:
                     or (actor.id != guild.owner_id and target.top_role >= actor.top_role)
                     or target.top_role >= me.top_role or target.guild_permissions.administrator):
                 raise PermissionError("ترتيب الرتب أو نوع الحساب يمنع الإجراء.")
-            step = {"tool": "timeout_member", "arguments": {"user_id": str(target.id),
-                    "minutes": int(plan.arguments.split()[1]) if plan.command == "timeout" else 1}}
+            minutes = int(plan.arguments.split()[1]) if plan.command == "timeout" else 1
+            if minutes > 10080:
+                raise PermissionError("الحد الأعلى للأوامر الذكية سبعة أيام وفق سياسة PRIME AI؛ استخدم السلاش للمدة الأطول.")
+            step = {"tool": "timeout_member", "arguments": {"user_id": str(target.id), "minutes": minutes}}
             await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
         elif plan.command == "lockdown":
             step = {"tool": "set_channel_mode", "arguments": {"channel_id": str(channel.id),
@@ -301,11 +319,21 @@ class P1Router:
             log.exception("P1 command dispatch failed; no retry")
             await self.reply(message, "تعذر تأكيد نتيجة الإجراء؛ راجع السجل قبل إعادة المحاولة.")
 
+    def accepts_followup(self, message, prompt):
+        pending = self.sessions.get(self.key(message))
+        if not pending or len(prompt) > 80 or "\n" in prompt:
+            return False
+        # A bare follow-up must be a complete slot value, not another command
+        # or general conversation. Explicit replies may ask for clarification.
+        parsed = continuation(pending.plan, prompt)
+        return parsed.status == "ready"
+
     async def handle(self, message, prompt, *, addressed, explicit_p1, referenced):
         key = self.key(message)
         pending = self.sessions.get(key)
         reply_id = getattr(referenced, "id", None)
-        is_followup = bool(pending and (explicit_p1 or reply_id == pending.prompt_id))
+        is_followup = bool(pending and (explicit_p1 or reply_id == pending.prompt_id
+                                       or self.accepts_followup(message, prompt)))
         if not addressed and not is_followup:
             return False
         if not prompt.strip():
@@ -316,15 +344,23 @@ class P1Router:
             replied = getattr(referenced, "author", None)
             member_id = str(replied.id) if replied and not replied.bot and getattr(replied, "guild", None) == message.guild else None
             plan = parse_local_intent(prompt, addressed=True, reply_id=member_id)
-        if is_followup and plan.status != "ready":
+        if is_followup and plan.status == "unmatched":
             self.sessions.pop(key)
             plan = continuation(pending.plan, prompt)
-        if plan.status == "unmatched" and not explicit_p1:
+        local_question = topic_for(prompt) is not None and bool(
+            re.search(r"^(?:وين|اين|كيف|متى|وش|ايش|ما|هل|كم|ماهي|ما هي)(?:\s|$)", normalize(prompt))
+            or prompt.rstrip().endswith(("؟", "?"))
+        )
+        if plan.status == "unmatched" and not explicit_p1 and not local_question:
             return False
         utilities = self.bot.get_cog("Utilities")
         if utilities is None:
             return False
         if not utilities._claim_message_dispatch(message):
+            return True
+        if prime_ai_service.allow_request(message.guild.id, message.author.id,
+                                          action="p1-local", limit=8, window_seconds=60):
+            await self.reply(message, "طلبات كثيرة؛ حاول بعد قليل.")
             return True
         if getattr(message, "attachments", None) or getattr(message, "stickers", None):
             await self.reply(message, "أرسل الطلب النصي دون مرفقات.")
