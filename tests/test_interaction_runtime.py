@@ -48,6 +48,22 @@ class InteractionAcknowledgementTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await defer_if_needed(interaction))
         response.defer.assert_not_awaited()
 
+    async def test_private_followup_after_public_defer_never_edits_secret_into_public_message(self):
+        from interaction_runtime import InteractionProxy
+
+        interaction = SimpleNamespace(
+            extras={"_prime_pending_public_ack": True},
+            response=SimpleNamespace(send_message=AsyncMock()),
+            followup=SimpleNamespace(send=AsyncMock()),
+            edit_original_response=AsyncMock(),
+        )
+        proxy = InteractionProxy(interaction, deferred=True)
+        await proxy.followup.send("secret", ephemeral=True)
+        interaction.edit_original_response.assert_awaited_once()
+        self.assertNotIn("secret", interaction.edit_original_response.await_args.kwargs["content"])
+        interaction.followup.send.assert_awaited_once_with("secret", ephemeral=True)
+        self.assertFalse(interaction.extras["_prime_pending_public_ack"])
+
     async def test_wrapped_shortcut_preserves_private_followup(self):
         from interaction_runtime import InteractionProxy
 
