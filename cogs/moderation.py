@@ -747,7 +747,11 @@ class Moderation(commands.Cog):
             and (not bots_only or m.author.bot)
         )
         try:
-            deleted = await itx.channel.purge(limit=amount, check=message_filter)
+            options = {"limit": amount, "check": message_filter}
+            before = getattr(itx, "_prime_purge_before", None)
+            if isinstance(before, discord.Object):
+                options["before"] = before
+            deleted = await itx.channel.purge(**options)
             set_command_outcome(itx, CommandOutcome.SUCCESS)
             await itx.followup.send(
                 f"🧹 تم مسح **{len(deleted)}** رسالة.",
