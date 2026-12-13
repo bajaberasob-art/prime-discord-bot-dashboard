@@ -16,6 +16,7 @@ import discord
 import runtime_diagnostics
 import regex as safe_regex
 from command_response_service import CommandOutcome
+from cogs.command_meta import MASTER_COMMANDS_REGISTRY
 from discord import app_commands
 from discord.ext import commands
 
@@ -2149,6 +2150,8 @@ class Utilities(commands.Cog):
             # A matched shortcut consumes the message even if its target reports
             # an error; do not route the same trigger into an auto-response or AI.
             return True
+        if await self._dispatch_factory_alias(message):
+            return True
         command = self._text_command_for_trigger(trigger)
         if command is None:
             return False
@@ -2164,6 +2167,50 @@ class Utilities(commands.Cog):
             await self._send_command_help(message, target)
             return True
         return await self._dispatch_command_shortcut(message, target)
+
+    async def _dispatch_factory_alias(self, message):
+        """Built-in aliases work with the configured prefix, not ordinary chat.
+
+        Saved aliases and native prefix commands retain their existing priority.
+        Never advertise or execute an alias whose target is not loaded.
+        """
+        content = str(message.content or "").strip()
+        if not content:
+            return False
+        settings = await get_guild_settings(message.guild.id)
+        prefix = str(settings.get("settings", {}).get("prefix") or "!").strip()
+        if not prefix or not content.startswith(prefix):
+            return False
+        source = content[len(prefix):].strip()
+        normalized = _normalize_route_text(source)
+        if not normalized:
+            return False
+        routes = {}
+        conflicts = set()
+        for key, metadata in MASTER_COMMANDS_REGISTRY.items():
+            command = self._registered_command(key)
+            if command is None or not callable(getattr(command, "callback", None)):
+                continue
+            target = str(getattr(command, "qualified_name", "") or key)
+            # Do not invent a fallback for disabled or missing native features.
+            for alias in metadata.get("default_aliases", ()):
+                normalized_alias = _normalize_route_text(alias)
+                if not normalized_alias:
+                    continue
+                if normalized_alias in routes and routes[normalized_alias] != target:
+                    conflicts.add(normalized_alias)
+                else:
+                    routes[normalized_alias] = target
+        for alias in conflicts:
+            routes.pop(alias, None)
+        match = _match_leading_key(normalized, routes)
+        if match is None:
+            return False
+        key, _ = match
+        if not self._claim_message_dispatch(message):
+            return True
+        await self._execute_alias_command(message, routes[key], _route_arguments_after_prefix(source, key))
+        return True
 
     def _text_command_for_trigger(self, trigger: str):
         """Resolve a bare chat keyword to a loaded Slash/Prefix command."""
