@@ -96,6 +96,31 @@ def parse_local_intent(prompt: str, *, addressed: bool, reply_id: str | None = N
         if not 1 <= minutes <= 40320:
             return LocalIntent('blocked', 'timeout', question='مدة الكتم من دقيقة إلى 28 يوماً.')
         return LocalIntent('ready', 'timeout', f'{target} {minutes}')
+    # Explicit, single-member sanctions. Never infer a target, ban deletion
+    # period, or warning reason. The existing Slash callbacks own execution.
+    verbs = {"حذر": "warn", "انذر": "warn", "تحذير": "warn",
+             "اطرد": "kick", "طرد": "kick", "kick": "kick",
+             "احظر": "ban", "حظر": "ban", "باند": "ban", "ban": "ban",
+             "اسجن": "jail", "سجن": "jail", "فك السجن": "unjail", "فك سجن": "unjail"}
+    sanction = "|".join(sorted(map(re.escape, verbs), key=len, reverse=True))
+    match = re.fullmatch(rf'(?P<verb>{sanction})(?:\s+(?P<target>{_TARGET}))?(?:\s+(?:بسبب|السبب)\s+(?P<reason>[^<>]{1,160}))?', text)
+    if match:
+        command = verbs[match['verb']]
+        target, question = _target(match['target'], reply_id)
+        if not target:
+            return LocalIntent('clarify', question=question)
+        reason = match['reason']
+        if command == 'warn' and not reason:
+            return LocalIntent('clarify', question='اذكر العضو وسبب التحذير في طلب واحد.')
+        if command == 'unjail' and reason:
+            return LocalIntent('blocked', question='فك السجن لا يحتاج إلى سبب.')
+        args = target + (' 0' if command == 'ban' else '')
+        if reason:
+            # No additional targets or argument injection.
+            args += ' ' + reason
+        return LocalIntent('ready', command, args, confirm=True)
+    if re.search(rf'(?:^|\s)(?:{sanction})(?:\s|$)', text):
+        return LocalIntent('clarify', question='حدد إجراءً واحداً وعضواً واحداً بمنشن؛ اذكر السبب عند الحاجة.')
     if re.search(rf'(?:^|\s)(?:{_MUTE}|{_UNMUTE}|نظف|نضف|امسح|احذف|قفل|اقفل|افتح)(?:\s|$)', text):
         return LocalIntent('clarify', question='حدد إجراءً واحداً واضحاً مع الهدف والمدة أو العدد عند الحاجة.')
     return LocalIntent('unmatched')
