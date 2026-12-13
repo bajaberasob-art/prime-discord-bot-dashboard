@@ -397,23 +397,35 @@ class P1Router:
         else:
             # Explicit P1 requests never enter an external planner or leak context.
             # Unrecognized general questions get an honest local-only response.
+            actor = None
             try:
                 actor = await message.guild.fetch_member(message.author.id)
                 answer = await knowledge_answer(message.guild, actor, prompt)
             except Exception:
                 log.exception("P1 knowledge lookup failed")
                 answer = None
+            from prime_p1_presentation import send_knowledge, persona_greeting, isolated_general_answer
+            # Configuration failures must never disclose private content or enable a provider.
+            try:
+                config = (await prime_ai_control.get_control_settings(message.guild.id))["config"]
+            except Exception:
+                config = {}
+            natural = config.get("natural_commands", {})
+            if actor is not None and not answer and explicit_p1 and prompt.strip():
+                try:
+                    answer = await isolated_general_answer(self.bot, message.guild.id, prompt, config)
+                except Exception:
+                    log.debug("P1 fallback unavailable", exc_info=True)
             if answer:
                 try:
-                    # A source visible to the requester may still be hidden from
-                    # OTHER people in the current channel. Always deliver privately.
-                    await actor.send(answer, allowed_mentions=discord.AllowedMentions.none())
+                    # Always private: other members may not have source access.
+                    await send_knowledge(actor, answer, natural)
                 except discord.HTTPException:
                     await self.reply(message, "ما قدرت أرسل الإجابة بشكل خاص. فعّل الرسائل الخاصة وحاول مجدداً.")
                 else:
                     await self.reply(message, "أرسلت لك الإجابة بالخاص.")
             else:
-                await self.reply(message, "معك P1. أقدر أساعدك بأوامر الإدارة ومعلومات السيرفر المعتمدة." if not prompt.strip() else "ما عندي جواب محلي مؤكد لهذا الطلب.")
+                await self.reply(message, persona_greeting(natural) if not prompt.strip() else "ما عندي جواب محلي مؤكد لهذا الطلب.")
         return True
 
 
