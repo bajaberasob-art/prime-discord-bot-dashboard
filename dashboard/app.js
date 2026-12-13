@@ -991,6 +991,7 @@
     });
   }
   function openWorkspaceNotices() {
+    $(".command-palette-back")?.close();
     $(".pc3-notice-dialog")?.close();
     const dialog = el("dialog", { class: "pc3-notice-dialog", "aria-label": "إشعارات الجلسة" });
     const list = el("div", { class: "pc3-notice-list" });
@@ -1040,17 +1041,26 @@
       menu.parentElement?.querySelector('[aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
     });
   }
+  const isMobileWorkspace = () => window.matchMedia("(max-width: 720px)").matches;
+  function syncWorkspaceNavAccessibility() {
+    const nav = $(".workspace-nav");
+    if (!nav) return;
+    const hidden = isMobileWorkspace() && !state.drawerOpen;
+    nav.setAttribute("aria-hidden", String(hidden));
+    nav.inert = hidden;
+  }
   function closeNavigationOverlays() {
     state.drawerOpen = false;
     closeMobileMoreMenus();
     document.querySelectorAll(".workspace-nav").forEach((nav) => {
       nav.classList.remove("drawer-open");
-      nav.setAttribute("aria-hidden", "true");
+      nav.setAttribute("aria-hidden", String(isMobileWorkspace()));
     });
     document.querySelectorAll(".drawer-scrim").forEach((scrim) => {
       scrim.classList.remove("show");
     });
     document.body.classList.remove("drawer-visible");
+    syncWorkspaceNavAccessibility();
     document.querySelectorAll(".menu-toggle").forEach((button) => {
       button.setAttribute("aria-expanded", "false");
     });
@@ -1080,11 +1090,12 @@
     $(".drawer-scrim")?.classList.toggle("show", state.drawerOpen);
     document.body.classList.toggle("drawer-visible", state.drawerOpen);
     $(".menu-toggle")?.setAttribute("aria-expanded", String(state.drawerOpen));
-    $(".workspace-nav")?.setAttribute("aria-hidden", String(!state.drawerOpen));
+    syncWorkspaceNavAccessibility();
     navigator.vibrate?.(12);
   }
   function openCommandPalette() {
     if (!state.guild || !app.classList.contains("pc3-shell")) return;
+    $(".pc3-notice-dialog")?.close();
     $(".command-palette-back")?.close();
     const back = el("dialog", { class: "command-palette-back pc3-palette-dialog", "aria-label": "بحث وتنقل" });
     const input = el("input", {
@@ -1245,7 +1256,7 @@
       {
         class: `workspace-nav ${state.drawerOpen ? "drawer-open" : ""}`,
         "aria-label": "التنقل الرئيسي",
-        "aria-hidden": String(!state.drawerOpen),
+        "aria-hidden": String(isMobileWorkspace() && !state.drawerOpen),
       },
       el(
         "div",
@@ -1338,6 +1349,7 @@
     );
     app.classList.add("pc3-shell");
     syncWorkspaceDensity();
+    syncWorkspaceNavAccessibility();
     updatePing(state.online ? "online" : "offline");
   }
   // Form components
@@ -9325,6 +9337,7 @@
             onClick: () => {
               enabledInput.checked = false;
               setting.enabled = false;
+              enabledInput.dispatchEvent(new Event("change", { bubbles: true }));
             },
           }),
         ),
@@ -13112,6 +13125,10 @@
     });
   });
   if (!publicLeaderboardPath) {
+    window.matchMedia("(max-width: 720px)").addEventListener("change", () => {
+      if (!isMobileWorkspace()) closeNavigationOverlays();
+      syncWorkspaceNavAccessibility();
+    });
     addEventListener("online", health);
     addEventListener("offline", () => setOffline(true));
     addEventListener("beforeunload", (e) => {
