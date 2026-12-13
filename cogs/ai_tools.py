@@ -649,6 +649,9 @@ class AITools(commands.Cog):
                     if snapshot["config"].get("natural_commands", {}).get("local_digest", False):
                         from prime_p1_digest import send_daily_digest
                         await send_daily_digest(guild, snapshot["config"])
+                    if snapshot["config"].get("natural_commands", {}).get("local_reminders", False):
+                        from prime_p1_reminders import deliver_due
+                        await deliver_due(guild, snapshot["config"])
                 except Exception:
                     LOGGER.exception("[AI] Retention cleanup failed for guild %s.", guild.id)
             try:
