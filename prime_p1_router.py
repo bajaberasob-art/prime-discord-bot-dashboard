@@ -22,6 +22,7 @@ _PERMISSIONS = {"timeout": "moderate_members", "untimeout": "moderate_members",
                 "clear": "manage_messages", "lockdown": "manage_channels"}
 _LINK = re.compile(r"https://(?:www\.)?discord(?:app)?\.com/channels/(\d{15,22})/(\d{15,22})(?:/(\d{15,22}))?/?")
 _TOPICS = {
+    "application_status": ("حالة طلبي", "حالة تقديمي", "وش صار بتقديمي", "وش صار بطلبي", "طلبي للتقديم"),
     "rules": ("قوانين", "القوانين", "قواعد", "القواعد", "نظام السيرفر"),
     "tickets": ("تكت", "تذكرة", "تذاكر", "الدعم"),
     "applications": ("اقدم", "التقديم", "تقديم", "طلبات الانضمام"),
@@ -131,6 +132,19 @@ async def _live_message(guild, actor, channel_id, message_id):
 async def knowledge_answer(guild, actor, prompt):
     """Return only live, authorized sources. Never forward stored private text."""
     topic = topic_for(prompt)
+    if topic == "application_status":
+        from community_applications_store import list_community_applications
+        rows = await list_community_applications(guild.id, "all", limit=5, user_id=actor.id)
+        states = {"pending": "قيد المراجعة", "reviewing": "تحت التقييم", "approved": "مقبول", "rejected": "مرفوض"}
+        lines = []
+        for row in rows:
+            # Independently verify scope, even though the DB query is scoped.
+            if str(row.get("user_id")) != str(actor.id):
+                continue
+            title = discord.utils.escape_markdown(str(row.get("form_name") or "طلب خدمة")[:100])
+            status = "ملغى" if row.get("cancelled_at") else states.get(row.get("status"), "غير مؤكدة")
+            lines.append(f"- {title}: {status}")
+        return "آخر طلباتك في هذا السيرفر:\n" + "\n".join(lines) if lines else "لا توجد طلبات مؤكدة باسمك في هذا السيرفر."
     if topic == "rules":
         settings = (await database.get_guild_settings(guild.id)).get("settings", {})
         channel = await _visible_channel(guild, actor, settings.get("rules_channel_id"))
