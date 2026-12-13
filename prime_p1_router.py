@@ -556,6 +556,22 @@ async def local_preview(bot, guild, actor, channel, prompt):
     """Read-only local sandbox. No provider, command callback, or confirmation."""
     raw = re.sub(r"^\s*(?:يا\s+)?p1(?=$|[\s,،:;.!؟?])[\s,،:;]*", "", prompt, flags=re.I)
     config = (await prime_ai_control.get_control_settings(guild.id))["config"]
+    batch = parse_composite(raw, addressed=True)
+    if batch is not None:
+        result = {"intent": "LOCAL_COMPOSITE", "local_engine": True, "steps": [],
+                  "permission_decisions": [], "context_preview": {"channel": channel.name, "target_candidates": 0}}
+        if not batch:
+            result["clarification"] = "المجموعة المتاحة حالياً: قفل الشات ثم نظف آخر 20 رسالة."
+            return result
+        from types import SimpleNamespace
+        original = SimpleNamespace(guild=guild, channel=channel, author=actor)
+        result["steps"] = [{"name": "/" + item.command, "arguments": {"input": item.arguments, "confirmation": True}} for item in batch]
+        try:
+            await P1Router(bot).authorize_batch(original, batch)
+            result["permission_decisions"] = [{"allowed": False, "partial": True, "reason": "نجحت الفحوص المحلية؛ لم تُنفّذ أي خطوة."} for _ in batch]
+        except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan):
+            result["permission_decisions"] = [{"allowed": False, "reason": "المجموعة متوقفة أو غير مسموحة."} for _ in batch]
+        return result
     aliases = config.get("natural_commands", {}).get("local_aliases", "")
     members = getattr(guild, "members", ())
     plan = (parse_named_intent(raw, members, aliases=aliases)
