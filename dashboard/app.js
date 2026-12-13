@@ -489,6 +489,7 @@
   })();
   // API and feedback
   function toast(message, type = "error", life = 4000) {
+    recordWorkspaceNotice(message, type);
     const old = $(".toast");
     if (old) old.remove();
     const t = el("div", {
@@ -947,6 +948,74 @@
       el("div", { class: "pc3-favorites-list" }, ...(favorites.length ? favorites.map(navButton) : [el("small", { class: "pc3-favorites-empty", text: "ثبّت أقسامك من أعلى الصفحة." })])),
     );
   }
+  // Personal presentation controls never write guild settings.
+  const presentationKey = () => "prime-control-v3-density:" + (state.session?.user_id || state.session?.username || "local");
+  function workspaceDensity() {
+    try { return localStorage.getItem(presentationKey()) === "compact" ? "compact" : "comfortable"; }
+    catch { return "comfortable"; }
+  }
+  function syncWorkspaceDensity() {
+    const compact = workspaceDensity() === "compact";
+    app.classList.toggle("pc3-compact", compact);
+    document.querySelectorAll("[data-pc3-density]").forEach(button => {
+      button.textContent = compact ? "عرض مريح" : "عرض مدمج";
+      button.setAttribute("aria-pressed", String(compact));
+    });
+  }
+  function toggleWorkspaceDensity() {
+    try { localStorage.setItem(presentationKey(), workspaceDensity() === "compact" ? "comfortable" : "compact"); }
+    catch { toast("تعذر حفظ تفضيل العرض.", "warn"); return; }
+    syncWorkspaceDensity();
+  }
+  // Notifications are the actual feedback from this browser session, not
+  // fabricated server events or a persistent server-wide audit log.
+  const workspaceNotices = new Map();
+  function currentNotices() {
+    return workspaceNotices.get(String(state.guild?.id || "")) || [];
+  }
+  function recordWorkspaceNotice(message, type) {
+    if (!state.guild?.id) return;
+    const key = String(state.guild.id);
+    const entries = currentNotices();
+    const text = String(message ?? "").replace(/^✅\s*/, "").slice(0, 350);
+    if (!text) return;
+    const previous = entries[0];
+    if (previous?.text === text && previous?.type === type && Date.now() - previous.at < 1500) return;
+    workspaceNotices.set(key, [{ text, type, at: Date.now(), unread: true }, ...entries].slice(0, 40));
+    syncWorkspaceNotices();
+  }
+  function syncWorkspaceNotices() {
+    const count = currentNotices().filter(item => item.unread).length;
+    document.querySelectorAll("[data-pc3-notices]").forEach(button => {
+      button.textContent = count ? `الإشعارات (${count})` : "الإشعارات";
+    });
+  }
+  function openWorkspaceNotices() {
+    $(".pc3-notice-dialog")?.close();
+    const dialog = el("dialog", { class: "pc3-notice-dialog", "aria-label": "إشعارات الجلسة" });
+    const list = el("div", { class: "pc3-notice-list" });
+    const show = () => {
+      const entries = currentNotices();
+      list.replaceChildren(...(entries.length ? entries.map(item =>
+        el("article", { class: "pc3-notice-item", "data-tone": ["success", "warn", "error", "info"].includes(item.type) ? item.type : "info" },
+          el("span", { class: "pc3-notice-dot", "aria-hidden": "true" }),
+          el("div", {}, el("strong", { text: item.text }), el("small", { text: new Date(item.at).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" }) })),
+        )
+      ) : [el("p", { class: "pc3-notice-empty", text: "لا توجد إشعارات في هذه الجلسة." })]));
+      entries.forEach(item => { item.unread = false; });
+      syncWorkspaceNotices();
+    };
+    dialog.append(
+      el("header", { class: "pc3-notice-head" }, el("h2", { text: "إشعارات الجلسة" }), el("button", { type: "button", class: "pc3-tool-button", text: "إغلاق", onClick: () => dialog.close() })),
+      el("p", { class: "pc3-notice-hint", text: "آخر نتائج العمليات والتنبيهات في هذا المتصفح، للسيرفر الحالي فقط." }),
+      list,
+      el("footer", {}, el("button", { type: "button", class: "pc3-tool-button", text: "مسح الإشعارات", onClick: () => { workspaceNotices.delete(String(state.guild?.id || "")); show(); } })),
+    );
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    show();
+    dialog.showModal();
+  }
   function workspaceToolbar(view) {
     const group = workspaceGroups.find(item => item.views.includes(view));
     return el("div", { class: "pc3-workspace-toolbar" },
@@ -960,6 +1029,8 @@
       el("div", { class: "pc3-workspace-actions" },
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-favorite": view, "aria-pressed": String(favoriteViews().includes(view)), text: favoriteViews().includes(view) ? "★ مثبت" : "☆ تثبيت", onClick: () => toggleFavorite(view) }),
         el("button", { class: "pc3-tool-button", type: "button", text: "بحث الأقسام", onClick: openCommandPalette }),
+        el("button", { class: "pc3-tool-button", type: "button", "data-pc3-density": "", "aria-pressed": String(workspaceDensity() === "compact"), text: workspaceDensity() === "compact" ? "عرض مريح" : "عرض مدمج", onClick: toggleWorkspaceDensity }),
+        el("button", { class: "pc3-tool-button", type: "button", "data-pc3-notices": "", text: currentNotices().some(item => item.unread) ? `الإشعارات (${currentNotices().filter(item => item.unread).length})` : "الإشعارات", onClick: openWorkspaceNotices }),
       ),
     );
   }
@@ -1239,6 +1310,7 @@
       mobileNav(),
     );
     app.classList.add("pc3-shell");
+    syncWorkspaceDensity();
     updatePing(state.online ? "online" : "offline");
   }
   // Form components
@@ -12490,6 +12562,7 @@
   }
   function chooseGuild(id) {
     if (id === state.guild.id) return;
+    $(".pc3-notice-dialog")?.close();
     if (dirty()) {
       const back = el("div", {
           class: "modal-back",
