@@ -1,0 +1,98 @@
+/* PRIME CONTROL 3.0 — shared, theme-aware dashboard shell.
+   Scope to the authenticated workspace; public store and leaderboard stay independent. */
+.pc3-shell {
+  --pc3-radius: 14px;
+  --pc3-line: var(--line, rgba(130,145,170,.22));
+  --pc3-surface: var(--surface, #111722);
+  --pc3-muted: var(--muted, #8f9bb0);
+  --pc3-ink: var(--text, #ecf0f8);
+  --pc3-accent: var(--blue, #7289ed);
+  --pc3-wash: color-mix(in srgb, var(--pc3-accent) 9%, var(--pc3-surface));
+}
+.pc3-shell .pc3-nav-group { min-width: 0; margin: 0; border: 0; }
+.pc3-shell .pc3-nav-group summary {
+  list-style: none; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 11px 10px 8px; cursor: pointer; border-radius: 9px;
+  color: var(--pc3-muted); font-weight: 750; font-size: 12px;
+  line-height: 1.55; text-align: start;
+}
+.pc3-shell .pc3-nav-group summary::-webkit-details-marker { display: none; }
+.pc3-shell .pc3-nav-group summary:hover { color: var(--pc3-ink); background: var(--pc3-wash); }
+.pc3-shell .pc3-chevron { transition: transform 180ms ease; font-size: 15px; }
+.pc3-shell .pc3-nav-group[open] .pc3-chevron { transform: rotate(180deg); }
+.pc3-shell .pc3-nav-group-items, .pc3-shell .pc3-favorites-list { display: grid; gap: 3px; min-width: 0; }
+.pc3-shell .pc3-favorites { padding: 2px 0 10px; border-bottom: 1px solid var(--pc3-line); margin-bottom: 4px; }
+.pc3-shell .pc3-favorites h3 { margin: 0; padding: 8px 10px; font-size: 12px; font-weight: 750; color: var(--pc3-muted); }
+.pc3-shell .pc3-favorites-empty { display: block; padding: 6px 10px; font-size: 11px; color: var(--pc3-muted); }
+.pc3-shell .workspace-nav .nav-item, .pc3-shell .mobile-more-menu .nav-item {
+  min-width: 0; width: 100%; min-height: 48px; border-radius: 10px;
+  padding: 8px 10px; text-align: start; transition: background 160ms ease, border-color 160ms ease;
+}
+.pc3-shell .workspace-nav .nav-item .nav-copy, .pc3-shell .mobile-more-menu .nav-item .nav-copy { min-width: 0; }
+.pc3-shell .workspace-nav .nav-item .nav-copy b, .pc3-shell .mobile-more-menu .nav-item .nav-copy b { font-size: 13px; line-height: 1.5; white-space: normal; }
+.pc3-shell .workspace-nav .nav-item .nav-copy small, .pc3-shell .mobile-more-menu .nav-item .nav-copy small { font-size: 10px; color: var(--pc3-muted); line-height: 1.4; }
+.pc3-shell .workspace-nav .nav-item.active, .pc3-shell .mobile-more-menu .nav-item.active {
+  color: var(--pc3-ink); background: var(--pc3-wash); border-color: color-mix(in srgb, var(--pc3-accent) 30%, var(--pc3-line)); box-shadow: inset -3px 0 0 var(--pc3-accent);
+}
+.pc3-shell .pc3-workspace-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-block: 0 14px; padding: 10px 13px; min-width: 0;
+  background: var(--pc3-surface); border: 1px solid var(--pc3-line); border-radius: var(--pc3-radius);
+}
+.pc3-shell .pc3-breadcrumb, .pc3-shell .pc3-workspace-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
+.pc3-shell .pc3-breadcrumb { font-size: 12px; color: var(--pc3-muted); line-height: 1.6; }
+.pc3-shell .pc3-breadcrumb strong { color: var(--pc3-ink); font-weight: 700; }
+.pc3-shell .pc3-breadcrumb button { background: transparent; border: 0; color: var(--pc3-muted); padding: 0; cursor: pointer; font: inherit; }
+.pc3-shell .pc3-breadcrumb button:hover { color: var(--pc3-accent); }
+.pc3-shell .pc3-tool-button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 36px;
+  padding: 7px 12px; border: 1px solid var(--pc3-line); border-radius: 9px;
+  color: var(--pc3-ink); background: var(--pc3-surface); cursor: pointer; font-size: 12px;
+  font-weight: 650; white-space: nowrap; transition: background 160ms ease, border-color 160ms ease;
+}
+.pc3-shell .pc3-tool-button:hover, .pc3-shell .pc3-tool-button[aria-pressed="true"] { background: var(--pc3-wash); border-color: var(--pc3-accent); }
+.pc3-shell .pc3-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.pc3-shell .pc3-section-heading h2 { margin: 0; font-size: 17px; color: var(--pc3-ink); }
+.pc3-shell .pc3-section-heading p { margin: 3px 0 0; font-size: 12px; color: var(--pc3-muted); }
+.pc3-shell .pc3-quick-access { min-width: 0; margin-block: 16px; }
+.pc3-shell .pc3-quick-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 190px),1fr)); gap: 10px; }
+.pc3-shell .pc3-quick-card {
+  display: flex; align-items: center; gap: 12px; min-height: 72px; min-width: 0;
+  padding: 12px; border: 1px solid var(--pc3-line); border-radius: var(--pc3-radius);
+  background: var(--pc3-surface); color: var(--pc3-ink); text-align: start; cursor: pointer;
+  transition: background 160ms ease,border-color 160ms ease,transform 160ms ease;
+}
+.pc3-shell .pc3-quick-card .nav-icon { flex: 0 0 38px; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; color: var(--pc3-accent); background: var(--pc3-wash); }
+.pc3-shell .pc3-quick-card strong, .pc3-shell .pc3-quick-card small { display: block; line-height: 1.55; overflow-wrap: anywhere; }
+.pc3-shell .pc3-quick-card strong { font-size: 13px; }
+.pc3-shell .pc3-quick-card small { font-size: 11px; color: var(--pc3-muted); }
+.pc3-shell .pc3-quick-arrow { margin-inline-start: auto; color: var(--pc3-muted); }
+.pc3-shell .pc3-quick-card:hover { background: var(--pc3-wash); border-color: var(--pc3-accent); transform: translateY(-2px); }
+.pc3-shell .pc3-command-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 16px 12px; }
+.pc3-shell .pc3-command-tabs .command-tab { flex: 1 1 auto; min-height: 44px; border-radius: 10px; }
+.pc3-shell .pc3-command-panel { display: grid; gap: 14px; min-width: 0; }
+.pc3-shell .pc3-command-panel[hidden], .pc3-shell .mobile-more-menu[hidden] { display: none !important; }
+.pc3-shell .pc3-command-panel > * { min-width: 0; }
+.pc3-shell .mobile-more-menu:not([hidden]) { display: block; max-height: min(65dvh, 560px); overflow-y: auto; overscroll-behavior: contain; }
+.pc3-shell .pc3-workspace-toolbar button:focus-visible, .pc3-shell .pc3-nav-group summary:focus-visible, .pc3-shell .pc3-quick-card:focus-visible {
+  outline: 2px solid var(--pc3-accent); outline-offset: 3px;
+}
+/* Calm, consistent surfaces; never override a component's semantic state or preview. */
+.pc3-shell .workspace-nav, .pc3-shell .pc3-workspace-toolbar { box-shadow: none; }
+.pc3-shell .workspace-nav .nav-list { gap: 4px; }
+.pc3-shell .workspace-nav .workspace-nav-head { flex: 0 0 auto; }
+@media (max-width: 720px) {
+  .pc3-shell .pc3-workspace-toolbar { align-items: flex-start; flex-direction: column; padding: 10px; margin-block-end: 10px; }
+  .pc3-shell .pc3-workspace-actions { width: 100%; }
+  .pc3-shell .pc3-workspace-actions button { flex: 1; min-height: 44px; }
+  .pc3-shell .pc3-quick-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .pc3-shell .pc3-quick-card { padding: 10px; gap: 8px; min-height: 76px; }
+  .pc3-shell .pc3-quick-card .nav-icon { width: 32px; height: 32px; flex-basis: 32px; }
+  .pc3-shell .pc3-quick-arrow { display: none; }
+  .pc3-shell .pc3-command-tabs .command-tab { flex: 1 1 calc(50% - 6px); }
+}
+@media (max-width: 360px) { .pc3-shell .pc3-quick-grid { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) {
+  .pc3-shell .pc3-chevron, .pc3-shell .pc3-tool-button, .pc3-shell .pc3-quick-card, .pc3-shell .workspace-nav .nav-item { transition: none !important; }
+  .pc3-shell .pc3-quick-card:hover { transform: none; }
+}
