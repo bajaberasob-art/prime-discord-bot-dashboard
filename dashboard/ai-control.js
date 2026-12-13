@@ -1130,19 +1130,6 @@
       naturalGrid.append(
         controlToggle("natural_commands.enabled", "تفعيل الأوامر الطبيعية", natural.enabled),
         controlToggle("natural_commands.local_enabled", "محرك P1 المحلي (دون مزود خارجي)", natural.local_enabled !== false),
-        controlInput("natural_commands.local_name", "اسم P1 في الردود المحلية", natural.local_name || "P1", { maxLength: 24 }),
-        controlSelect("natural_commands.local_tone", "نبرة P1 المحلية", natural.local_tone || "friendly", [
-          { value: "friendly", label: "ودية" }, { value: "formal", label: "رسمية" }, { value: "gaming", label: "مرحة" },
-        ]),
-        controlInput("natural_commands.local_color", "لون بطاقات P1", natural.local_color || "#6366F1", { maxLength: 7 }),
-        controlSelect("natural_commands.local_format", "شكل إجابات المعرفة الخاصة", natural.local_format || "text", [
-          { value: "text", label: "نص" }, { value: "embed", label: "إمبد" }, { value: "image", label: "صورة محلية مع النص" },
-        ]),
-        controlToggle("natural_commands.local_general_fallback", "مزود مجاني احتياطي للأسئلة العامة المعتمدة فقط", natural.local_general_fallback === true),
-        controlToggle("natural_commands.local_digest", "تقرير إداري يومي خاص لمالك السيرفر", natural.local_digest === true),
-        controlToggle("natural_commands.local_composite", "السماح بمجموعة قفل الشات ثم تنظيفه", natural.local_composite === true),
-        controlToggle("natural_commands.local_reminders", "تذكيرات شخصية مجدولة بالخاص", natural.local_reminders === true),
-        controlInput("natural_commands.local_aliases", "قاموس P1: كل سطر عبارة=أمر (مثال: هجد=timeout)", natural.local_aliases || "", { multiline: true, maxLength: 2000 }),
         controlToggle("activation.mention", "التفعيل عند منشن PRIME", cfg.activation && cfg.activation.mention),
         controlToggle("activation.reply", "التفعيل عند الرد على PRIME", cfg.activation && cfg.activation.reply),
         controlToggle(
@@ -1171,6 +1158,37 @@
         ]),
       );
       naturalSection.content.append(naturalGrid);
+      const p1Identity = controlDisclosure("الشخصية والمظهر", "إعدادات P1 المحلي، مستقلة عن شخصية المزوّد الخارجي.", true);
+      p1Identity.content.append(
+        controlInput("natural_commands.local_name", "اسم P1 في الردود المحلية", natural.local_name || "P1", { maxLength: 24 }),
+        controlSelect("natural_commands.local_tone", "نبرة P1 المحلية", natural.local_tone || "friendly", [
+          { value: "friendly", label: "ودية" }, { value: "formal", label: "رسمية" }, { value: "gaming", label: "مرحة" },
+        ]),
+        controlInput("natural_commands.local_color", "لون بطاقات P1", natural.local_color || "#6366F1", { maxLength: 7 }),
+        controlSelect("natural_commands.local_format", "شكل إجابات المعرفة الخاصة", natural.local_format || "text", [
+          { value: "text", label: "نص" }, { value: "embed", label: "إمبد" }, { value: "image", label: "صورة محلية مع النص" },
+        ])
+      );
+      const p1Automation = controlDisclosure("الإجراءات والتذكيرات", "ميزات اختيارية، مع صلاحيات الأوامر الأصلية وتأكيد الإجراءات الحساسة.", true);
+      p1Automation.content.append(
+        controlToggle("natural_commands.local_general_fallback", "مزود مجاني احتياطي للأسئلة العامة المعتمدة فقط", natural.local_general_fallback === true),
+        controlToggle("natural_commands.local_digest", "تقرير إداري يومي خاص لمالك السيرفر", natural.local_digest === true),
+        controlToggle("natural_commands.local_composite", "السماح بمجموعة قفل الشات ثم تنظيفه", natural.local_composite === true),
+        controlToggle("natural_commands.local_reminders", "تذكيرات شخصية مجدولة بالخاص", natural.local_reminders === true),
+        controlToggle("natural_commands.local_extended_actions", "التحكم الصوتي والتمهل", natural.local_extended_actions === true)
+      );
+      const p1Dialect = controlDisclosure("قاموس اللهجات", "تعليم P1 اختصارات محلية جديدة دون تعديل الأوامر الأصلية.", true);
+      p1Dialect.content.append(
+        controlInput("natural_commands.local_aliases", "قاموس P1: كل سطر عبارة=أمر (مثال: هجد=timeout)", natural.local_aliases || "", { multiline: true, maxLength: 2000 })
+      );
+      addControlSection("p1-persona", p1Identity);
+      addControlSection("p1-actions", p1Automation);
+      addControlSection("p1-dialect", p1Dialect);
+      if (config.standalone) {
+        addControlSection("talk", p1Identity);
+        addControlSection("talk", p1Automation);
+        addControlSection("talk", p1Dialect);
+      }
       const cardDesigner = controlDisclosure("مصمم بطاقات P1", "معاينة حقيقية محلية قبل حفظ الإعدادات.", false);
       cardDesigner.content.append(
         controlSelect("natural_commands.local_card_theme", "الثيم", natural.local_card_theme || "midnight", [
@@ -1191,7 +1209,7 @@
         cardDesigner.details.open = true;
         cardDesigner.content.append(preview);
       }
-      naturalSection.content.append(cardDesigner.details);
+      p1Identity.content.append(cardDesigner.details);
       naturalSection.content.append(el(
         "p",
         "prime-ai-help",
@@ -2180,6 +2198,16 @@
           ],
         },
         {
+          id: "p1",
+          label: "P1 المحلي",
+          destinations: [
+            { id: "p1-persona", label: "الشخصية والتصميم", description: "هوية P1 ومعاينة البطاقات المحلية." },
+            { id: "p1-dialect", label: "تعليم اللهجات", description: "قاموس المفردات المخصصة." },
+            { id: "p1-actions", label: "الإجراءات والجدولة", description: "التحكم بالمجموعات والتنبيهات والتذكيرات." },
+            { id: "p1-teaching", label: "مركز التعليم", description: "المصادر المعتمدة وتاريخ الإصدارات والاستيراد." },
+          ],
+        },
+        {
           id: "capabilities",
           label: "القدرات",
           destinations: [
@@ -2322,6 +2350,9 @@
         case "general":
           content.append(renderSettingsCard());
           break;
+        case "p1-persona":
+        case "p1-dialect":
+        case "p1-actions":
         case "context":
         case "permissions":
         case "personality":
@@ -2340,6 +2371,7 @@
         case "memory":
           content.append(renderControlCard("memory"), renderMemoriesCard());
           break;
+        case "p1-teaching":
         case "knowledge":
           content.append(renderKnowledgeCard());
           break;
