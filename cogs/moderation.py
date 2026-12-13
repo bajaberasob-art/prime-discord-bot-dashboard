@@ -567,7 +567,7 @@ class Moderation(commands.Cog):
         except Exception:
             logger.exception("Moderation action completed but audit failed: %s", event_type)
 
-    @app_commands.command(name="timeout", description="كتم عضو بالدقائق")
+    @app_commands.command(name="timeout", description="كتم عضو")
     @app_commands.checks.has_permissions(moderate_members=True)
     async def timeout(self, itx: discord.Interaction, member: discord.Member,
                       minutes: int, reason: str = "غير محدد"):
@@ -594,7 +594,7 @@ class Moderation(commands.Cog):
         except Exception:
             logger.exception("Timeout completed but analytics failed")
 
-    @app_commands.command(name="untimeout", description="فك الكتم عن عضو")
+    @app_commands.command(name="untimeout", description="فك الكتم")
     @app_commands.checks.has_permissions(moderate_members=True)
     async def untimeout(self, itx: discord.Interaction, member: discord.Member):
         if member.top_role >= itx.user.top_role and itx.user.id != itx.guild.owner_id:
@@ -662,7 +662,7 @@ class Moderation(commands.Cog):
             except (discord.Forbidden, discord.HTTPException):
                 logger.warning("[MODERATION] تعذر تطبيق عقوبة 3 إنذارات")
 
-    @app_commands.command(name="warnings", description="عرض أرشيف تحذيرات عضو")
+    @app_commands.command(name="warnings", description="تحذيرات العضو")
     @app_commands.checks.has_permissions(kick_members=True)
     async def show_warnings(
         self,
@@ -687,7 +687,7 @@ class Moderation(commands.Cog):
             )
         await itx.response.send_message(embed=emb, ephemeral=True)
 
-    @app_commands.command(name="unwarn", description="إلغاء تحذير برقم السجل")
+    @app_commands.command(name="unwarn", description="حذف تحذير")
     @app_commands.checks.has_permissions(kick_members=True)
     async def unwarn(self, itx: discord.Interaction, warning_id: int):
         warning = await get_warning(warning_id)
@@ -705,7 +705,7 @@ class Moderation(commands.Cog):
             f"✅ تم إلغاء التحذير `#{warning_id}` عن <@{warning['user_id']}>.",
         )
 
-    @app_commands.command(name="slowmode", description="تعيين وضع التمهل للقناة")
+    @app_commands.command(name="slowmode", description="تعديل التمهل")
     @app_commands.checks.has_permissions(manage_channels=True)
     async def slowmode(self, itx: discord.Interaction, seconds: int):
         if not 0 <= seconds <= 21600:
@@ -727,7 +727,7 @@ class Moderation(commands.Cog):
             f"✅ تم ضبط التمهل إلى `{seconds}` ثانية.",
         )
 
-    @app_commands.command(name="clear", description="مسح رسائل بفلترة ذكية")
+    @app_commands.command(name="clear", description="حذف الرسائل")
     @app_commands.checks.has_permissions(manage_messages=True)
     async def clear(
         self,
