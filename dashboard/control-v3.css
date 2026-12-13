@@ -276,3 +276,35 @@
 @media (prefers-reduced-motion: reduce) {
   .pc3-shell #main :is(.ticket-collection-row,.broadcast-history-row,.clan-roster-player) { transition: none; }
 }
+
+
+/* Phase 4b — detailed service interiors. Do not style artwork or Discord previews. */
+.pc3-shell #main :is(.arcade-metrics,.as-metrics,.prime-ai-stat-grid) { gap: 12px; }
+.pc3-shell #main .arcade-metrics { grid-template-columns: repeat(auto-fit,minmax(min(100%,145px),1fr)); }
+.pc3-shell #main :is(.arcade-metric,.pc3-summary-card) { border-block-start: 2px solid var(--pc3-service-accent,var(--pc3-accent)); }
+.pc3-shell #main .arcade-metric strong { font-variant-numeric: tabular-nums; line-height: 1.3; }
+.pc3-shell #main :is(.arcade-page-head,.arcade-toolbar,.broadcast-actions,.ticket-section-title-row) { flex-wrap: wrap; gap: 10px; min-width: 0; }
+.pc3-shell #main :is(.arcade-catalog-grid,.arcade-reward-grid,.theme-preset-grid) { grid-template-columns: repeat(auto-fit,minmax(min(100%,210px),1fr)); gap: 12px; }
+.pc3-shell #main :is(.arcade-game-card,.arcade-quick,.arcade-command,.theme-preset,.theme-color-control) { min-width: 0; }
+.pc3-shell #main :is(.arcade-quick,.theme-preset) { transition: border-color 160ms ease,background-color 160ms ease; }
+.pc3-shell #main :is(.arcade-quick,.theme-preset):hover { border-color: var(--pc3-service-accent,var(--pc3-accent)); }
+.pc3-shell #main :is(.arcade-quick,.theme-preset,.theme-button-option):focus-visible { outline: 2px solid var(--pc3-accent); outline-offset: 2px; }
+.pc3-shell #main :is(.arcade-command,.arcade-rank-row,.broadcast-history-row) :is(strong,small,code) { overflow-wrap: anywhere; }
+.pc3-shell #main :is(.arcade-empty,.prime-ai-empty,.as-empty) { border-radius: 12px; border: 1px dashed var(--pc3-line); padding: 16px; line-height: 1.75; }
+.pc3-shell #main :is(.prime-ai-card,.prime-ai-control-panel,.prime-ai-skill-card,.as-card,.tv-card,.iip-card,.welcome-editor-panel) { border-radius: var(--pc3-radius); min-width: 0; }
+.pc3-shell #main :is(.tv-header,.iip-header,.welcome-editor-header,.theme-settings-heading) { gap: 12px; flex-wrap: wrap; min-width: 0; }
+.pc3-shell #main :is(.iip-card-head,.welcome-editor-panel-title) { overflow-wrap: anywhere; }
+.pc3-shell #main :is(.prime-ai-tabs,.welcome-editor-toolbar) { gap: 8px; flex-wrap: wrap; }
+.pc3-shell #main :is(.prime-ai-tabs,.welcome-editor-toolbar) button:focus-visible { outline: 2px solid var(--pc3-accent); outline-offset: 2px; }
+.pc3-shell #main .broadcast-preview-slot { min-width: 0; }
+.pc3-shell #main .broadcast-preview-label { font-size: 11px; letter-spacing: .08em; }
+.pc3-shell #main .broadcast-history-list { display: grid; gap: 8px; }
+.pc3-shell #main .theme-preset-copy { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .pc3-shell #main :is(.arcade-two-col,.arcade-form-grid,.prime-ai-control-grid,.prime-ai-runtime-grid,.broadcast-form-grid,.theme-color-grid) { grid-template-columns: minmax(0,1fr); }
+  .pc3-shell #main :is(.arcade-page-head,.broadcast-actions) button { min-height: 44px; }
+  .pc3-shell #main :is(.prime-ai-tabs,.welcome-editor-toolbar) button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc3-shell #main :is(.arcade-quick,.theme-preset) { transition: none; }
+}
