@@ -3113,6 +3113,21 @@ async def api_guild_commands(req):
     return web.json_response(status)
 
 
+@routes.get('/api/guild/{guild_id}/commands/registration')
+async def api_guild_command_registration(req):
+    _, guild = await authorize(req)
+    utilities = _utilities_cog()
+    if utilities is None:
+        return json_error(503, "utilities_unavailable")
+    from command_registration import command_registration_report
+    try:
+        report = await command_registration_report(utilities.bot, guild=None)
+        guild_report = await command_registration_report(utilities.bot, guild=guild)
+    except Exception:
+        return json_error(503, "command_registration_unavailable")
+    return web.json_response({"global": report, "guild": guild_report})
+
+
 @routes.get('/api/guild/{guild_id}/commands/registry')
 async def api_guild_commands_registry(req):
     _, guild = await authorize(req)
