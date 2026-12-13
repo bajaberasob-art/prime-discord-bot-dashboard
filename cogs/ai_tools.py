@@ -2651,13 +2651,13 @@ class AITools(commands.Cog):
         wake_called, wake_prompt = prime_ai_runtime.strip_wake_word(
             content_without_mention
         )
-        # P1 is a deliberately explicit local-first invocation. Keep legacy PRIME
-        # wake-word and configured shortcuts unchanged.
-        p1_match = re.match(r"^\s*(?:يا\s+)?p1(?=$|[\s,،:;.!؟?])", content_without_mention, re.I)
-        explicit_p1 = bool(p1_match and access.get("wake_word", True))
+        # P1 and PRIME share the same explicit local-first invocation.
+        from prime_p1_local import strip_p1_wake
+        p1_called, p1_prompt = strip_p1_wake(content_without_mention)
+        explicit_p1 = bool(p1_called and access.get("wake_word", True))
         if explicit_p1:
             wake_called = True
-            wake_prompt = content_without_mention[p1_match.end():].lstrip(" ,،:;")
+            wake_prompt = p1_prompt
         wake_triggered = bool(access.get("wake_word", True) and wake_called)
         replied_to_bot = False
         message_reference = getattr(message, "reference", None)
