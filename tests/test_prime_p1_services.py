@@ -1,0 +1,89 @@
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, patch
+
+import database
+from prime_p1_local import parse_local_intent, parse_composite
+from prime_p1_services import service_intent, entry_command, service_answer
+from prime_p1_preferences import parse_preference, save, get, delete, prune, RETENTION
+from prime_p1_router import P1Router
+
+A = "123456789012345678"
+
+
+class ServiceTests(unittest.IsolatedAsyncioTestCase):
+    def test_exact_read_and_entry_intents(self):
+        self.assertEqual(service_intent("كم مستواي؟"), "level")
+        self.assertEqual(service_intent("كم رصيدي"), "wallet")
+        self.assertEqual(entry_command("افتح مركز الخدمات"), "apply")
+        self.assertIsNone(service_intent("كم رصيد أحمد"))
+        self.assertIsNone(entry_command("افتح مركز الخدمات ثم احظر أحمد"))
+
+    def test_voice_and_slowmode_grammar(self):
+        for phrase, command, args in (
+            (f"اكتم مايك <@{A}>", "vmute", A),
+            (f"فك كتم المايك <@{A}>", "vunmute", A),
+            (f"افصل صوتيا <@{A}>", "vkick", A),
+            ("تمهل ١٠ ثواني", "slowmode", "10"),
+            ("تمهل 2 دقائق", "slowmode", "120"),
+            ("فك التمهل", "slowmode", "0"),
+        ):
+            with self.subTest(phrase=phrase):
+                plan = parse_local_intent(phrase, addressed=True)
+                self.assertEqual((plan.status, plan.command, plan.arguments, plan.confirm),
+                                 ("ready", command, args, True))
+        self.assertNotEqual(parse_local_intent(f"لا تكتم مايك <@{A}>", addressed=True).status, "ready")
+        self.assertNotEqual(parse_local_intent("تمهل 999999 دقيقة", addressed=True).status, "ready")
+
+    async def test_self_level_uses_scoped_read(self):
+        with patch("database.get_user_level", new_callable=AsyncMock, return_value={"text_level": 3, "text_xp": 150}) as read:
+            answer = await service_answer(NS(id=101, chunked=False), NS(id=202), "level", AsyncMock())
+        read.assert_awaited_once_with(101, 202)
+        self.assertIn("150", answer)
+        self.assertIn("غير متاح", answer)
+
+    async def test_enabled_games_only(self):
+        rows = [{"name": "مافيا", "enabled": True}, {"name": "Hidden", "enabled": False}]
+        with patch("prime_games.game_catalog.catalog", new_callable=AsyncMock, return_value=rows) as load:
+            answer = await service_answer(NS(id=101), NS(id=202), "games", AsyncMock())
+        load.assert_awaited_once_with(101)
+        self.assertIn("مافيا", answer)
+        self.assertNotIn("Hidden", answer)
+
+    async def test_purge_uses_original_message_boundary(self):
+        router = P1Router(NS())
+        original = NS(id=123456789012345678)
+        utilities = NS(_execute_alias_command=AsyncMock(return_value=True))
+        fresh = NS()
+        with patch.object(router, "_authorize", new_callable=AsyncMock, return_value=(utilities, fresh, None)):
+            self.assertTrue(await router.execute(original, parse_local_intent("نظف 10", addressed=True)))
+        utilities._execute_alias_command.assert_awaited_once_with(fresh, "clear", "10", resolved_member=None, purge_before=original.id)
+
+
+class PreferencesTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.old_name = database.DB_NAME
+        database.DB_NAME = os.path.join(self.directory.name, "prefs.sqlite3")
+
+    async def asyncTearDown(self):
+        database.DB_NAME = self.old_name
+        self.directory.cleanup()
+
+    async def test_preference_consent_scope_expiration_and_delete(self):
+        self.assertEqual(parse_preference("تذكر أني أفضل صورة"), ("set", "image"))
+        self.assertEqual(parse_preference("انس تفضيلاتي"), ("delete", None))
+        self.assertIsNone(parse_preference("احفظ كل رسائلي"))
+        await save(1, 2, "image", now=1000)
+        self.assertEqual(await get(1, 2, now=1001), "image")
+        self.assertIsNone(await get(1, 3, now=1001))
+        self.assertIsNone(await get(2, 2, now=1001))
+        self.assertIsNone(await get(1, 2, now=1000 + RETENTION))
+        await save(1, 2, "text", now=1000)
+        await delete(1, 2)
+        self.assertIsNone(await get(1, 2, now=1001))
+        await save(1, 2, "embed", now=1000)
+        await prune(1, enabled=False, now=1001)
+        self.assertIsNone(await get(1, 2, now=1001))
