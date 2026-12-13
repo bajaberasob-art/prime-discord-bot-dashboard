@@ -1124,6 +1124,15 @@
       naturalGrid.append(
         controlToggle("natural_commands.enabled", "تفعيل الأوامر الطبيعية", natural.enabled),
         controlToggle("natural_commands.local_enabled", "محرك P1 المحلي (دون مزود خارجي)", natural.local_enabled !== false),
+        controlInput("natural_commands.local_name", "اسم P1 في الردود المحلية", natural.local_name || "P1", { maxLength: 24 }),
+        controlSelect("natural_commands.local_tone", "نبرة P1 المحلية", natural.local_tone || "friendly", [
+          { value: "friendly", label: "ودية" }, { value: "formal", label: "رسمية" }, { value: "gaming", label: "مرحة" },
+        ]),
+        controlInput("natural_commands.local_color", "لون بطاقات P1", natural.local_color || "#6366F1", { maxLength: 7 }),
+        controlSelect("natural_commands.local_format", "شكل إجابات المعرفة الخاصة", natural.local_format || "text", [
+          { value: "text", label: "نص" }, { value: "embed", label: "إمبد" }, { value: "image", label: "صورة محلية مع النص" },
+        ]),
+        controlToggle("natural_commands.local_general_fallback", "مزود مجاني احتياطي للأسئلة العامة المعتمدة فقط", natural.local_general_fallback === true),
         controlToggle("activation.mention", "التفعيل عند منشن PRIME", cfg.activation && cfg.activation.mention),
         controlToggle("activation.reply", "التفعيل عند الرد على PRIME", cfg.activation && cfg.activation.reply),
         controlToggle(
