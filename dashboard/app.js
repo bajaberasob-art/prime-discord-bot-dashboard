@@ -6629,6 +6629,35 @@
       overviewChannelsPanel(),
     );
   }
+  // Keep live forms mounted when switching sections. This avoids losing
+  // unsaved input values and preserves existing API and validation handlers.
+  const pc3SectionSelection = new Map();
+  function workspaceSections(namespace, sections) {
+    const key = String(state.guild?.id || "") + ":" + namespace;
+    let active = pc3SectionSelection.get(key) || sections[0][0];
+    if (!sections.some(section => section[0] === active)) active = sections[0][0];
+    const tabs = el("nav", { class: "pc3-section-tabs", "aria-label": "أقسام الصفحة" });
+    const host = el("div", { class: "pc3-section-panels" });
+    const select = selected => {
+      pc3SectionSelection.set(key, selected);
+      tabs.querySelectorAll("[data-pc3-section-tab]").forEach(button => {
+        const current = button.dataset.pc3SectionTab === selected;
+        button.setAttribute("aria-pressed", String(current));
+        button.classList.toggle("active", current);
+      });
+      host.querySelectorAll(":scope > [data-pc3-section-panel]").forEach(panel => {
+        panel.hidden = panel.dataset.pc3SectionPanel !== selected;
+      });
+    };
+    sections.forEach(([id, title, content]) => {
+      const panelId = "pc3-" + namespace + "-" + id;
+      tabs.append(el("button", { type: "button", class: "pc3-section-tab", "data-pc3-section-tab": id,
+        "aria-controls": panelId, text: title, onClick: () => select(id) }));
+      host.append(el("section", { class: "pc3-section-panel", id: panelId, "data-pc3-section-panel": id }, content));
+    });
+    select(active);
+    return el("div", { class: "pc3-section-workspace" }, tabs, host);
+  }
   function settingsView() {
     const general = el("div", { class: "fields" });
     general.append(
@@ -6760,10 +6789,11 @@
       "section",
       { class: "settings-view" },
       el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / SETTINGS` }), el("h1", { text: "الإعدادات" }), el("p", { text: "الإعدادات المتقدمة للبوت والحماية والاقتصاد." })),
-      card("عام", general),
-      card("الحماية", protect),
-      card("الاقتصاد", econ),
-      card(
+      workspaceSections("settings", [
+      ["general", "عام", card("الإعدادات العامة", general)],
+      ["security", "الحماية والرتب", card("الحماية", protect)],
+      ["economy", "الاقتصاد", card("الاقتصاد", econ)],
+      ["backup", "النسخ الاحتياطي", card(
         "النسخ الاحتياطي والاستعادة",
         el("p", { class: "hint", text: "نزّل نسخة كاملة من بيانات PRIME لهذا السيرفر أو استعد ملفاً سابقاً." }),
         el("button", {
@@ -6772,7 +6802,8 @@
           text: "فتح النسخ الاحتياطي",
           onClick: () => navigateView("backup"),
         }),
-      ),
+      )],
+      ]),
       el("footer", { class: "footer", text: "الإعدادات تُحفظ في قاعدة بيانات البوت وتُطبّق على الميزات المرتبطة بها" }),
     );
   }
@@ -9151,11 +9182,13 @@
       : [el("div", { class: "empty-row", text: "لا توجد حسابات اقتصادية بعد" })];
     return el("section", { id: "view-economy", class: "economy-view" },
       el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / ECONOMY CONTROL` }), el("h1", { text: "الاقتصاد والمتصدرون" }), el("p", { text: "مكافآت يومية، مضاعفات للرتب، ولوحة متصدرين حية لا تختفي عند التحديث." })),
-      card("إعدادات الاقتصاد واللوحة الحية", form),
-      el("section", { class: "overview-panel economy-leaderboard-panel" },
+      workspaceSections("economy", [
+      ["accounts", "حسابات الأعضاء", el("section", { class: "overview-panel economy-leaderboard-panel" },
         el("div", { class: "panel-heading" }, el("div", { class: "eyebrow", text: "LIVE BALANCE MANAGER" }), el("h2", { text: "أغنى الأعضاء" }), el("small", { text: "اضغط على أي صف لفتح التعديل السريع" })),
         el("div", { class: "economy-user-list" }, rows),
-      ),
+      )],
+      ["settings", "الإعدادات والمكافآت", card("إعدادات الاقتصاد واللوحة الحية", form)],
+      ]),
     );
   }
   async function refreshEconomy() {
@@ -9297,6 +9330,31 @@
         ),
       );
     });
+    const grid = el("div", { class: "analytics-route-grid" }, ...cards);
+    const search = el("input", { type: "search", class: "pc3-log-search", placeholder: "ابحث عن سجل…", "aria-label": "بحث تصنيفات السجلات" });
+    const filter = el("select", { class: "pc3-log-filter", "aria-label": "تصفية السجلات" },
+      el("option", { value: "all", text: "كل السجلات" }),
+      el("option", { value: "enabled", text: "المفعلة" }),
+      el("option", { value: "disabled", text: "المتوقفة" }),
+    );
+    const result = el("small", { class: "pc3-filter-count", role: "status" });
+    const applyFilter = () => {
+      const query = search.value.trim().toLocaleLowerCase();
+      let shown = 0;
+      cards.forEach((node, index) => {
+        const key = categories[index][0];
+        const enabled = Boolean(state.logRouting.settings[key]?.enabled);
+        const visible = (!query || node.textContent.toLocaleLowerCase().includes(query)) &&
+          (filter.value === "all" || enabled === (filter.value === "enabled"));
+        node.hidden = !visible;
+        if (visible) shown++;
+      });
+      result.textContent = `${shown} من ${cards.length} سجل`;
+    };
+    search.addEventListener("input", applyFilter);
+    filter.addEventListener("change", applyFilter);
+    grid.addEventListener("change", applyFilter);
+    applyFilter();
     return el("section", { id: "view-analytics", class: "analytics-view" },
       el("div", { class: "studio-hero analytics-hero" },
         el("div", { class: "eyebrow", text: `${state.guild.name} / ANALYTICS CONTROL` }),
@@ -9328,7 +9386,8 @@
           },
         }),
       ),
-       el("div", { class: "analytics-route-grid" }, ...cards),
+      el("div", { class: "pc3-filter-toolbar" }, search, filter, result),
+      grid,
     );
   }
   // ===== Leveling view (Phase 7): frontend-only, guild-scoped local drafts =====
@@ -11838,6 +11897,11 @@
     Object.keys(state.fields).forEach((k) => {
       const x = $(`#err-${k}`);
       if (x) x.textContent = state.fields[k];
+    });
+    document.querySelectorAll(".pc3-section-panel").forEach(panel => {
+      const invalid = [...panel.querySelectorAll(".field-error")].some(node => node.textContent.trim());
+      const tab = document.querySelector(`[aria-controls="${panel.id}"]`);
+      tab?.classList.toggle("pc3-has-errors", invalid);
     });
     const d = $(".dock");
     if (d) {
