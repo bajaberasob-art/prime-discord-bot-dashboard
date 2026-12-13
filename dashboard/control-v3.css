@@ -357,3 +357,24 @@
  .pc3-shell #main :is(.prime-app-button,.prime-control-refresh,.prime-reputation-refresh) {min-height:44px;}
 }
 @media(prefers-reduced-motion:reduce){.pc3-shell #main .prime-app-button{transition:none;transform:none;}}
+
+
+/* Personal brand and native side panels */
+.pc3-shell .brand {min-width:0;}
+.pc3-shell .brand strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:clamp(100px,22vw,270px);}
+.pc3-shell .pc3-brand-logo {inline-size:36px;block-size:36px;object-fit:contain;border-radius:9px;}
+.pc3-brand-preview {inline-size:96px;block-size:96px;object-fit:contain;border:1px solid var(--line,#293140);border-radius:16px;justify-self:center;}
+.pc3-brand-logo[hidden],.pc3-brand-preview[hidden] {display:none!important;}
+.pc3-side-dialog {inset:0 auto 0 0;margin:0;max-width:100vw;width:min(540px,100vw);height:100dvh;max-height:100dvh;border-radius:0 16px 16px 0;box-sizing:border-box;padding:20px;overscroll-behavior:contain;}
+.pc3-side-dialog .pc3-notice-head {position:sticky;inset-block-start:-20px;background:var(--surface,#111722);z-index:1;padding-block:12px;border-block-end:1px solid var(--line,#293140);}
+.pc3-side-dialog[open] {animation:pc3-side-enter 180ms ease-out;}
+@keyframes pc3-side-enter {from{transform:translateX(-24px);opacity:.6}to{transform:none;opacity:1}}
+.pc3-side-dialog input:not([type=checkbox]) {box-sizing:border-box;max-width:100%;min-height:44px;}
+.command-detail-drawer {background:var(--surface,#111722);color:var(--text,#ecf0f8);border-color:var(--line,#293140);}
+.command-detail-drawer .drawer-head {position:sticky;top:0;background:var(--surface,#111722);z-index:2;padding-block:10px;}
+.command-detail-drawer .modal-actions {position:sticky;bottom:0;background:var(--surface,#111722);padding-block:12px;z-index:2;}
+.command-detail-drawer .command-detail-tabs {background:var(--surface,#111722);border-color:var(--line,#293140);}
+.command-detail-drawer .command-detail-tab {color:var(--muted,#8f9bb0);min-height:44px;}
+.command-detail-drawer .command-detail-tab.active {color:var(--text,#ecf0f8);border-color:var(--blue,#7289ed);background:color-mix(in srgb,var(--blue,#7289ed) 12%,var(--surface,#111722));}
+@media(max-width:720px){.pc3-side-dialog{width:100vw;border-radius:0;padding:14px;}.pc3-side-dialog .pc3-notice-head{inset-block-start:-14px;}}
+@media(prefers-reduced-motion:reduce){.pc3-side-dialog[open]{animation:none;}}
