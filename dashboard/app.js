@@ -3234,6 +3234,37 @@
     toast(`تم تحديث ${changed} من ${selected.length} أوامر`, changed === selected.length ? "success" : "warn", 2500);
     renderPage();
   }
+  function commandRegistrationPanel() {
+    const result = el("div", { class: "studio-empty", text: "اضغط فحص لعرض حالة تسجيل أوامر السلاش." });
+    const button = el("button", { class: "studio-button", type: "button", text: "فحص تسجيل السلاشات", onClick: async () => {
+      button.disabled = true;
+      result.textContent = "جاري مقارنة أوامر Discord...";
+      try {
+        const response = await api(`api/guild/${state.guild.id}/commands/registration`);
+        if (!response.ok) throw new Error("registration unavailable");
+        const data = await readJson(response, {});
+        result.replaceChildren(...[["global", "عالمي"], ["guild", "هذا السيرفر"]].map(([key, title]) => {
+          const report = data[key] || {};
+          return el("section", { class: "command-detail-policy" },
+            el("strong", { text: title }),
+            el("p", { text: `المسجلة: ${report.remote_count ?? "—"} / ${report.root_limit ?? 100} · المحلية: ${report.local_count ?? "—"}` }),
+            el("p", { text: "غير المسجلة في هذا النطاق: " + ((report.missing || []).map(x => "/" + x).join("، ") || "لا يوجد") }),
+            el("p", { text: "تحتاج تحديثاً: " + ((report.changed || []).map(x => "/" + x).join("، ") || "لا يوجد") }),
+            el("p", { text: "مسجلة دون تعريف محلي: " + ((report.remote_only || []).map(x => "/" + x).join("، ") || "لا يوجد") }),
+          );
+        }));
+      } catch (error) {
+        result.textContent = "تعذر جلب حالة التسجيل من Discord. جرّب لاحقاً.";
+      } finally {
+        button.disabled = false;
+      }
+    }});
+    return el("section", { class: "command-detail-policy" },
+      el("strong", { text: "تشخيص تسجيل الأوامر" }),
+      el("small", { class: "hint", text: "فحص للقراءة فقط؛ الأوامر العالمية ليست مطالبة بالتسجيل مرة أخرى في كل سيرفر." }),
+      button, result);
+  }
+
   function commandPolicyMatrix() {
     const roles = (state.commandStudio.roles || []).slice(0, 6);
     const commands = commandListForWorkspace().slice(0, 30);
@@ -5397,6 +5428,7 @@
     }
     const policyPanel = card("Policy Matrix / مصفوفة الوصول", el("div", { class: "policy-panel-body" },
       el("p", { class: "hint", text: "عرض سريع لعلاقة الأوامر بالرتب المسموحة. افتح أي أمر لتعديل السياسة من التفاصيل." }),
+      commandRegistrationPanel(),
       commandPolicyMatrix(),
     ));
     policyPanel.id = "policy-panel";
