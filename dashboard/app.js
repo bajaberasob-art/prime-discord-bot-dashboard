@@ -896,7 +896,7 @@
     { id: "ai", label: "PRIME AI", views: ["ai", "talk"] },
     { id: "system", label: "النظام والإعدادات", views: ["analytics", "settings", "backup", "system"] },
   ];
-  const favoriteKey = () => "prime-control-v3-favorites:" + (state.session?.user_id || state.session?.username || "local");
+  const favoriteKey = () => "prime-control-v3-favorites:" + (state.session?.id || state.session?.user_id || state.session?.username || "local");
   function favoriteViews() {
     try {
       const saved = JSON.parse(localStorage.getItem(favoriteKey()) || "[]");
@@ -950,7 +950,7 @@
     );
   }
   // Personal presentation controls never write guild settings.
-  const presentationKey = () => "prime-control-v3-density:" + (state.session?.user_id || state.session?.username || "local");
+  const presentationKey = () => "prime-control-v3-density:" + (state.session?.id || state.session?.user_id || state.session?.username || "local");
   function workspaceDensity() {
     try { return localStorage.getItem(presentationKey()) === "compact" ? "compact" : "comfortable"; }
     catch { return "comfortable"; }
@@ -1020,7 +1020,7 @@
   }
   // Personal presentation only; no server settings or credentials in storage.
   const pc3LayoutDefaults = ["summary","quick","kpis","primary","secondary","insights","channels"];
-  const pc3LayoutKey = () => "prime-control-layout:" + (state.session?.user_id || state.session?.username || "local") + ":" + (state.guild?.id || "");
+  const pc3LayoutKey = () => "prime-control-layout:" + (state.session?.id || state.session?.user_id || state.session?.username || "local") + ":" + (state.guild?.id || "");
   function pc3Layout() {
     let value;
     try { value = JSON.parse(localStorage.getItem(pc3LayoutKey()) || "{}"); } catch {}
@@ -1068,7 +1068,7 @@
         const canvas=document.createElement("canvas");canvas.width=128;canvas.height=128;
         const factor=Math.min(128/img.naturalWidth,128/img.naturalHeight),w=img.naturalWidth*factor,h=img.naturalHeight*factor;
         canvas.getContext("2d").drawImage(img,(128-w)/2,(128-h)/2,w,h);
-        logo=canvas.toDataURL("image/png");if(logo.length>=180000)throw Error("size");
+        const nextLogo=canvas.toDataURL("image/png");if(nextLogo.length>=180000)throw Error("size");logo=nextLogo;
         image.src=logo;image.hidden=false;status.textContent="الشعار جاهز للحفظ.";
       }catch{status.textContent="تعذر قراءة الصورة. جرّب صورة أصغر.";}
       finally{if(url)URL.revokeObjectURL(url);pending=false;apply.disabled=false;file.disabled=false;}
