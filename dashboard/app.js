@@ -1077,6 +1077,9 @@
       item.classList.toggle("active", item.dataset.navView === view);
       item.setAttribute("aria-current", item.dataset.navView === view ? "page" : "false");
     });
+    document.querySelectorAll("[data-pc3-more]").forEach(button => {
+      button.classList.toggle("active", !["overview", "tickets", "commands"].includes(view));
+    });
     document.querySelectorAll(".pc3-nav-group").forEach(group => {
       if (group.querySelector(`[data-nav-view="${view}"]`)) group.open = true;
     });
@@ -1275,7 +1278,7 @@
         "div",
         { class: "workspace-nav-foot" },
         el("span", { class: "nav-status-dot" }),
-        el("span", { text: state.online ? "الاتصال متاح" : "الاتصال يحتاج مراجعة" }),
+        el("span", { "data-pc3-connection": "", text: state.online ? "الاتصال متاح" : "الاتصال يحتاج مراجعة" }),
       ),
     );
   }
@@ -1290,7 +1293,8 @@
     const moreButton = el(
       "button",
       {
-         class: `nav-item ${["onboarding", "gaming", "subscriptions", "clan", "security", "moderation", "analytics", "controlCenter", "reputation", "leveling", "economy", "community", "applications", "ai", "talk", "appearance", "settings", "backup", "system", "tempVoice", "interactiveInfo"].includes(state.activeView) ? "active" : ""}`,
+         class: `nav-item ${!primary.includes(state.activeView) ? "active" : ""}`,
+        "data-pc3-more": "",
         type: "button",
         "aria-expanded": "false",
         onClick: () => {
@@ -1310,6 +1314,9 @@
     );
   }
   function updatePing(kind = "online", latency = null) {
+    document.querySelectorAll("[data-pc3-connection]").forEach(node => {
+      node.textContent = kind === "online" ? "الاتصال متاح" : kind === "wait" ? "إعادة الاتصال…" : "الاتصال غير متاح";
+    });
     const p = $("#ping");
     if (!p) return;
     p.replaceChildren(
@@ -12363,7 +12370,8 @@
       if (results[2].status === "fulfilled" && results[2].value?.summary) {
         state.analytics = results[2].value;
       }
-      if (redraw && state.activeView !== "settings") renderPage();
+      if (redraw && state.activeView === "overview") renderPage();
+      else if (redraw) refreshLiveActionPanels();
     } catch (error) {
       if (error.message !== "unauth") updatePing("wait");
     }
