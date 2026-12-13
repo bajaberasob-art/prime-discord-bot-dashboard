@@ -1,0 +1,101 @@
+"""Pure, provider-free P1 command recognition. Never executes a Discord action."""
+from dataclasses import dataclass
+import re
+import unicodedata
+
+_TRANSLATE = str.maketrans('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹أإآى', '01234567890123456789اااي')
+_ID = r'[0-9]{15,22}'
+_TARGET = rf'(?:<@!?{_ID}>|{_ID})'
+_NUMBERS = {'واحد': 1, 'اثنين': 2, 'ثلاث': 3, 'اربع': 4, 'خمس': 5, 'ست': 6, 'سبع': 7, 'ثمان': 8, 'تسع': 9, 'عشر': 10, 'عشرين': 20, 'ثلاثين': 30}
+_UNITS = {'m': 1, 'min': 1, 'د': 1, 'دقيقة': 1, 'دقايق': 1, 'دقائق': 1, 'h': 60, 'ساعة': 60, 'ساعات': 60, 'd': 1440, 'يوم': 1440, 'ايام': 1440}
+_NUMBER = r'(?:[0-9]{1,6}|' + '|'.join(_NUMBERS) + ')'
+_DURATION = rf'(?P<number>{_NUMBER})\s*(?P<unit>{"|".join(_UNITS)})'
+_MUTE = r'(?:تايم\s*اوت|تايم|timeout|ميوت|كتم)'
+_UNMUTE = r'(?:عيش|فك\s+(?:الكتم|الميوت|التايم\s*اوت)|ان\s*ميوت|untimeout|unmute)'
+_FILL = r'(?:(?:عط|اعط|اعطيني|عطني|ادي|اديله|سوي|سو|حط|ابغي|ابي|اريد)\s+)?'
+
+
+@dataclass(frozen=True)
+class LocalIntent:
+    status: str
+    command: str = ''
+    arguments: str = ''
+    question: str = ''
+    confirm: bool = False
+
+
+def normalize(value: str) -> str:
+    value = unicodedata.normalize('NFKC', str(value)).translate(_TRANSLATE).casefold()
+    value = ''.join(c for c in value if not unicodedata.combining(c) and c != 'ـ')
+    return ' '.join(value.split()).strip(' .!؟?،')
+
+
+def _number(value: str) -> int:
+    return int(value) if value.isascii() and value.isdigit() else _NUMBERS[value]
+
+
+def _id(value: str | None) -> str | None:
+    if value is None:
+        return None
+    match = re.fullmatch(rf'(?:<@!?({_ID})>|({_ID}))', str(value))
+    return (match.group(1) or match.group(2)) if match else None
+
+
+def _target(explicit: str | None, reply_id: str | None) -> tuple[str | None, str]:
+    mentioned, replied = _id(explicit), _id(reply_id)
+    if (explicit and not mentioned) or (reply_id and not replied):
+        return None, 'حدد عضواً واحداً بمنشن صحيح.'
+    if mentioned and replied and mentioned != replied:
+        return None, 'المنشن والرد يشيران إلى عضوين مختلفين؛ من تقصد؟'
+    target = mentioned or replied
+    return target, '' if target else 'من العضو المقصود؟ اذكره بمنشن.'
+
+
+def parse_local_intent(prompt: str, *, addressed: bool, reply_id: str | None = None) -> LocalIntent:
+    """Return a canonical slash route only for explicitly addressed, complete grammar.
+
+    Caller must enforce guild/channel access, current member resolution, confirmation,
+    and existing command policy. No fuzzy matching or external planning here.
+    """
+    if not addressed or len(prompt) > 300 or '\n' in prompt or '\r' in prompt:
+        return LocalIntent('unmatched')
+    text = normalize(prompt)
+    if not text or prompt.rstrip().endswith(('?', '؟')) or any(c in text for c in ('"', "'", '«', '»', '`')):
+        return LocalIntent('unmatched')
+    if re.search(r'(?:^|\s)(?:لا|لات|مو|مش|ليس|بدون|كيف|هل|ليش|لماذا|لو|اذا|مثلا)(?:\s|$)', text):
+        return LocalIntent('unmatched')
+    match = re.fullmatch(r'(قفل|اقفل|اغلق|سكر|فتح|افتح|فك قفل)\s+(?:الشات|المحادثة|القناة|الروم)', text)
+    if match:
+        return LocalIntent('ready', 'lockdown', 'true' if match[1] in {'قفل', 'اقفل', 'اغلق', 'سكر'} else 'false')
+    match = re.fullmatch(rf'(?:نظف|نضف|امسح|احذف|مسح|تنظيف)(?:\s+(?:المحادثة|الشات|الرسائل))?(?:\s+(?:اخر\s+)?(?P<count>{_NUMBER})(?:\s+(?:رسالة|رسائل))?)?', text)
+    if match:
+        if not match['count']:
+            return LocalIntent('clarify', 'clear', question='كم رسالة تريد حذفها من القناة الحالية؟')
+        count = _number(match['count'])
+        if not 1 <= count <= 100:
+            return LocalIntent('blocked', 'clear', question='حدد عدداً من 1 إلى 100.')
+        return LocalIntent('ready', 'clear', str(count), confirm=True)
+    match = re.fullmatch(rf'{_FILL}{_UNMUTE}(?:\s+(?P<target>{_TARGET}))?', text)
+    if match:
+        target, question = _target(match['target'], reply_id)
+        return LocalIntent('ready', 'untimeout', target) if target else LocalIntent('clarify', 'untimeout', question=question)
+    patterns = (
+        rf'{_FILL}{_MUTE}(?:\s+(?P<target>{_TARGET}))?(?:\s+(?:لمدة\s+)?{_DURATION})?',
+        rf'{_FILL}(?P<target>{_TARGET})\s+{_MUTE}(?:\s+(?:لمدة\s+)?{_DURATION})?',
+    )
+    for pattern in patterns:
+        match = re.fullmatch(pattern, text)
+        if not match:
+            continue
+        target, question = _target(match['target'], reply_id)
+        if not target:
+            return LocalIntent('clarify', 'timeout', question=question)
+        if not match['number']:
+            return LocalIntent('clarify', 'timeout', target, 'كم مدة الكتم؟')
+        minutes = _number(match['number']) * _UNITS[match['unit']]
+        if not 1 <= minutes <= 40320:
+            return LocalIntent('blocked', 'timeout', question='مدة الكتم من دقيقة إلى 28 يوماً.')
+        return LocalIntent('ready', 'timeout', f'{target} {minutes}')
+    if re.search(rf'(?:^|\s)(?:{_MUTE}|{_UNMUTE}|نظف|نضف|امسح|احذف|قفل|اقفل|افتح)(?:\s|$)', text):
+        return LocalIntent('clarify', question='حدد إجراءً واحداً واضحاً مع الهدف والمدة أو العدد عند الحاجة.')
+    return LocalIntent('unmatched')
