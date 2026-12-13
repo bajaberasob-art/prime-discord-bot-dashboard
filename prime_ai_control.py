@@ -277,6 +277,8 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "local_card_size": "comfortable",
         "local_card_footer": "",
         "local_general_fallback": False,
+        "local_neural": False,
+        "local_fuzzy_knowledge": False,
         "local_digest": False,
         "local_aliases": "",
         "local_composite": False,
@@ -679,6 +681,8 @@ def normalize_control_settings(
         or not isinstance(natural.get("enabled"), bool)
         or not isinstance(natural.get("local_enabled"), bool)
         or not isinstance(natural.get("local_general_fallback"), bool)
+        or not isinstance(natural.get("local_neural"), bool)
+        or not isinstance(natural.get("local_fuzzy_knowledge"), bool)
         or not isinstance(natural.get("local_digest"), bool)
         or not isinstance(natural.get("local_composite"), bool)
         or not isinstance(natural.get("local_extended_actions"), bool)
