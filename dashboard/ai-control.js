@@ -88,6 +88,8 @@
       knowledgeRestoreConfirm: null,
       p1CardPreview: "",
       p1CardPreviewBusy: false,
+      p1NeuralStatus: null,
+      p1NeuralBusy: false,
       selectedPersonaChannel: "",
       selectedOverrideRole: "",
       activeDestination: config.initialDestination || "overview",
@@ -1185,10 +1187,28 @@
       addControlSection("p1-persona", p1Identity);
       addControlSection("p1-actions", p1Automation);
       addControlSection("p1-dialect", p1Dialect);
+      const p1Neural = controlDisclosure("P1 Hybrid Lite", "نموذج محلي اختياري؛ لا يُنزّل أو يُشغّل تلقائياً. يعتمد على ملفات يثبتها مالك الاستضافة.", true);
+      p1Neural.content.append(
+        controlToggle("natural_commands.local_neural", "توليد رد لغوي محلي عند تعذر المحرك الأساسي", natural.local_neural === true),
+        controlToggle("natural_commands.local_fuzzy_knowledge", "بحث موسّع في المصادر الحية حسب تشابه الكلمات", natural.local_fuzzy_knowledge === true),
+        el("p", "prime-ai-help", "طلب واحد، سياق 1024، حد 160 توكن، خيط CPU واحد. لا أدوات تنفيذ للنموذج، ولا إرسال للمزود الخارجي إلا وفق خياره المنفصل."),
+        button(state.p1NeuralBusy ? "جارٍ التحقق..." : "فحص جاهزية النموذج والرام", "p1-neural-status", "prime-ai-button prime-ai-button-secondary", state.p1NeuralBusy)
+      );
+      if (state.p1NeuralStatus) {
+        const n = state.p1NeuralStatus;
+        p1Neural.content.append(el("p", "prime-ai-help",
+          "تفعيل الاستضافة: " + (n.host_enabled ? "نعم" : "لا") +
+          " · الملفات: " + (n.files_present ? "موجودة (البصمة تُفحص قبل التشغيل)" : "غير جاهزة") +
+          " · الهامش: " + (n.memory_known ? n.headroom_mib + " MiB" : "غير معروف") +
+          " · المطلوب: " + n.required_mib + " MiB" +
+          " · الحالة: " + (n.busy ? "مشغول" : n.ready ? "مؤهل للتجربة" : "غير متاح")));
+      }
+      addControlSection("p1-neural", p1Neural);
       if (config.standalone) {
         addControlSection("talk", p1Identity);
         addControlSection("talk", p1Automation);
         addControlSection("talk", p1Dialect);
+        addControlSection("talk", p1Neural);
       }
       const cardDesigner = controlDisclosure("مصمم بطاقات P1", "معاينة حقيقية محلية قبل حفظ الإعدادات.", false);
       cardDesigner.content.append(
@@ -2202,6 +2222,7 @@
           id: "p1",
           label: "P1 المحلي",
           destinations: [
+            { id: "p1-neural", label: "المحرك الهجين", description: "النموذج المحلي، البحث الموسع، وفحص هامش الذاكرة." },
             { id: "p1-persona", label: "الشخصية والتصميم", description: "هوية P1 ومعاينة البطاقات المحلية." },
             { id: "p1-dialect", label: "تعليم اللهجات", description: "قاموس المفردات المخصصة." },
             { id: "p1-actions", label: "الإجراءات والجدولة", description: "التحكم بالمجموعات والتنبيهات والتذكيرات." },
@@ -2351,6 +2372,7 @@
         case "general":
           content.append(renderSettingsCard());
           break;
+        case "p1-neural":
         case "p1-persona":
         case "p1-dialect":
         case "p1-actions":
@@ -2713,6 +2735,24 @@
       if (!state.disposed) {
         await loadKnowledge();
         await loadKnowledgeHistory(sourceId);
+      }
+    }
+
+    async function loadP1NeuralStatus() {
+      if (state.p1NeuralBusy) return;
+      state.p1NeuralBusy = true;
+      render();
+      try {
+        const response = ensureOk(await request("GET", guildPath + "/p1-neural-status"));
+        const data = await responseJson(response);
+        if (typeof data.host_enabled !== "boolean") throw new Error("invalid_response");
+        state.p1NeuralStatus = data;
+      } catch (_) {
+        state.p1NeuralStatus = null;
+        setToast("تعذر فحص حالة النموذج.", "error");
+      } finally {
+        state.p1NeuralBusy = false;
+        if (!state.disposed) render();
       }
     }
 
@@ -3429,6 +3469,7 @@
       else if (action === "reload-knowledge") loadKnowledge();
       else if (action === "export-knowledge") exportKnowledge();
       else if (action === "preview-p1-card") previewP1Card();
+      else if (action === "p1-neural-status") loadP1NeuralStatus();
       else if (action === "edit-knowledge") loadKnowledgeSource(target.dataset.sourceId);
       else if (action === "knowledge-history") loadKnowledgeHistory(target.dataset.sourceId);
       else if (action === "restore-knowledge-revision") restoreKnowledgeRevision(target.dataset.sourceId, target.dataset.revisionId);
