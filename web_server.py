@@ -6355,7 +6355,8 @@ async def api_prime_ai_sandbox(req):
 
     bot = request_bot(req)
     shared_session = getattr(bot, "session", None) if bot else None
-    p1_preview = bool(re.match(r"^\s*(?:يا\s+)?p1(?=$|[\s,،:;.!؟?])", prompt, re.I))
+    from prime_p1_local import strip_p1_wake
+    p1_preview, _ = strip_p1_wake(prompt)
     if (
         bot is None
         or (not p1_preview and (shared_session is None or getattr(shared_session, "closed", False)))
