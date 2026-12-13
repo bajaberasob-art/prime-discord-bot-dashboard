@@ -504,7 +504,7 @@ class P1Router:
             re.search(r"^(?:وين|اين|كيف|متى|وش|ايش|ما|هل|كم|ماهي|ما هي)(?:\s|$)", normalize(prompt))
             or prompt.rstrip().endswith(("؟", "?"))
         )
-        from prime_p1_services import service_intent, entry_command, contextual_query
+        from prime_p1_services import service_intent, entry_command, contextual_query, game_request
         previous_read = self.read_context.get(key)
         contextual = contextual_query(prompt, previous_read.plan.arguments if previous_read else None) if explicit_p1 else None
         if contextual and batch is None and reminder is None:
@@ -512,6 +512,7 @@ class P1Router:
             plan = LocalIntent("unmatched")
             local_question = True
         entry = entry_command(prompt) if explicit_p1 and not contextual else None
+        game_name = game_request(prompt) if explicit_p1 and not contextual and not entry else None
         repeat = re.fullmatch(r"(?:سو|سوي|طبق)\s+(?:له\s+)?نفس\s+(?:الشي|الشيء|العقوبة|الكتم)(?:\s+(<@!?\d{15,22}>))?", normalize(prompt)) if explicit_p1 else None
         if repeat:
             prior = self.action_context.get(key)
@@ -527,7 +528,7 @@ class P1Router:
         preference = parse_preference(prompt) if explicit_p1 else None
         if preference:
             plan = LocalIntent("preference")
-        elif entry:
+        elif entry or game_name:
             plan = LocalIntent("entry")
         elif service_intent(prompt) and explicit_p1 and not repeat:
             plan = LocalIntent("unmatched")
@@ -555,10 +556,10 @@ class P1Router:
             from prime_p1_preferences import handle
             await handle(self, message, preference, local_settings or {})
             return True
-        if entry:
+        if entry or game_name:
             self.sessions.pop(key)
             try:
-                # These three entry points have no arguments and keep the original
+                # These entry points have no arguments and keep the original
                 # native permission interceptor and checks. Never forward arbitrary text.
                 actor = await message.guild.fetch_member(message.author.id)
                 channel = await message.guild.fetch_channel(message.channel.id)
@@ -573,6 +574,18 @@ class P1Router:
                         or not prime_ai_runtime.access_allowed(config, actor, channel)[0]
                         or (settings["allowed_channel_ids"] and str(channel.id) not in settings["allowed_channel_ids"])):
                     raise PermissionError("entry_denied")
+                if game_name:
+                    from prime_p1_services import game_shortcut
+                    shortcut = await game_shortcut(message.guild.id, game_name)
+                    games = self.bot.get_cog("Games")
+                    if not shortcut or games is None:
+                        await self.reply(message, "اللعبة غير متاحة أو اسمها غير فريد؛ افتح قائمة الألعاب للاختيار.")
+                        return True
+                    fresh = FreshMessage(message, actor, channel)
+                    fresh.content = shortcut
+                    if not await games.handle_shortcut(fresh):
+                        await self.reply(message, "تعذر فتح اللعبة؛ استخدم منصة الألعاب.")
+                    return True
                 await utilities._load_command_controls(message.guild.id)
                 command = utilities._registered_command(entry)
                 if command is None or not hasattr(command, "_check_can_run"):
@@ -707,15 +720,15 @@ async def local_preview(bot, guild, actor, channel, prompt):
     from prime_p1_local import strip_p1_wake
     _, raw = strip_p1_wake(prompt)
     config = (await prime_ai_control.get_control_settings(guild.id))["config"]
-    from prime_p1_services import entry_command, service_intent
+    from prime_p1_services import entry_command, service_intent, game_request
     from prime_p1_preferences import parse_preference
     from prime_p1_reminders import parse_reminder
     entry = entry_command(raw)
     kind = service_intent(raw)
     preference = parse_preference(raw)
     reminder = parse_reminder(raw)
-    if entry or kind or preference or reminder:
-        return {"intent": "LOCAL_SERVICE" if entry else "LOCAL_KNOWLEDGE" if kind else "LOCAL_PREFERENCE" if preference else "LOCAL_REMINDER",
+    if entry or kind or preference or reminder or game_request(raw):
+        return {"intent": "LOCAL_SERVICE" if entry or game_request(raw) else "LOCAL_KNOWLEDGE" if kind else "LOCAL_PREFERENCE" if preference else "LOCAL_REMINDER",
                 "local_engine": True, "clarification": "معاينة فقط؛ لن تُقرأ بيانات العضو ولن تُفتح خدمة أو يُحفظ طلب.",
                 "steps": [{"name": "/" + entry, "arguments": {}}] if entry else [],
                 "permission_decisions": [{"allowed": False, "partial": True, "reason": "الصلاحيات النهائية تُفحص عند التنفيذ فقط."}] if entry else [],
