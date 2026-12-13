@@ -1133,6 +1133,7 @@
           { value: "text", label: "نص" }, { value: "embed", label: "إمبد" }, { value: "image", label: "صورة محلية مع النص" },
         ]),
         controlToggle("natural_commands.local_general_fallback", "مزود مجاني احتياطي للأسئلة العامة المعتمدة فقط", natural.local_general_fallback === true),
+        controlToggle("natural_commands.local_digest", "تقرير إداري يومي خاص لمالك السيرفر", natural.local_digest === true),
         controlToggle("activation.mention", "التفعيل عند منشن PRIME", cfg.activation && cfg.activation.mention),
         controlToggle("activation.reply", "التفعيل عند الرد على PRIME", cfg.activation && cfg.activation.reply),
         controlToggle(
@@ -2630,7 +2631,7 @@
       title.value = state.knowledgeTitle;
       title.dataset.knowledgeField = "title";
       title.disabled = state.knowledgeSaving;
-      form.append(controlField("عنوان المصدر", title, "اسم واضح يظهر في قائمة المصادر والإجابات."));
+      form.append(controlField("عنوان المصدر / تعليم P1", title, "لتعليم P1 سؤالاً محدداً، اكتب صيغ السؤال مفصولة بعلامة | واربطها برسالة Discord معتمدة."));
       const sourceUrl = el("input", "prime-ai-control-input");
       sourceUrl.type = "url";
       sourceUrl.maxLength = 500;
@@ -2638,7 +2639,7 @@
       sourceUrl.value = state.knowledgeUrl;
       sourceUrl.dataset.knowledgeField = "url";
       sourceUrl.disabled = state.knowledgeSaving;
-      form.append(controlField("رابط المرجع (اختياري)", sourceUrl, "يظهر كرابط استشهاد فقط؛ لن يفتح الخادم الرابط أو يستورد محتواه تلقائياً."));
+      form.append(controlField("رابط المرجع", sourceUrl, "P1 المحلي يستخدم رابط رسالة Discord من هذا السيرفر، ويتحقق من صلاحية العضو ويقرأ النسخة الحالية. الروابط الخارجية لا تُجلب."));
       const body = el("textarea", "prime-ai-textarea");
       body.required = true;
       body.rows = 8;
