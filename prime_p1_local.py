@@ -126,6 +126,19 @@ def parse_local_intent(prompt: str, *, addressed: bool, reply_id: str | None = N
     if match:
         target, question = _target(match['target'], reply_id)
         return LocalIntent('ready', voice_verbs[match['verb']], target, confirm=True) if target else LocalIntent('clarify', question=question)
+    # Role changes require explicit mentions; never guess a privileged role.
+    match = re.fullmatch(rf'(?:عط|اعط|امنح)\s+(?P<member><@!?{_ID}>)\s+(?:رتبة\s+)?(?P<role><@&{_ID}>)', text)
+    if match:
+        target, question = _target(match['member'], reply_id)
+        if not target:
+            return LocalIntent('clarify', question=question)
+        return LocalIntent('ready', 'give_role', target + ' ' + match['role'][3:-1], confirm=True)
+    match = re.fullmatch(rf'(?:اسحب|شيل|ازل)\s+(?:رتبة\s+)?(?P<role><@&{_ID}>)\s+من\s+(?P<member><@!?{_ID}>)', text)
+    if match:
+        target, question = _target(match['member'], reply_id)
+        if not target:
+            return LocalIntent('clarify', question=question)
+        return LocalIntent('ready', 'take_role', target + ' ' + match['role'][3:-1], confirm=True)
     # Explicit, single-member sanctions. Never infer a target, ban deletion
     # period, or warning reason. The existing Slash callbacks own execution.
     verbs = {"حذر": "warn", "انذر": "warn", "تحذير": "warn",
