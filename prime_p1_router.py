@@ -290,6 +290,8 @@ class P1Router:
     def __init__(self, bot):
         self.bot = bot
         self.sessions = SessionStore()
+        self.read_context = SessionStore()
+        self.action_context = SessionStore()
 
     @staticmethod
     def key(message):
@@ -390,7 +392,10 @@ class P1Router:
             if plan.command == "clear":
                 return await utilities._execute_alias_command(fresh, plan.command, plan.arguments,
                                                               resolved_member=target, purge_before=message.id)
-            return await utilities._execute_alias_command(fresh, plan.command, plan.arguments, resolved_member=target)
+            succeeded = await utilities._execute_alias_command(fresh, plan.command, plan.arguments, resolved_member=target)
+            if succeeded and plan.command == "timeout":
+                self.action_context.put(self.key(message), plan, message.id)
+            return succeeded
         except Exception:
             log.exception("P1 command dispatch failed; no retry")
             await self.reply(message, "تعذر تأكيد نتيجة الإجراء؛ راجع السجل قبل إعادة المحاولة.")
@@ -429,7 +434,7 @@ class P1Router:
         # A bare follow-up must be a complete slot value, not another command
         # or general conversation. Explicit replies may ask for clarification.
         parsed = continuation(pending.plan, prompt)
-        return parsed.status == "ready"
+        return parsed.status == "ready" or normalize(prompt) in {"الغاء", "الغ الطلب", "الغي", "الغي الطلب", "cancel", "وقف الطلب"}
 
     async def handle(self, message, prompt, *, addressed, explicit_p1, referenced, local_settings=None):
         started = time.monotonic()
@@ -470,15 +475,32 @@ class P1Router:
             re.search(r"^(?:وين|اين|كيف|متى|وش|ايش|ما|هل|كم|ماهي|ما هي)(?:\s|$)", normalize(prompt))
             or prompt.rstrip().endswith(("؟", "?"))
         )
-        from prime_p1_services import service_intent, entry_command
-        entry = entry_command(prompt) if explicit_p1 else None
+        from prime_p1_services import service_intent, entry_command, contextual_query
+        previous_read = self.read_context.get(key)
+        contextual = contextual_query(prompt, previous_read.plan.arguments if previous_read else None) if explicit_p1 else None
+        if contextual and batch is None and reminder is None:
+            prompt = contextual
+            plan = LocalIntent("unmatched")
+            local_question = True
+        entry = entry_command(prompt) if explicit_p1 and not contextual else None
+        repeat = re.fullmatch(r"(?:سو|سوي|طبق)\s+(?:له\s+)?نفس\s+(?:الشي|الشيء|العقوبة|الكتم)(?:\s+(<@!?\d{15,22}>))?", normalize(prompt)) if explicit_p1 else None
+        if repeat:
+            prior = self.action_context.get(key)
+            replied = getattr(referenced, "author", None)
+            replied_id = str(replied.id) if replied and not replied.bot and getattr(replied, "guild", None) == message.guild else None
+            explicit_id = re.sub(r"\D", "", repeat[1]) if repeat[1] else None
+            target_id = explicit_id or replied_id
+            if not prior or not target_id or (explicit_id and replied_id and explicit_id != replied_id):
+                plan = LocalIntent("clarify", question="حدد العضو بمنشن أو رد على رسالته. تكرار الكتم يحتاج إجراءً سابقاً ناجحاً خلال دقيقتين.")
+            else:
+                plan = parse_local_intent("تايم " + target_id + " " + prior.plan.arguments.split()[-1] + "m", addressed=True)
         from prime_p1_preferences import parse_preference
         preference = parse_preference(prompt) if explicit_p1 else None
         if preference:
             plan = LocalIntent("preference")
         elif entry:
             plan = LocalIntent("entry")
-        elif service_intent(prompt) and explicit_p1:
+        elif service_intent(prompt) and explicit_p1 and not repeat:
             plan = LocalIntent("unmatched")
         if local_question and plan.status not in {"ready", "composite", "reminder", "entry", "preference"} and not is_followup:
             plan = LocalIntent("unmatched")
@@ -627,6 +649,12 @@ class P1Router:
                 except discord.HTTPException:
                     await self.reply(message, "ما قدرت أرسل الإجابة بشكل خاص. فعّل الرسائل الخاصة وحاول مجدداً.")
                 else:
+                    if explicit_p1 and (service_intent(prompt) or topic_for(prompt)):
+                        # Retain only the canonical topic (not arbitrary user text).
+                        from prime_p1_services import canonical_query
+                        canonical = canonical_query(prompt, topic_for(prompt))
+                        if canonical:
+                            self.read_context.put(key, LocalIntent("context", arguments=canonical), message.id)
                     await self.reply(message, "أرسلت لك الإجابة بالخاص.")
             else:
                 await self.reply(message, persona_greeting(natural) if not prompt.strip() else "ما عندي جواب محلي مؤكد لهذا الطلب.")
