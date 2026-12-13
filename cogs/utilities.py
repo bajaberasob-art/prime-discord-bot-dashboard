@@ -1466,6 +1466,8 @@ class Utilities(commands.Cog):
         message: discord.Message,
         command_name: str,
         arguments: str,
+        *,
+        resolved_member=None,
     ) -> bool:
         """Resolve and invoke a registered Slash command from message text."""
         # Keep the complete qualified name.  Reducing ``/chat lock`` to
@@ -1487,6 +1489,14 @@ class Utilities(commands.Cog):
         if error:
             await self._send_alias_error(message, requested, error, command=command)
             return False
+
+        if resolved_member is not None:
+            # Local P1 may supply a freshly fetched member. Do not replace a
+            # different target or let a stale cached Member reach the callback.
+            if getattr(values.get("member"), "id", None) != resolved_member.id:
+                await self._send_alias_error(message, requested, "تعذر التحقق من هوية العضو.", command=command)
+                return False
+            values["member"] = resolved_member
 
         interaction = ShortcutInteraction(message, command)
         for name, value in values.items():
