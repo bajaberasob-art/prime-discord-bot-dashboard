@@ -915,6 +915,8 @@
       return;
     }
     refreshFavoriteViews();
+    const quickAccess = document.querySelector(".pc3-quick-access");
+    if (quickAccess) quickAccess.replaceWith(overviewQuickAccess());
   }
   function refreshFavoriteViews() {
     const favorites = favoriteViews();
@@ -5115,22 +5117,30 @@
     };
     prefixInput.oninput = renderPrefixExamples;
     renderPrefixExamples();
-    const commandTabs = el("nav", { class: "command-tabs", "aria-label": "أقسام مركز الأوامر" });
-    [
+    const commandTabs = el("nav", { class: "command-tabs pc3-command-tabs", "aria-label": "أقسام مركز الأوامر" });
+    const tabSpecs = [
       ["commands", "الأوامر", "command-panel"],
-      ["policy", "مصفوفة السياسات", "policy-panel"],
+      ["policy", "الصلاحيات والتسجيل", "policy-panel"],
       ["responders", "الردود التلقائية", "auto-responder-panel"],
-      ["audit", "النشاط والتدقيق", "command-audit-panel"],
-    ].forEach(([key, label, target]) => commandTabs.append(el("button", {
+      ["audit", "سجل النشاط", "command-audit-panel"],
+    ];
+    if (!tabSpecs.some(([key]) => key === state.commandTab)) state.commandTab = "commands";
+    const selectCommandTab = (key) => {
+      state.commandTab = key;
+      commandTabs.querySelectorAll("[data-command-tab]").forEach(item => {
+        const active = item.dataset.commandTab === key;
+        item.classList.toggle("active", active);
+        item.setAttribute("aria-pressed", String(active));
+        item.setAttribute("aria-selected", String(active));
+      });
+      const root = commandTabs.closest("#view-commands");
+      root?.querySelectorAll("[data-command-panel]").forEach(panel => { panel.hidden = panel.dataset.commandPanel !== key; });
+    };
+    tabSpecs.forEach(([key, label, target]) => commandTabs.append(el("button", {
       class: `command-tab ${state.commandTab === key ? "active" : ""}`,
-      type: "button",
-      "aria-selected": String(state.commandTab === key),
-      text: label,
-      onClick: () => {
-        state.commandTab = key;
-        document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "start" });
-        commandTabs.querySelectorAll(".command-tab").forEach((item) => item.classList.toggle("active", item.textContent === label));
-      },
+      type: "button", "data-command-tab": key, "aria-controls": target,
+      "aria-pressed": String(state.commandTab === key), "aria-selected": String(state.commandTab === key),
+      text: label, onClick: () => selectCommandTab(key),
     })));
     const commandMetrics = el("div", { class: "command-metrics" },
       el("article", { class: "command-metric accent-blue" }, el("small", { text: "إجمالي الأوامر" }), el("strong", { text: String(studio.commands.length) }), el("span", { text: "مسجلة في البوت" })),
@@ -5534,27 +5544,28 @@
     auditPanel.id = "command-audit-panel";
     const autoCard = card("Visual Auto-Responder Studio", form);
     autoCard.id = "auto-responder-panel";
+    const panel = (key, ...children) => el("div", {
+      class: "pc3-command-panel", "data-command-panel": key, hidden: state.commandTab !== key,
+    }, ...children);
     return el("section", { id: "view-commands", class: "commands-view" },
       el("div", { class: "studio-hero commands-hero" },
         el("div", { class: "eyebrow", text: `${state.guild.name} / COMMANDS` }),
-        el("h2", { text: "استوديو الأوامر والاختصارات" }),
-        el("p", { text: "اضبط الوصول، بدّل prefix فورياً، وابنِ ردوداً تلقائية بواجهة AMOLED سريعة وواضحة." }),
+        el("h2", { text: "مركز الأوامر" }),
+        el("p", { text: "تحكم بالأوامر والاختصارات والصلاحيات والردود من مساحات منفصلة." }),
       ),
       commandMetrics,
-      commandPanel,
-      prefixForm,
-      prefixExamples,
       commandTabs,
-      policyPanel,
-      autoCard,
-      el("section", { class: "active-trigger-section" },
-        el("div", { class: "section-heading" },
-          el("div", {}, el("div", { class: "eyebrow", text: "LIVE REGISTRY" }), el("h3", { text: "قواعد الرد التلقائي" })),
-          el("span", { class: "live-dot", text: `${state.autoResponses.filter((rule) => rule.enabled !== false).length} مفعّل · ${state.autoResponses.filter((rule) => rule.enabled === false).length} معطّل` }),
+      panel("commands", prefixForm, prefixExamples, commandPanel),
+      panel("policy", policyPanel),
+      panel("responders", autoCard,
+        el("section", { class: "active-trigger-section" },
+          el("div", { class: "section-heading" },
+            el("div", {}, el("div", { class: "eyebrow", text: "LIVE REGISTRY" }), el("h3", { text: "قواعد الرد التلقائي" })),
+            el("span", { class: "live-dot", text: `${state.autoResponses.filter((rule) => rule.enabled !== false).length} مفعّل · ${state.autoResponses.filter((rule) => rule.enabled === false).length} معطّل` }),
+          ), cards,
         ),
-        cards,
       ),
-      auditPanel,
+      panel("audit", auditPanel),
     );
   }
   function overviewMetric(label, value, hint, tone, view) {
@@ -6444,6 +6455,23 @@
       ),
     );
   }
+  function overviewQuickAccess() {
+    const pinned = favoriteViews();
+    const views = pinned.length ? pinned : ["commands", "tickets", "applications", "gaming", "security", "ai"];
+    return el("section", { class: "pc3-quick-access" },
+      el("header", { class: "pc3-section-heading" },
+        el("div", {}, el("h2", { text: pinned.length ? "أقسامك المثبتة" : "وصول سريع" }), el("p", { text: "انتقل مباشرة إلى المساحة التي تحتاجها." })),
+        el("button", { type: "button", class: "pc3-tool-button", text: "كل الأقسام", onClick: openCommandPalette }),
+      ),
+      el("div", { class: "pc3-quick-grid" }, ...views.map(view =>
+        el("button", { type: "button", class: "pc3-quick-card", onClick: () => navigateView(view) },
+          navGlyph(view, viewLabels[view].icon),
+          el("span", {}, el("strong", { text: viewLabels[view].label }), el("small", { text: viewLabels[view].hint })),
+          el("span", { class: "pc3-quick-arrow", text: "‹", "aria-hidden": "true" }),
+        ),
+      )),
+    );
+  }
   function enhancedOverviewView() {
     const counts = state.stats?.counts || {};
     const members = Number(state.guild?.members ?? counts.members ?? 0);
@@ -6480,6 +6508,7 @@
         ),
       ),
       overviewAnalyticsSummaryStrip(),
+      overviewQuickAccess(),
       el("div", { class: "overview-pro-kpis" },
         overviewCounterCard("أعضاء السيرفر", members, "من Discord", "pink", "♟", "community"),
         overviewCounterCard("حسابات الاقتصاد", counts.economy_accounts ?? "—", "من قاعدة البيانات", "cyan", "◉", "economy"),
