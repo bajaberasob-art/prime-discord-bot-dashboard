@@ -275,6 +275,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "local_format": "text",
         "local_general_fallback": False,
         "local_digest": False,
+        "local_aliases": "",
         "clarification_behavior": "ask",
         "unknown_command_behavior": "respond",
     },
@@ -682,6 +683,8 @@ def normalize_control_settings(
         or natural.get("unknown_command_behavior") not in {"respond", "ignore"}
     ):
         raise ValueError("invalid_natural_commands")
+    from prime_p1_local import validate_local_aliases
+    validate_local_aliases(natural.get("local_aliases", ""))
     talk_channel = value["talk_channel"]
     if (
         not isinstance(talk_channel, dict)
