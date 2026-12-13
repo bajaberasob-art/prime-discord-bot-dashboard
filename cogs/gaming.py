@@ -116,7 +116,7 @@ class BookingModal(discord.ui.Modal, title="حجز مقعد سكريم"):
             None,
         )
         if scrim is None:
-            return await interaction.followup.send("❌ هذا السكريم مغلق أو لم يعد موجودًا.", ephemeral=True)
+            return await interaction.followup.send("السكريم مغلق أو غير موجود.", ephemeral=True)
         expected_size = int(scrim["team_size"])
         if len(team_member_ids) != expected_size:
             return await interaction.followup.send(
@@ -348,7 +348,7 @@ class Gaming(commands.Cog):
             )
         return True
 
-    @app_commands.command(name="scrim_open", description="فتح لوحة تسجيل سكريم للفرق")
+    @app_commands.command(name="scrim_open", description="فتح تسجيل السكريم")
     @app_commands.checks.has_permissions(manage_events=True)
     @app_commands.describe(title="عنوان السكريم", game_type="اسم اللعبة", team_size="حجم الفريق", max_slots="عدد المقاعد")
     async def scrim_open(
@@ -360,7 +360,7 @@ class Gaming(commands.Cog):
         max_slots: int = 8,
     ):
         if interaction.guild is None or interaction.channel is None:
-            return await interaction.response.send_message("افتح السكريم داخل سيرفر وقناة.", ephemeral=True)
+            return await interaction.response.send_message("اختر قناة داخل السيرفر.", ephemeral=True)
         if not 1 <= team_size <= 16 or not 1 <= max_slots <= 128:
             return await interaction.response.send_message(
                 "❌ حجم الفريق بين 1 و16 وعدد المقاعد بين 1 و128.", ephemeral=True
