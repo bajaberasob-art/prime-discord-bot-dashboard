@@ -719,10 +719,12 @@ class Moderation(commands.Cog):
                 reason=f"Slowmode by {itx.user} ({itx.user.id})",
             )
         except (discord.Forbidden, discord.HTTPException):
+            set_command_outcome(itx, CommandOutcome.FAILURE)
             return await itx.response.send_message(
                 "❌ تعذر تعديل وضع التمهل. تحقق من صلاحيات البوت.",
                 ephemeral=True,
             )
+        set_command_outcome(itx, CommandOutcome.SUCCESS)
         await itx.response.send_message(
             f"✅ تم ضبط التمهل إلى `{seconds}` ثانية.",
         )
