@@ -6263,10 +6263,10 @@ async def api_prime_ai_sandbox(req):
 
     bot = request_bot(req)
     shared_session = getattr(bot, "session", None) if bot else None
+    p1_preview = bool(re.match(r"^\s*(?:يا\s+)?p1(?=$|[\s,،:;.!؟?])", prompt, re.I))
     if (
         bot is None
-        or shared_session is None
-        or getattr(shared_session, "closed", False)
+        or (not p1_preview and (shared_session is None or getattr(shared_session, "closed", False)))
     ):
         return json_error(503, "ai_runtime_unavailable")
     bot_member = getattr(guild, "me", None)
@@ -6294,15 +6294,19 @@ async def api_prime_ai_sandbox(req):
         return json_error(429, "rate_limited", retry_after=int(wait) + 1)
     try:
         snapshot = await prime_ai_control.get_control_settings(guild.id)
-        preview = await prime_ai_runtime.sandbox_plan(
-            shared_session,
-            bot,
-            guild,
-            actor,
-            channel,
-            prompt.strip(),
-            config=snapshot["config"],
-        )
+        if p1_preview:
+            from prime_p1_router import local_preview
+            preview = await local_preview(bot, guild, actor, channel, prompt.strip())
+        else:
+            preview = await prime_ai_runtime.sandbox_plan(
+                shared_session,
+                bot,
+                guild,
+                actor,
+                channel,
+                prompt.strip(),
+                config=snapshot["config"],
+            )
     except prime_ai_service.AIProviderUnavailable as error:
         reason = str(error or "")
         if reason in {"no_free_provider_configured", "no_free_text_provider_configured", "groq_api_key_missing", "openrouter_api_key_missing"}:
