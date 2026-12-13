@@ -308,3 +308,25 @@
 @media (prefers-reduced-motion: reduce) {
   .pc3-shell #main :is(.arcade-quick,.theme-preset) { transition: none; }
 }
+
+
+/* Personal workspace and review dialogs */
+.pc3-shell.pc3-focus .workspace-layout { grid-template-columns: minmax(0,1fr); }
+.pc3-shell.pc3-focus .workspace-nav { display: none; }
+.pc3-shell.pc3-focus .workspace-layout > #main { width: 100%; max-width: none; }
+.pc3-shell .overview-pro-view > [hidden] { display: none !important; }
+.pc3-shell .pc3-workspace-actions { flex-wrap: wrap; }
+.pc3-detail-dialog { width: min(94vw,680px); }
+.pc3-layout-list { display: grid; gap: 8px; margin-block: 14px; }
+.pc3-layout-row { display: flex; gap: 8px; align-items: center; padding: 9px; border: 1px solid var(--line,#293140); border-radius: 10px; }
+.pc3-layout-row label { flex: 1; display: flex; gap: 10px; align-items: center; min-width: 0; }
+.pc3-layout-row button { min-height: 44px; }
+.pc3-compare-row { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line,#293140); border-radius: 10px; overflow-wrap: anywhere; }
+.pc3-compare-row small { color: var(--muted,#8f9bb0); }
+.pc3-compare-row span { color: var(--text,#ecf0f8); }
+.pc3-shell .loading { min-height: 160px; display: grid; align-content: center; gap: 12px; }
+.pc3-shell .loading .skeleton { min-height: 48px; border-radius: 12px; }
+@media (max-width:720px) {
+  .pc3-shell .pc3-workspace-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .pc3-shell .pc3-workspace-actions button { min-height:44px; }
+}
