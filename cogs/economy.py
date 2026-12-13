@@ -161,7 +161,7 @@ class Economy(commands.Cog):
         if await self._is_economy_support(interaction.user):
             return True
         await interaction.response.send_message(
-            "⛔ هذا الإجراء متاح للإدارة أو أدوار دعم الاقتصاد فقط.",
+            "هذا الإجراء للإدارة ودعم الاقتصاد فقط.",
             ephemeral=True,
         )
         return False
@@ -218,7 +218,7 @@ class Economy(commands.Cog):
         self.cooldowns[key] = now
         return 0
 
-    @app_commands.command(name="wallet", description="عرض المحفظة والبنك والإجمالي المالي")
+    @app_commands.command(name="wallet", description="عرض المحفظة والرصيد")
     async def profile(
         self,
         itx: discord.Interaction,
@@ -272,7 +272,7 @@ class Economy(commands.Cog):
         )
         if result is None:
             return await itx.response.send_message(
-                "❌ استلمت راتبك اليومي مسبقاً! عد غداً.",
+                "استلمت راتبك اليوم. عد غداً.",
                 ephemeral=True,
             )
         embed = discord.Embed(
@@ -309,7 +309,7 @@ class Economy(commands.Cog):
             role_multiplier,
         )
         if result is None:
-            return await ctx.send("❌ استلمت راتبك اليومي مسبقاً! عد غداً.")
+            return await ctx.send("استلمت راتبك اليوم. عد غداً.")
         embed = discord.Embed(
             title="💰 المكافأة اليومية",
             description=f"تم إيداع **{result['reward']:,}** عملة في محفظتك.",
@@ -399,7 +399,7 @@ class Economy(commands.Cog):
         await self._leaderboard_changed(guild.id)
         return {"before": before, "user": updated}
 
-    @app_commands.command(name="give_points", description="إضافة نقاط إلى محفظة عضو")
+    @app_commands.command(name="give_points", description="منح نقاط")
     async def give_points(
         self,
         itx: discord.Interaction,
@@ -412,7 +412,7 @@ class Economy(commands.Cog):
             itx.guild, itx.user, member, amount, True, itx.response.send_message
         )
 
-    @app_commands.command(name="take_points", description="خصم نقاط من محفظة عضو")
+    @app_commands.command(name="take_points", description="خصم نقاط")
     async def take_points(
         self,
         itx: discord.Interaction,
@@ -433,7 +433,7 @@ class Economy(commands.Cog):
         amount: int,
     ):
         if not ctx.guild or not await self._is_economy_support(ctx.author):
-            return await ctx.send("⛔ هذا الإجراء متاح للإدارة أو أدوار دعم الاقتصاد فقط.")
+            return await ctx.send("هذا الإجراء للإدارة ودعم الاقتصاد فقط.")
         await self._admin_balance_action(
             ctx.guild, ctx.author, member, amount, True, ctx.send
         )
@@ -446,7 +446,7 @@ class Economy(commands.Cog):
         amount: int,
     ):
         if not ctx.guild or not await self._is_economy_support(ctx.author):
-            return await ctx.send("⛔ هذا الإجراء متاح للإدارة أو أدوار دعم الاقتصاد فقط.")
+            return await ctx.send("هذا الإجراء للإدارة ودعم الاقتصاد فقط.")
         await self._admin_balance_action(
             ctx.guild, ctx.author, member, amount, False, ctx.send
         )
@@ -472,7 +472,7 @@ class Economy(commands.Cog):
             f"💼 أتممت عملاً شاقاً وحصلت على **{earned:,}** عملة نقدية."
         )
 
-    @app_commands.command(name="pay", description="تحويل كاش إلى عضو آخر")
+    @app_commands.command(name="pay", description="تحويل المال")
     async def pay(
         self,
         itx: discord.Interaction,
@@ -494,7 +494,7 @@ class Economy(commands.Cog):
         )
         await self._leaderboard_changed(itx.guild.id)
 
-    @app_commands.command(name="leaderboard", description="عرض المتصدرين في اقتصاد السيرفر")
+    @app_commands.command(name="leaderboard", description="متصدرو الاقتصاد")
     async def leaderboard(self, itx: discord.Interaction):
         rows = await get_economy_leaderboard(itx.guild.id, 10)
         if not rows:
@@ -542,7 +542,7 @@ class Economy(commands.Cog):
         )
         await self._leaderboard_changed(itx.guild.id)
 
-    @app_commands.command(name="withdraw", description="سحب أموال من البنك")
+    @app_commands.command(name="withdraw", description="السحب من البنك")
     async def withdraw(self, itx: discord.Interaction, amount: int):
         if amount <= 0:
             return await itx.response.send_message(
