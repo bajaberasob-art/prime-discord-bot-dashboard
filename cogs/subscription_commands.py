@@ -115,7 +115,7 @@ class SubscriptionCommands(commands.Cog):
                 user.id,
             )
 
-    @subscription.command(name="grant", description="إنشاء اشتراك لعضو")
+    @subscription.command(name="grant", description="منح اشتراك")
     @app_commands.describe(
         member="العضو المستفيد",
         duration_days="مدة الاشتراك بالأيام (من 1 إلى 36500)",
@@ -159,7 +159,7 @@ class SubscriptionCommands(commands.Cog):
         except Exception as error:
             await self._report_error(interaction, error)
 
-    @subscription.command(name="renew", description="تجديد اشتراك قائم")
+    @subscription.command(name="renew", description="تجديد اشتراك")
     @app_commands.describe(
         subscription_id="معرّف الاشتراك الذي تريد تجديده",
         duration_days="المدة المضافة بالأيام (من 1 إلى 36500)",
@@ -203,7 +203,7 @@ class SubscriptionCommands(commands.Cog):
         except Exception as error:
             await self._report_error(interaction, error)
 
-    @subscription.command(name="cancel", description="إلغاء اشتراك نشط")
+    @subscription.command(name="cancel", description="إلغاء اشتراك")
     @app_commands.describe(
         subscription_id="معرّف الاشتراك",
         reason="سبب إداري اختياري يسجل في السجل",
@@ -233,7 +233,7 @@ class SubscriptionCommands(commands.Cog):
         except Exception as error:
             await self._report_error(interaction, error)
 
-    @subscription.command(name="list", description="عرض اشتراكات عضو أو السيرفر")
+    @subscription.command(name="list", description="قائمة الاشتراكات")
     @app_commands.describe(member="اتركه فارغاً لعرض أحدث اشتراكات السيرفر")
     async def list_records(
         self,
@@ -268,7 +268,7 @@ class SubscriptionCommands(commands.Cog):
         except Exception as error:
             await self._report_error(interaction, error)
 
-    @subscription.command(name="history", description="عرض سجل اشتراك")
+    @subscription.command(name="history", description="سجل الاشتراك")
     @app_commands.describe(subscription_id="معرّف الاشتراك")
     async def history(self, interaction: discord.Interaction, subscription_id: str):
         if not await self._authorized(interaction):
@@ -291,7 +291,7 @@ class SubscriptionCommands(commands.Cog):
         except Exception as error:
             await self._report_error(interaction, error)
 
-    @subscription.command(name="stats", description="إحصائيات اشتراكات السيرفر")
+    @subscription.command(name="stats", description="إحصائيات الاشتراكات")
     async def stats(self, interaction: discord.Interaction):
         if not await self._authorized(interaction):
             return
@@ -317,7 +317,7 @@ class SubscriptionCommands(commands.Cog):
         except Exception as error:
             await self._report_error(interaction, error)
 
-    @subscription.command(name="settings", description="عرض أو تعديل إعدادات الاشتراك")
+    @subscription.command(name="settings", description="إعدادات الاشتراك")
     @app_commands.describe(
         xp_enabled="تفعيل أو إيقاف XP الاشتراك",
         notifications_enabled="تفعيل أو إيقاف رسائل DM",
@@ -369,7 +369,7 @@ class SubscriptionCommands(commands.Cog):
         except Exception as error:
             await self._report_error(interaction, error)
 
-    @subscription.command(name="template", description="عرض أو تعديل قالب رسالة الاشتراك")
+    @subscription.command(name="template", description="قالب رسالة الاشتراك")
     @app_commands.describe(
         event="نوع الرسالة",
         template="استخدم الحقول: {user} {server} {xp} {level} {message} {remaining}",

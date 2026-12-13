@@ -10,6 +10,7 @@ import re
 from typing import Any, Iterable
 
 import discord
+from command_response_service import CommandOutcome, response_presentation, set_command_outcome, safe_response_mentions
 from discord import app_commands
 from discord.ext import commands, tasks
 
@@ -114,15 +115,19 @@ class AdminAdvancedCog(commands.Cog):
         values: dict[str, Any] | None = None,
         ephemeral: bool = False,
         log_description: str | None = None,
+        failed: bool = False,
     ) -> Any:
-        policy = await self._policy(interaction.guild.id, command_name)
-        style = str(policy.get("response_style") or "default").lower()
-        rendered = self._render(
-            str(policy.get("response_template") or ""),
-            values or {},
-            description,
-        )
+        set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
+        try:
+            policy = await self._policy(interaction.guild.id, command_name)
+        except Exception:
+            logger.exception("Unable to load response policy for %s", command_name)
+            policy = {}
         field_values = list(fields)
+        context = {"actor": getattr(interaction.user, "mention", ""), "guild": getattr(interaction.guild, "name", ""), **(values or {})}
+        plan = response_presentation(policy, title, description, values=context, failed=failed,
+                                     ephemeral=ephemeral, fields=field_values, command_key=command_name)
+        rendered = plan["description"]
         embed = discord.Embed(
             title=title,
             description=rendered,
@@ -131,13 +136,13 @@ class AdminAdvancedCog(commands.Cog):
         )
         for name, value, inline in field_values:
             embed.add_field(name=str(name)[:256], value=str(value)[:1024], inline=inline)
-        if style == "compact":
-            payload: dict[str, Any] = {"content": f"**{title}**\n{rendered}"}
+        if plan["compact"]:
+            payload: dict[str, Any] = {"content": plan["content"]}
         else:
             payload = {"embed": embed}
-        if style == "silent":
-            ephemeral = True
+        ephemeral = plan["ephemeral"]
         payload["ephemeral"] = ephemeral
+        payload["allowed_mentions"] = safe_response_mentions()
         message = None
         try:
             if interaction.response.is_done():
@@ -148,7 +153,7 @@ class AdminAdvancedCog(commands.Cog):
                     message = await interaction.original_response()
         except (discord.NotFound, discord.HTTPException, discord.InteractionResponded):
             logger.debug("Unable to send admin response", exc_info=True)
-        delay = int(policy.get("auto_delete_seconds") or 0)
+        delay = plan["auto_delete_seconds"]
         if message is not None and delay > 0 and not ephemeral:
             task = asyncio.create_task(self._delete_later(message, delay))
             self._delete_tasks.add(task)
@@ -160,13 +165,13 @@ class AdminAdvancedCog(commands.Cog):
                     interaction.guild,
                     category,
                     title,
-                    log_description or rendered,
+                    log_description or description,
                     author=interaction.user,
                     fields=field_values,
                     color=color,
                     event_type="command_action",
                 )
-            except (discord.Forbidden, discord.HTTPException):
+            except Exception:
                 logger.debug("Unable to write %s audit", category, exc_info=True)
         return message
 
@@ -186,6 +191,7 @@ class AdminAdvancedCog(commands.Cog):
             category=category,
             color=0xEF4444,
             ephemeral=True,
+            failed=True,
         )
 
     @staticmethod
@@ -242,7 +248,7 @@ class AdminAdvancedCog(commands.Cog):
             fields=[("🎭 الرتبة", f"{role.mention} (`{role.id}`)", True), *list(fields)],
         )
 
-    @app_commands.command(name="setnick", description="تغيير لقب عضو")
+    @app_commands.command(name="setnick", description="تعديل اسم عضو")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_nicknames=True)
     async def setnick(
@@ -375,7 +381,7 @@ class AdminAdvancedCog(commands.Cog):
             return await self._error(interaction, "take_role", "تعذر سحب الرتبة.", category="log_roles")
         return await self._role_result(interaction, "take_role", "↩️ سحب رتبة", f"تم سحب {role.mention} من {member.mention}.", role, color=0xF59E0B, fields=self._member_fields(member))
 
-    @app_commands.command(name="strip_roles", description="سلب رتب عضو القابلة للإزالة")
+    @app_commands.command(name="strip_roles", description="سحب رتب عضو")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def strip_roles(self, interaction: discord.Interaction, member: discord.Member):
@@ -411,7 +417,7 @@ class AdminAdvancedCog(commands.Cog):
             return await self._error(interaction, "role_color", "تعذر تغيير لون الرتبة.", category="log_roles")
         return await self._role_result(interaction, "role_color", "🎨 لون الرتبة", f"تم تغيير لون {role.mention} إلى `#{value.upper()}`.", role)
 
-    @app_commands.command(name="dossier", description="عرض ملف العضو الإداري")
+    @app_commands.command(name="dossier", description="ملف العضو الإداري")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(kick_members=True)
     async def dossier(self, interaction: discord.Interaction, member: discord.Member):
@@ -455,7 +461,7 @@ class AdminAdvancedCog(commands.Cog):
             fields=[("👤 العضو", member.mention, True), ("التحذيرات", str(len(warning_lines)), True), ("الملاحظات", str(len(notes)), True)],
         )
 
-    @app_commands.command(name="note", description="إضافة ملاحظة إدارية سرية")
+    @app_commands.command(name="note", description="إضافة ملاحظة سرية")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def note(self, interaction: discord.Interaction, member: discord.Member, text: str):
@@ -470,7 +476,7 @@ class AdminAdvancedCog(commands.Cog):
             fields=self._member_fields(member),
         )
 
-    @app_commands.command(name="notes", description="عرض الملاحظات السرية لعضو")
+    @app_commands.command(name="notes", description="عرض الملاحظات السرية")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def notes(self, interaction: discord.Interaction, member: discord.Member):
@@ -558,7 +564,7 @@ class AdminAdvancedCog(commands.Cog):
                 await asyncio.sleep(0.35)
         return success, failed
 
-    @app_commands.command(name="roleall", description="منح رتبة لجميع الأعضاء القابلين للإدارة")
+    @app_commands.command(name="roleall", description="منح رتبة للجميع")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def roleall(self, interaction: discord.Interaction, role: discord.Role):
@@ -566,7 +572,7 @@ class AdminAdvancedCog(commands.Cog):
         success, failed = await self._bulk_role_change(interaction, "roleall", role, add=True, members=interaction.guild.members)
         return await self._role_result(interaction, "roleall", "🎭 رتبة للكل", f"تم منح الرتبة لـ **{success}** عضواً وفشل **{failed}**.", role)
 
-    @app_commands.command(name="removeroleall", description="سحب رتبة من جميع الأعضاء")
+    @app_commands.command(name="removeroleall", description="سحب رتبة من الجميع")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def removeroleall(self, interaction: discord.Interaction, role: discord.Role):
@@ -574,7 +580,7 @@ class AdminAdvancedCog(commands.Cog):
         success, failed = await self._bulk_role_change(interaction, "removeroleall", role, add=False, members=interaction.guild.members)
         return await self._role_result(interaction, "removeroleall", "↩️ سحب رتبة الكل", f"تم سحب الرتبة من **{success}** عضواً وفشل **{failed}**.", role, color=0xF59E0B)
 
-    @app_commands.command(name="massrole", description="تطبيق رتبة على مجموعة أعضاء")
+    @app_commands.command(name="massrole", description="تعديل رتب مجموعة")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     @app_commands.choices(
@@ -654,7 +660,7 @@ class AdminAdvancedCog(commands.Cog):
             return await self._error(interaction, "role_icon", "تعذر تغيير أيقونة الرتبة؛ قد لا تكون الميزة متاحة لهذا السيرفر.", category="log_roles")
         return await self._role_result(interaction, "role_icon", "🖼️ أيقونة الرتبة", f"تم تحديث أيقونة {role.mention}.", role)
 
-    @app_commands.command(name="sync_perms", description="مزامنة صلاحيات القناة مع الفئة")
+    @app_commands.command(name="sync_perms", description="مزامنة صلاحيات القناة")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def sync_perms(self, interaction: discord.Interaction):
@@ -708,7 +714,7 @@ class AdminAdvancedCog(commands.Cog):
         )
         return await self._respond(interaction, "member_stats", "📊 إحصائيات الأعضاء", description, category="log_member", color=0x3B82F6)
 
-    @app_commands.command(name="reset_nicks", description="إعادة الأسماء الأصلية للأعضاء")
+    @app_commands.command(name="reset_nicks", description="استعادة الأسماء الأصلية")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_nicknames=True)
     async def reset_nicks(self, interaction: discord.Interaction):
@@ -726,7 +732,7 @@ class AdminAdvancedCog(commands.Cog):
                 await asyncio.sleep(0.35)
         return await self._respond(interaction, "reset_nicks", "♻️ إعادة ضبط الأسماء", f"تمت إعادة **{success}** أسماء وفشل **{failed}**.", category="log_member", color=0x22C55E)
 
-    @app_commands.command(name="announce", description="إرسال إعلان رسمي")
+    @app_commands.command(name="announce", description="نشر إعلان")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def announce(

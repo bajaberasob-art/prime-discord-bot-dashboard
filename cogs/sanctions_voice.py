@@ -16,6 +16,7 @@ from collections import defaultdict
 from typing import Any, Iterable
 
 import discord
+from command_response_service import CommandOutcome, response_presentation, set_command_outcome, safe_response_mentions
 from discord import app_commands
 from discord.ext import commands, tasks
 
@@ -144,31 +145,35 @@ class SanctionsVoiceCog(commands.Cog):
         ephemeral: bool = False,
         log_title: str | None = None,
         log_description: str | None = None,
+        failed: bool = False,
     ) -> Any:
         guild = interaction.guild
-        policy = await self._policy(guild.id, command_name)
-        style = str(policy.get("response_style") or "default").lower()
-        rendered = self._format_template(
-            str(policy.get("response_template") or ""),
-            values or {},
-            description,
-        )
+        set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
+        try:
+            policy = await self._policy(guild.id, command_name)
+        except Exception:
+            logger.exception("Unable to load response policy for %s", command_name)
+            policy = {}
+        field_values = list(fields)
+        context = {"actor": getattr(interaction.user, "mention", ""), "guild": getattr(interaction.guild, "name", ""), **(values or {})}
+        plan = response_presentation(policy, title, description, values=context, failed=failed,
+                                     ephemeral=ephemeral, fields=field_values, command_key=command_name)
+        rendered = plan["description"]
         embed = discord.Embed(
             title=title,
             description=rendered,
             color=color,
             timestamp=discord.utils.utcnow(),
         )
-        field_values = list(fields)
         for name, value, inline in field_values:
             embed.add_field(name=str(name)[:256], value=str(value)[:1024], inline=inline)
-        if style == "compact":
-            payload: dict[str, Any] = {"content": f"**{title}**\n{rendered}"}
+        if plan["compact"]:
+            payload: dict[str, Any] = {"content": plan["content"]}
         else:
             payload = {"embed": embed}
-        if style == "silent":
-            ephemeral = True
+        ephemeral = plan["ephemeral"]
         payload["ephemeral"] = ephemeral
+        payload["allowed_mentions"] = safe_response_mentions()
         message = None
         try:
             if interaction.response.is_done():
@@ -179,7 +184,7 @@ class SanctionsVoiceCog(commands.Cog):
                     message = await interaction.original_response()
         except (discord.HTTPException, discord.NotFound, discord.InteractionResponded):
             logger.debug("Unable to send sanctions response", exc_info=True)
-        delay = int(policy.get("auto_delete_seconds") or 0)
+        delay = plan["auto_delete_seconds"]
         if message is not None and delay > 0 and not ephemeral:
             task = asyncio.create_task(self._schedule_delete(message, delay))
             self._delete_tasks.add(task)
@@ -191,13 +196,13 @@ class SanctionsVoiceCog(commands.Cog):
                     guild,
                     category,
                     log_title or title,
-                    log_description or rendered,
+                    log_description or description,
                     author=interaction.user,
                     fields=field_values,
                     color=color,
                     event_type="command_action",
                 )
-            except (discord.Forbidden, discord.HTTPException):
+            except Exception:
                 logger.debug("Unable to write %s sanctions audit", category, exc_info=True)
         return message
 
@@ -210,6 +215,7 @@ class SanctionsVoiceCog(commands.Cog):
             category="log_sanctions",
             color=0xEF4444,
             ephemeral=True,
+            failed=True,
         )
 
     @staticmethod
@@ -400,7 +406,7 @@ class SanctionsVoiceCog(commands.Cog):
         except (discord.Forbidden, discord.HTTPException):
             logger.debug("Unable to enforce voice ban for %s", member.id, exc_info=True)
 
-    @app_commands.command(name="kick", description="طرد عضو من السيرفر")
+    @app_commands.command(name="kick", description="طرد عضو")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(kick_members=True)
     @app_commands.describe(member="العضو", reason="سبب الطرد")
@@ -417,7 +423,7 @@ class SanctionsVoiceCog(commands.Cog):
             return await self._error(interaction, "kick", "فشل الطرد؛ تحقق من ترتيب الرتب وصلاحيات البوت.")
         return await self._send(interaction, "kick", "👢 طرد عضو", f"تم طرد {member.mention}.", category="log_sanctions", color=0xEF4444, fields=[("السبب", reason, False)], values={"member": member.mention, "reason": reason})
 
-    @app_commands.command(name="ban", description="حظر عضو مع تحديد أيام حذف الرسائل")
+    @app_commands.command(name="ban", description="حظر عضو")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(ban_members=True)
     @app_commands.describe(member="العضو", delete_days="أيام حذف الرسائل من 0 إلى 7", reason="سبب الحظر")
@@ -438,7 +444,7 @@ class SanctionsVoiceCog(commands.Cog):
             return await self._error(interaction, "ban", "فشل الحظر؛ تحقق من الصلاحيات.")
         return await self._send(interaction, "ban", "🔨 حظر عضو", f"تم حظر {member.mention}.", category="log_sanctions", color=0xB91C1C, fields=[("حذف الرسائل", f"{delete_days} يوم", True), ("السبب", reason, False)], values={"member": member.mention, "reason": reason})
 
-    @app_commands.command(name="unban", description="فك حظر عضو بالمعرف أو الاسم")
+    @app_commands.command(name="unban", description="فك حظر عضو")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(ban_members=True)
     @app_commands.describe(target="معرف العضو أو اسمه", reason="سبب فك الحظر")
@@ -451,7 +457,7 @@ class SanctionsVoiceCog(commands.Cog):
             return await self._error(interaction, "unban", "لم أعثر على هذا العضو ضمن قائمة الحظر.")
         return await self._send(interaction, "unban", "🔓 فك الحظر", f"تم فك الحظر عن <@{user.id}>.", category="log_sanctions", color=0x22C55E, fields=[("السبب", reason, False)])
 
-    @app_commands.command(name="tempban", description="حظر عضو لمدة محددة")
+    @app_commands.command(name="tempban", description="حظر مؤقت")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(ban_members=True)
     @app_commands.describe(member="العضو", duration="مثال: 10m أو 1h أو 7d", reason="سبب الحظر")
@@ -469,7 +475,7 @@ class SanctionsVoiceCog(commands.Cog):
             return await self._error(interaction, "tempban", "فشل الحظر المؤقت.")
         return await self._send(interaction, "tempban", "⏳ حظر مؤقت", f"تم حظر {member.mention} حتى <t:{int(expires.timestamp())}:F>.", category="log_sanctions", color=0xF59E0B, fields=[("المدة", duration, True), ("السبب", reason, False)], values={"member": member.mention, "duration": duration, "reason": reason})
 
-    @app_commands.command(name="softban", description="حظر عضو ثم فك الحظر لمسح رسائله")
+    @app_commands.command(name="softban", description="حظر وتنظيف رسائل عضو")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(ban_members=True)
     @app_commands.describe(member="العضو", reason="سبب السوفت بان")
@@ -483,7 +489,7 @@ class SanctionsVoiceCog(commands.Cog):
             return await self._error(interaction, "softban", "فشل تنفيذ السوفت بان.")
         return await self._send(interaction, "softban", "🧹 سوفت بان", f"تم تنظيف رسائل {member.mention} والسماح له بالعودة.", category="log_sanctions", color=0xF97316, fields=[("السبب", reason, False)])
 
-    @app_commands.command(name="massban", description="حظر عدة أعضاء بالمنشن أو المعرف")
+    @app_commands.command(name="massban", description="حظر عدة أعضاء")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(ban_members=True)
     async def massban(self, interaction: discord.Interaction, members: str, reason: str = "حظر جماعي"):
@@ -500,7 +506,7 @@ class SanctionsVoiceCog(commands.Cog):
             await asyncio.sleep(0.35)
         return await self._send(interaction, "massban", "🔨 حظر جماعي", f"اكتمل الحظر الجماعي: **{success}** ناجح، **{failed}** فشل.", category="log_sanctions", color=0xB91C1C, fields=[("السبب", reason, False)])
 
-    @app_commands.command(name="masskick", description="طرد عدة أعضاء دفعة واحدة")
+    @app_commands.command(name="masskick", description="طرد عدة أعضاء")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(kick_members=True)
     async def masskick(self, interaction: discord.Interaction, members: str, reason: str = "طرد جماعي"):
@@ -520,7 +526,7 @@ class SanctionsVoiceCog(commands.Cog):
             await asyncio.sleep(0.35)
         return await self._send(interaction, "masskick", "👢 طرد جماعي", f"اكتمل الطرد الجماعي: **{success}** ناجح، **{failed}** فشل.", category="log_sanctions", color=0xEF4444, fields=[("السبب", reason, False)])
 
-    @app_commands.command(name="massmute", description="تطبيق تايم أوت على عدة أعضاء")
+    @app_commands.command(name="massmute", description="كتم عدة أعضاء")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(moderate_members=True)
     async def massmute(self, interaction: discord.Interaction, members: str, duration: str, reason: str = "إسكات جماعي"):
@@ -543,21 +549,21 @@ class SanctionsVoiceCog(commands.Cog):
                 failed += 1
         return await self._send(interaction, "massmute", "🔇 إسكات جماعي", f"اكتمل الإسكات: **{success}** ناجح، **{failed}** فشل.", category="log_sanctions", color=0xF59E0B, fields=[("المدة", duration, True), ("السبب", reason, False)])
 
-    @app_commands.command(name="unbanall", description="فك حظر جميع الأعضاء مع تأخير آمن")
+    @app_commands.command(name="unbanall", description="فك حظر الجميع")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(ban_members=True)
     async def unbanall(self, interaction: discord.Interaction):
         success, failed = await self._bulk_unban(interaction, "unbanall")
         return await self._send(interaction, "unbanall", "🔓 فك حظر الكل", f"تم فك **{success}** حظراً، وفشل **{failed}**.", category="log_sanctions", color=0x22C55E)
 
-    @app_commands.command(name="clearbans", description="مسح قائمة الحظر بالكامل")
+    @app_commands.command(name="clearbans", description="مسح قائمة الحظر")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(administrator=True)
     async def clearbans(self, interaction: discord.Interaction):
         success, failed = await self._bulk_unban(interaction, "clearbans")
         return await self._send(interaction, "clearbans", "🧹 مسح الحظر", f"تم مسح **{success}** حظراً بواسطة {interaction.user.mention}، وفشل **{failed}**.", category="log_sanctions", color=0xDC2626)
 
-    @app_commands.command(name="mute", description="تطبيق ميوت كتابي عبر رتبة Muted")
+    @app_commands.command(name="mute", description="منع عضو من الكتابة")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def mute(self, interaction: discord.Interaction, member: discord.Member, reason: str = "ميوت كتابي"):
@@ -571,7 +577,7 @@ class SanctionsVoiceCog(commands.Cog):
             return await self._error(interaction, "mute", "تعذر تطبيق رتبة Muted.")
         return await self._send(interaction, "mute", "🔇 ميوت كتابي", f"تم منع {member.mention} من الكتابة.", category="log_sanctions", color=0xF59E0B, fields=[("السبب", reason, False)])
 
-    @app_commands.command(name="unmute", description="فك الميوت الكتابي وإزالة رتبة Muted")
+    @app_commands.command(name="unmute", description="السماح بالكتابة")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def unmute(self, interaction: discord.Interaction, member: discord.Member):
@@ -584,7 +590,7 @@ class SanctionsVoiceCog(commands.Cog):
             return await self._error(interaction, "unmute", "تعذر فك الميوت.")
         return await self._send(interaction, "unmute", "🔊 فك الميوت", f"تم فك الميوت عن {member.mention}.", category="log_sanctions", color=0x22C55E)
 
-    @app_commands.command(name="mutedlist", description="عرض أعضاء التايم أوت والميوت الكتابي")
+    @app_commands.command(name="mutedlist", description="قائمة المكتومين")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(moderate_members=True)
     async def mutedlist(self, interaction: discord.Interaction):
@@ -609,21 +615,22 @@ class SanctionsVoiceCog(commands.Cog):
                 await member.edit(**{action: value}, reason=reason)
         except (discord.Forbidden, discord.HTTPException, discord.NotFound):
             return await self._error(interaction, command_name, "فشل الإجراء الصوتي؛ تحقق من وجود العضو والصلاحيات.")
-        return await self._send(interaction, command_name, "🎙️ إجراء صوتي", f"تم تنفيذ `{command_name}` على {member.mention}.", category="log_voice", color=0x06B6D4, fields=[("السبب", reason, False)])
+        voice_labels = {"vmute": "تم كتم ميكروفون", "vunmute": "تم فك كتم ميكروفون", "vkick": "تم فصل", "deafen": "تم منع سماع الصوت عن", "undeafen": "تم استعادة الصوت لـ", "vmove": "تم نقل"}
+        return await self._send(interaction, command_name, "🎙️ إجراء صوتي", f"{voice_labels.get(command_name, 'تم الإجراء الصوتي على')} {member.mention}.", category="log_voice", color=0x06B6D4, fields=[("السبب", reason, False)])
 
-    @app_commands.command(name="vmute", description="كتم ميكروفون عضو في القناة الصوتية")
+    @app_commands.command(name="vmute", description="كتم ميكروفون عضو")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(mute_members=True)
     async def vmute(self, interaction: discord.Interaction, member: discord.Member, reason: str = "كتم صوتي"):
         return await self._voice_action(interaction, "vmute", member, "mute", value=True, reason=reason)
 
-    @app_commands.command(name="vunmute", description="فك كتم ميكروفون عضو")
+    @app_commands.command(name="vunmute", description="فك كتم الميكروفون")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(mute_members=True)
     async def vunmute(self, interaction: discord.Interaction, member: discord.Member):
         return await self._voice_action(interaction, "vunmute", member, "mute", value=False)
 
-    @app_commands.command(name="vkick", description="فصل عضو من القناة الصوتية")
+    @app_commands.command(name="vkick", description="فصل عضو صوتياً")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(move_members=True)
     async def vkick(self, interaction: discord.Interaction, member: discord.Member):
@@ -635,13 +642,13 @@ class SanctionsVoiceCog(commands.Cog):
     async def deafen(self, interaction: discord.Interaction, member: discord.Member):
         return await self._voice_action(interaction, "deafen", member, "deaf", value=True)
 
-    @app_commands.command(name="undeafen", description="فك الصمم عن عضو")
+    @app_commands.command(name="undeafen", description="استعادة سماع الصوت")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(deafen_members=True)
     async def undeafen(self, interaction: discord.Interaction, member: discord.Member):
         return await self._voice_action(interaction, "undeafen", member, "deaf", value=False)
 
-    @app_commands.command(name="vban", description="حظر عضو من دخول القنوات الصوتية")
+    @app_commands.command(name="vban", description="حظر صوتي")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(move_members=True)
     async def vban(self, interaction: discord.Interaction, member: discord.Member, reason: str = "حظر صوتي"):
@@ -654,14 +661,14 @@ class SanctionsVoiceCog(commands.Cog):
             logger.debug("Voice ban recorded but member could not be disconnected", exc_info=True)
         return await self._send(interaction, "vban", "🚫 حظر صوتي", f"تم حظر {member.mention} من القنوات الصوتية.", category="log_voice", color=0xDC2626, fields=[("السبب", reason, False)])
 
-    @app_commands.command(name="vunban", description="فك الحظر الصوتي عن عضو")
+    @app_commands.command(name="vunban", description="فك الحظر الصوتي")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(move_members=True)
     async def vunban(self, interaction: discord.Interaction, member: discord.Member):
         removed = await remove_voice_ban(interaction.guild.id, member.id)
-        return await self._send(interaction, "vunban", "🔊 فك الحظر الصوتي", f"{'تم' if removed else 'لم يكن'} حظر {member.mention} الصوتي موجوداً.", category="log_voice", color=0x22C55E)
+        return await self._send(interaction, "vunban", "🔊 فك الحظر الصوتي", f"تم فك الحظر الصوتي عن {member.mention}." if removed else f"{member.mention} غير محظور صوتياً.", category="log_voice", color=0x22C55E)
 
-    @app_commands.command(name="vmove", description="نقل عضو إلى قناة صوتية أو قناة المشرف")
+    @app_commands.command(name="vmove", description="نقل عضو صوتياً")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(move_members=True)
     async def vmove(self, interaction: discord.Interaction, member: discord.Member, channel: discord.VoiceChannel | None = None):
@@ -670,14 +677,14 @@ class SanctionsVoiceCog(commands.Cog):
             return await self._error(interaction, "vmove", "يجب أن تكون في قناة صوتية أو تحدد قناة الهدف.")
         return await self._voice_action(interaction, "vmove", member, "move", value=destination)
 
-    @app_commands.command(name="moveall", description="نقل جميع أعضاء قناة صوتية إلى قناة أخرى")
+    @app_commands.command(name="moveall", description="نقل الجميع صوتياً")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(move_members=True)
     async def moveall(self, interaction: discord.Interaction, source: discord.VoiceChannel, destination: discord.VoiceChannel):
         success, failed = await self._bulk_voice_move(source.members, destination, f"moveall by {interaction.user}")
         return await self._send(interaction, "moveall", "🔄 نقل الكل صوتياً", f"تم نقل **{success}** أعضاء، وفشل **{failed}**.", category="log_voice", color=0x06B6D4)
 
-    @app_commands.command(name="disconnectall", description="فصل جميع أعضاء القناة الصوتية الحالية")
+    @app_commands.command(name="disconnectall", description="فصل الجميع صوتياً")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(move_members=True)
     async def disconnectall(self, interaction: discord.Interaction):
@@ -699,13 +706,13 @@ class SanctionsVoiceCog(commands.Cog):
             return await self._error(interaction, command_name, "تعذر تعديل صلاحيات القناة الصوتية.")
         return await self._send(interaction, command_name, "🔒 قفل صوتي" if not connect else "🔓 فتح صوتي", f"تم {'السماح' if connect else 'منع'} بالانضمام إلى {channel.mention}.", category="log_voice", color=0x22C55E if connect else 0xEF4444)
 
-    @app_commands.command(name="vlock", description="قفل القناة الصوتية الحالية")
+    @app_commands.command(name="vlock", description="قفل الروم الصوتي")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def vlock(self, interaction: discord.Interaction):
         return await self._voice_lock(interaction, "vlock", False)
 
-    @app_commands.command(name="vunlock", description="فتح القناة الصوتية الحالية")
+    @app_commands.command(name="vunlock", description="فتح الروم الصوتي")
     @app_commands.check(sanctions_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def vunlock(self, interaction: discord.Interaction):

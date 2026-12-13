@@ -1716,6 +1716,14 @@ async def init_db() -> None:
                     PRIMARY KEY (guild_id, user_id)
                 );
             """)
+            async with db.execute("PRAGMA table_info(jailed_users)") as cur:
+                jail_columns = {row[1] for row in await cur.fetchall()}
+            if "permission_snapshot" not in jail_columns:
+                await db.execute("ALTER TABLE jailed_users ADD COLUMN permission_snapshot TEXT NOT NULL DEFAULT '{}'")
+            if "jail_channel_id" not in jail_columns:
+                await db.execute("ALTER TABLE jailed_users ADD COLUMN jail_channel_id INTEGER NOT NULL DEFAULT 0")
+            if "jail_role_id" not in jail_columns:
+                await db.execute("ALTER TABLE jailed_users ADD COLUMN jail_role_id INTEGER NOT NULL DEFAULT 0")
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS channel_blacklists (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -8066,18 +8074,25 @@ async def jail_user(
     saved_roles_json: str,
     jail_type: str = "general",
     private_channel_id: int = 0,
+    permission_snapshot: str = "{}",
+    jail_channel_id: int = 0,
+    jail_role_id: int = 0,
 ) -> None:
     async with connect() as db:
         await db.execute(
             """
             INSERT INTO jailed_users
-                (guild_id, user_id, jailed_by, saved_roles, jail_type, private_channel_id)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (guild_id, user_id, jailed_by, saved_roles, jail_type, private_channel_id,
+                 permission_snapshot, jail_channel_id, jail_role_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id, user_id) DO UPDATE SET
                 jailed_by = excluded.jailed_by,
                 saved_roles = excluded.saved_roles,
                 jail_type = excluded.jail_type,
                 private_channel_id = excluded.private_channel_id,
+                permission_snapshot = excluded.permission_snapshot,
+                jail_channel_id = excluded.jail_channel_id,
+                jail_role_id = excluded.jail_role_id,
                 created_at = CURRENT_TIMESTAMP
             """,
             (
@@ -8087,6 +8102,9 @@ async def jail_user(
                 str(saved_roles_json),
                 str(jail_type or "general"),
                 int(private_channel_id or 0),
+                str(permission_snapshot),
+                int(jail_channel_id or 0),
+                int(jail_role_id or 0),
             ),
         )
         await db.commit()
@@ -8097,7 +8115,7 @@ async def get_jailed_user(guild_id: int, user_id: int) -> Optional[Dict[str, Any
         async with db.execute(
             """
             SELECT guild_id, user_id, jailed_by, saved_roles, jail_type,
-                   private_channel_id, created_at
+                   private_channel_id, created_at, permission_snapshot, jail_channel_id, jail_role_id
             FROM jailed_users
             WHERE guild_id = ? AND user_id = ?
             """,
@@ -8107,12 +8125,27 @@ async def get_jailed_user(guild_id: int, user_id: int) -> Optional[Dict[str, Any
             return dict(row) if row else None
 
 
+async def list_jailed_users(guild_id: int) -> list[dict]:
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute("SELECT * FROM jailed_users WHERE guild_id = ?", (int(guild_id),)) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
+
+async def update_jail_snapshot(guild_id: int, user_id: int, snapshot: str) -> None:
+    async with connect() as db:
+        await db.execute(
+            "UPDATE jailed_users SET permission_snapshot = ? WHERE guild_id = ? AND user_id = ?",
+            (snapshot, int(guild_id), int(user_id)),
+        )
+        await db.commit()
+
+
 async def unjail_user(guild_id: int, user_id: int) -> Optional[Dict[str, Any]]:
     async with connect(aiosqlite.Row) as db:
         async with db.execute(
             """
             SELECT guild_id, user_id, jailed_by, saved_roles, jail_type,
-                   private_channel_id, created_at
+                   private_channel_id, created_at, permission_snapshot, jail_channel_id, jail_role_id
             FROM jailed_users
             WHERE guild_id = ? AND user_id = ?
             """,

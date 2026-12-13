@@ -1,5 +1,8 @@
 import os
 import unittest
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import discord
 from discord.ext import commands
@@ -100,3 +103,33 @@ class ChatJailTests(unittest.IsolatedAsyncioTestCase):
         record = await database.unjail_user(700, 55)
         self.assertEqual(record["jail_type"], "solo")
         self.assertIsNone(await database.get_jailed_user(700, 55))
+    async def test_jail_permission_snapshot_round_trip(self):
+        snapshot = {"123": {"view_channel": True, "send_messages": None}}
+        await database.jail_user(700, 55, 99, "[456]", "general", 0, json.dumps(snapshot), 8080, 777)
+        record = await database.get_jailed_user(700, 55)
+        self.assertEqual(json.loads(record["permission_snapshot"]), snapshot)
+        self.assertEqual(record["jail_channel_id"], 8080)
+        self.assertEqual(record["jail_role_id"], 777)
+        self.assertEqual(len(await database.list_jailed_users(700)), 1)
+        await database.update_jail_snapshot(700, 55, "{}")
+        self.assertEqual((await database.get_jailed_user(700, 55))["permission_snapshot"], "{}")
+
+    async def test_jail_member_overwrite_denies_public_channel_even_with_role_allow(self):
+        member = SimpleNamespace(id=55)
+        previous = discord.PermissionOverwrite(view_channel=True, send_messages=True, manage_messages=True)
+        channel = SimpleNamespace(id=123, overwrites_for=lambda _: previous, set_permissions=AsyncMock())
+        await ChatJailCog._restrict_jail_channel(channel, member, 8080, "jail test")
+        overwrite = channel.set_permissions.await_args.kwargs["overwrite"]
+        self.assertFalse(overwrite.view_channel)
+        self.assertFalse(overwrite.send_messages)
+        self.assertFalse(overwrite.connect)
+        self.assertTrue(overwrite.manage_messages)
+
+    async def test_jail_channel_allows_only_jail_chat(self):
+        member = SimpleNamespace(id=55)
+        channel = SimpleNamespace(id=8080, overwrites_for=lambda _: discord.PermissionOverwrite(), set_permissions=AsyncMock())
+        await ChatJailCog._restrict_jail_channel(channel, member, 8080, "jail test")
+        overwrite = channel.set_permissions.await_args.kwargs["overwrite"]
+        self.assertTrue(overwrite.view_channel)
+        self.assertTrue(overwrite.send_messages)
+        self.assertFalse(overwrite.connect)

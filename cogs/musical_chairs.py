@@ -193,7 +193,7 @@ class MusicalChairsGameView(discord.ui.View):
                     if chair_index not in self.active_chair_indices:
                         return await interaction.response.send_message("هذا الكرسي غير متاح في هذه الجولة.", ephemeral=True)
                     if user_id in self.seated_ids:
-                        return await interaction.response.send_message("🪑 حجزت كرسيًا بالفعل؛ لا يمكنك حجز كرسي ثانٍ.", ephemeral=True)
+                        return await interaction.response.send_message("🪑 حجزت كرسياً بالفعل.", ephemeral=True)
                     if chair_index in self.chair_assignments:
                         return await interaction.response.send_message("هذا الكرسي حُجز للتو؛ اختر كرسيًا أخضر آخر.", ephemeral=True)
                     self.chair_assignments[chair_index] = user_id

@@ -1000,7 +1000,7 @@ class Games(commands.Cog):
                 ephemeral=True,
             )
 
-    @app_commands.command(name="arcade", description="افتح منصة PRIME ARCADE التفاعلية")
+    @app_commands.command(name="arcade", description="منصة ألعاب برايم")
     @app_commands.guild_only()
     async def arcade(self, interaction: discord.Interaction) -> None:
         await self._send_arcade_portal(interaction)
@@ -1117,7 +1117,7 @@ class Games(commands.Cog):
         try:
             room=await quick_join(interaction.guild.id,interaction.channel.id,interaction.user.id,game_key)
             if room is None:
-                return await interaction.followup.send("لا توجد غرفة شاغرة لهذه اللعبة في القناة. استخدم إنشاء غرفة عامة.",ephemeral=True)
+                return await interaction.followup.send("لا توجد غرفة شاغرة. أنشئ غرفة عامة.",ephemeral=True)
             async with room_lock(room["id"]):
                 current=await get_lobby(room["id"])
                 message=await interaction.channel.fetch_message(room["message_id"])
@@ -1273,7 +1273,7 @@ class Games(commands.Cog):
             ephemeral=True,
         )
 
-    @game.command(name="xo", description="تحدّ لاعبًا في لعبة XO التفاعلية")
+    @game.command(name="xo", description="لعبة XO")
     @app_commands.guild_only()
     @app_commands.choices(mode=[
         app_commands.Choice(name="Neon Battle 3×3", value="tactical"),
@@ -1284,32 +1284,32 @@ class Games(commands.Cog):
     async def xo(self, interaction: discord.Interaction, opponent: discord.Member, mode: str = "server") -> None:
         await self._start_duel(interaction, opponent, "xo", None if mode == "classic" else mode)
 
-    @game.command(name="connect4", description="تحدّ لاعبًا في أربعة على التوالي")
+    @game.command(name="connect4", description="أربعة على التوالي")
     @app_commands.guild_only()
     async def connect4(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "connect4")
 
-    @game.command(name="rps", description="تحدّ لاعبًا في حجر ورقة مقص")
+    @game.command(name="rps", description="حجر ورقة مقص")
     @app_commands.guild_only()
     async def rps(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "rps")
 
-    @game.command(name="quiz", description="تحدّ لاعبًا في أسئلة المعلومات العامة")
+    @game.command(name="quiz", description="أسئلة عامة")
     @app_commands.guild_only()
     async def quiz(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "quiz")
 
-    @game.command(name="memory", description="تحدّ لاعبًا في لعبة الذاكرة")
+    @game.command(name="memory", description="لعبة الذاكرة")
     @app_commands.guild_only()
     async def memory(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "memory")
 
-    @game.command(name="dice", description="تحدّ لاعبًا في مبارزة النرد")
+    @game.command(name="dice", description="مبارزة النرد")
     @app_commands.guild_only()
     async def dice(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "dice")
 
-    @game.command(name="word", description="تحدّ لاعبًا في فكّ الكلمة")
+    @game.command(name="word", description="فك الكلمة")
     @app_commands.guild_only()
     async def word(self, interaction: discord.Interaction, opponent: discord.Member) -> None:
         await self._start_duel(interaction, opponent, "word")
@@ -1345,7 +1345,7 @@ class Games(commands.Cog):
                     pass
             raise
 
-    @game.command(name="tournament_match",description="نشر مباراة من جدول بطولة PRIME وتأهيل الفائز آلياً")
+    @game.command(name="tournament_match",description="نشر مباراة بطولة وتأهيل الفائز")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_events=True)
     async def tournament_match(self,interaction:discord.Interaction,match_id:str,game_key:str="xo") -> None:
@@ -1361,7 +1361,7 @@ class Games(commands.Cog):
             logger.exception("Tournament game launch failed")
             await interaction.followup.send("تعذر نشر مباراة البطولة.",ephemeral=True)
 
-    @game.command(name="replay",description="افتح غرفة جديدة لنفس اللعبة بعد انتهاء مباراة")
+    @game.command(name="replay",description="إعادة المباراة")
     @app_commands.guild_only()
     async def replay(self,interaction:discord.Interaction,session_id:str) -> None:
         if not session_id.isdigit() or len(session_id)>18:
@@ -1371,7 +1371,7 @@ class Games(commands.Cog):
             return await interaction.response.send_message("لا توجد مباراة مكتملة تخصك بهذا الرقم.",ephemeral=True)
         await self._open_room(interaction,session["game_key"])
 
-    @game.command(name="claim_mission",description="استلام مكافأة تحدي PRIME ARCADE اليومي")
+    @game.command(name="claim_mission",description="استلام المكافأة اليومية")
     @app_commands.guild_only()
     @app_commands.choices(mission=[app_commands.Choice(name="إكمال المباريات",value="match"),app_commands.Choice(name="تحقيق الانتصارات",value="win")])
     async def claim_daily_mission(self,interaction:discord.Interaction,mission:str) -> None:
@@ -1405,14 +1405,14 @@ class Games(commands.Cog):
                       ["game party_stop"] if key=="stop" else ["arcade","game list"])
         lock_key=(context.guild_id,context.channel_id)
         if key!="stop" and lock_key in self._shortcut_active:
-            await context.notify("هناك أمر لعبة قيد التنفيذ. حاول بعد قليل.")
+            await context.notify("لعبة قيد التشغيل، حاول بعد قليل.")
             return True
         if key!="stop":self._shortcut_active.add(lock_key)
         try:
             for name in policy_names:
                 await ensure_command_policy(context.guild_id,name,context.user,context.channel_id)
             if group!="utility" and not (await game_entry(context.guild_id,group,key))["enabled"]:
-                await context.notify("هذه اللعبة معطلة من إدارة السيرفر.")
+                await context.notify("اللعبة معطلة في السيرفر.")
                 return True
             if group=="live":
                 cog=self.bot.get_cog(LEGACY_GAMES[key][1])
@@ -1448,33 +1448,33 @@ class Games(commands.Cog):
         if not message.content.strip().startswith("."):
             await self.party.on_message(message)
 
-    @game.command(name="party",description="ألعاب الروم السريعة والخرائط والأعلام")
+    @game.command(name="party",description="ألعاب الروم السريعة")
     @app_commands.guild_only()
     async def party_menu(self,interaction:discord.Interaction) -> None:
         await self._open_party(interaction)
 
-    @game.command(name="geo",description="تحدي تخمين الدول من صور حقيقية مع خرائط ونقاط")
+    @game.command(name="geo",description="تخمين الدول من الصور")
     @app_commands.guild_only()
     async def geo_hunt(self,interaction:discord.Interaction) -> None:
         await self.party.open(interaction,"geo")
 
-    @game.command(name="party_ai",description="فعالية روم ودية ضد الكمبيوتر")
+    @game.command(name="party_ai",description="ألعاب الروم ضد الكمبيوتر")
     @app_commands.guild_only()
     @app_commands.choices(level=[app_commands.Choice(name="سهل",value="easy"),app_commands.Choice(name="متوسط",value="medium"),app_commands.Choice(name="صعب",value="hard"),app_commands.Choice(name="مختلط",value="mixed")])
     async def party_ai(self,interaction:discord.Interaction,game_key:str,count:app_commands.Range[int,1,7]=1,level:str="mixed") -> None:
         await self.party.open(interaction,game_key,bot_count=count,level=level)
 
-    @game.command(name="party_stop",description="إيقاف فعالية ألعاب الروم")
+    @game.command(name="party_stop",description="إيقاف ألعاب الروم")
     @app_commands.guild_only()
     async def party_stop(self,interaction:discord.Interaction) -> None:
         await self.party.stop(interaction)
 
-    @game.command(name="world",description="مواجهة عالمية خاصة مع لاعب من سيرفر آخر")
+    @game.command(name="world",description="مواجهة عالمية خاصة")
     @app_commands.guild_only()
     async def world(self,interaction:discord.Interaction) -> None:
         await open_world(interaction)
 
-    @game.command(name="shop",description="متجر ألقاب ومظاهر PRIME ARCADE")
+    @game.command(name="shop",description="متجر الألعاب")
     @app_commands.guild_only()
     async def shop(self,interaction:discord.Interaction) -> None:
         await open_shop(interaction)
@@ -1486,7 +1486,7 @@ class Games(commands.Cog):
         from prime_games.ranked_ui import challenge
         await challenge(self,interaction,opponent,game_key)
 
-    @game.command(name="season",description="ترتيب الموسم التنافسي الشهري")
+    @game.command(name="season",description="ترتيب الموسم")
     @app_commands.guild_only()
     async def season_rank(self,interaction:discord.Interaction) -> None:
         from prime_games.ranked import standings,season
@@ -1495,7 +1495,7 @@ class Games(commands.Cog):
         desc="\n".join(f"#{i+1} <@{row['user_id']}> · **{row['rating']}** · {row['tier']}" for i,row in enumerate(rows)) or "لا توجد مباريات تنافسية هذا الشهر."
         await interaction.followup.send(embed=discord.Embed(title="PRIME RANKED | "+season(),description=desc,color=0xD8B46A),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
 
-    @game.command(name="history",description="سجل مبارياتك المكتملة وإعادة المواجهة")
+    @game.command(name="history",description="سجل المباريات")
     @app_commands.guild_only()
     async def game_history(self,interaction:discord.Interaction) -> None:
         from prime_games.ranked import history
@@ -1504,16 +1504,16 @@ class Games(commands.Cog):
         desc="\n".join(f"#{row['id']} · {registry.get(row['game_key']).name} · {'Ranked' if row['rated_at'] else 'Casual'} · {'فوز' if row['winner_id']==interaction.user.id else 'تعادل' if row['result']=='draw' else 'خسارة'}" for row in rows) or "لا توجد مباريات مكتملة."
         await interaction.followup.send(embed=discord.Embed(title="PRIME | سجل المباريات",description=desc+"\n\nإعادة المباراة: /game replay · المشاهدة: /game watch",color=0x8465EF),ephemeral=True)
 
-    @game.command(name="smart",description="غرفة ودية عامة مع خصوم الكمبيوتر")
+    @game.command(name="smart",description="غرفة مع خصوم آليين")
     async def smart(self,interaction:discord.Interaction) -> None:
         from prime_games.smart_room import open_smart_room
         await open_smart_room(interaction)
 
-    @game.command(name="practice",description="اختر لعبة وعدد الخصوم الآليين ومستوى التدريب")
+    @game.command(name="practice",description="التدريب ضد الكمبيوتر")
     async def practice(self,interaction:discord.Interaction) -> None:
         await open_practice(interaction)
 
-    @game.command(name="watch",description="مشاهدة مباراة عامة محفوظة دون المشاركة فيها")
+    @game.command(name="watch",description="مشاهدة مباراة عامة")
     @app_commands.guild_only()
     async def watch_game(self,interaction:discord.Interaction,session_id:str) -> None:
         if not session_id.isdigit() or len(session_id)>18:
@@ -1542,7 +1542,7 @@ class Games(commands.Cog):
         except (discord.HTTPException,AttributeError):
             await interaction.followup.send(unavailable,ephemeral=True)
 
-    @game.command(name="resume",description="استعد لوحة مباراة محفوظة")
+    @game.command(name="resume",description="استعادة مباراة")
     @app_commands.guild_only()
     async def resume(self,interaction:discord.Interaction,session_id:str) -> None:
         if not session_id.isdigit() or len(session_id)>18:
@@ -1568,12 +1568,12 @@ class Games(commands.Cog):
         except (discord.HTTPException,AttributeError):
             await interaction.followup.send("تعذر استعادة لوحة المباراة.",ephemeral=True)
 
-    @game.command(name="crystal", description="أنشئ غرفة صراع الكريستال حتى ستة لاعبين")
+    @game.command(name="crystal", description="صراع الكريستال")
     @app_commands.guild_only()
     async def crystal(self, interaction: discord.Interaction) -> None:
         await self._open_room(interaction, "crystal")
 
-    @game.command(name="list", description="فتح منصة ألعاب PRIME التفاعلية")
+    @game.command(name="list", description="قائمة الألعاب")
     async def list_games(self, interaction: discord.Interaction) -> None:
         # Keep the old /game list entry point working, but route it to the new
         # visual portal so existing server guides and shortcuts do not break.

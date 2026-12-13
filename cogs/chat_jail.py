@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import asyncio
+from types import SimpleNamespace
 import json
 import logging
 import re
@@ -10,6 +12,7 @@ from collections import defaultdict
 from typing import Any, Iterable
 
 import discord
+from command_response_service import CommandOutcome, response_presentation, set_command_outcome, safe_response_mentions
 from discord import app_commands
 from discord.ext import commands
 
@@ -23,6 +26,8 @@ from database import (
     get_jailed_user,
     get_logging_channels,
     jail_user,
+    list_jailed_users,
+    update_jail_snapshot,
     remove_channel_restriction,
     unjail_user,
 )
@@ -70,6 +75,7 @@ class ChatJailCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self._delete_tasks: set[Any] = set()
+        self._jail_locks = defaultdict(asyncio.Lock)
 
     def cog_unload(self) -> None:
         for task in tuple(self._delete_tasks):
@@ -110,15 +116,19 @@ class ChatJailCog(commands.Cog):
         fields: Iterable[tuple[str, str, bool]] = (),
         values: dict[str, Any] | None = None,
         ephemeral: bool = False,
+        failed: bool = False,
     ) -> Any:
-        policy = await self._policy(interaction.guild.id, command_name)
-        style = str(policy.get("response_style") or "default").lower()
-        rendered = self._render(
-            str(policy.get("response_template") or ""),
-            values or {},
-            description,
-        )
+        set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
+        try:
+            policy = await self._policy(interaction.guild.id, command_name)
+        except Exception:
+            logger.exception("Unable to load response policy for %s", command_name)
+            policy = {}
         field_values = list(fields)
+        context = {"actor": getattr(interaction.user, "mention", ""), "guild": getattr(interaction.guild, "name", ""), **(values or {})}
+        plan = response_presentation(policy, title, description, values=context, failed=failed,
+                                     ephemeral=ephemeral, fields=field_values, command_key=command_name)
+        rendered = plan["description"]
         embed = discord.Embed(
             title=title,
             description=rendered,
@@ -127,13 +137,13 @@ class ChatJailCog(commands.Cog):
         )
         for name, value, inline in field_values:
             embed.add_field(name=str(name)[:256], value=str(value)[:1024], inline=inline)
-        if style == "compact":
-            payload: dict[str, Any] = {"content": f"**{title}**\n{rendered}"}
+        if plan["compact"]:
+            payload: dict[str, Any] = {"content": plan["content"]}
         else:
             payload = {"embed": embed}
-        if style == "silent":
-            ephemeral = True
+        ephemeral = plan["ephemeral"]
         payload["ephemeral"] = ephemeral
+        payload["allowed_mentions"] = safe_response_mentions()
         message = None
         try:
             if interaction.response.is_done():
@@ -144,7 +154,7 @@ class ChatJailCog(commands.Cog):
                     message = await interaction.original_response()
         except (discord.NotFound, discord.HTTPException, discord.InteractionResponded):
             logger.debug("Unable to deliver chat management response", exc_info=True)
-        delay = int(policy.get("auto_delete_seconds") or 0)
+        delay = plan["auto_delete_seconds"]
         if message is not None and delay > 0 and not ephemeral:
             task = discord.utils.MISSING
             try:
@@ -162,13 +172,13 @@ class ChatJailCog(commands.Cog):
                         interaction.guild,
                         category,
                         title,
-                        rendered,
+                        description,
                         author=interaction.user,
                         fields=field_values,
                         color=color,
                         event_type="command_action",
                     )
-                except (discord.Forbidden, discord.HTTPException):
+                except Exception:
                     logger.debug("Unable to write %s audit", category, exc_info=True)
         return message
 
@@ -181,6 +191,7 @@ class ChatJailCog(commands.Cog):
             categories=("log_sanctions",),
             color=0xEF4444,
             ephemeral=True,
+            failed=True,
         )
 
     @staticmethod
@@ -277,54 +288,303 @@ class ChatJailCog(commands.Cog):
         return total
 
     async def _jail_role(self, guild: discord.Guild) -> discord.Role | None:
-        settings = await get_guild_settings(guild.id)
-        role_id = settings.get("settings", {}).get("quarantine_role_id")
-        role = guild.get_role(int(role_id)) if role_id else None
-        return role or discord.utils.find(
-            lambda item: item.name.casefold() in {"jailed", "quarantine", "سجن"},
+        # Do not reuse the anti-raid quarantine role: its lifecycle differs.
+        return discord.utils.find(
+            lambda item: item.name.casefold() in {"jail", "jailed", "سجن", "جيل"},
             guild.roles,
         )
 
     @staticmethod
     def _saved_roles(member: discord.Member) -> list[int]:
-        return [role.id for role in member.roles if not role.is_default()]
+        return [role.id for role in member.roles if not role.is_default() and not role.managed]
+
+    async def _general_jail_channel(self, guild, reason):
+        channel = discord.utils.find(
+            lambda item: item.name == "prime-jail"
+            and item.overwrites_for(guild.default_role).view_channel is False,
+            guild.text_channels,
+        )
+        if channel is None:
+            channel = await guild.create_text_channel(
+                "prime-jail",
+                overwrites={
+                    guild.default_role: discord.PermissionOverwrite(view_channel=False),
+                    guild.me: discord.PermissionOverwrite(
+                        view_channel=True, send_messages=True, read_message_history=True
+                    ),
+                },
+                reason=reason,
+            )
+        return channel
+
+    @staticmethod
+    def _jail_channels(guild):
+        # Categories are intentionally not edited. Individual member overwrites
+        # override @everyone and all role allows, including on voice/forum channels.
+        return [ch for ch in guild.channels if not isinstance(ch, discord.CategoryChannel)]
+
+    @staticmethod
+    def _jail_snapshot(channel, member):
+        overwrite = channel.overwrites_for(member)
+        return {
+            "view_channel": overwrite.view_channel,
+            "send_messages": overwrite.send_messages,
+            "send_messages_in_threads": overwrite.send_messages_in_threads,
+            "connect": overwrite.connect,
+            "speak": overwrite.speak,
+            "read_message_history": overwrite.read_message_history,
+        }
+
+    @staticmethod
+    async def _restrict_jail_channel(channel, member, jail_channel_id, reason):
+        allowed = channel.id == jail_channel_id
+        overwrite = channel.overwrites_for(member)
+        values = {
+            "view_channel": allowed,
+            "send_messages": allowed,
+            "send_messages_in_threads": False,
+            "connect": False,
+            "speak": False,
+            "read_message_history": allowed,
+        }
+        if all(getattr(overwrite, key) is value for key, value in values.items()):
+            return
+        for key, value in values.items():
+            setattr(overwrite, key, value)
+        await channel.set_permissions(member, overwrite=overwrite, reason=reason)
+
+    async def _restore_jail_permissions(self, guild, member, record, reason):
+        snapshot = json.loads(record.get("permission_snapshot") or "{}")
+        for channel_id, previous in snapshot.items():
+            channel = guild.get_channel(int(channel_id))
+            if channel is None:
+                continue
+            overwrite = channel.overwrites_for(member)
+            for key, value in previous.items():
+                setattr(overwrite, key, value)
+            await channel.set_permissions(
+                member, overwrite=None if overwrite.is_empty() else overwrite, reason=reason
+            )
+
+    async def _restore_jail_roles(self, guild, member, record, reason):
+        role_id = int(record.get("jail_role_id") or 0)
+        jail_role = guild.get_role(role_id) if role_id else await self._jail_role(guild)
+        if not role_id:
+            settings = await get_guild_settings(guild.id)
+            old_id = settings.get("settings", {}).get("quarantine_role_id")
+            old_role = guild.get_role(int(old_id)) if old_id else None
+            if old_role and old_role in member.roles:
+                jail_role = old_role
+        roles = [guild.get_role(int(role_id)) for role_id in json.loads(record.get("saved_roles") or "[]")]
+        roles = [role for role in roles if role is not None and not role.managed and role != jail_role]
+        if any(role >= guild.me.top_role for role in roles):
+            raise RuntimeError("saved roles are no longer manageable")
+        if jail_role and jail_role in member.roles:
+            await member.remove_roles(jail_role, reason=reason)
+        if roles:
+            await member.add_roles(*roles, reason=reason)
 
     async def _apply_jail_roles(
-        self,
-        interaction: discord.Interaction,
-        member: discord.Member,
-        reason: str,
-        jail_type: str,
-        private_channel_id: int = 0,
-    ) -> list[int] | None:
-        bot_member = interaction.guild.me
-        if bot_member is None or member.id == interaction.guild.owner_id:
+        self, interaction, member, reason, jail_type, private_channel_id=0, private_channel=None,
+    ):
+        guild = interaction.guild
+        bot_member = guild.me
+        if bot_member is None or member.id == guild.owner_id or member.bot:
             return None
         if member.top_role >= bot_member.top_role:
             return None
-        saved = self._saved_roles(member)
-        manageable = [
-            role
-            for role in member.roles
-            if not role.is_default() and role < bot_member.top_role
-        ]
-        jail_role = await self._jail_role(interaction.guild)
-        if jail_role is None:
-            jail_role = await interaction.guild.create_role(name="Jailed", reason=reason)
-        if jail_role >= bot_member.top_role:
+        if interaction.user.id != guild.owner_id and interaction.user.id != bot_member.id:
+            if member.top_role >= interaction.user.top_role:
+                return None
+        if any(role.managed and role.permissions.administrator for role in member.roles):
             return None
-        if manageable:
-            await member.remove_roles(*manageable, reason=reason)
-        await member.add_roles(jail_role, reason=reason)
-        await jail_user(
-            interaction.guild.id,
-            member.id,
-            interaction.user.id,
-            json.dumps(saved),
-            jail_type,
-            private_channel_id,
-        )
+        jail_role = await self._jail_role(guild)
+        if jail_role is None:
+            jail_role = await guild.create_role(name="Jailed", reason=reason)
+        if jail_role >= bot_member.top_role or jail_role.managed or jail_role.permissions.administrator:
+            return None
+        jail_channel = (private_channel or guild.get_channel(private_channel_id)) if private_channel_id else await self._general_jail_channel(guild, reason)
+        if jail_channel is None:
+            raise RuntimeError("jail channel unavailable")
+        saved = [role_id for role_id in self._saved_roles(member) if role_id != jail_role.id]
+        channels = self._jail_channels(guild)
+        if all(channel.id != jail_channel.id for channel in channels):
+            channels.append(jail_channel)
+        snapshot = {str(channel.id): self._jail_snapshot(channel, member) for channel in channels}
+        # Persist recovery state before making any Discord mutations.
+        await jail_user(guild.id, member.id, interaction.user.id, json.dumps(saved),
+                        jail_type, private_channel_id, json.dumps(snapshot),
+                        jail_channel.id, jail_role.id)
+        try:
+            for channel in channels:
+                await self._restrict_jail_channel(channel, member, jail_channel.id, reason)
+            manageable = [role for role in member.roles if role.id in saved]
+            if manageable:
+                await member.remove_roles(*manageable, reason=reason)
+            if jail_role not in member.roles:
+                await member.add_roles(jail_role, reason=reason)
+            if member.voice and member.voice.channel:
+                await member.move_to(None, reason=reason)
+        except Exception:
+            # Preserve the DB recovery record if compensation cannot complete.
+            record = await get_jailed_user(guild.id, member.id)
+            try:
+                await self._restore_jail_permissions(guild, member, record, "rollback jail")
+                await self._restore_jail_roles(guild, member, record, "rollback jail")
+                await unjail_user(guild.id, member.id)
+            except Exception:
+                logger.exception("Jail rollback incomplete for %s; recovery record retained", member.id)
+            raise
         return saved
+
+    async def _enforce_jail_channel(self, channel, member, record):
+        if isinstance(channel, discord.CategoryChannel):
+            return
+        snapshot = json.loads(record.get("permission_snapshot") or "{}")
+        if str(channel.id) not in snapshot:
+            snapshot[str(channel.id)] = self._jail_snapshot(channel, member)
+            await update_jail_snapshot(member.guild.id, member.id, json.dumps(snapshot))
+        await self._restrict_jail_channel(
+            channel, member, int(record.get("jail_channel_id") or record.get("private_channel_id") or 0),
+            "PRIME jail isolation",
+        )
+
+    async def _reconcile_member_jail(self, member):
+        key = (member.guild.id, member.id)
+        async with self._jail_locks[key]:
+            record = await get_jailed_user(*key)
+            if record is None:
+                role = await self._jail_role(member.guild)
+                if role and role in member.roles:
+                    await self._apply_jail_roles(
+                        SimpleNamespace(guild=member.guild, user=member.guild.me),
+                        member, "PRIME jail reconciliation", "general",
+                    )
+                return
+            # Older records did not save channel permissions. Preserve their
+            # original role snapshot while migrating the isolation metadata.
+            if not record.get("jail_channel_id"):
+                guild = member.guild
+                channel_id = int(record.get("private_channel_id") or 0)
+                channel = guild.get_channel(channel_id) if channel_id else await self._general_jail_channel(guild, "PRIME jail migration")
+                if channel is None:
+                    logger.warning("Legacy jail channel missing for %s", member.id)
+                    return
+                role = await self._jail_role(guild)
+                settings = await get_guild_settings(guild.id)
+                old_id = settings.get("settings", {}).get("quarantine_role_id")
+                old_role = guild.get_role(int(old_id)) if old_id else None
+                if old_role and old_role in member.roles:
+                    role = old_role
+                await jail_user(
+                    guild.id, member.id, record["jailed_by"], record["saved_roles"],
+                    record["jail_type"], channel_id, "{}", channel.id, role.id if role else 0,
+                )
+                record = await get_jailed_user(*key)
+            guild = member.guild
+            jail_role = guild.get_role(int(record.get("jail_role_id") or 0))
+            if jail_role is None:
+                jail_role = await self._jail_role(guild)
+            if guild.me is None or member.id == guild.owner_id or member.top_role >= guild.me.top_role:
+                logger.warning("Cannot reconcile jail hierarchy for %s", member.id)
+                return
+            if jail_role and (jail_role.managed or jail_role >= guild.me.top_role or jail_role.permissions.administrator):
+                logger.warning("Jail role is not safely manageable for %s", member.id)
+                return
+            # Keep the original role snapshot unchanged. Remove newly acquired
+            # manageable roles so they cannot bypass the ongoing restriction.
+            extra_roles = [role for role in member.roles
+                           if not role.is_default() and not role.managed and role != jail_role]
+            if extra_roles:
+                await member.remove_roles(*extra_roles, reason="PRIME jail reconciliation")
+            if jail_role and jail_role not in member.roles:
+                await member.add_roles(jail_role, reason="PRIME jail reconciliation")
+            if any(role.managed and role.permissions.administrator for role in member.roles):
+                logger.warning("Managed administrator role prevents jail isolation for %s", member.id)
+                return
+            for channel in self._jail_channels(member.guild):
+                await self._enforce_jail_channel(channel, member, record)
+                # Keep the accumulated snapshot when more than one channel is new.
+                record = await get_jailed_user(*key)
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        for guild in self.bot.guilds:
+            role = await self._jail_role(guild)
+            members = {member.id: member for member in (role.members if role else [])}
+            for record in await list_jailed_users(guild.id):
+                member = guild.get_member(int(record["user_id"]))
+                if member is not None:
+                    members[member.id] = member
+            for member in members.values():
+                try:
+                    await self._reconcile_member_jail(member)
+                except Exception:
+                    logger.exception("Unable to reconcile jailed member %s", member.id)
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member):
+        if await get_jailed_user(member.guild.id, member.id):
+            try:
+                await self._reconcile_member_jail(member)
+            except Exception:
+                logger.exception("Unable to restore jail isolation for returning member %s", member.id)
+
+    @commands.Cog.listener()
+    async def on_guild_channel_create(self, channel):
+        for record in await list_jailed_users(channel.guild.id):
+            if not record.get("jail_channel_id"):
+                continue
+            member = channel.guild.get_member(int(record["user_id"]))
+            if member is None:
+                continue
+            async with self._jail_locks[(channel.guild.id, member.id)]:
+                current = await get_jailed_user(channel.guild.id, member.id)
+                if current:
+                    try:
+                        await self._enforce_jail_channel(channel, member, current)
+                    except Exception:
+                        logger.exception("Could not isolate new channel for jailed member %s", member.id)
+
+    @commands.Cog.listener()
+    async def on_guild_channel_update(self, before, after):
+        if before.overwrites == after.overwrites:
+            return
+        # Category synchronisation can replace a child's member overwrite.
+        channels = list(after.channels) if isinstance(after, discord.CategoryChannel) else [after]
+        for record in await list_jailed_users(after.guild.id):
+            member = after.guild.get_member(int(record["user_id"]))
+            if member is None or not record.get("jail_channel_id"):
+                continue
+            key = (after.guild.id, member.id)
+            if self._jail_locks[key].locked():
+                continue
+            async with self._jail_locks[key]:
+                for channel in channels:
+                    current = await get_jailed_user(*key)
+                    if not current:
+                        break
+                    try:
+                        await self._enforce_jail_channel(channel, member, current)
+                    except Exception:
+                        logger.exception("Unable to reapply jail overwrite for %s", member.id)
+
+    @commands.Cog.listener()
+    async def on_member_update(self, before, after):
+        if before.roles == after.roles or after.bot:
+            return
+        key = (after.guild.id, after.id)
+        if self._jail_locks[key].locked():
+            return
+        try:
+            if await get_jailed_user(*key):
+                await self._reconcile_member_jail(after)
+                return
+            role = await self._jail_role(after.guild)
+            if role and role in after.roles and role not in before.roles:
+                await self._reconcile_member_jail(after)
+        except Exception:
+            logger.exception("Unable to reconcile jail role changes for %s", after.id)
 
     async def _channel_response(
         self,
@@ -346,21 +606,21 @@ class ChatJailCog(commands.Cog):
             fields=fields,
         )
 
-    @app_commands.command(name="clear_user", description="حذف آخر رسائل عضو محدد")
+    @app_commands.command(name="clear_user", description="حذف رسائل عضو")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def clear_user(self, interaction: discord.Interaction, member: discord.Member, limit: app_commands.Range[int, 1, 100] = 50):
         deleted = await interaction.channel.purge(limit=int(limit), check=lambda message: message.author.id == member.id)
         return await self._respond(interaction, "clear_user", "🧹 مسح رسائل عضو", f"تم حذف **{len(deleted)}** رسالة من {member.mention}.", categories=("log_message",), color=0xEF4444, fields=[("الحد المبدئي", str(limit), True)])
 
-    @app_commands.command(name="cleanup", description="تنظيف القناة حتى 100 رسالة")
+    @app_commands.command(name="cleanup", description="تنظيف الشات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def cleanup(self, interaction: discord.Interaction, limit: app_commands.Range[int, 1, 100] = 100):
         deleted = await interaction.channel.purge(limit=int(limit))
         return await self._respond(interaction, "cleanup", "🧹 تنظيف القناة", f"تم تطهير **{len(deleted)}** رسالة.", categories=("log_message",), color=0xEF4444)
 
-    @app_commands.command(name="nuke", description="استنساخ القناة مع الحفاظ على إعداداتها")
+    @app_commands.command(name="nuke", description="إعادة إنشاء القناة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def nuke(self, interaction: discord.Interaction, reason: str = "تطهير القناة"):
@@ -377,7 +637,7 @@ class ChatJailCog(commands.Cog):
             return await self._error(interaction, "nuke", "تعذر استنساخ القناة أو حذفها.")
         return await self._channel_response(interaction, "nuke", "💥 نيوك القناة", f"تم استنساخ {new_channel.mention} وحذف النسخة القديمة.", fields=[("السبب", reason, False)])
 
-    @app_commands.command(name="lock", description="قفل القناة الحالية")
+    @app_commands.command(name="lock", description="قفل الشات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def lock(self, interaction: discord.Interaction):
@@ -389,7 +649,7 @@ class ChatJailCog(commands.Cog):
             return await self._error(interaction, "lock", "تعذر قفل القناة.")
         return await self._channel_response(interaction, "lock", "🔒 قفل القناة", f"تم قفل {interaction.channel.mention}.", color=0xEF4444)
 
-    @app_commands.command(name="unlock", description="فتح القناة الحالية")
+    @app_commands.command(name="unlock", description="فتح الشات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def unlock(self, interaction: discord.Interaction):
@@ -401,21 +661,21 @@ class ChatJailCog(commands.Cog):
             return await self._error(interaction, "unlock", "تعذر فتح القناة.")
         return await self._channel_response(interaction, "unlock", "🔓 فتح القناة", f"تم فتح {interaction.channel.mention}.", color=0x22C55E)
 
-    @app_commands.command(name="lockall", description="قفل القنوات النصية غير الإدارية")
+    @app_commands.command(name="lockall", description="قفل الشاتات العامة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def lockall(self, interaction: discord.Interaction):
         success, failed = await self._bulk_channel_permissions(interaction.guild, send_messages=False, reason=f"lockall by {interaction.user}")
         return await self._channel_response(interaction, "lockall", "🔒 قفل الكل", f"تم قفل **{success}** قناة وفشل **{failed}**.", color=0xEF4444)
 
-    @app_commands.command(name="unlockall", description="فتح القنوات النصية المقفلة")
+    @app_commands.command(name="unlockall", description="فتح الشاتات العامة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def unlockall(self, interaction: discord.Interaction):
         success, failed = await self._bulk_channel_permissions(interaction.guild, send_messages=True, reason=f"unlockall by {interaction.user}")
         return await self._channel_response(interaction, "unlockall", "🔓 فتح الكل", f"تم فتح **{success}** قناة وفشل **{failed}**.", color=0x22C55E)
 
-    @app_commands.command(name="hide", description="إخفاء القناة عن الأعضاء")
+    @app_commands.command(name="hide", description="إخفاء القناة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def hide(self, interaction: discord.Interaction):
@@ -425,7 +685,7 @@ class ChatJailCog(commands.Cog):
             return await self._error(interaction, "hide", "تعذر إخفاء القناة.")
         return await self._channel_response(interaction, "hide", "🙈 إخفاء القناة", f"تم إخفاء {interaction.channel.mention}.", color=0xF59E0B)
 
-    @app_commands.command(name="show", description="إظهار القناة للأعضاء")
+    @app_commands.command(name="show", description="إظهار القناة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def show(self, interaction: discord.Interaction):
@@ -435,21 +695,21 @@ class ChatJailCog(commands.Cog):
             return await self._error(interaction, "show", "تعذر إظهار القناة.")
         return await self._channel_response(interaction, "show", "👁️ إظهار القناة", f"تم إظهار {interaction.channel.mention}.", color=0x22C55E)
 
-    @app_commands.command(name="hideall", description="إخفاء القنوات النصية عن الأعضاء")
+    @app_commands.command(name="hideall", description="إخفاء الشاتات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def hideall(self, interaction: discord.Interaction):
         success, failed = await self._bulk_channel_permissions(interaction.guild, view_channel=False, reason=f"hideall by {interaction.user}")
         return await self._channel_response(interaction, "hideall", "🙈 إخفاء الكل", f"تم إخفاء **{success}** قناة وفشل **{failed}**.", color=0xF59E0B)
 
-    @app_commands.command(name="showall", description="إظهار القنوات النصية للأعضاء")
+    @app_commands.command(name="showall", description="إظهار الشاتات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def showall(self, interaction: discord.Interaction):
         success, failed = await self._bulk_channel_permissions(interaction.guild, view_channel=True, reason=f"showall by {interaction.user}")
         return await self._channel_response(interaction, "showall", "👁️ إظهار الكل", f"تم إظهار **{success}** قناة وفشل **{failed}**.", color=0x22C55E)
 
-    @app_commands.command(name="emergency", description="قفل وإخفاء القنوات وتفعيل أعلى تحقق")
+    @app_commands.command(name="emergency", description="تفعيل وضع الطوارئ")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(administrator=True)
     async def emergency(self, interaction: discord.Interaction, reason: str = "وضع الطوارئ"):
@@ -465,31 +725,31 @@ class ChatJailCog(commands.Cog):
             failed += 1
         return await self._channel_response(interaction, "emergency", "🚨 وضع الطوارئ", f"تم تأمين **{success}** قناة، وفشل **{failed}** إجراء.", color=0xDC2626, fields=[("السبب", reason, False)])
 
-    @app_commands.command(name="thread_lock", description="قفل وأرشفة الثريد الحالي")
+    @app_commands.command(name="thread_lock", description="قفل الموضوع")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_threads=True)
     async def thread_lock(self, interaction: discord.Interaction):
         if not isinstance(interaction.channel, discord.Thread):
-            return await self._error(interaction, "thread_lock", "هذا الأمر متاح داخل Thread فقط.")
+            return await self._error(interaction, "thread_lock", "استخدم الأمر داخل موضوع.")
         try:
             await interaction.channel.edit(locked=True, archived=True, reason=f"thread_lock by {interaction.user}")
         except (discord.Forbidden, discord.HTTPException):
             return await self._error(interaction, "thread_lock", "تعذر قفل الثريد.")
         return await self._channel_response(interaction, "thread_lock", "🔒 قفل Thread", "تم قفل وأرشفة الثريد.", color=0xEF4444)
 
-    @app_commands.command(name="thread_unlock", description="فتح وإلغاء أرشفة الثريد الحالي")
+    @app_commands.command(name="thread_unlock", description="فتح الموضوع")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_threads=True)
     async def thread_unlock(self, interaction: discord.Interaction):
         if not isinstance(interaction.channel, discord.Thread):
-            return await self._error(interaction, "thread_unlock", "هذا الأمر متاح داخل Thread فقط.")
+            return await self._error(interaction, "thread_unlock", "استخدم الأمر داخل موضوع.")
         try:
             await interaction.channel.edit(locked=False, archived=False, reason=f"thread_unlock by {interaction.user}")
         except (discord.Forbidden, discord.HTTPException):
             return await self._error(interaction, "thread_unlock", "تعذر فتح الثريد.")
         return await self._channel_response(interaction, "thread_unlock", "🔓 فتح Thread", "تم فتح الثريد.", color=0x22C55E)
 
-    @app_commands.command(name="clean_commands", description="حذف رسائل الأوامر والبوتات")
+    @app_commands.command(name="clean_commands", description="تنظيف رسائل الأوامر")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def clean_commands(self, interaction: discord.Interaction, limit: app_commands.Range[int, 1, 100] = 100):
@@ -500,33 +760,33 @@ class ChatJailCog(commands.Cog):
         )
         return await self._respond(interaction, "clean_commands", "🧹 تنظيف الأوامر", f"تم حذف **{len(deleted)}** رسالة.", categories=("log_message",), color=0xEF4444)
 
-    @app_commands.command(name="clean_bots", description="حذف رسائل حسابات البوتات")
+    @app_commands.command(name="clean_bots", description="حذف رسائل البوتات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def clean_bots(self, interaction: discord.Interaction, limit: app_commands.Range[int, 1, 100] = 100):
         deleted = await interaction.channel.purge(limit=int(limit), check=lambda message: message.author.bot)
         return await self._respond(interaction, "clean_bots", "🤖 حذف رسائل البوتات", f"تم حذف **{len(deleted)}** رسالة بوت.", categories=("log_message",), color=0xEF4444)
 
-    @app_commands.command(name="delete_after", description="حذف كل الرسائل بعد رسالة محددة")
+    @app_commands.command(name="delete_after", description="حذف الرسائل بعد رسالة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def delete_after(self, interaction: discord.Interaction, message: str):
         message_id = self._message_id(message)
         if message_id is None:
-            return await self._error(interaction, "delete_after", "أرسل رابط الرسالة أو Message ID صالحاً.")
+            return await self._error(interaction, "delete_after", "أرسل رابط الرسالة أو معرّفها.")
         try:
             count = await self._purge_relative(interaction.channel, message_id, before=False)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             return await self._error(interaction, "delete_after", "تعذر العثور على الرسالة أو حذف ما بعدها.")
         return await self._respond(interaction, "delete_after", "🗑️ حذف ما بعد الرسالة", f"تم حذف **{count}** رسالة.", categories=("log_message",), color=0xEF4444)
 
-    @app_commands.command(name="delete_before", description="حذف كل الرسائل قبل رسالة محددة")
+    @app_commands.command(name="delete_before", description="حذف الرسائل قبل رسالة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def delete_before(self, interaction: discord.Interaction, message: str):
         message_id = self._message_id(message)
         if message_id is None:
-            return await self._error(interaction, "delete_before", "أرسل رابط الرسالة أو Message ID صالحاً.")
+            return await self._error(interaction, "delete_before", "أرسل رابط الرسالة أو معرّفها.")
         try:
             count = await self._purge_relative(interaction.channel, message_id, before=True)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
@@ -646,77 +906,75 @@ class ChatJailCog(commands.Cog):
             description,
             categories=("log_sanctions", "log_automod"),
             color=0x7C3AED,
-            fields=[("👤 العضو", f"{member.mention} (`{member.id}`)", True), ("🎭 الرتب المحفوظة", str(len(saved)), True)],
+            fields=[("الرتب المحفوظة", str(len(saved)), True)],
         )
 
-    @app_commands.command(name="jail", description="سحب رتب العضو ووضعه في السجن العام")
+    @app_commands.command(name="jail", description="سجن عضو")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(administrator=True)
     async def jail(self, interaction: discord.Interaction, member: discord.Member, reason: str = "سجن عام"):
-        existing = await get_jailed_user(interaction.guild.id, member.id)
-        if existing:
-            return await self._error(interaction, "jail", "العضو مسجون بالفعل.")
-        try:
-            saved = await self._apply_jail_roles(interaction, member, reason, "general")
-        except (discord.Forbidden, discord.HTTPException):
-            return await self._error(interaction, "jail", "تعذر تطبيق رتبة السجن أو سحب الرتب.")
+        async with self._jail_locks[(interaction.guild.id, member.id)]:
+            existing = await get_jailed_user(interaction.guild.id, member.id)
+            if existing:
+                return await self._error(interaction, "jail", "العضو مسجون بالفعل. استخدم فك السجن إذا كانت هناك مشكلة.")
+            try:
+                saved = await self._apply_jail_roles(interaction, member, reason, "general")
+            except Exception:
+                logger.exception("Jail failed for member %s", member.id)
+                return await self._error(interaction, "jail", "تعذر تطبيق العزل الكامل. تحقق من صلاحيات البوت وترتيب الرتب.")
         return await self._jail_result(interaction, "jail", member, saved, "🔒 سجن عام", f"تم نقل {member.mention} إلى السجن العام.",)
 
-    @app_commands.command(name="solo_jail", description="إنشاء سجن خاص ومعزول لعضو")
+    @app_commands.command(name="solo_jail", description="سجن فردي")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(administrator=True)
     async def solo_jail(self, interaction: discord.Interaction, member: discord.Member, reason: str = "سجن فردي"):
-        existing = await get_jailed_user(interaction.guild.id, member.id)
-        if existing:
-            return await self._error(interaction, "solo_jail", "العضو مسجون بالفعل.")
-        try:
-            saved = self._saved_roles(member)
-            private_channel = await interaction.guild.create_text_channel(
-                f"🔒-سجن-{member.name}"[:100],
-                overwrites={
-                    interaction.guild.default_role: discord.PermissionOverwrite(view_channel=False),
-                    member: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True),
-                    interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True),
-                },
-                reason=reason,
-            )
-            applied = await self._apply_jail_roles(interaction, member, reason, "solo", private_channel.id)
-            if applied is None:
-                await private_channel.delete(reason="تعذر تطبيق السجن الفردي")
-                return await self._error(interaction, "solo_jail", "لا يمكن سجن هذا العضو بسبب ترتيب الرتب.")
-            await private_channel.send(embed=discord.Embed(title="🔒 سجن فردي", description=f"{member.mention}\nالسبب: {reason}\nالتزم بتعليمات المشرفين.", color=0x7C3AED))
-        except (discord.Forbidden, discord.HTTPException):
-            return await self._error(interaction, "solo_jail", "تعذر إنشاء القناة الخاصة أو تطبيق السجن.")
+        async with self._jail_locks[(interaction.guild.id, member.id)]:
+            if await get_jailed_user(interaction.guild.id, member.id):
+                return await self._error(interaction, "solo_jail", "العضو مسجون بالفعل.")
+            private_channel = None
+            try:
+                private_channel = await interaction.guild.create_text_channel(
+                    f"🔒-سجن-{member.name}"[:100],
+                    overwrites={
+                        interaction.guild.default_role: discord.PermissionOverwrite(view_channel=False),
+                        interaction.guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True),
+                        interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True),
+                    },
+                    reason=reason,
+                )
+                saved = await self._apply_jail_roles(interaction, member, reason, "solo", private_channel.id, private_channel)
+                if saved is None:
+                    raise RuntimeError("member cannot be jailed")
+            except Exception:
+                logger.exception("Solo jail failed for %s", member.id)
+                if private_channel and not await get_jailed_user(interaction.guild.id, member.id):
+                    with contextlib.suppress(discord.HTTPException):
+                        await private_channel.delete(reason="تعذر تطبيق السجن الفردي")
+                return await self._error(interaction, "solo_jail", "تعذر إنشاء السجن الفردي أو تطبيق العزل.")
+            with contextlib.suppress(discord.HTTPException):
+                await private_channel.send(embed=discord.Embed(title="🔒 سجن فردي", description=f"{member.mention}\\nالسبب: {reason}", color=0x7C3AED), allowed_mentions=discord.AllowedMentions.none())
         return await self._jail_result(interaction, "solo_jail", member, saved, "🔒 سجن فردي", f"تم إنشاء {private_channel.mention} للعضو {member.mention}.")
 
-    @app_commands.command(name="unjail", description="إعادة رتب العضو وحذف سجنه")
+    @app_commands.command(name="unjail", description="فك السجن")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(administrator=True)
     async def unjail(self, interaction: discord.Interaction, member: discord.Member):
-        record = await get_jailed_user(interaction.guild.id, member.id)
-        if record is None:
-            return await self._error(interaction, "unjail", "لا يوجد سجل سجن لهذا العضو.")
-        try:
-            jail_role = await self._jail_role(interaction.guild)
-            if jail_role and jail_role in member.roles:
-                await member.remove_roles(jail_role, reason=f"unjail by {interaction.user}")
-            saved_ids = json.loads(record.get("saved_roles") or "[]")
-            roles = [
-                interaction.guild.get_role(int(role_id))
-                for role_id in saved_ids
-            ]
-            roles = [role for role in roles if role is not None and role < interaction.guild.me.top_role]
-            if roles:
-                await member.add_roles(*roles, reason=f"unjail by {interaction.user}")
-            private_channel_id = int(record.get("private_channel_id") or 0)
-            if private_channel_id:
-                private_channel = interaction.guild.get_channel(private_channel_id)
-                if private_channel:
-                    await private_channel.delete(reason="انتهاء السجن الفردي")
-            await unjail_user(interaction.guild.id, member.id)
-        except (ValueError, TypeError, discord.Forbidden, discord.HTTPException):
-            logger.exception("Failed to restore jailed member %s", member.id)
-            return await self._error(interaction, "unjail", "تعذر استرجاع كل الرتب أو القناة؛ بقي سجل السجن محفوظاً للمحاولة مرة أخرى.")
+        async with self._jail_locks[(interaction.guild.id, member.id)]:
+            record = await get_jailed_user(interaction.guild.id, member.id)
+            if record is None:
+                return await self._error(interaction, "unjail", "لا يوجد سجل سجن لهذا العضو.")
+            try:
+                await self._restore_jail_permissions(interaction.guild, member, record, "انتهاء السجن")
+                await self._restore_jail_roles(interaction.guild, member, record, "انتهاء السجن")
+                private_channel_id = int(record.get("private_channel_id") or 0)
+                if private_channel_id:
+                    private_channel = interaction.guild.get_channel(private_channel_id)
+                    if private_channel:
+                        await private_channel.delete(reason="انتهاء السجن الفردي")
+                await unjail_user(interaction.guild.id, member.id)
+            except Exception:
+                logger.exception("Failed to restore jailed member %s", member.id)
+                return await self._error(interaction, "unjail", "تعذر استرجاع كل الصلاحيات أو الرتب؛ بقي سجل السجن محفوظاً للمحاولة مرة أخرى.")
         return await self._respond(interaction, "unjail", "🔓 فك السجن", f"تم فك السجن عن {member.mention} واسترجاع الرتب المحفوظة.", categories=("log_sanctions", "log_automod"), color=0x22C55E)
 
 

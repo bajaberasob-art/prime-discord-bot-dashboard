@@ -47,6 +47,7 @@ async def defer_if_needed(interaction: Any, *, ephemeral: bool = False, thinking
         if thinking:
             options["thinking"] = True
         await asyncio.wait_for(response.defer(**options), timeout=2.0)
+        _track_deferred_visibility(interaction, ephemeral)
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         if elapsed_ms >= 750.0:
             LOGGER.warning(
@@ -75,6 +76,41 @@ async def defer_if_needed(interaction: Any, *, ephemeral: bool = False, thinking
         return False
 
 
+def _track_deferred_visibility(interaction: Any, ephemeral: bool) -> None:
+    extras = getattr(interaction, "extras", None)
+    if isinstance(extras, dict) and getattr(interaction.response, "type", None) == discord.InteractionResponseType.deferred_channel_message:
+        extras["_prime_pending_public_ack"] = not ephemeral
+
+
+async def _send_followup(interaction: Any, content=None, **kwargs):
+    """Never put private content into a public deferred original response."""
+    extras = getattr(interaction, "extras", None)
+    pending = isinstance(extras, dict) and extras.get("_prime_pending_public_ack") is True
+    if pending and kwargs.get("ephemeral"):
+        # Discord may treat the first follow-up as an edit of the deferred
+        # original; its initial visibility cannot be changed.
+        await interaction.edit_original_response(
+            content="تمت معالجة الطلب. التفاصيل في رد خاص.",
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        extras["_prime_pending_public_ack"] = False
+    result = await interaction.followup.send(content, **kwargs)
+    if pending:
+        extras["_prime_pending_public_ack"] = False
+    return result
+
+
+class _FollowupProxy:
+    def __init__(self, interaction):
+        self._interaction = interaction
+
+    async def send(self, content=None, **kwargs):
+        return await _send_followup(self._interaction, content, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._interaction.followup, name)
+
+
 async def send_interaction_message(
     interaction: Any,
     content: str | None = None,
@@ -87,7 +123,7 @@ async def send_interaction_message(
     try:
         if response is not None and not response.is_done():
             return await response.send_message(content, ephemeral=ephemeral, **kwargs)
-        return await interaction.followup.send(content, ephemeral=ephemeral, **kwargs)
+        return await _send_followup(interaction, content, ephemeral=ephemeral, **kwargs)
     except (discord.NotFound, discord.InteractionResponded):
         LOGGER.warning(
             "[INTERACTION] response expired or already sent guild=%s user=%s",
@@ -113,12 +149,12 @@ class _ResponseProxy:
     async def defer(self, **kwargs: Any) -> None:
         if not self._deferred:
             await self._interaction.response.defer(**kwargs)
+            _track_deferred_visibility(self._interaction, bool(kwargs.get("ephemeral")))
             self._deferred = True
 
     async def send_message(self, content: str | None = None, **kwargs: Any) -> Any:
-        kwargs.pop("ephemeral", None) if getattr(self._interaction, "_shortcut_adapter", False) else None
         if self._deferred:
-            return await self._interaction.followup.send(content, **kwargs)
+            return await _send_followup(self._interaction, content, **kwargs)
         return await self._interaction.response.send_message(content, **kwargs)
 
     async def send_modal(self, modal: discord.ui.Modal) -> Any:
@@ -148,7 +184,7 @@ class InteractionProxy:
     def __init__(self, interaction: Any, *, deferred: bool):
         self._interaction = interaction
         self.response = _ResponseProxy(interaction, deferred=deferred)
-        self.followup = interaction.followup
+        self.followup = _FollowupProxy(interaction)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._interaction, name)

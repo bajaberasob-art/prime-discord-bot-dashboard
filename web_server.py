@@ -1024,10 +1024,10 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v75";
+    return """const CACHE = "prime-dashboard-shell-v76";
 const STATIC = [
   "./",
-  "./static/app.css?v=level-card-media-upload-1",
+  "./static/app.css?v=prime-command-center-2",
   "./static/ai-control.css?v=prime-ai-usage-1",
   "./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2",
   "./static/subscriptions.css?v=subs-1",
@@ -1048,7 +1048,7 @@ const STATIC = [
   "./static/ai-control.js?v=prime-ai-free-provider-1",
   "./static/ai-magic-island.js?v=prime-ai-usage-1",
   "./static/arcade-workspace.css?v=eclipse-1",
-  "./static/app.js?v=prime-arcade-control-center-1",
+  "./static/app.js?v=prime-command-center-2",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -3111,6 +3111,21 @@ async def api_guild_commands(req):
     status["channels"] = meta["channels"]
     status["shortcuts"] = await get_shortcuts(guild.id)
     return web.json_response(status)
+
+
+@routes.get('/api/guild/{guild_id}/commands/registration')
+async def api_guild_command_registration(req):
+    _, guild = await authorize(req)
+    utilities = _utilities_cog()
+    if utilities is None:
+        return json_error(503, "utilities_unavailable")
+    from command_registration import command_registration_report
+    try:
+        report = await command_registration_report(utilities.bot, guild=None)
+        guild_report = await command_registration_report(utilities.bot, guild=guild)
+    except Exception:
+        return json_error(503, "command_registration_unavailable")
+    return web.json_response({"global": report, "guild": guild_report})
 
 
 @routes.get('/api/guild/{guild_id}/commands/registry')

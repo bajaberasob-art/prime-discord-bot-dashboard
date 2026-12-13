@@ -76,7 +76,7 @@ class VaultAuctionView(discord.ui.View):
         async def choose(i):
             try:await g.choose_vault(int(i.user.id),int(select.values[0]),expected_round=self.round_number)
             except ValueError as e:await i.response.send_message(str(e),ephemeral=True);return
-            await i.response.send_message("تم حفظ اختيار خزنتك سرًا.",ephemeral=True)
+            await i.response.send_message("تم حفظ اختيارك سراً.",ephemeral=True)
         select.callback=choose;self.add_item(select)
     async def bid(self,i,n):
         try:await self.g.place_bid(int(i.user.id),n,expected_round=self.round_number)
@@ -201,7 +201,7 @@ class BlindVaults(commands.Cog):
         if gid is not None:
             async with self.lock:
                 if self.games.get(int(gid)) is g:self.games.pop(int(gid),None)
-    @app_commands.command(name="blind_vaults",description="ابدأ مزاد الخزائن الغامضة")
+    @app_commands.command(name="blind_vaults",description="مزاد الخزائن الغامضة")
     @app_commands.guild_only()
     async def blind_vaults(self,i:discord.Interaction):
         await self.launch_arcade(i)

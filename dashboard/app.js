@@ -3030,7 +3030,7 @@
         ["default", "افتراضي"],
         ["embed", "Embed منسق"],
         ["compact", "مختصر"],
-        ["silent", "صامت"],
+        ["silent", "خاص"],
       ].map(([value, label]) => el("option", { value, text: label })),
     );
     responseStyleSelect.value = effectivePolicy.response_mode || effectivePolicy.response_style || "default";
@@ -3041,6 +3041,37 @@
       "aria-label": "قالب الرد المخصص",
     });
     responseTemplate.value = effectivePolicy.custom_template || effectivePolicy.response_template || "";
+    responseTemplate.maxLength = 2000;
+    const responsePreview = el("div", { class: "command-response-preview" });
+    const responseLength = el("small", { class: "hint" });
+    const sampleValues = { text: "تم تنفيذ الإجراء بنجاح.", title: "نتيجة الإجراء", member: "@Hana", user: "@Hana", actor: "@Moderator", guild: "PRIME TEAM", reason: "مخالفة القوانين", minutes: "10", channel: "#chat", duration: "10 دقائق" };
+    const variables = el("div", { class: "command-template-variables" },
+      ...Object.keys(sampleValues).map(key => el("button", {
+        type: "button", class: "command-choice-button", text: "{" + key + "}",
+        title: "إدراج متغير؛ يعتمد توفره على الأمر",
+        onClick: () => insertVariable(responseTemplate, "{" + key + "}"),
+      })),
+    );
+    const resetTemplate = el("button", {
+      class: "command-choice-button", type: "button", text: "استعادة النص الافتراضي",
+      onClick: () => { responseTemplate.value = ""; updateResponsePreview(); },
+    });
+    function updateResponsePreview() {
+      const template = responseTemplate.value.trim() || sampleValues.text;
+      const preview = template.replace(/\{([a-zA-Z_][a-zA-Z_0-9]*)\}/g, (full, key) => sampleValues[key] || full);
+      const mode = responseStyleSelect.value;
+      responseLength.textContent = `${responseTemplate.value.length} / 2000 حرف`;
+      responsePreview.replaceChildren(
+        el("small", { class: "hint", text: "معاينة توضيحية للنجاح" }),
+        el("div", { class: "command-preview-bot", text: "P1 BOT" }),
+        el("div", { class: mode === "compact" ? "command-preview-text" : "command-preview-embed", text: preview }),
+        el("small", { class: "hint", text: mode === "silent" ? "رد خاص للأوامر التي تدعم هذا النمط" : "معاينة الرد في الشات" }),
+        el("small", { class: "hint", text: "عند فشل التنفيذ تبقى رسالة الخطأ الأصلية في الأوامر المحدّثة." }),
+      );
+    }
+    responseStyleSelect.addEventListener("change", updateResponsePreview);
+    responseTemplate.addEventListener("input", updateResponsePreview);
+    updateResponsePreview();
     const responsePanel = el("section", { class: "command-detail-policy command-response-panel" },
       el("div", { class: "command-detail-policy-heading" },
         el("span", { class: "command-policy-icon", text: "↗" }),
@@ -3049,7 +3080,11 @@
       responseStyleSelect,
       el("label", { class: "command-field-label", text: "القالب المخصص" }),
       responseTemplate,
-      el("small", { class: "hint", text: "يمكن استخدام القالب مع الأوامر التي تدعم تخصيص الردود." }),
+      responseLength,
+      variables,
+      resetTemplate,
+      responsePreview,
+      el("small", { class: "hint", text: "القوالب للأوامر المدعومة فقط. الاختصارات ترسل الرد الخاص إلى الرسائل الخاصة دون كشفه في الشات." }),
     );
     const syntaxCode = el("code", { text: registryMeta.syntax || `!${commandKey}` });
     const exampleCode = el("code", { text: registryMeta.example || `!${commandKey}` });
@@ -3218,6 +3253,37 @@
     toast(`تم تحديث ${changed} من ${selected.length} أوامر`, changed === selected.length ? "success" : "warn", 2500);
     renderPage();
   }
+  function commandRegistrationPanel() {
+    const result = el("div", { class: "studio-empty", text: "اضغط فحص لعرض حالة تسجيل أوامر السلاش." });
+    const button = el("button", { class: "studio-button", type: "button", text: "فحص تسجيل السلاشات", onClick: async () => {
+      button.disabled = true;
+      result.textContent = "جاري مقارنة أوامر Discord...";
+      try {
+        const response = await api(`api/guild/${state.guild.id}/commands/registration`);
+        if (!response.ok) throw new Error("registration unavailable");
+        const data = await readJson(response, {});
+        result.replaceChildren(...[["global", "عالمي"], ["guild", "هذا السيرفر"]].map(([key, title]) => {
+          const report = data[key] || {};
+          return el("section", { class: "command-detail-policy" },
+            el("strong", { text: title }),
+            el("p", { text: `المسجلة: ${report.remote_count ?? "—"} / ${report.root_limit ?? 100} · المحلية: ${report.local_count ?? "—"}` }),
+            el("p", { text: "غير المسجلة في هذا النطاق: " + ((report.missing || []).map(x => "/" + x).join("، ") || "لا يوجد") }),
+            el("p", { text: "تحتاج تحديثاً: " + ((report.changed || []).map(x => "/" + x).join("، ") || "لا يوجد") }),
+            el("p", { text: "مسجلة دون تعريف محلي: " + ((report.remote_only || []).map(x => "/" + x).join("، ") || "لا يوجد") }),
+          );
+        }));
+      } catch (error) {
+        result.textContent = "تعذر جلب حالة التسجيل من Discord. جرّب لاحقاً.";
+      } finally {
+        button.disabled = false;
+      }
+    }});
+    return el("section", { class: "command-detail-policy" },
+      el("strong", { text: "تشخيص تسجيل الأوامر" }),
+      el("small", { class: "hint", text: "فحص للقراءة فقط؛ الأوامر العالمية ليست مطالبة بالتسجيل مرة أخرى في كل سيرفر." }),
+      button, result);
+  }
+
   function commandPolicyMatrix() {
     const roles = (state.commandStudio.roles || []).slice(0, 6);
     const commands = commandListForWorkspace().slice(0, 30);
@@ -5381,6 +5447,7 @@
     }
     const policyPanel = card("Policy Matrix / مصفوفة الوصول", el("div", { class: "policy-panel-body" },
       el("p", { class: "hint", text: "عرض سريع لعلاقة الأوامر بالرتب المسموحة. افتح أي أمر لتعديل السياسة من التفاصيل." }),
+      commandRegistrationPanel(),
       commandPolicyMatrix(),
     ));
     policyPanel.id = "policy-panel";

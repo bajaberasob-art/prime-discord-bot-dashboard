@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from command_registration import PRIME_SELECTIVE_COMMANDS, publish_command_groups
+from command_registration import PRIME_SELECTIVE_COMMANDS, publish_command_groups, command_registration_report
 
 
 class FakeCommand:
@@ -32,6 +32,9 @@ class FakeTree:
         self.remote = remote
         self.fetch_guilds = []
         self.fetch_count = 0
+
+    def get_commands(self):
+        return list(self.commands.values())
 
     def get_command(self, name):
         return self.commands.get(name)
@@ -91,6 +94,18 @@ class CommandRegistrationTests(unittest.IsolatedAsyncioTestCase):
             [FakeRemoteCommand(data) for data in remote],
         )
         return bot
+
+    async def test_registration_report_is_read_only(self):
+        bot = self.make_bot(
+            {"game": payload("game", "new"), "rank": payload("rank", "rank")},
+            [payload("game", "old"), payload("obsolete", "old")],
+        )
+        report = await command_registration_report(bot)
+        self.assertEqual(report["missing"], ["rank"])
+        self.assertEqual(report["changed"], ["game"])
+        self.assertEqual(report["remote_only"], ["obsolete"])
+        self.assertEqual(bot.http.global_upserts, [])
+        self.assertFalse(any(command.deleted for command in bot.tree.remote))
 
     async def test_only_changed_requested_groups_are_upserted(self):
         game = payload("game", "ألعاب PRIME", options=[{"name": "xo"}])

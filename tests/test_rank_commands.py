@@ -370,10 +370,11 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.generated), 1)
     async def test_rank_cooldown_shared_between_slash_and_arabic_prefix(self):
         await self.rank(self.interaction())
+        self.members[1].send = AsyncMock()
         message = SimpleNamespace(author=self.members[1], guild=self.guild, channel=self.channel, _state=None)
         await self.bot.get_command("لفل").callback(self.cog, SimpleNamespace(message=message), None)
         self.assertEqual(len(self.generated), 1)
-        self.assertIn("الانتظار", self.channel.send.call_args.args[0])
+        self.assertIn("الانتظار", self.members[1].send.call_args.args[0])
         self.clock += 8
         await self.rank(self.interaction())
         self.assertEqual(len(self.generated), 2)

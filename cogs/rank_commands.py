@@ -420,7 +420,7 @@ class RankCommands(commands.Cog):
             await send_interaction_message(
                 interaction, "تعذر تحميل المتصدرين الآن؛ حاول مجدداً لاحقاً.", ephemeral=True)
 
-    @app_commands.command(name="rank", description="عرض بطاقة PRIME ومستوى العضو")
+    @app_commands.command(name="rank", description="عرض بطاقة المستوى")
     @app_commands.guild_only()
     @app_commands.describe(member="العضو المطلوب، أو اتركه فارغاً لعرض بطاقتك")
     async def rank_slash(self, interaction: discord.Interaction, member: discord.Member | None = None):
@@ -452,7 +452,7 @@ class RankCommands(commands.Cog):
                 member = await commands.MemberConverter().convert(ctx, argument)
         await self.show_rank(ShortcutInteraction(ctx.message, self.rank_slash), member)
 
-    @app_commands.command(name="give_level", description="منح مستويات نصية لعضو")
+    @app_commands.command(name="give_level", description="منح مستويات نصية")
     @app_commands.guild_only()
     @app_commands.check(level_admin_check)
     @app_commands.describe(
@@ -501,7 +501,7 @@ class RankCommands(commands.Cog):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @app_commands.command(name="take_level", description="خصم مستويات نصية من عضو")
+    @app_commands.command(name="take_level", description="خصم مستويات نصية")
     @app_commands.guild_only()
     @app_commands.check(level_admin_check)
     @app_commands.describe(
@@ -542,7 +542,7 @@ class RankCommands(commands.Cog):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @app_commands.command(name="top", description="أعلى 10 أعضاء في مستويات PRIME النصية أو الصوتية")
+    @app_commands.command(name="top", description="أفضل 10 في النصي أو الصوتي")
     @app_commands.guild_only()
     @app_commands.choices(
         mode=[

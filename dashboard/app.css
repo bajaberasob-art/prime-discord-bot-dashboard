@@ -13000,3 +13000,10 @@ html.dashboard-theme-enabled .overview-pro-card {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Command response editor — scoped preview */
+.command-template-variables { display: flex; flex-wrap: wrap; gap: .4rem; }
+.command-response-preview { display: grid; gap: .65rem; padding: 1rem; border: 1px solid rgba(148,163,184,.28); border-radius: 12px; }
+.command-preview-bot { font-weight: 700; letter-spacing: .04em; color: #e46d76; }
+.command-preview-embed, .command-preview-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.command-preview-embed { border-inline-start: 3px solid #36ab83; background: rgba(148,163,184,.08); padding: .75rem; border-radius: 6px; }

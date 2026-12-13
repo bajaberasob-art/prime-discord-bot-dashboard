@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import logging
+import math
 import os
 import random
 import re
@@ -14,6 +15,8 @@ from typing import Any
 import discord
 import runtime_diagnostics
 import regex as safe_regex
+from command_response_service import CommandOutcome
+from cogs.command_meta import MASTER_COMMANDS_REGISTRY
 from discord import app_commands
 from discord.ext import commands
 
@@ -33,7 +36,7 @@ from database import (
     save_command_policy,
     save_shortcut,
 )
-from interaction_runtime import InteractionProxy, defer_if_needed
+from interaction_runtime import InteractionProxy, defer_if_needed, send_interaction_message
 from management_access import member_has_management_tier
 
 
@@ -315,11 +318,7 @@ class ShortcutInteractionResponse:
     async def send_message(self, content=None, **kwargs):
         self._done = True
         self.interaction._record_response(content, kwargs)
-        # Discord does not support ephemeral messages in a regular channel.
-        # Shortcut execution is a message-driven adapter, so discard this
-        # interaction-only flag instead of passing it to TextChannel.send().
-        kwargs.pop("ephemeral", None)
-        await self.interaction.channel.send(content, **kwargs)
+        return await self.interaction._deliver(content, **kwargs)
 
 
 class ShortcutFollowup:
@@ -328,8 +327,7 @@ class ShortcutFollowup:
 
     async def send(self, content=None, **kwargs):
         self.interaction._record_response(content, kwargs)
-        kwargs.pop("ephemeral", None)
-        return await self.interaction.channel.send(content, **kwargs)
+        return await self.interaction._deliver(content, **kwargs)
 
 
 class ShortcutInteraction:
@@ -344,19 +342,55 @@ class ShortcutInteraction:
         self.command = command
         self.client = message._state._get_client() if getattr(message, "_state", None) else None
         self.namespace = SimpleNamespace()
-        self.permissions = getattr(message.author, "guild_permissions", None)
-        if self.permissions is None:
-            permissions_for = getattr(message.channel, "permissions_for", None)
-            self.permissions = (
-                permissions_for(message.author)
-                if permissions_for is not None
-                else discord.Permissions.none()
-            )
+        permissions_for = getattr(message.channel, "permissions_for", None)
+        self.permissions = (
+            permissions_for(message.author) if permissions_for is not None
+            else getattr(message.author, "guild_permissions", discord.Permissions.none())
+        )
+        me = getattr(message.guild, "me", None)
+        self.app_permissions = (
+            permissions_for(me) if permissions_for is not None and me is not None
+            else getattr(me, "guild_permissions", discord.Permissions.none())
+        )
         self._shortcut_adapter = True
         self.response_error = False
+        self.command_outcome = None
+        self._private_reply = False
+        self._last_message = None
         self.response_messages: list[tuple[Any, dict[str, Any]]] = []
         self.response = ShortcutInteractionResponse(self)
         self.followup = ShortcutFollowup(self)
+
+    async def _deliver(self, content=None, **kwargs):
+        """A text shortcut cannot send an ephemeral Discord interaction reply."""
+        private = bool(kwargs.pop("ephemeral", False))
+        self._private_reply = private
+        kwargs.pop("wait", None)
+        kwargs.setdefault("allowed_mentions", discord.AllowedMentions.none())
+        if private:
+            try:
+                self._last_message = await self.user.send(content, **kwargs)
+            except (discord.Forbidden, discord.HTTPException):
+                # Never expose the private content to the public channel.
+                self._last_message = None
+                await self.channel.send(
+                    "تعذر إرسال الرد الخاص. فعّل الرسائل الخاصة أو استخدم أمر السلاش.",
+                    delete_after=7, allowed_mentions=discord.AllowedMentions.none(),
+                )
+        else:
+            self._last_message = await self.channel.send(content, **kwargs)
+        return self._last_message
+
+    async def original_response(self):
+        return self._last_message
+
+    async def edit_original_response(self, **kwargs):
+        if self._last_message is None:
+            return await self._deliver(ephemeral=self._private_reply, **kwargs)
+        return await self._last_message.edit(**kwargs)
+
+    def set_command_outcome(self, outcome: CommandOutcome):
+        self.command_outcome = outcome
 
     def _record_response(self, content: Any, kwargs: dict[str, Any]) -> None:
         self.response_messages.append((content, dict(kwargs)))
@@ -614,6 +648,17 @@ class Utilities(commands.Cog):
                 for alias in aliases
             ):
                 raise ValueError("aliases must contain up to 20 single words")
+        if aliases is not None:
+            controls = await get_command_policies(guild_id, refresh=True)
+            requested_keys = {_normalize_route_text(alias) for alias in aliases}
+            if "" in requested_keys:
+                raise ValueError("الاختصار فارغ بعد التطبيع")
+            for other_name, policy in controls.items():
+                if other_name == name:
+                    continue
+                collision = requested_keys & {_normalize_route_text(alias) for alias in policy.get("aliases", [])}
+                if collision:
+                    raise ValueError(f"الاختصار «{sorted(collision)[0]}» مرتبط بالأمر {other_name}")
         result = await save_command_policy(
             guild_id,
             name,
@@ -853,12 +898,12 @@ class Utilities(commands.Cog):
             return True
         member = ctx.author
         permissions = getattr(member, "guild_permissions", None)
-        if permissions and getattr(permissions, "administrator", False):
-            return True
         if not control["enabled"]:
             raise CommandIntercepted(
                 f"الأمر `{ctx.command.qualified_name}` معطّل في هذا السيرفر."
             )
+        if permissions and getattr(permissions, "administrator", False):
+            return True
         allowed_channels = {
             str(channel_id) for channel_id in control.get("allowed_channels", [])
         }
@@ -916,11 +961,11 @@ class Utilities(commands.Cog):
         if not control:
             return True
         permissions = getattr(interaction.user, "guild_permissions", None)
-        if permissions and getattr(permissions, "administrator", False):
-            return True
         reason = None
         if not control["enabled"]:
             reason = f"الأمر `/{interaction.command.qualified_name}` معطّل في هذا السيرفر."
+        elif permissions and getattr(permissions, "administrator", False):
+            return True
         else:
             allowed_channels = {
                 str(channel_id) for channel_id in control.get("allowed_channels", [])
@@ -949,7 +994,8 @@ class Utilities(commands.Cog):
         command_name = str(
             getattr(getattr(interaction, "command", None), "qualified_name", "")
         ).lower()
-        required_permission = BOT_ACTION_PERMISSIONS.get(command_name)
+        leaf_name = str(getattr(getattr(interaction, "command", None), "name", "")).lower()
+        required_permission = BOT_ACTION_PERMISSIONS.get(command_name) or BOT_ACTION_PERMISSIONS.get(leaf_name)
         guild = getattr(interaction, "guild", None)
         channel = getattr(interaction, "channel", None)
         me = getattr(guild, "me", None)
@@ -961,7 +1007,7 @@ class Utilities(commands.Cog):
             if permissions is not None and not getattr(permissions, required_permission, False):
                 return f"❌ البوت لا يملك صلاحية `{required_permission}` في هذه القناة."
 
-        if command_name not in TARGET_HIERARCHY_COMMANDS:
+        if command_name not in TARGET_HIERARCHY_COMMANDS and leaf_name not in TARGET_HIERARCHY_COMMANDS:
             return None
         namespace = getattr(interaction, "namespace", None)
         target = getattr(namespace, "member", None)
@@ -988,10 +1034,7 @@ class Utilities(commands.Cog):
     @staticmethod
     async def _send_policy_denial(interaction: discord.Interaction, reason: str) -> None:
         try:
-            if interaction.response.is_done():
-                await interaction.followup.send(reason, ephemeral=True)
-            else:
-                await interaction.response.send_message(reason, ephemeral=True)
+            await send_interaction_message(interaction, reason, ephemeral=True)
         except (discord.Forbidden, discord.HTTPException, discord.NotFound):
             LOGGER.error("[COMMAND_POLICY] تعذر إرسال رسالة الرفض", exc_info=True)
 
@@ -1219,11 +1262,6 @@ class Utilities(commands.Cog):
                 return True
             arguments = _route_arguments_after_prefix(source_variant, alias)
             succeeded = await self._execute_alias_command(message, command_name, arguments)
-            if succeeded:
-                await self._send_alias_confirmation(
-                    message, alias, command_name,
-                    details=arguments or "بدون وسائط إضافية",
-                )
             return True
 
         # 2) Saved dashboard shortcuts. Longest trigger wins; preserve arguments.
@@ -1266,13 +1304,6 @@ class Utilities(commands.Cog):
                 succeeded = await self._execute_alias_command(
                     message, command_name, arguments
                 )
-                if succeeded:
-                    await self._send_alias_confirmation(
-                        message,
-                        str(shortcut.get("trigger", trigger)),
-                        command_name,
-                        details=arguments or "بدون وسائط إضافية",
-                    )
                 return True
 
         # 3) If the raw message matches a responder, let Utilities.on_message
@@ -1352,11 +1383,6 @@ class Utilities(commands.Cog):
             succeeded = await self._execute_alias_command(
                 message, command_name, arguments
             )
-            if succeeded:
-                await self._send_alias_confirmation(
-                    message, alias, command_name,
-                    details=arguments or "بدون وسائط إضافية",
-                )
             return True
 
         # 5) Otherwise route a responder matched by the de-quoted prompt.
@@ -1375,16 +1401,18 @@ class Utilities(commands.Cog):
         content = str(message.content or "").strip()
         if not content or not getattr(message.channel, "send", None):
             return False
-        parts = content.split(maxsplit=1)
-        token = parts[0].lstrip("!/")
+        token = _normalize_route_text(content)
         if not token:
             return False
         guild_id = int(message.guild.id)
         if guild_id not in self.command_aliases:
             await self._load_command_controls(guild_id)
-        binding = self.command_aliases.get(guild_id, {}).get(_normalize_route_text(token))
-        if binding is None:
+        index = self.command_aliases.get(guild_id, {})
+        matched = _match_leading_key(token, index)
+        if matched is None:
             return False
+        alias_key, _ = matched
+        binding = index[alias_key]
         # Claim before the first execution await so the assistant listener cannot
         # run this same message through a natural-language route concurrently.
         if not self._claim_message_dispatch(message):
@@ -1418,20 +1446,12 @@ class Utilities(commands.Cog):
             )
             return True
 
-        arguments = parts[1] if len(parts) > 1 else ""
-        alias = parts[0].lstrip("!/")
+        arguments = _route_arguments_after_prefix(content, alias_key)
         succeeded = await self._execute_alias_command(
             message,
             command_name,
             arguments,
         )
-        if succeeded:
-            await self._send_alias_confirmation(
-                message,
-                alias,
-                command_name,
-                details=arguments.strip() or "بدون وسائط إضافية",
-            )
         return True
 
     @staticmethod
@@ -1484,15 +1504,11 @@ class Utilities(commands.Cog):
                 await callback(binding, interaction, **values)
             else:
                 await callback(interaction, **values)
-            if interaction.response_error:
-                await self._send_alias_error(
-                    message,
-                    requested,
-                    "⚠️ أبلغ الأمر عن تعذر تنفيذ العملية.",
-                    command=command,
-                )
-                return False
-            return True
+            # The callback owns its user-facing response. Do not send a
+            # second failure or success receipt after it has already replied.
+            if interaction.command_outcome is not None:
+                return interaction.command_outcome == CommandOutcome.SUCCESS
+            return not interaction.response_error
         except discord.Forbidden:
             LOGGER.exception("[COMMAND_ALIAS] Discord رفض تنفيذ /%s", requested)
             await self._send_alias_error(
@@ -1594,49 +1610,46 @@ class Utilities(commands.Cog):
         return False
 
     def _registered_command(self, requested: str):
-        """Find a loaded leaf command rather than maintaining a second registry."""
+        """Resolve exact callable leaves first; never guess between two actions."""
         normalized = str(requested or "").strip().lstrip("!/").casefold()
-        synonyms = {
-            "purge": "clear",
-            "mute": "timeout",
-            "unmute": "untimeout",
-            "lock": "lockdown",
-            "unlock": "lockdown",
-            "قفل": "lockdown",
-        }
-        wanted = {normalized, synonyms.get(normalized, normalized)}
+        synonyms = {"purge": "clear", "mute": "timeout", "unmute": "untimeout",
+                    "lock": "lockdown", "unlock": "lockdown", "قفل": "lockdown",
+                    "voice_mute": "vmute", "voice_unmute": "vunmute",
+                    "voice_move": "vmove", "voice_disconnect": "vkick"}
         tree = getattr(self.bot, "tree", None)
-        if tree is not None:
-            getter = getattr(tree, "get_command", None)
-            if getter is not None:
-                for name in wanted:
-                    try:
-                        command = getter(name)
-                    except (AttributeError, TypeError):
-                        command = None
-                    if command is not None:
-                        return command
-            walker = getattr(tree, "walk_commands", None)
-            if walker is not None:
-                try:
-                    candidates = list(walker())
-                except (AttributeError, TypeError):
-                    candidates = []
-                for command in candidates:
-                    names = {
-                        str(getattr(command, "name", "")).casefold(),
-                        str(getattr(command, "qualified_name", "")).casefold(),
-                    }
-                    if wanted.intersection(names):
-                        return command
-        for command in getattr(self.bot, "commands", []) or []:
-            names = {
+        getter = getattr(tree, "get_command", None)
+        walker = getattr(tree, "walk_commands", None)
+        candidates = list(walker()) if walker else []
+        def leaf(command):
+            return command is not None and not isinstance(command, app_commands.Group) and not (hasattr(command, "commands") and not callable(getattr(command, "callback", None)))
+        candidates = [command for command in candidates if leaf(command)]
+        prefixes = list(getattr(self.bot, "commands", []) or [])
+        def resolve(name):
+            exact = [command for command in candidates
+                     if str(getattr(command, "qualified_name", "")).casefold() == name]
+            if len(exact) == 1:
+                return exact[0]
+            direct = getter(name) if getter else None
+            if leaf(direct):
+                return direct
+            matches = [command for command in candidates
+                       if str(getattr(command, "name", "")).casefold() == name]
+            if matches:
+                return matches[0] if len(matches) == 1 else None
+            matches = [command for command in prefixes if leaf(command) and name in {
                 str(getattr(command, "name", "")).casefold(),
                 str(getattr(command, "qualified_name", "")).casefold(),
-            }
-            if wanted.intersection(names):
-                return command
-        return None
+                *(str(alias).casefold() for alias in getattr(command, "aliases", ()) or ()),
+            }]
+            return matches[0] if len(matches) == 1 else None
+        found = resolve(normalized)
+        if found is not None:
+            return found
+        # An ambiguous real leaf must not fall through to a different action.
+        if any(str(getattr(command, "name", "")).casefold() == normalized for command in candidates):
+            return None
+        fallback = synonyms.get(normalized)
+        return resolve(fallback) if fallback else None
 
     @staticmethod
     def _parameter_kind(parameter) -> str:
@@ -1665,10 +1678,26 @@ class Utilities(commands.Cog):
             required = bool(getattr(parameter, "required", False))
             kind = self._parameter_kind(parameter)
             remaining = tokens[index:]
+            if kind == "member" and position == 0:
+                reference = getattr(message, "reference", None)
+                replied = getattr(getattr(reference, "resolved", None), "author", None)
+                if replied is not None and (not remaining or (self._resolve_alias_member(message, remaining[0]) is None and not re.match(r"^(?:<@|\d+$)", remaining[0]))):
+                    # A reply can supply the first target without consuming a duration or reason.
+                    if getattr(replied, "guild", None) == message.guild:
+                        values[name] = replied
+                        continue
             if kind == "string":
-                value = " ".join(remaining).strip()
+                if name in {"members", "users", "targets"} and remaining:
+                    count = 0
+                    while count < len(remaining) and re.fullmatch(r"(?:<@!?\d+>|\d+)[,،]?", remaining[count]):
+                        count += 1
+                    if count:
+                        values[name] = " ".join(remaining[:count])
+                        index += count
+                        continue
+                value = " ".join(remaining).strip() if position == len(parameters) - 1 else (remaining[0] if remaining else "")
                 if value:
-                    values[name], index = value, len(tokens)
+                    values[name], index = value, (len(tokens) if position == len(parameters) - 1 else index + 1)
                 elif required:
                     return {}, self._alias_usage(command, requested)
                 continue
@@ -1709,6 +1738,23 @@ class Utilities(commands.Cog):
             values[name], index = entity, index + 1
         if index < len(tokens):
             return {}, self._alias_usage(command, requested)
+        for parameter in parameters:
+            name = getattr(parameter, "name", "")
+            if name not in values:
+                continue
+            value = values[name]
+            kind = self._parameter_kind(parameter)
+            minimum = getattr(parameter, "min_value", None)
+            maximum = getattr(parameter, "max_value", None)
+            measured = len(value) if kind == "string" else value if kind in {"integer", "number"} else None
+            if measured is not None and ((minimum is not None and measured < minimum) or (maximum is not None and measured > maximum)):
+                return {}, f"⚠️ قيمة `{name}` خارج النطاق المسموح."
+            choices = getattr(parameter, "choices", None) or []
+            if choices and value not in [choice.value for choice in choices]:
+                return {}, f"⚠️ قيمة `{name}` ليست ضمن الخيارات المسموحة."
+            channel_types = getattr(parameter, "channel_types", None) or []
+            if kind == "channel" and channel_types and getattr(value, "type", None) not in channel_types:
+                return {}, f"⚠️ نوع القناة غير مناسب لـ `{name}`."
         return values, None
 
     @staticmethod
@@ -1722,20 +1768,23 @@ class Utilities(commands.Cog):
 
     @staticmethod
     def _parse_numeric(value, name, kind):
-        match = re.fullmatch(
-            r"(\d+(?:\.\d+)?)(s|sec|m|min|h|d)?",
-            str(value).strip().casefold(),
-        )
+        match = re.fullmatch(r"([+-]?\d+(?:\.\d+)?)(s|sec|m|min|h|d)?", str(value).strip().casefold())
         if not match:
             return None
-        number = float(match.group(1))
-        unit = match.group(2)
+        raw, unit = match.groups()
+        if not unit and kind == "integer" and "." not in raw:
+            return int(raw)
+        number = float(raw)
+        if not math.isfinite(number):
+            return None
         if unit:
             multiplier = {"s": 1, "sec": 1, "m": 60, "min": 60, "h": 3600, "d": 86400}[unit]
             if name.casefold() in {"minutes", "minute", "duration"}:
                 number = number * multiplier / 60
             elif name.casefold() in {"seconds", "second", "slowmode"}:
                 number *= multiplier
+            else:
+                return None
         if kind == "integer":
             return int(number) if number.is_integer() else None
         return number
@@ -1760,17 +1809,15 @@ class Utilities(commands.Cog):
         for member in getattr(message, "mentions", []) or []:
             if query in {str(getattr(member, "mention", "")).casefold(), str(getattr(member, "id", "")).casefold()}:
                 return member
-        return next(
-            (
-                member for member in getattr(guild, "members", []) or []
-                if query in {
-                    str(getattr(member, "name", "")).casefold(),
-                    str(getattr(member, "display_name", "")).casefold(),
-                    str(getattr(member, "global_name", "")).casefold(),
-                }
-            ),
-            None,
-        )
+        matches = [
+            member for member in getattr(guild, "members", []) or []
+            if query in {
+                str(getattr(member, "name", "")).casefold(),
+                str(getattr(member, "display_name", "")).casefold(),
+                str(getattr(member, "global_name", "")).casefold(),
+            }
+        ]
+        return matches[0] if len(matches) == 1 else None
 
     @staticmethod
     def _resolve_alias_role(message, value):
@@ -2070,10 +2117,21 @@ class Utilities(commands.Cog):
 
     async def _dispatch_shortcut(self, message: discord.Message) -> bool:
         trigger = _normalize_route_text(message.content)
-        for shortcut in self.shortcuts.get(int(message.guild.id), []):
+        candidates = sorted(
+            self.shortcuts.get(int(message.guild.id), []),
+            key=lambda item: len(_normalize_route_text(item.get("trigger", ""))),
+            reverse=True,
+        )
+        for shortcut in candidates:
             if not shortcut.get("enabled", True):
                 continue
-            if _normalize_route_text(shortcut.get("trigger", "")) != trigger:
+            key = _normalize_route_text(shortcut.get("trigger", ""))
+            if not key or not (
+                trigger == key or (
+                    shortcut.get("target_type") == "command"
+                    and trigger.startswith(key + " ")
+                )
+            ):
                 continue
             if not self._claim_message_dispatch(message):
                 return True
@@ -2087,17 +2145,12 @@ class Utilities(commands.Cog):
             if shortcut["target_type"] == "help":
                 await self._send_command_help(message, shortcut["target"])
                 return True
-            succeeded = await self._dispatch_command_shortcut(message, shortcut["target"])
-            if succeeded:
-                command_target = str(shortcut.get("target", "")).strip().lstrip("!/").strip()
-                await self._send_alias_confirmation(
-                    message,
-                    str(shortcut.get("trigger", "")),
-                    command_target,
-                    details="تم تنفيذ الاختصار بنجاح",
-                )
+            arguments = _route_arguments_after_prefix(str(message.content or "").strip(), key)
+            await self._execute_alias_command(message, shortcut["target"], arguments)
             # A matched shortcut consumes the message even if its target reports
             # an error; do not route the same trigger into an auto-response or AI.
+            return True
+        if await self._dispatch_factory_alias(message):
             return True
         command = self._text_command_for_trigger(trigger)
         if command is None:
@@ -2114,6 +2167,50 @@ class Utilities(commands.Cog):
             await self._send_command_help(message, target)
             return True
         return await self._dispatch_command_shortcut(message, target)
+
+    async def _dispatch_factory_alias(self, message):
+        """Built-in aliases work with the configured prefix, not ordinary chat.
+
+        Saved aliases and native prefix commands retain their existing priority.
+        Never advertise or execute an alias whose target is not loaded.
+        """
+        content = str(message.content or "").strip()
+        if not content:
+            return False
+        settings = await get_guild_settings(message.guild.id)
+        prefix = str(settings.get("settings", {}).get("prefix") or "!").strip()
+        if not prefix or not content.startswith(prefix):
+            return False
+        source = content[len(prefix):].strip()
+        normalized = _normalize_route_text(source)
+        if not normalized:
+            return False
+        routes = {}
+        conflicts = set()
+        for key, metadata in MASTER_COMMANDS_REGISTRY.items():
+            command = self._registered_command(key)
+            if command is None or not callable(getattr(command, "callback", None)):
+                continue
+            target = str(getattr(command, "qualified_name", "") or key)
+            # Do not invent a fallback for disabled or missing native features.
+            for alias in metadata.get("default_aliases", ()):
+                normalized_alias = _normalize_route_text(alias)
+                if not normalized_alias:
+                    continue
+                if normalized_alias in routes and routes[normalized_alias] != target:
+                    conflicts.add(normalized_alias)
+                else:
+                    routes[normalized_alias] = target
+        for alias in conflicts:
+            routes.pop(alias, None)
+        match = _match_leading_key(normalized, routes)
+        if match is None:
+            return False
+        key, _ = match
+        if not self._claim_message_dispatch(message):
+            return True
+        await self._execute_alias_command(message, routes[key], _route_arguments_after_prefix(source, key))
+        return True
 
     def _text_command_for_trigger(self, trigger: str):
         """Resolve a bare chat keyword to a loaded Slash/Prefix command."""

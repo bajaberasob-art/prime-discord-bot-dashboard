@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import discord
+from command_response_service import CommandOutcome, response_presentation, set_command_outcome, safe_response_mentions
 from discord import app_commands
 from discord.ext import commands, tasks
 
@@ -93,23 +94,29 @@ class ToolsChannelsCog(commands.Cog):
         *, category: str = "log_member", color: int = 0x5865F2,
         fields: list[tuple[str, str, bool]] | None = None, ephemeral: bool = False,
         view: discord.ui.View | None = None, image_url: str | None = None,
+        failed: bool = False, audit_text: str | None = None,
     ):
-        policy = await self._policy(interaction.guild.id, name)
-        values = {"user": getattr(interaction.user, "mention", ""), "guild": interaction.guild.name}
+        original_text = text
+        set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
         try:
-            text = str(policy.get("response_template") or "").format_map({**values, "text": text}) if policy.get("response_template") else text
-        except (KeyError, ValueError, IndexError):
-            pass
+            policy = await self._policy(interaction.guild.id, name)
+        except Exception:
+            logger.exception("Unable to load response policy for %s", name)
+            policy = {}
+        values = {"user": getattr(interaction.user, "mention", ""), "guild": interaction.guild.name}
+        plan = response_presentation(policy, title, text, values=values, failed=failed,
+                                     ephemeral=ephemeral, fields=fields or (), has_media=bool(image_url or view), command_key=name)
+        text = plan["description"]
         embed = discord.Embed(title=title, description=_safe(text, 4000), color=color, timestamp=discord.utils.utcnow())
         if image_url:
             embed.set_image(url=str(image_url))
         for field_name, value, inline in fields or []:
             embed.add_field(name=_safe(field_name, 256), value=_safe(value, 1024), inline=inline)
-        payload: dict[str, Any] = {"content": f"**{title}**\n{text}" if policy.get("response_style") == "compact" else None}
+        payload: dict[str, Any] = {"content": plan["content"] if plan["compact"] else None}
         if payload["content"] is None:
             payload.pop("content")
             payload["embed"] = embed
-        payload["ephemeral"] = ephemeral or policy.get("response_style") == "silent"
+        payload["ephemeral"] = plan["ephemeral"]
         message = None
         try:
             # discord.py rejects an explicitly supplied `view=None`. Only
@@ -132,7 +139,7 @@ class ToolsChannelsCog(commands.Cog):
                     message = await interaction.original_response()
         except (discord.Forbidden, discord.HTTPException, discord.NotFound, discord.InteractionResponded):
             logger.warning("Could not respond to /%s", name, exc_info=True)
-        delay = int(policy.get("auto_delete_seconds") or 0)
+        delay = plan["auto_delete_seconds"]
         if message is not None and delay > 0 and not payload.get("ephemeral"):
             async def remove() -> None:
                 await asyncio.sleep(delay)
@@ -156,18 +163,18 @@ class ToolsChannelsCog(commands.Cog):
                     interaction.guild,
                     category,
                     title,
-                    text,
+                    audit_text if audit_text is not None else original_text,
                     author=interaction.user,
                     fields=audit_fields,
                     color=color,
                     event_type="command_action",
                 )
-            except (discord.Forbidden, discord.HTTPException):
-                logger.debug("Audit route unavailable for %s", name, exc_info=True)
+            except Exception:
+                logger.exception("Audit route unavailable for %s", name)
         return message
 
     async def _error(self, interaction: discord.Interaction, name: str, text: str):
-        return await self._reply(interaction, name, "تعذر تنفيذ الأمر", text, category="log_violations", color=0xEF4444, ephemeral=True)
+        return await self._reply(interaction, name, "تعذر تنفيذ الأمر", text, category="log_violations", color=0xEF4444, ephemeral=True, failed=True)
 
     @tasks.loop(seconds=30)
     async def reminder_watcher(self):
@@ -242,28 +249,28 @@ class ToolsChannelsCog(commands.Cog):
             return await self._error(interaction, "banner", "هذا العضو لا يملك بانراً.")
         return await self._reply(interaction, "banner", "🖼️ بانر العضو", str(user.banner.url), fields=[("الرابط", str(user.banner.url), False)], image_url=str(user.banner.url))
 
-    @app_commands.command(name="userinfo", description="عرض معلومات العضو")
+    @app_commands.command(name="userinfo", description="معلومات العضو")
     @app_commands.check(tools_policy_check)
     async def userinfo(self, interaction: discord.Interaction, member: discord.Member | None = None):
         user = member or interaction.user
         roles = ", ".join(r.mention for r in user.roles if not r.is_default()) or "لا توجد"
         return await self._reply(interaction, "userinfo", f"👤 معلومات {user.display_name}", user.mention, fields=[("المعرف", str(user.id), True), ("الحساب", f"<t:{int(user.created_at.timestamp())}:F>", True), ("انضم", f"<t:{int(user.joined_at.timestamp())}:F>" if user.joined_at else "غير معروف", True), ("الرتب", roles, False)])
 
-    @app_commands.command(name="serverinfo", description="عرض معلومات السيرفر")
+    @app_commands.command(name="serverinfo", description="معلومات السيرفر")
     @app_commands.check(tools_policy_check)
     async def serverinfo(self, interaction: discord.Interaction):
         guild = interaction.guild
         return await self._reply(interaction, "serverinfo", f"🏰 {guild.name}", guild.description or "بدون وصف", category="log_server", fields=[("المعرف", str(guild.id), True), ("الأعضاء", str(guild.member_count or len(guild.members)), True), ("القنوات", str(len(guild.channels)), True), ("المالك", f"<@{guild.owner_id}>", True), ("الإنشاء", f"<t:{int(guild.created_at.timestamp())}:F>", False)])
 
-    @app_commands.command(name="roleinfo", description="عرض معلومات رتبة")
+    @app_commands.command(name="roleinfo", description="معلومات الرتبة")
     @app_commands.check(tools_policy_check)
     async def roleinfo(self, interaction: discord.Interaction, role: discord.Role):
         return await self._reply(interaction, "roleinfo", f"🎭 {role.name}", role.mention, category="log_roles", fields=[("المعرف", str(role.id), True), ("الأعضاء", str(len(role.members)), True), ("اللون", str(role.color), True), ("الموضع", str(role.position), True)])
 
-    @app_commands.command(name="ping", description="قياس زمن استجابة البوت")
+    @app_commands.command(name="ping", description="سرعة استجابة البوت")
     @app_commands.check(tools_policy_check)
     async def ping(self, interaction: discord.Interaction):
-        return await self._reply(interaction, "ping", "🏓 Pong", f"`{round(self.bot.latency * 1000)}ms`", category="log_server")
+        return await self._reply(interaction, "ping", "سرعة الاستجابة", f"**{round(self.bot.latency * 1000)} ms**", category="log_server")
 
     @app_commands.command(name="serverheader", description="عرض صور السيرفر")
     @app_commands.check(tools_policy_check)
@@ -298,14 +305,14 @@ class ToolsChannelsCog(commands.Cog):
         names = [g.name for g in self.bot.guilds if g.get_member(member.id)]
         return await self._reply(interaction, "mutual", "🤝 السيرفرات المشتركة", "\n".join(names)[:3900] or "لا توجد سيرفرات مشتركة.")
 
-    @app_commands.command(name="whois", description="تحليل أمان عضو")
+    @app_commands.command(name="whois", description="فحص حساب عضو")
     @app_commands.check(tools_policy_check)
     async def whois(self, interaction: discord.Interaction, member: discord.Member | None = None):
         target = member or interaction.user
         flags = ["Bot" if target.bot else "User", "Timeout" if getattr(target, "communication_disabled_until", None) else "Active"]
         return await self._reply(interaction, "whois", f"🔎 Whois {target}", " • ".join(flags), fields=[("الحساب", f"<t:{int(target.created_at.timestamp())}:R>", True), ("أعلى رتبة", target.top_role.mention, True), ("صلاحيات إدارية", "نعم" if target.guild_permissions.administrator else "لا", True)])
 
-    @app_commands.command(name="channelinfo", description="عرض معلومات قناة")
+    @app_commands.command(name="channelinfo", description="معلومات القناة")
     @app_commands.check(tools_policy_check)
     async def channelinfo(self, interaction: discord.Interaction, channel: discord.abc.GuildChannel | None = None):
         ch = channel or interaction.channel
@@ -318,22 +325,24 @@ class ToolsChannelsCog(commands.Cog):
 
     @app_commands.command(name="snipe", description="عرض آخر رسالة محذوفة")
     @app_commands.check(tools_policy_check)
+    @app_commands.checks.has_permissions(manage_messages=True)
     async def snipe(self, interaction: discord.Interaction):
         item = LAST_DELETED_MESSAGE.get(interaction.channel.id)
         if not item:
-            return await self._reply(interaction, "snipe", "🕵️ آخر رسالة محذوفة", "لا توجد رسالة محفوظة.", category="log_message")
+            return await self._reply(interaction, "snipe", "🕵️ آخر رسالة محذوفة", "لا توجد رسالة محفوظة.", category="log_message", ephemeral=True)
         attachments = "\n".join(item.get("attachments") or [])
         text = f"{item['author'].mention}: {_safe(item['content'], 1600)}\n<t:{int(item['timestamp'].timestamp())}:R>"
         if attachments:
             text += f"\nالمرفقات:\n{_safe(attachments, 900)}"
-        return await self._reply(interaction, "snipe", "🕵️ آخر رسالة محذوفة", text, category="log_message")
+        return await self._reply(interaction, "snipe", "🕵️ آخر رسالة محذوفة", text, category="log_message", ephemeral=True)
 
     @app_commands.command(name="editsnipe", description="عرض آخر تعديل")
     @app_commands.check(tools_policy_check)
+    @app_commands.checks.has_permissions(manage_messages=True)
     async def editsnipe(self, interaction: discord.Interaction):
         item = LAST_EDITED_MESSAGE.get(interaction.channel.id)
         text = f"{item['author'].mention}\nقبل: {_safe(item['before'], 900)}\nبعد: {_safe(item['after'], 900)}" if item else "لا يوجد تعديل محفوظ."
-        return await self._reply(interaction, "editsnipe", "✏️ آخر تعديل", text, category="log_message")
+        return await self._reply(interaction, "editsnipe", "✏️ آخر تعديل", text, category="log_message", ephemeral=True)
 
     @app_commands.command(name="firstmsg", description="عرض أول رسالة في القناة")
     @app_commands.check(tools_policy_check)
@@ -353,7 +362,7 @@ class ToolsChannelsCog(commands.Cog):
                 raise discord.HTTPException(response, f"download failed: {response.status}")
             return await response.read()
 
-    @app_commands.command(name="steal_emoji", description="نسخ إيموجي إلى السيرفر")
+    @app_commands.command(name="steal_emoji", description="نسخ إيموجي")
     @app_commands.check(tools_policy_check)
     @app_commands.checks.has_permissions(manage_emojis=True)
     async def steal_emoji(self, interaction: discord.Interaction, emoji: str, name: str | None = None):
@@ -376,7 +385,7 @@ class ToolsChannelsCog(commands.Cog):
         ext = "gif" if emoji.startswith("<a:") else "png"
         return await self._reply(interaction, "enlarge_emoji", "🔍 الإيموجي", f"https://cdn.discordapp.com/emojis/{match.group(2)}.{ext}?size=2048")
 
-    @app_commands.command(name="remind", description="إنشاء تذكير دائم")
+    @app_commands.command(name="remind", description="ضبط تذكير")
     @app_commands.check(tools_policy_check)
     async def remind(self, interaction: discord.Interaction, delay: str, text: str):
         delta = _duration(delay)
@@ -430,14 +439,38 @@ class ToolsChannelsCog(commands.Cog):
         match = re.search(r"/channels/(\d+)/(\d+)/(\d+)", url)
         if not match or int(match.group(1)) != interaction.guild.id:
             return await self._error(interaction, "quote", "أرسل رابط رسالة من هذا السيرفر.")
-        channel = interaction.guild.get_channel(int(match.group(2)))
+        channel_id = int(match.group(2))
+        channel = interaction.guild.get_channel(channel_id)
+        if channel is None:
+            getter = getattr(interaction.guild, "get_thread", None)
+            channel = getter(channel_id) if getter else None
+        if not await self._may_read_quote_source(interaction.user, channel):
+            return await self._error(interaction, "quote", "لا تملك صلاحية قراءة هذه القناة.")
         try:
             msg = await channel.fetch_message(int(match.group(3)))
         except (AttributeError, discord.Forbidden, discord.NotFound, discord.HTTPException):
             return await self._error(interaction, "quote", "تعذر جلب الرسالة.")
-        return await self._reply(interaction, "quote", "💬 اقتباس", f"{msg.author.mention}: {_safe(msg.content, 1800)}\n[الرسالة]({msg.jump_url})", category="log_message")
+        # Cross-channel quotes stay private so readers of the destination
+        # cannot see content from a restricted source.
+        return await self._reply(interaction, "quote", "💬 اقتباس", f"{msg.author.mention}: {_safe(msg.content, 1800)}\n[الرسالة]({msg.jump_url})", category="log_message", ephemeral=channel_id != interaction.channel_id, audit_text=f"اقتباس رسالة من القناة {channel_id}.")
 
-    @app_commands.command(name="timestamp", description="تحويل وقت إلى Discord Timestamp")
+    @staticmethod
+    async def _may_read_quote_source(actor, channel) -> bool:
+        if channel is None or not hasattr(channel, "fetch_message"):
+            return False
+        try:
+            permissions = channel.permissions_for(actor)
+            if not permissions.view_channel or not permissions.read_message_history:
+                return False
+            if isinstance(channel, discord.Thread) and channel.is_private() and not permissions.manage_threads:
+                # Thread visibility also depends on membership, not only
+                # permissions inherited from its parent.
+                await channel.fetch_member(actor.id)
+            return True
+        except (AttributeError, TypeError, discord.HTTPException):
+            return False
+
+    @app_commands.command(name="timestamp", description="تحويل الوقت")
     @app_commands.check(tools_policy_check)
     async def timestamp(self, interaction: discord.Interaction, value: str):
         try:
@@ -451,7 +484,7 @@ class ToolsChannelsCog(commands.Cog):
                 return await self._error(interaction, "timestamp", "استخدم ISO-8601 أو Unix timestamp.")
         return await self._reply(interaction, "timestamp", "🕒 Discord Timestamp", f"`<t:{int(instant.timestamp())}:F>`\n<t:{int(instant.timestamp())}:R>")
 
-    @app_commands.command(name="steal_sticker", description="نسخ ملصق من رابط")
+    @app_commands.command(name="steal_sticker", description="نسخ ملصق")
     @app_commands.check(tools_policy_check)
     @app_commands.checks.has_permissions(manage_emojis=True)
     async def steal_sticker(self, interaction: discord.Interaction, url: str, name: str):
