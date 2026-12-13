@@ -234,8 +234,19 @@ def parse_named_intent(prompt: str, members, *, reply_id=None, aliases="") -> Lo
     words = prefix.split()
     if len(words) > 12:
         return baseline
+    # Validate possible target positions before scanning the guild member cache.
+    # General chat and knowledge questions therefore never scan thousands of names.
     candidates = {}
-    spans = {" ".join(words[i:j]) for i in range(len(words)) for j in range(i+1, min(len(words), i+4)+1)}
+    spans = set()
+    sentinel = "<@123456789012345678>"
+    for i in range(len(words)):
+        for j in range(i+1, min(len(words), i+4)+1):
+            hypothetical = " ".join(words[:i] + [sentinel] + words[j:]) + sep + reason
+            parsed = parse_taught_intent(hypothetical, addressed=True, aliases=aliases)
+            if parsed.command in {"timeout", "untimeout", "warn", "kick", "ban", "jail", "unjail", "vmute", "vunmute", "vkick", "deafen", "undeafen"} and parsed.status in {"ready", "clarify"}:
+                spans.add(" ".join(words[i:j]))
+    if not spans:
+        return baseline
     for member in members:
         if not re.fullmatch(_ID, str(member.id)):
             continue
@@ -265,15 +276,18 @@ def parse_named_intent(prompt: str, members, *, reply_id=None, aliases="") -> Lo
 
 
 def parse_composite(prompt: str, *, addressed: bool):
-    """Bounded first composite: lock current channel, then clear N messages."""
+    """Bounded channel-only composites; no arbitrary action chaining."""
     if not addressed or not re.search(r"\s+ثم\s+", prompt):
         return None
     parts = re.split(r"\s+ثم\s+", prompt)
     if len(parts) != 2 or len(prompt) > 300:
         return ()
     plans = tuple(parse_local_intent(part, addressed=True) for part in parts)
-    if (all(plan.status == "ready" for plan in plans)
-            and plans[0].command == "lockdown" and plans[0].arguments == "true"
-            and plans[1].command == "clear"):
+    if not all(plan.status == "ready" for plan in plans):
+        return ()
+    first, second = plans
+    if ((first.command == "lockdown" and first.arguments == "true" and second.command in {"clear", "slowmode"})
+            or (first.command == "slowmode" and second.command == "lockdown" and second.arguments == "false")
+            or (first.command == "clear" and second.command == "lockdown" and second.arguments == "false")):
         return plans
     return ()
