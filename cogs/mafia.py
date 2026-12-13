@@ -249,7 +249,7 @@ class MafiaSetupView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if int(interaction.user.id) != self.game.host_id:
-            await interaction.response.send_message("إعدادات المباراة متاحة للمضيف فقط.", ephemeral=True)
+            await interaction.response.send_message("الإعدادات للمضيف فقط.", ephemeral=True)
             return False
         return True
 
@@ -349,7 +349,7 @@ class LastWillModal(discord.ui.Modal, title="وصية الموت • Last Will")
             await interaction.response.send_message("لا يمكن تعديل الوصية بعد الموت.", ephemeral=True)
             return
         player.will = str(self.will.value).strip()
-        await interaction.response.send_message("تم حفظ وصيتك بسرية.", ephemeral=True)
+        await interaction.response.send_message("حُفظت وصيتك سراً.", ephemeral=True)
 
 
 class MafiaActionView(discord.ui.View):
@@ -877,7 +877,7 @@ class Mafia(commands.Cog):
                 if self.games.get(int(guild_id)) is game:
                     self.games.pop(int(guild_id), None)
 
-    @app_commands.command(name="mafia", description="ابدأ المافيا الملكية")
+    @app_commands.command(name="mafia", description="لعبة المافيا")
     @app_commands.guild_only()
     async def mafia(self, interaction: discord.Interaction) -> None:
         await self.launch_arcade(interaction)
