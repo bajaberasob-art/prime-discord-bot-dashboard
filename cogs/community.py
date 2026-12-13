@@ -33,6 +33,7 @@ from database import (
     get_ticket_options,
     replace_ticket_options,
     get_ticket_dropdown_config,
+    get_published_ticket_dropdown_configs,
     get_ticket_dropdown_categories,
     save_ticket_config,
     get_active_ticket_for_user_category,
@@ -2881,20 +2882,19 @@ class Community(commands.Cog):
         )
 
 
-async def setup(bot: commands.Bot):
-    bot.add_view(SuggestionActionView())
-    bot.add_view(TicketControlView())
-    bot.add_view(StreamlinedTicketControlsView())
+async def restore_ticket_panel_views(bot: commands.Bot):
+    """Register by persisted message ID, even before the gateway is connected."""
     legacy_panels = await get_ticket_panels()
     legacy_by_message = {
         (int(panel["guild_id"]), int(panel["message_id"])): panel["categories"]
         for panel in legacy_panels
-        if panel.get("message_id") is not None
+        if panel.get("message_id")
     }
     for config in await get_ticket_configs():
-        channel = bot.get_channel(config["channel_id"]) if config.get("channel_id") else None
-        if channel is None or not config.get("message_id"):
+        if not config.get("channel_id") or not config.get("message_id"):
             continue
+        if (int(config["guild_id"]), int(config["message_id"])) in legacy_by_message:
+            continue  # The message-specific panel snapshot is authoritative.
         options = await get_ticket_options(config["guild_id"])
         if options:
             option_categories = [
@@ -2928,32 +2928,41 @@ async def setup(bot: commands.Bot):
                 message_id=config["message_id"],
             )
     for panel in legacy_panels:
-        if panel.get("message_id") is not None and bot.get_channel(panel["channel_id"]):
-            bot.add_view(
-                TicketPanelView(panel["categories"]),
-                message_id=panel["message_id"],
-            )
-    # Restore dashboard-owned static-custom-id dropdowns after every restart.
-    for guild in getattr(bot, "guilds", ()) or ():
+        if not panel.get("message_id") or not panel.get("channel_id"):
+            continue
         try:
-            config = await get_ticket_dropdown_config(guild.id)
-            if not config or not config.get("channel_id") or not config.get("message_id"):
-                continue
-            channel = bot.get_channel(int(config["channel_id"]))
-            if channel is None:
-                continue
-            categories = await get_ticket_dropdown_categories(guild.id)
-            if categories:
+            # Old rows acquired the dropdown mode through a migration even
+            # when they originally used buttons. Preserve both custom-ID
+            # families for those rows; current dropdowns use their saved options.
+            if panel.get("mode") != "buttons":
                 bot.add_view(
-                    PersistentDropdownTicketView(categories, guild.id),
-                    message_id=int(config["message_id"]),
+                    TicketSelectView(panel["categories"], panel["guild_id"]),
+                    message_id=int(panel["message_id"]),
                 )
-        except (TypeError, ValueError, discord.HTTPException):
-            logger.warning(
-                "Unable to restore dashboard ticket dropdown for guild %s",
-                getattr(guild, "id", "unknown"),
-                exc_info=True,
+            if panel.get("mode") == "buttons" or int(panel.get("version") or 1) == 1:
+                bot.add_view(
+                    TicketPanelView(panel["categories"][:25]),
+                    message_id=int(panel["message_id"]),
+                )
+        except Exception:
+            logger.exception("Unable to restore ticket panel message %s", panel.get("message_id"))
+    for config in await get_published_ticket_dropdown_configs():
+        try:
+            guild_id = int(config["guild_id"])
+            categories = await get_ticket_dropdown_categories(guild_id)
+            bot.add_view(
+                PersistentDropdownTicketView(categories, guild_id),
+                message_id=int(config["message_id"]),
             )
+        except Exception:
+            logger.exception("Unable to restore dashboard ticket dropdown for guild %s", config.get("guild_id"))
+
+
+async def setup(bot: commands.Bot):
+    bot.add_view(SuggestionActionView())
+    bot.add_view(TicketControlView())
+    bot.add_view(StreamlinedTicketControlsView())
+    await restore_ticket_panel_views(bot)
     community = Community(bot)
     await bot.add_cog(community)
     logger.info(
