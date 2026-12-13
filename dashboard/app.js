@@ -5897,25 +5897,37 @@
       }
     });
   }
+  function operationsActivityList() {
+    const actions = (state.actions || []).slice(0, 8);
+    return el("div", { class: "overview-activity pc3-operations-activity" }, ...(actions.length ?
+      actions.map(action => el("div", { class: "activity-row" },
+        el("span", { class: "activity-dot" }),
+        el("div", {}, el("strong", { text: action.action || action.action_type || "إجراء" }), el("small", { text: action.reason || "تم تسجيل الإجراء" })),
+      )) : [el("div", { class: "empty-row", text: "لا توجد إجراءات مسجلة لهذا السيرفر" })]));
+  }
+  function refreshLiveActionPanels() {
+    // Only read-only regions are replaced. Live events must never remount
+    // an editor, discard its input, or close a service workspace.
+    const stream = $(".overview-stream-card");
+    if (state.activeView === "overview" && stream) stream.replaceWith(overviewActivityStream());
+    const activity = $(".pc3-operations-activity");
+    if (["moderation", "community", "system"].includes(state.activeView) && activity) activity.replaceWith(operationsActivityList());
+  }
   function operationsView(view) {
     const counts = state.stats?.counts || {};
     const labels = {
-      moderation: ["المراقبة", "أحدث الإنذارات وإجراءات الإدارة", counts.infractions || 0, "infractions"],
+      moderation: ["المراقبة", "أحدث الإنذارات وإجراءات الإدارة", counts.infractions ?? "—", "controlCenter"],
       economy: ["الاقتصاد", "الحسابات المسجلة في الخزينة", counts.economy_accounts || 0, "economy"],
-      community: ["المجتمع", "التذاكر المفتوحة والأرشيف", counts.tickets_active || 0, "tickets"],
+      community: ["المجتمع", "التذاكر المفتوحة والأرشيف", counts.tickets_active ?? "—", "tickets"],
       ai: ["الذكاء الاصطناعي", "أدوات الذكاء متاحة من أوامر Discord", counts.commands_enabled || 0, "commands"],
       system: ["النظام", "حالة الاتصالات والقياسات الحية", state.online ? "ONLINE" : "OFFLINE", "overview"],
     };
     const [title, description, value, target] = labels[view];
-    const actions = (state.actions || []).slice(0, 8);
-    const actionList = actions.length
-      ? actions.map((action) => el(
-          "div",
-          { class: "activity-row" },
-          el("span", { class: "activity-dot" }),
-          el("div", {}, el("strong", { text: action.action || "إجراء" }), el("small", { text: action.reason || "تم تسجيل الإجراء" })),
-        ))
-      : [el("div", { class: "empty-row", text: "لا توجد إجراءات مسجلة لهذا السيرفر" })];
+    const links = {
+      moderation: [["controlCenter", "إدارة الأعضاء والعقوبات"], ["security", "الحماية والاستثناءات"], ["commands", "صلاحيات الأوامر"]],
+      community: [["tickets", "مركز التذاكر"], ["applications", "طلبات الخدمات"], ["onboarding", "الترحيب والأدوار"], ["tempVoice", "الرومات المؤقتة"]],
+      system: [["analytics", "مسارات السجلات"], ["backup", "النسخ والاستعادة"], ["settings", "إعدادات النظام"]],
+    }[view] || [];
     return el(
       "section",
       { class: "operations-view" },
@@ -5924,15 +5936,19 @@
         "div",
         { class: "overview-metrics" },
         overviewMetric("القيمة الحالية", value, "من الحالة الحية", "blue", target),
-        overviewMetric("التذاكر المفتوحة", counts.tickets_active || 0, "Help Desk", "purple", "tickets"),
-        overviewMetric("الحوادث والمخالفات", counts.infractions || 0, "سجل الإجراءات", "red", "security"),
-        overviewMetric("الأتمتة النشطة", counts.auto_responses || 0, "ردود تلقائية", "green", "commands"),
+        overviewMetric("التذاكر المفتوحة", counts.tickets_active ?? "—", "Help Desk", "purple", "tickets"),
+        overviewMetric("الحوادث والمخالفات", counts.infractions ?? "—", "سجل الإجراءات", "red", "security"),
+        overviewMetric("الأتمتة النشطة", counts.auto_responses ?? "—", "ردود تلقائية", "green", "commands"),
+      ),
+      el("section", { class: "pc3-quick-access" },
+        el("header", { class: "pc3-section-heading" }, el("div", {}, el("h2", { text: "إدارة مباشرة" }), el("p", { text: "اختر المهمة التي تريد تنفيذها." }))),
+        el("div", { class: "pc3-quick-grid" }, ...links.map(([target, title]) => el("button", { type: "button", class: "pc3-quick-card", onClick: () => navigateView(target) }, navGlyph(target, viewLabels[target].icon), el("strong", { text: title }), el("span", { class: "pc3-quick-arrow", text: "‹", "aria-hidden": "true" })))),
       ),
       el(
         "section",
         { class: "overview-panel" },
         el("div", { class: "panel-heading" }, el("div", { class: "eyebrow", text: "ACTION STREAM" }), el("h2", { text: "آخر الإجراءات" })),
-        el("div", { class: "overview-activity" }, ...actionList),
+        operationsActivityList(),
       ),
     );
   }
@@ -6644,6 +6660,13 @@
   // Keep live forms mounted when switching sections. This avoids losing
   // unsaved input values and preserves existing API and validation handlers.
   const pc3SectionSelection = new Map();
+  function workspaceSummary(label, value, detail = "") {
+    return el("article", { class: "pc3-summary-card" },
+      el("small", { text: label }),
+      el("strong", { text: value == null ? "—" : String(value) }),
+      detail ? el("span", { text: detail }) : null,
+    );
+  }
   function workspaceSections(namespace, sections) {
     const key = String(state.guild?.id || "") + ":" + namespace;
     let active = pc3SectionSelection.get(key) || sections[0][0];
@@ -7824,10 +7847,17 @@
     roleSelect.classList.add("clan-application-role");
     return el("section", { id: "view-clan", class: "clan-ops-view" },
       el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / CLAN OPS` }), el("h1", { text: "الكلان والتنافس" }), el("p", { text: "راجع طلبات الانضمام، أدر التشكيلات، وسجل تاريخ السكريمات من مركز واحد." })),
-      card("طلبات الانضمام", el("div", { class: "clan-panel" }, el("label", { class: "clan-role-picker" }, el("span", { text: "رتبة القبول" }), roleSelect), applications)),
-      card("منشئ التشكيلات", rosterForm, rosterList),
-      card("نشر التشكيلة", publishForm),
-      card("سجل السكريمات", scrimForm, scrims),
+      el("div", { class: "pc3-summary-grid" },
+        workspaceSummary("طلبات الانضمام", state.clanOps.applications.length),
+        workspaceSummary("لاعبو التشكيلات", state.clanOps.roster.length),
+        workspaceSummary("نتائج السكريمات", state.clanOps.scrims.length),
+      ),
+      workspaceSections("clan", [
+        ["applications", "طلبات الانضمام", card("طلبات الانضمام", el("div", { class: "clan-panel" }, el("label", { class: "clan-role-picker" }, el("span", { text: "رتبة القبول" }), roleSelect), applications))],
+        ["roster", "التشكيلات", card("منشئ التشكيلات", rosterForm, rosterList)],
+        ["publish", "النشر", card("نشر التشكيلة", publishForm)],
+        ["scrims", "النتائج", card("سجل السكريمات", scrimForm, scrims)],
+      ]),
     );
   }
   function broadcastPreview(draft) {
@@ -7918,8 +7948,10 @@
     drafts.unshift({ ...state.broadcast.draft, saved_at: new Date().toISOString() });
     localStorage.setItem(key, JSON.stringify(drafts.slice(0, 10)));
     toast("تم حفظ المسودة على هذا الجهاز", "success", 2200);
+    if (state.activeView === "broadcast") renderPage();
   }
   function loadBroadcastDraft(draft) {
+    pc3SectionSelection.set(String(state.guild?.id || "") + ":broadcast", "editor");
     state.broadcast.draft = { ...state.broadcast.draft, ...draft };
     renderPage();
   }
@@ -8018,11 +8050,13 @@
         el("h1", { text: "صانع الرسائل والإعلانات" }),
         el("p", { text: "أنشئ رسالة عادية أو Embed غني، شاهد المعاينة مباشرة، ثم انشرها إلى قناة Discord بصلاحيات آمنة." }),
       ),
-      el("div", { class: "broadcast-studio-grid" },
-        card("إعداد الإعلان", form),
-        el("section", { class: "card broadcast-preview-card" }, preview),
-      ),
-      card("سجل الإعلانات السابقة والمسودات", history),
+      workspaceSections("broadcast", [
+        ["editor", "إنشاء ومعاينة", el("div", { class: "broadcast-studio-grid" },
+          card("إعداد الإعلان", form),
+          el("section", { class: "card broadcast-preview-card" }, preview),
+        )],
+        ["history", "السجل والمسودات", card("سجل الإعلانات السابقة والمسودات", history)],
+      ]),
     );
   }
   let subscriptionMagicHost = null;
@@ -12726,7 +12760,7 @@
       if (state.guild?.id !== id) return;
       const payload = JSON.parse(e.data);
       state.actions = [{ ...payload, timestamp: new Date().toISOString() }, ...(state.actions || [])].slice(0, 100);
-      if (state.activeView !== "settings") renderPage();
+      refreshLiveActionPanels();
     });
     state.source.onerror = () => {
       updatePing("wait");
