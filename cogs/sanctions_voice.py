@@ -157,7 +157,7 @@ class SanctionsVoiceCog(commands.Cog):
         field_values = list(fields)
         context = {"actor": getattr(interaction.user, "mention", ""), "guild": getattr(interaction.guild, "name", ""), **(values or {})}
         plan = response_presentation(policy, title, description, values=context, failed=failed,
-                                     ephemeral=ephemeral, fields=field_values)
+                                     ephemeral=ephemeral, fields=field_values, command_key=command_name)
         rendered = plan["description"]
         embed = discord.Embed(
             title=title,
@@ -168,7 +168,7 @@ class SanctionsVoiceCog(commands.Cog):
         for name, value, inline in field_values:
             embed.add_field(name=str(name)[:256], value=str(value)[:1024], inline=inline)
         if plan["compact"]:
-            payload: dict[str, Any] = {"content": f"**{title}**\n{rendered}"}
+            payload: dict[str, Any] = {"content": plan["content"]}
         else:
             payload = {"embed": embed}
         ephemeral = plan["ephemeral"]
