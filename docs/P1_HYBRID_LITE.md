@@ -21,10 +21,15 @@ live bot's environment. This release and archive layout still require testing
 on the actual host. If the release API or download is unavailable, installation
 fails without replacing existing files.
 
-The final line reports the path of environment.sh. Apply those four variables
-through the host's supported environment settings, or source the generated file
-in a trusted shell before starting the bot. The bot still requires the separate
-per-guild neural toggle. If hosting does not allow terminal access, perform the
+The default installation under ~/.local/share/prime-p1/b13170 is detected
+automatically by normal main.py startup, using the pinned model checksum and
+fixed runtime layout. No shell file is executed or new download started.
+Explicit P1 environment variables take precedence, including P1_NEURAL_ENABLE=0.
+For custom directories, configure all four variables in the host's supported
+environment settings. The bot still requires the separate per-guild neural
+toggle, and validates the checksum and memory before inference. Confirm the
+installed directory survives host updates and container recreation.
+If hosting does not allow terminal access, perform the
 installation on a compatible Linux build machine and provision the verified
 files through the host's supported upload method. Confirm disk quota first.
 
