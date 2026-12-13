@@ -365,7 +365,7 @@ class UNOColorView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if int(interaction.user.id) != self.user_id:
-            await interaction.response.send_message("اختيار اللون متاح للاعب صاحب الدور فقط.", ephemeral=True)
+            await interaction.response.send_message("اختيار اللون لصاحب الدور فقط.", ephemeral=True)
             return False
         return True
 
@@ -577,7 +577,7 @@ class VisualUNO(commands.Cog):
                 if self.games.get(int(guild_id)) is game:
                     self.games.pop(int(guild_id), None)
 
-    @app_commands.command(name="uno_visual", description="ابدأ لعبة أونو المرئية (2–8 لاعبين)")
+    @app_commands.command(name="uno_visual", description="أونو المرئية (2–8 لاعبين)")
     @app_commands.guild_only()
     async def uno_visual(self, interaction: discord.Interaction):
         await self.launch_arcade(interaction)
