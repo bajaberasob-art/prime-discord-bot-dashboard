@@ -136,6 +136,10 @@ async def _live_message(guild, actor, channel_id, message_id):
 
 async def knowledge_answer(guild, actor, prompt):
     """Return only live, authorized sources. Never forward stored private text."""
+    from prime_p1_services import service_intent, service_answer
+    service = service_intent(prompt)
+    if service:
+        return await service_answer(guild, actor, service, _visible_channel)
     topic = topic_for(prompt)
     if topic == "application_status":
         from community_applications_store import list_community_applications
@@ -441,12 +445,21 @@ class P1Router:
             re.search(r"^(?:وين|اين|كيف|متى|وش|ايش|ما|هل|كم|ماهي|ما هي)(?:\s|$)", normalize(prompt))
             or prompt.rstrip().endswith(("؟", "?"))
         )
-        if local_question and plan.status not in {"ready", "composite", "reminder"} and not is_followup:
+        from prime_p1_services import service_intent, entry_command
+        entry = entry_command(prompt) if explicit_p1 else None
+        if entry:
+            plan = LocalIntent("entry")
+        elif service_intent(prompt) and explicit_p1:
+            plan = LocalIntent("unmatched")
+        if local_question and plan.status not in {"ready", "composite", "reminder", "entry"} and not is_followup:
             plan = LocalIntent("unmatched")
         if plan.status == "unmatched" and not explicit_p1 and not local_question:
             return False
         utilities = self.bot.get_cog("Utilities")
         if utilities is None:
+            if explicit_p1:
+                await self.reply(message, "محرك P1 غير متاح حالياً.")
+                return True
             return False
         if not utilities._claim_message_dispatch(message):
             return True
@@ -456,6 +469,33 @@ class P1Router:
             return True
         if getattr(message, "attachments", None) or getattr(message, "stickers", None):
             await self.reply(message, "أرسل الطلب النصي دون مرفقات.")
+            return True
+        if entry:
+            self.sessions.pop(key)
+            try:
+                # These three entry points have no arguments and keep the original
+                # native permission interceptor and checks. Never forward arbitrary text.
+                actor = await message.guild.fetch_member(message.author.id)
+                channel = await message.guild.fetch_channel(message.channel.id)
+                settings = await prime_ai_service.get_settings(message.guild.id)
+                config = (await prime_ai_control.get_control_settings(message.guild.id))["config"]
+                natural = config.get("natural_commands", {})
+                if (not settings["enabled"] or not natural.get("local_enabled", True)
+                        or not natural.get("enabled", True)
+                        or not isinstance(channel, discord.TextChannel)
+                        or not channel.permissions_for(actor).view_channel
+                        or not prime_ai_runtime.talk_channel_allows(config, channel.id)
+                        or not prime_ai_runtime.access_allowed(config, actor, channel)[0]
+                        or (settings["allowed_channel_ids"] and str(channel.id) not in settings["allowed_channel_ids"])):
+                    raise PermissionError("entry_denied")
+                await utilities._load_command_controls(message.guild.id)
+                command = utilities._registered_command(entry)
+                if command is None or not hasattr(command, "_check_can_run"):
+                    raise PermissionError("entry_unavailable")
+                await utilities._execute_alias_command(FreshMessage(message, actor, channel), entry, "")
+            except Exception:
+                log.exception("P1 service entry failed")
+                await self.reply(message, "تعذر فتح الخدمة أو التحقق من صلاحياتها.")
             return True
         if reminder is not None:
             self.sessions.pop(key)
