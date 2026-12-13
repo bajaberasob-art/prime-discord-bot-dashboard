@@ -6,6 +6,30 @@ default Python requirements. Rules and verified local knowledge always run first
 
 ## Provisioning (deployment owner)
 
+### One-time installer for compatible Linux x86_64 hosting
+
+From the deployed project directory, run:
+
+    python prime_p1_install.py
+
+The installer pins the model revision, checks the publisher SHA256, downloads
+the fixed llama.cpp b13170 CPU archive only if GitHub's release API supplies a
+SHA256 digest, and stages the files before publishing the installation. It
+requires at least 1600 MiB free disk and a security-updated Python tarfile
+implementation. It never runs the model, changes the RAM plan, or edits the
+live bot's environment. This release and archive layout still require testing
+on the actual host. If the release API or download is unavailable, installation
+fails without replacing existing files.
+
+The final line reports the path of environment.sh. Apply those four variables
+through the host's supported environment settings, or source the generated file
+in a trusted shell before starting the bot. The bot still requires the separate
+per-guild neural toggle. If hosting does not allow terminal access, perform the
+installation on a compatible Linux build machine and provision the verified
+files through the host's supported upload method. Confirm disk quota first.
+
+### Manual provisioning alternative
+
 1. On a compatible Linux machine, obtain a trusted recent CPU build of llama.cpp
    supporting Qwen3.5 (including its shared libraries). Use its official releases:
    https://github.com/ggml-org/llama.cpp/releases
