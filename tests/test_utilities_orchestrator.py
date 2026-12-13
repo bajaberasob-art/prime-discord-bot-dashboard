@@ -489,12 +489,11 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         message = FakeMessage("الحالة")
         await self.cog.on_message(message)
 
-        self.assertEqual(len(message.channel.sent), 2)
+        self.assertEqual(len(message.channel.sent), 1)
         self.assertEqual(
             message.channel.sent[0][0],
             "تم تنفيذ الأمر بنجاح؛ عدد حالات الفشل السابقة: 0",
         )
-        self.assertIn("status", message.channel.sent[1][1]["embed"].title)
 
     async def test_command_shortcut_executes_the_real_slash_callback(self):
         async def callback(interaction):
@@ -517,9 +516,17 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         message = FakeMessage("تحذير")
         await self.cog.on_message(message)
 
-        self.assertEqual(len(message.channel.sent), 2)
+        self.assertEqual(len(message.channel.sent), 1)
         self.assertEqual(message.channel.sent[0][0], "نفّذ الأمر فعلياً")
-        self.assertIn("warn", message.channel.sent[1][1]["embed"].title)
+
+    async def test_private_shortcut_response_never_reaches_public_channel(self):
+        message = FakeMessage("secret")
+        message.author.send = AsyncMock(return_value=SimpleNamespace(id=901))
+        interaction = ShortcutInteraction(message)
+        await interaction.response.send_message("private content", ephemeral=True)
+        message.author.send.assert_awaited_once()
+        self.assertEqual(message.author.send.await_args.args[0], "private content")
+        self.assertEqual(message.channel.sent, [])
 
     async def test_grouped_command_alias_keeps_the_qualified_slash_target(self):
         executed = []
@@ -620,10 +627,12 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         await self.cog.add_shortcut(700, "تحذير", "command", target="/warn")
 
         message = FakeMessage("تحذير")
+        message.author.send = AsyncMock(return_value=SimpleNamespace(id=901))
         await self.cog.on_message(message)
 
         self.assertEqual(executed, [])
-        self.assertIn("غير مسموح", message.channel.sent[0][0])
+        self.assertEqual(message.channel.sent, [])
+        self.assertIn("غير مسموح", message.author.send.await_args.args[0])
 
     async def test_bare_command_keyword_shows_adaptive_help_when_arguments_are_missing(self):
         command = SimpleNamespace(
