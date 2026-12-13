@@ -2691,7 +2691,10 @@ class AITools(commands.Cog):
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return
-        if not is_triggered and not pending_action:
+        p1_router = getattr(self, "_p1_router", None)
+        p1_followup = bool(natural_settings.get("local_enabled", True) and p1_router
+                           and p1_router.accepts_followup(message, message.content))
+        if not is_triggered and not pending_action and not p1_followup:
             return
         if (
             settings["allowed_channel_ids"]
@@ -2715,6 +2718,8 @@ class AITools(commands.Cog):
                     message, prompt, addressed=bool(is_mention or wake_triggered or replied_to_bot),
                     explicit_p1=explicit_p1, referenced=referenced,
                 ):
+                    return
+                if p1_followup:
                     return
             except Exception:
                 LOGGER.exception("[P1] local routing failed; no external retry")
