@@ -3030,7 +3030,7 @@
         ["default", "افتراضي"],
         ["embed", "Embed منسق"],
         ["compact", "مختصر"],
-        ["silent", "صامت"],
+        ["silent", "خاص"],
       ].map(([value, label]) => el("option", { value, text: label })),
     );
     responseStyleSelect.value = effectivePolicy.response_mode || effectivePolicy.response_style || "default";
@@ -3041,6 +3041,21 @@
       "aria-label": "قالب الرد المخصص",
     });
     responseTemplate.value = effectivePolicy.custom_template || effectivePolicy.response_template || "";
+    const responsePreview = el("div", { class: "command-response-preview" });
+    function updateResponsePreview() {
+      const template = responseTemplate.value.trim() || "تم تنفيذ الإجراء بنجاح.";
+      const samples = { member: "@Hana", user: "@Hana", actor: "@Moderator", reason: "مخالفة القوانين", minutes: "10", channel: "#chat", duration: "10 دقائق" };
+      const preview = template.replace(/\{([a-z_]+)\}/gi, (full, key) => samples[key] || full);
+      responsePreview.replaceChildren(
+        el("small", { class: "hint", text: "معاينة توضيحية · ليست رسالة فعلية" }),
+        el("strong", { text: "P1 BOT" }),
+        el("div", { text: preview }),
+        el("small", { class: "hint", text: responseStyleSelect.value === "silent" ? "رد خاص للأوامر التي تدعم هذا النمط" : "معاينة الرد في الشات" }),
+      );
+    }
+    responseStyleSelect.addEventListener("change", updateResponsePreview);
+    responseTemplate.addEventListener("input", updateResponsePreview);
+    updateResponsePreview();
     const responsePanel = el("section", { class: "command-detail-policy command-response-panel" },
       el("div", { class: "command-detail-policy-heading" },
         el("span", { class: "command-policy-icon", text: "↗" }),
@@ -3049,7 +3064,8 @@
       responseStyleSelect,
       el("label", { class: "command-field-label", text: "القالب المخصص" }),
       responseTemplate,
-      el("small", { class: "hint", text: "يمكن استخدام القالب مع الأوامر التي تدعم تخصيص الردود." }),
+      responsePreview,
+      el("small", { class: "hint", text: "القوالب للأوامر المدعومة فقط. الاختصارات ترسل الرد الخاص إلى الرسائل الخاصة دون كشفه في الشات." }),
     );
     const syntaxCode = el("code", { text: registryMeta.syntax || `!${commandKey}` });
     const exampleCode = el("code", { text: registryMeta.example || `!${commandKey}` });
