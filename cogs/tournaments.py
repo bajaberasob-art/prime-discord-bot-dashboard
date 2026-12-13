@@ -113,7 +113,7 @@ class TournamentEntryView(discord.ui.View):
                 ephemeral=True,
             )
         if itx.guild is None:
-            return await itx.response.send_message("هذا الأمر متاح داخل السيرفر فقط.", ephemeral=True)
+            return await itx.response.send_message("استخدم الأمر داخل السيرفر.", ephemeral=True)
 
         registered = await get_tournament_entries(self.tournament_id)
         if len(registered) < 2:
@@ -353,7 +353,7 @@ class Tournaments(commands.Cog):
         max_players: int = 16,
     ):
         if itx.guild is None or itx.channel is None:
-            return await itx.response.send_message("افتح البطولة داخل سيرفر وقناة.", ephemeral=True)
+            return await itx.response.send_message("اختر قناة داخل السيرفر.", ephemeral=True)
         if not 2 <= max_players <= 100:
             return await itx.response.send_message(
                 "❌ عدد المشاركين يجب أن يكون بين 2 و100.",
@@ -415,7 +415,7 @@ class Tournaments(commands.Cog):
         match_ref: app_commands.Range[str, 1, 64],
     ):
         if itx.guild is None or itx.channel is None:
-            return await itx.response.send_message("هذا الأمر متاح داخل السيرفر فقط.", ephemeral=True)
+            return await itx.response.send_message("استخدم الأمر داخل السيرفر.", ephemeral=True)
         await itx.response.defer(ephemeral=True, thinking=True)
         try:
             recorded = await record_tournament_score(
@@ -482,7 +482,7 @@ class Tournaments(commands.Cog):
     @app_commands.describe(tournament_id="رقم البطولة")
     async def tournament_bracket(self, itx: discord.Interaction, tournament_id: int):
         if itx.guild is None:
-            return await itx.response.send_message("هذا الأمر متاح داخل السيرفر فقط.", ephemeral=True)
+            return await itx.response.send_message("استخدم الأمر داخل السيرفر.", ephemeral=True)
         matches = await get_tournament_bracket(itx.guild.id, tournament_id)
         if not matches:
             return await itx.response.send_message(
@@ -516,7 +516,7 @@ class Tournaments(commands.Cog):
         score: str,
     ):
         if itx.guild is None:
-            return await itx.response.send_message("هذا الأمر متاح داخل السيرفر فقط.", ephemeral=True)
+            return await itx.response.send_message("استخدم الأمر داخل السيرفر.", ephemeral=True)
         await itx.response.defer(ephemeral=True, thinking=True)
         try:
             result = await record_tournament_bracket_result(
