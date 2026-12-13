@@ -23,9 +23,11 @@ _PERMISSIONS = {"timeout": "moderate_members", "untimeout": "moderate_members",
                 "warn": "kick_members", "kick": "kick_members", "ban": "ban_members",
                 "jail": "manage_roles", "unjail": "manage_roles", "slowmode": "manage_channels",
                 "vmute": "mute_members", "vunmute": "mute_members", "vkick": "move_members",
-                "deafen": "deafen_members", "undeafen": "deafen_members"}
+                "deafen": "deafen_members", "undeafen": "deafen_members",
+                "give_role": "manage_roles", "take_role": "manage_roles"}
 _VOICE_COMMANDS = {"vmute", "vunmute", "vkick", "deafen", "undeafen"}
-_MEMBER_COMMANDS = {"timeout", "untimeout", "warn", "kick", "ban", "jail", "unjail"} | _VOICE_COMMANDS
+_ROLE_COMMANDS = {"give_role", "take_role"}
+_MEMBER_COMMANDS = {"timeout", "untimeout", "warn", "kick", "ban", "jail", "unjail"} | _VOICE_COMMANDS | _ROLE_COMMANDS
 _SANCTION_LABELS = {"warn": "تحذير", "kick": "طرد", "ban": "حظر دون حذف رسائل سابقة",
                     "jail": "سجن عام", "unjail": "فك السجن واسترجاع الرتب",
                     "vmute": "كتم الميكروفون", "vunmute": "فك كتم الميكروفون", "vkick": "فصل صوتي",
@@ -319,7 +321,7 @@ class P1Router:
             raise PermissionError("محرك الإجراءات متوقف.")
         if not config.get("safety", {}).get("prompt_injection_protection", True) or not config.get("safety", {}).get("mass_action_protection", True):
             raise PermissionError("ضوابط الحماية المطلوبة غير مفعلة.")
-        if plan.command in _VOICE_COMMANDS | {"slowmode"} and not config.get("natural_commands", {}).get("local_extended_actions", False):
+        if plan.command in _VOICE_COMMANDS | _ROLE_COMMANDS | {"slowmode"} and not config.get("natural_commands", {}).get("local_extended_actions", False):
             raise PermissionError("الإجراءات الإضافية متوقفة.")
         if config.get("safety", {}).get("dry_run", False):
             raise PermissionError("وضع المعاينة مفعّل؛ لم ينفّذ أي إجراء.")
@@ -331,6 +333,7 @@ class P1Router:
         if plan.command == "clear" and not channel.permissions_for(me).read_message_history:
             raise PermissionError("البوت لا يملك صلاحية قراءة سجل الرسائل.")
         target = None
+        resolved_role = None
         if plan.command in _MEMBER_COMMANDS:
             target = await guild.fetch_member(int(plan.arguments.split()[0]))
             if (target.id in {actor.id, me.id, guild.owner_id} or target.bot
@@ -346,6 +349,27 @@ class P1Router:
             elif plan.command in {"kick", "ban"}:
                 step = {"tool": plan.command + "_member", "arguments": {"user_id": str(target.id)}}
                 await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
+            elif plan.command in _ROLE_COMMANDS:
+                role_id = int(plan.arguments.split()[1])
+                step = {"tool": "assign_role" if plan.command == "give_role" else "remove_role",
+                        "arguments": {"user_id": str(target.id), "role_id": str(role_id)}}
+                await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
+                resolved_role = next((role for role in await guild.fetch_roles() if role.id == role_id), None)
+                if (resolved_role is None or resolved_role.managed or resolved_role.is_default()
+                        or resolved_role >= me.top_role
+                        or (actor.id != guild.owner_id and resolved_role >= actor.top_role)):
+                    raise PermissionError("ترتيب الرتبة يمنع الإجراء.")
+                # Natural-language granting is limited to non-administrative roles.
+                if plan.command == "give_role" and any(getattr(resolved_role.permissions, flag, False) for flag in
+                        ("administrator", "manage_guild", "manage_roles", "manage_channels", "ban_members",
+                         "kick_members", "moderate_members", "manage_webhooks", "manage_messages", "manage_threads",
+                         "mention_everyone", "view_audit_log")):
+                    raise PermissionError("استخدم أمر الإدارة الأصلي للرتب الحساسة.")
+            elif plan.command == "warn":
+                # The native warning command can automatically timeout after three warnings.
+                # Require that capability to be allowed before handing off to the native command.
+                await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel,
+                    {"tool": "timeout_member", "arguments": {"user_id": str(target.id), "minutes": 60}}, config)
             elif plan.command in _VOICE_COMMANDS:
                 voice = getattr(target, "voice", None)
                 cached_voice = getattr(guild.get_member(target.id), "voice", None)
@@ -375,7 +399,9 @@ class P1Router:
         command = utilities._registered_command(plan.command)
         if command is None or not hasattr(command, "_check_can_run"):
             raise PermissionError("الأمر المطلوب غير متاح.")
-        return utilities, FreshMessage(message, actor, channel, target), target
+        fresh = FreshMessage(message, actor, channel, target)
+        fresh.p1_resolved_role = resolved_role
+        return utilities, fresh, target
 
     async def execute(self, message, plan):
         try:
@@ -392,6 +418,9 @@ class P1Router:
             if plan.command == "clear":
                 return await utilities._execute_alias_command(fresh, plan.command, plan.arguments,
                                                               resolved_member=target, purge_before=message.id)
+            if plan.command in _ROLE_COMMANDS:
+                return await utilities._execute_alias_command(fresh, plan.command, plan.arguments,
+                    resolved_member=target, resolved_role=fresh.p1_resolved_role)
             succeeded = await utilities._execute_alias_command(fresh, plan.command, plan.arguments, resolved_member=target)
             if succeeded and plan.command == "timeout":
                 self.action_context.put(self.key(message), plan, message.id)
@@ -561,7 +590,7 @@ class P1Router:
         if batch is not None:
             self.sessions.pop(key)
             if not batch:
-                await self.reply(message, "المجموعة المدعومة حالياً: قفل الشات ثم نظف آخر 20 رسالة.")
+                await self.reply(message, "المجموعات المدعومة: قفل ثم تنظيف، قفل ثم تمهل، تمهل ثم فتح، تنظيف ثم فتح.")
                 return True
             try:
                 await self.authorize_batch(message, batch)
@@ -569,7 +598,16 @@ class P1Router:
                 await self.reply(message, "الأوامر المركبة متوقفة أو لا تسمح بها الصلاحيات.")
                 return True
             view = ConfirmView(self, message, batch)
-            view.message = await self.reply(message, f"**تأكيد المجموعة:** قفل القناة ثم حذف آخر {batch[1].arguments} رسالة قبل رسالة الطلب. إذا فشلت خطوة يتوقف التنفيذ دون تراجع تلقائي.", view=view)
+            labels = []
+            for item in batch:
+                if item.command == "lockdown":
+                    labels.append("قفل القناة" if item.arguments == "true" else "فتح القناة")
+                elif item.command == "slowmode":
+                    labels.append(f"ضبط التمهل إلى {item.arguments} ثانية")
+                elif item.command == "clear":
+                    labels.append(f"حذف آخر {item.arguments} رسالة قبل رسالة الطلب")
+            await_label = " ثم ".join(labels)
+            view.message = await self.reply(message, f"**تأكيد المجموعة:** {await_label}. إذا فشلت خطوة يتوقف التنفيذ دون تراجع تلقائي.", view=view)
             return True
         # Record recognition, not action success. Do not store prompts, member
         # identifiers, targets, channel IDs, or source content in these metrics.
@@ -600,6 +638,9 @@ class P1Router:
                     label = f"{_SANCTION_LABELS[plan.command]} <@{parts[0]}>"
                     if reason:
                         label += " — السبب: " + discord.utils.escape_markdown(reason)
+                elif plan.command in _ROLE_COMMANDS:
+                    member_id, role_id = plan.arguments.split()
+                    label = f"{'منح' if plan.command == 'give_role' else 'سحب'} الرتبة <@&{role_id}> {'إلى' if plan.command == 'give_role' else 'من'} <@{member_id}>"
                 elif plan.command == "slowmode":
                     label = f"ضبط التمهل إلى {plan.arguments} ثانية"
                 else:
@@ -671,7 +712,7 @@ async def local_preview(bot, guild, actor, channel, prompt):
         result = {"intent": "LOCAL_COMPOSITE", "local_engine": True, "steps": [],
                   "permission_decisions": [], "context_preview": {"channel": channel.name, "target_candidates": 0}}
         if not batch:
-            result["clarification"] = "المجموعة المتاحة حالياً: قفل الشات ثم نظف آخر 20 رسالة."
+            result["clarification"] = "المجموعات المتاحة: قفل ثم تنظيف أو تمهل؛ تمهل أو تنظيف ثم فتح."
             return result
         from types import SimpleNamespace
         original = SimpleNamespace(guild=guild, channel=channel, author=actor)
