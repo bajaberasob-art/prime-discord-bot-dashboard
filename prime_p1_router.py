@@ -219,8 +219,8 @@ class ConfirmView(discord.ui.View):
     @discord.ui.button(label="تأكيد", style=discord.ButtonStyle.danger)
     async def confirm(self, interaction, button):
         # Claim before the first await. A duplicate click cannot execute twice.
-        if self.used:
-            return await interaction.response.send_message("الطلب معالج مسبقاً.", ephemeral=True)
+        if self.used or time.monotonic() >= self.deadline:
+            return await interaction.response.send_message("الطلب معالج أو منتهي مسبقاً.", ephemeral=True)
         self.used = True
         self.stop()
         await interaction.response.edit_message(view=None)
@@ -228,6 +228,8 @@ class ConfirmView(discord.ui.View):
 
     @discord.ui.button(label="إلغاء", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction, button):
+        if self.used or time.monotonic() >= self.deadline:
+            return await interaction.response.send_message("الطلب معالج أو منتهي مسبقاً.", ephemeral=True)
         self.used = True
         self.stop()
         await interaction.response.edit_message(content="ألغيت الطلب.", view=None)
@@ -436,10 +438,9 @@ async def local_preview(bot, guild, actor, channel, prompt):
                         "confirmation": plan.confirm or plan.command in {"timeout", "lockdown"}}}]
     try:
         utilities, fresh, target = await P1Router(bot)._authorize(original, plan)
-        command = utilities._registered_command(plan.command)
         # The native policy interceptor acknowledges interactions and may send
         # messages. Preview must not call it. Report this limit explicitly.
-        result["permission_decisions"] = [{"allowed": False,
+        result["permission_decisions"] = [{"allowed": False, "partial": True,
             "reason": "نجحت الفحوص المحلية؛ سياسة الأمر الأصلية تُفحص عند التنفيذ فقط."}]
     except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan):
         result["permission_decisions"] = [{"allowed": False, "reason": "الصلاحيات أو سياسة السيرفر لا تسمح."}]
