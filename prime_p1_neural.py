@@ -70,6 +70,42 @@ def _headroom():
     return max(0, memory[0] - memory[1]) if memory else None
 
 
+def configure_installed_runtime(home=None):
+    """Discover the operator's standard pinned installation on process startup.
+
+    Explicit environment configuration always wins, including an explicit
+    disable or partial configuration. Never source executable shell text,
+    download files, hash hundreds of MiB, or start inference during boot.
+    """
+    names = ("P1_NEURAL_ENABLE", "P1_LLAMA_SERVER", "P1_GGUF_PATH", "P1_GGUF_SHA256")
+    if any(name in os.environ for name in names):
+        return "explicit"
+    from prime_p1_install import RELEASE, MODEL_NAME, MODEL_SHA
+    try:
+        root = (Path(home) if home is not None else Path.home()) / ".local/share/prime-p1" / RELEASE
+        binary = root / "runtime" / ("llama-" + RELEASE) / "llama-server"
+        model = root / MODEL_NAME
+        if not binary.is_file() or not os.access(binary, os.X_OK) or not model.is_file():
+            return "missing"
+        if not (0 < model.stat().st_size <= MAX_MODEL_BYTES):
+            return "invalid"
+        with model.open("rb") as stream:
+            if stream.read(4) != b"GGUF":
+                return "invalid"
+        # Only an explicitly installed, complete default package is discovered.
+        if not (root / "environment.sh").is_file():
+            return "missing"
+        os.environ.update({
+            "P1_NEURAL_ENABLE": "1",
+            "P1_LLAMA_SERVER": str(binary.absolute()),
+            "P1_GGUF_PATH": str(model.absolute()),
+            "P1_GGUF_SHA256": MODEL_SHA,
+        })
+        return "configured"
+    except (OSError, RuntimeError, ValueError):
+        return "unavailable"
+
+
 def _paths():
     if os.getenv("P1_NEURAL_ENABLE", "").strip() != "1":
         return None
