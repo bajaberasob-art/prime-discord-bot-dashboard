@@ -19,7 +19,12 @@ log = logging.getLogger(__name__)
 TTL = 120
 MAX_PENDING = 1024
 _PERMISSIONS = {"timeout": "moderate_members", "untimeout": "moderate_members",
-                "clear": "manage_messages", "lockdown": "manage_channels"}
+                "clear": "manage_messages", "lockdown": "manage_channels",
+                "warn": "kick_members", "kick": "kick_members", "ban": "ban_members",
+                "jail": "manage_roles", "unjail": "manage_roles"}
+_MEMBER_COMMANDS = {"timeout", "untimeout", "warn", "kick", "ban", "jail", "unjail"}
+_SANCTION_LABELS = {"warn": "تحذير", "kick": "طرد", "ban": "حظر دون حذف رسائل سابقة",
+                    "jail": "سجن عام", "unjail": "فك السجن واسترجاع الرتب"}
 _LINK = re.compile(r"https://(?:www\.)?discord(?:app)?\.com/channels/(\d{15,22})/(\d{15,22})(?:/(\d{15,22}))?/?")
 _TOPICS = {
     "application_status": ("حالة طلبي", "حالة تقديمي", "وش صار بتقديمي", "وش صار بطلبي", "طلبي للتقديم"),
@@ -308,17 +313,26 @@ class P1Router:
         if plan.command == "clear" and not channel.permissions_for(me).read_message_history:
             raise PermissionError("البوت لا يملك صلاحية قراءة سجل الرسائل.")
         target = None
-        if plan.command in {"timeout", "untimeout"}:
+        if plan.command in _MEMBER_COMMANDS:
             target = await guild.fetch_member(int(plan.arguments.split()[0]))
             if (target.id in {actor.id, me.id, guild.owner_id} or target.bot
                     or (actor.id != guild.owner_id and target.top_role >= actor.top_role)
                     or target.top_role >= me.top_role or target.guild_permissions.administrator):
                 raise PermissionError("ترتيب الرتب أو نوع الحساب يمنع الإجراء.")
-            minutes = int(plan.arguments.split()[1]) if plan.command == "timeout" else 1
-            if minutes > 10080:
-                raise PermissionError("الحد الأعلى للأوامر الذكية سبعة أيام وفق سياسة PRIME AI؛ استخدم السلاش للمدة الأطول.")
-            step = {"tool": "timeout_member", "arguments": {"user_id": str(target.id), "minutes": minutes}}
-            await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
+            if plan.command in {"timeout", "untimeout"}:
+                minutes = int(plan.arguments.split()[1]) if plan.command == "timeout" else 1
+                if minutes > 10080:
+                    raise PermissionError("الحد الأعلى للأوامر الذكية سبعة أيام وفق سياسة PRIME AI؛ استخدم السلاش للمدة الأطول.")
+                step = {"tool": "timeout_member", "arguments": {"user_id": str(target.id), "minutes": minutes}}
+                await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
+            elif plan.command in {"kick", "ban"}:
+                step = {"tool": plan.command + "_member", "arguments": {"user_id": str(target.id)}}
+                await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
+            elif plan.command in {"jail", "unjail"}:
+                if not actor.guild_permissions.administrator or not me.guild_permissions.manage_channels:
+                    raise PermissionError("السجن يتطلب إدارة السيرفر وصلاحيات العزل للبوت.")
+            # Warning and jail still go through native management and command
+            # checks, including server-defined rank/channel controls.
         elif plan.command == "lockdown":
             step = {"tool": "set_channel_mode", "arguments": {"channel_id": str(channel.id),
                     "mode": "read_only" if plan.arguments == "true" else "open"}}
@@ -418,9 +432,17 @@ class P1Router:
                 return True
             # Preserve existing mandatory confirmations for dangerous AI actions.
             if plan.confirm or plan.command in {"timeout", "lockdown"}:
-                label = {"clear": f"حذف آخر {plan.arguments} رسالة وقت التأكيد",
-                         "timeout": f"كتم العضو <@{plan.arguments.split()[0]}> لمدة {plan.arguments.split()[-1]} دقيقة",
-                         "lockdown": "قفل القناة" if plan.arguments == "true" else "فتح القناة"}[plan.command]
+                if plan.command in _SANCTION_LABELS:
+                    parts = plan.arguments.split(maxsplit=2 if plan.command == "ban" else 1)
+                    reason = parts[-1] if len(parts) > (2 if plan.command == "ban" else 1) else ""
+                    # Display the exact target and reason before executing.
+                    label = f"{_SANCTION_LABELS[plan.command]} <@{parts[0]}>"
+                    if reason:
+                        label += " — السبب: " + discord.utils.escape_markdown(reason)
+                else:
+                    label = {"clear": f"حذف آخر {plan.arguments} رسالة وقت التأكيد",
+                             "timeout": f"كتم العضو <@{plan.arguments.split()[0]}> لمدة {plan.arguments.split()[-1]} دقيقة",
+                             "lockdown": "قفل القناة" if plan.arguments == "true" else "فتح القناة"}[plan.command]
                 view = ConfirmView(self, message, plan)
                 view.message = await self.reply(message, f"**تأكيد:** {label} في {message.channel.mention}\nتنتهي المهلة بعد دقيقتين.", view=view)
             else:
