@@ -1024,7 +1024,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v76";
+    return """const CACHE = "prime-dashboard-shell-v77";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
@@ -1048,7 +1048,8 @@ const STATIC = [
   "./static/ai-control.js?v=prime-ai-free-provider-1",
   "./static/ai-magic-island.js?v=prime-ai-usage-1",
   "./static/arcade-workspace.css?v=eclipse-1",
-  "./static/app.js?v=prime-command-center-2",
+  "./static/control-v3.css?v=control-v3-1",
+  "./static/app.js?v=control-v3-1",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -6959,6 +6960,7 @@ async def static_asset(req):
         "app.css": "text/css",
         "ai-control.css": "text/css",
         "visual-refresh.css": "text/css",
+        "control-v3.css": "text/css",
         "leveling-card-assets.css": "text/css",
         "ai-control.js": "application/javascript",
         "ai-magic-island.js": "application/javascript",
