@@ -5989,6 +5989,16 @@ async def api_get_prime_ai_knowledge(req):
     })
 
 
+@routes.get('/api/guild/{guild_id}/ai/p1-neural-status')
+async def api_p1_neural_status(req):
+    session, guild = await authorize(req, write=True)
+    if prime_ai_service.allow_request(guild.id, int(session["id"]), action="p1-neural-status", limit=10, window_seconds=60):
+        return json_error(429, "rate_limited")
+    from prime_p1_neural import status
+    state = await asyncio.to_thread(status)
+    return web.json_response(state, headers={"Cache-Control": "no-store"})
+
+
 @routes.post('/api/guild/{guild_id}/ai/p1-card-preview')
 async def api_p1_card_preview(req):
     session, guild = await authorize(req, write=True)
