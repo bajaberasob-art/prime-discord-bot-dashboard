@@ -103,7 +103,7 @@ def parse_local_intent(prompt: str, *, addressed: bool, reply_id: str | None = N
              "احظر": "ban", "حظر": "ban", "باند": "ban", "ban": "ban",
              "اسجن": "jail", "سجن": "jail", "فك السجن": "unjail", "فك سجن": "unjail"}
     sanction = "|".join(sorted(map(re.escape, verbs), key=len, reverse=True))
-    match = re.fullmatch(rf'(?P<verb>{sanction})(?:\s+(?P<target>{_TARGET}))?(?:\s+(?:بسبب|السبب)\s+(?P<reason>[^<>]{1,160}))?', text)
+    match = re.fullmatch(rf'(?P<verb>{sanction})(?:\s+(?P<target>{_TARGET}))?(?:\s+(?:بسبب|السبب)\s+(?P<reason>[^<>]{{1,160}}))?', text)
     if match:
         command = verbs[match['verb']]
         target, question = _target(match['target'], reply_id)
