@@ -362,7 +362,7 @@ class TicketCloseConfirmView(discord.ui.View):
 
     async def interaction_check(self, itx: discord.Interaction) -> bool:
         if int(itx.user.id) != self.owner_id:
-            await itx.response.send_message("هذا التأكيد مخصص لمن بدأ عملية الإغلاق.", ephemeral=True)
+            await itx.response.send_message("التأكيد لمن بدأ الإغلاق فقط.", ephemeral=True)
             return False
         return True
 
@@ -554,7 +554,7 @@ class StreamlinedTicketControlsView(discord.ui.View):
             return None
         ticket = await get_ticket_by_channel(itx.channel.id)
         if not ticket:
-            await itx.response.send_message("هذه القناة ليست تذكرة مسجلة.", ephemeral=True)
+            await itx.response.send_message("هذه القناة ليست تذكرة.", ephemeral=True)
             return None
         if not await cog._ticket_action_allowed(itx.user, ticket, action):
             await cog._ticket_denied(itx)
@@ -615,7 +615,7 @@ class TicketRatingModal(discord.ui.Modal, title="تقييم مستوى الخد�
             str(self.feedback),
         )
         if not rating:
-            return await itx.followup.send("تعذر حفظ التقييم؛ قد تكون التذكرة غير مغلقة.", ephemeral=True)
+            return await itx.followup.send("تعذر التقييم. تأكد من إغلاق التذكرة.", ephemeral=True)
         if self.source_message is not None:
             try:
                 await self.source_message.edit(view=None)
@@ -657,7 +657,7 @@ class PersistentDMRatingView(discord.ui.View):
                     return await itx.response.send_message("تعذر ربط التقييم بالتذكرة.", ephemeral=True)
                 ticket = await get_ticket(guild_id, ticket_id)
                 if not ticket or int(ticket["user_id"]) != int(itx.user.id):
-                    return await itx.response.send_message("هذا التقييم مخصص لصاحب التذكرة.", ephemeral=True)
+                    return await itx.response.send_message("التقييم لصاحب التذكرة فقط.", ephemeral=True)
                 await itx.response.send_modal(
                     TicketRatingModal(ticket_id, guild_id, itx.user.id, value, itx.message)
                 )
@@ -929,7 +929,7 @@ class TicketRatingView(discord.ui.View):
             async def callback(itx: discord.Interaction, value=stars):
                 if itx.user.id != self.user_id:
                     return await itx.response.send_message(
-                        "هذا التقييم مخصص لصاحب التذكرة.", ephemeral=True
+                        "التقييم لصاحب التذكرة فقط.", ephemeral=True
                     )
                 await save_ticket_rating(
                     self.ticket_id,
@@ -1578,7 +1578,7 @@ class Community(commands.Cog):
     async def ticket_reply(self, itx: discord.Interaction, response: str):
         ticket = await get_ticket_by_channel(itx.channel.id)
         if not ticket or ticket["status"] == "closed":
-            return await itx.response.send_message("هذا الأمر يعمل داخل تذكرة مفتوحة فقط.", ephemeral=True)
+            return await itx.response.send_message("استخدم الأمر داخل تذكرة مفتوحة.", ephemeral=True)
         if not self._is_ticket_staff(itx.user, ticket):
             return await self._ticket_denied(itx)
         query = str(response).strip().casefold()
@@ -2370,7 +2370,7 @@ class Community(commands.Cog):
         ticket = await get_ticket_by_channel(itx.channel.id)
         if not ticket:
             return await itx.response.send_message(
-                "هذه القناة ليست تذكرة مسجلة.", ephemeral=True
+                "هذه القناة ليست تذكرة.", ephemeral=True
             )
         if not await self._ticket_action_allowed(itx.user, ticket, "close"):
             return await self._ticket_denied(itx)
