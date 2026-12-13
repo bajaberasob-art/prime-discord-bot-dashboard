@@ -163,7 +163,7 @@ class ReportReviewView(discord.ui.View):
             return await interaction.response.send_message("هذا الإجراء متاح داخل السيرفر فقط.", ephemeral=True)
         perms = interaction.user.guild_permissions
         if not (perms.administrator or perms.manage_messages or perms.manage_guild):
-            return await interaction.response.send_message("تحتاج صلاحية إدارة الرسائل لمراجعة البلاغ.", ephemeral=True)
+            return await interaction.response.send_message("تحتاج صلاحية إدارة الرسائل.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
         changed = await resolve_report(interaction.guild.id, self.report_id, interaction.user.id, decision)
         if not changed:
@@ -183,7 +183,7 @@ class CommunityReports(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="reports_pending", description="عرض البلاغات المفتوحة التي تحتاج مراجعة")
+    @app_commands.command(name="reports_pending", description="البلاغات المفتوحة")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_messages=True)
     async def reports_pending(self, interaction: discord.Interaction):
@@ -201,13 +201,13 @@ class CommunityReports(commands.Cog):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @app_commands.command(name="report_view", description="استعادة عرض بلاغ محفوظ ومراجعته")
+    @app_commands.command(name="report_view", description="عرض ومراجعة بلاغ")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_messages=True)
     async def report_view(self, interaction: discord.Interaction, report_id: int):
         report = await get_report(interaction.guild.id, report_id)
         if not report:
-            return await interaction.response.send_message("لم يتم العثور على البلاغ.", ephemeral=True)
+            return await interaction.response.send_message("البلاغ غير موجود.", ephemeral=True)
         embed = discord.Embed(
             title=f"بلاغ عضو • #{report['id']}",
             description=str(report["reason"])[:4096],
@@ -223,7 +223,7 @@ class CommunityReports(commands.Cog):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @app_commands.command(name="report_member", description="إرسال بلاغ خاص إلى فريق الإدارة")
+    @app_commands.command(name="report_member", description="إرسال بلاغ خاص")
     @app_commands.guild_only()
     async def report_member(self, interaction: discord.Interaction, member: discord.Member,
                             reason: str, evidence_url: str = ""):
