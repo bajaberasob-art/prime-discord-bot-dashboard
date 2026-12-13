@@ -5989,6 +5989,38 @@ async def api_get_prime_ai_knowledge(req):
     })
 
 
+@routes.get('/api/guild/{guild_id}/ai/knowledge-export')
+async def api_export_p1_knowledge(req):
+    _, guild = await authorize(req, write=True)
+    try:
+        bundle = await prime_ai_knowledge.export_sources(guild.id)
+    except Exception:
+        logger.exception("P1 knowledge export failed")
+        return json_error(503, "ai_storage_unavailable")
+    return web.json_response(bundle, headers={"Cache-Control": "no-store"})
+
+
+@routes.post('/api/guild/{guild_id}/ai/knowledge-import')
+async def api_import_p1_knowledge(req):
+    session, guild = await authorize(req, write=True)
+    try:
+        bundle = await read_json_body(req)
+        count = await prime_ai_knowledge.import_sources(guild.id, int(session["id"]), bundle)
+    except prime_ai_knowledge.KnowledgeBaseError as error:
+        return json_error(400, "validation", fields={"_": str(error)})
+    except (ValueError, UnicodeDecodeError):
+        return json_error(400, "invalid_json")
+    except Exception:
+        logger.exception("P1 knowledge import failed")
+        return json_error(503, "ai_storage_unavailable")
+    try:
+        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة P1",
+                                            "استيراد مصادر متوقفة", f"count={count}")
+    except Exception:
+        logger.exception("P1 import audit failed")
+    return web.json_response({"ok": True, "count": count})
+
+
 @routes.get('/api/guild/{guild_id}/ai/knowledge/{source_id}')
 async def api_get_prime_ai_knowledge_source(req):
     _, guild = await authorize(req)
