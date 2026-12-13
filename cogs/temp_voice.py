@@ -166,8 +166,24 @@ class TempVoice(commands.Cog):
         cfg = await self.config(room["guild_id"])
         await store.accrue(room, delta if cfg["voice_analytics"] else 0)
 
+    async def cleanup_empty_room(self, guild, channel_id):
+        """Caller holds the guild lock. Never remove occupied or untracked rooms."""
+        room = self.rooms.get(channel_id)
+        if not room or room["guild_id"] != guild.id or getattr(guild, "unavailable", False):
+            return
+        channel = guild.get_channel(channel_id)
+        if not isinstance(channel, discord.VoiceChannel) or channel.members:
+            return
+        try:
+            await self.delete_room(guild, channel_id, empty_only=True)
+        except (discord.HTTPException, ValueError):
+            # Keep the record so the next heartbeat can retry a failed deletion.
+            log.warning("Empty temporary room cleanup failed guild=%s channel=%s", guild.id, channel_id, exc_info=True)
+
     @tasks.loop(seconds=60)
     async def heartbeat(self):
+        if not self.ready or not self.bot.is_ready():
+            return
         for room in list(self.rooms.values()):
             try:
                 async with self.lock_for(room["guild_id"]):
@@ -175,10 +191,11 @@ class TempVoice(commands.Cog):
                         continue
                     guild = self.bot.get_guild(room["guild_id"])
                     channel = guild.get_channel(room["channel_id"]) if guild else None
-                    if not channel:
+                    if not channel or getattr(guild, "unavailable", False):
                         continue
                     await self.tick(room)
                     self.member_counts[channel.id] = self.humans(channel)
+                    await self.cleanup_empty_room(guild, channel.id)
             except Exception:
                 log.exception("Temp voice heartbeat failed")
 
@@ -195,7 +212,7 @@ class TempVoice(commands.Cog):
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member, before, after):
-        if not self.ready or member.bot or before.channel == after.channel:
+        if not self.ready or not self.bot.is_ready() or before.channel == after.channel or getattr(member.guild, "unavailable", False):
             return
         async with self.lock_for(member.guild.id):
             cfg = await self.config(member.guild.id)
@@ -204,7 +221,7 @@ class TempVoice(commands.Cog):
                 if room:
                     await self.tick(room)
                     self.member_counts[channel.id] = self.humans(channel)
-            if (after.channel and cfg["enabled"]
+            if (not member.bot and after.channel and cfg["enabled"]
                     and str(after.channel.id) == cfg["creation_channel_id"]):
                 try:
                     await self.create_room(member, cfg)
@@ -213,12 +230,18 @@ class TempVoice(commands.Cog):
                     log.warning("Temp voice creation rejected guild=%s: %s", member.guild.id, error)
             # Voice reconnections must respect the room's explicit banned members.
             room = self.rooms.get(after.channel.id) if after.channel else None
-            if room and str(member.id) in room["state"].get("banned", []):
+            if not member.bot and room and str(member.id) in room["state"].get("banned", []):
                 if not (cfg["admin_protection"] and self.is_admin(member, cfg)):
                     try:
                         await member.move_to(None, reason="Temporary room ban")
                     except discord.HTTPException:
                         log.warning("Could not enforce room ban")
+            if before.channel:
+                await self.cleanup_empty_room(member.guild, before.channel.id)
+                # A linked waiting room can have kept its empty main room alive.
+                for linked in list(self.rooms.values()):
+                    if linked["guild_id"] == member.guild.id and str(linked["state"].get("waiting_channel_id")) == str(before.channel.id):
+                        await self.cleanup_empty_room(member.guild, linked["channel_id"])
 
     async def create_room(self, member, cfg):
         if not self.allowed_to_create(member, cfg):
@@ -275,9 +298,8 @@ class TempVoice(commands.Cog):
         try:
             await store.add_room(guild.id, channel.id, member.id, state)
         except Exception:
-            # Preserve the explicitly requested no-automatic-deletion rule. If
-            # persistence fails after Discord creates the channel, log its ID
-            # instead of deleting a room behind the user's back.
+            # Never automatically delete an untracked channel after a failed write;
+            # log its ID for manual recovery.
             log.exception("Created temp room could not be persisted guild=%s channel=%s",
                           guild.id, channel.id)
             raise
@@ -454,11 +476,11 @@ class TempVoice(commands.Cog):
         finally:
             self.close_panel_files(files, streams)
 
-    async def delete_room(self, guild, channel_id, *, actor_id=None, dashboard_admin=False):
+    async def delete_room(self, guild, channel_id, *, actor_id=None, dashboard_admin=False, empty_only=False):
         room = self.rooms.get(channel_id)
         if not room or room["guild_id"] != guild.id:
             raise ValueError("الروم غير مسجل كروم مؤقت في هذا السيرفر.")
-        if dashboard_admin is not True and actor_id is None:
+        if not empty_only and dashboard_admin is not True and actor_id is None:
             raise ValueError("حذف الروم يتطلب تأكيد مالكه أو طلبًا من لوحة الإدارة.")
         if actor_id is not None and room["owner_id"] != int(actor_id):
             member = getattr(guild, "get_member", lambda _member_id: None)(int(actor_id))
@@ -469,15 +491,24 @@ class TempVoice(commands.Cog):
         if str(channel_id) == cfg["creation_channel_id"]:
             raise ValueError("لا يمكن حذف قناة الإنشاء من مدير الرومات.")
         channel = guild.get_channel(channel_id)
+        if empty_only and (not self.bot.is_ready() or getattr(guild, "unavailable", False) or not isinstance(channel, discord.VoiceChannel) or channel.members):
+            return
         await self.tick(room)
         waiting_id = room["state"].get("waiting_channel_id")
         if waiting_id:
             waiting = guild.get_channel(int(waiting_id))
             if waiting:
+                if empty_only and (not isinstance(waiting, discord.VoiceChannel) or waiting.members or channel.members or not self.bot.is_ready() or getattr(guild, "unavailable", False) or str(waiting.id) == cfg["creation_channel_id"] or waiting.id == channel_id):
+                    return
                 try:
                     await waiting.delete(reason="Temporary room waiting cleanup")
                 except discord.NotFound:
                     pass
+                if empty_only:
+                    room["state"].pop("waiting_channel_id", None)
+                    await store.update_room(room)
+        if empty_only and (channel.members or not self.bot.is_ready() or getattr(guild, "unavailable", False)):
+            return
         if channel:
             try:
                 await channel.delete(reason="PRIME temporary room cleanup")
