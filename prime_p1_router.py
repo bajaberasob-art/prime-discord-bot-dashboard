@@ -141,7 +141,7 @@ async def _live_message(guild, actor, channel_id, message_id):
         return None
 
 
-async def knowledge_answer(guild, actor, prompt):
+async def knowledge_answer(guild, actor, prompt, *, fuzzy=False):
     """Return only live, authorized sources. Never forward stored private text."""
     from prime_p1_services import service_intent, service_answer
     service = service_intent(prompt)
@@ -204,8 +204,14 @@ async def knowledge_answer(guild, actor, prompt):
     exact = [item for item in sources if any(normalize(alias) == normalize(prompt)
              for alias in str(item.get("title", "")).split("|") if alias.strip())]
     if not topic and not exact:
-        return None
-    selected = exact if exact else sources
+        if not fuzzy:
+            return None
+        from prime_p1_search import title_candidates
+        selected = title_candidates(prompt, sources)
+        if not selected:
+            return None
+    else:
+        selected = exact if exact else sources
     for item in selected[:12]:
         if not item.get("enabled"):
             continue
@@ -225,7 +231,11 @@ async def knowledge_answer(guild, actor, prompt):
             return "وجدت أكثر من مصدر معتمد لهذا السؤال؛ يلزم أن تراجع الإدارة التعارض."
         ranked = candidates
     else:
-        ranked = prime_ai_knowledge.rank_sources(_TOPIC_SEARCH[topic], candidates, limit=4)
+        if topic:
+            ranked = prime_ai_knowledge.rank_sources(_TOPIC_SEARCH[topic], candidates, limit=4)
+        else:
+            from prime_p1_search import rank_live
+            ranked = rank_live(prompt, candidates)
     for item in ranked:
         message = live_messages[item["source_id"]]
         # Recheck the source permissions and current content immediately before delivery.
@@ -675,7 +685,10 @@ class P1Router:
             actor = None
             try:
                 actor = await message.guild.fetch_member(message.author.id)
-                answer = await knowledge_answer(message.guild, actor, prompt)
+                if (local_settings or {}).get("local_fuzzy_knowledge", False):
+                    answer = await knowledge_answer(message.guild, actor, prompt, fuzzy=True)
+                else:
+                    answer = await knowledge_answer(message.guild, actor, prompt)
             except Exception:
                 log.exception("P1 knowledge lookup failed")
                 answer = None
@@ -686,6 +699,14 @@ class P1Router:
             except Exception:
                 config = {}
             natural = config.get("natural_commands", {})
+            if actor is not None and not answer and explicit_p1 and prompt.strip() and natural.get("local_neural", False):
+                try:
+                    from prime_p1_neural import answer as neural_answer
+                    generated = await neural_answer(prompt, config)
+                    if generated:
+                        answer = "رد لغوي محلي (تجريبي؛ لم يُنفّذ أي إجراء):\n" + generated
+                except Exception:
+                    log.warning("P1 neural path unavailable", exc_info=False)
             if actor is not None and not answer and explicit_p1 and prompt.strip():
                 try:
                     answer = await isolated_general_answer(self.bot, message.guild.id, prompt, config)
