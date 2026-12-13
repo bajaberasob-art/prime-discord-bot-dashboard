@@ -82,6 +82,10 @@
       editingKnowledgeId: null,
       knowledgeDeleteConfirmId: null,
       knowledgeDeletingId: null,
+      knowledgeHistoryId: null,
+      knowledgeRevisions: [],
+      knowledgeHistoryBusy: false,
+      knowledgeRestoreConfirm: null,
       selectedPersonaChannel: "",
       selectedOverrideRole: "",
       activeDestination: config.initialDestination || "overview",
@@ -2598,6 +2602,61 @@
       if (!state.disposed) await loadKnowledge();
     }
 
+    async function loadKnowledgeHistory(sourceId) {
+      if (state.knowledgeHistoryBusy) return;
+      state.knowledgeHistoryBusy = true;
+      state.knowledgeHistoryId = String(sourceId);
+      state.knowledgeRevisions = [];
+      state.knowledgeRestoreConfirm = null;
+      state.knowledgeSaveError = "";
+      render();
+      try {
+        const response = ensureOk(await request("GET", guildPath + "/knowledge/" + encodeURIComponent(String(sourceId)) + "/revisions"));
+        const data = await responseJson(response);
+        if (!Array.isArray(data.revisions)) throw new Error("invalid_response");
+        if (!state.disposed) state.knowledgeRevisions = data.revisions;
+      } catch (_) {
+        if (!state.disposed) state.knowledgeSaveError = "تعذر تحميل إصدارات المصدر.";
+      } finally {
+        state.knowledgeHistoryBusy = false;
+        if (!state.disposed) render();
+      }
+    }
+
+    async function restoreKnowledgeRevision(sourceId, revisionId) {
+      if (state.knowledgeHistoryBusy || state.knowledgeHistoryId !== String(sourceId)) return;
+      const key = String(sourceId) + ":" + String(revisionId);
+      if (state.knowledgeRestoreConfirm !== key) {
+        state.knowledgeRestoreConfirm = key;
+        render();
+        return;
+      }
+      state.knowledgeHistoryBusy = true;
+      state.knowledgeSaveError = "";
+      render();
+      try {
+        const path = guildPath + "/knowledge/" + encodeURIComponent(String(sourceId)) + "/revisions/" + encodeURIComponent(String(revisionId)) + "/restore";
+        const response = ensureOk(await request("POST", path, {}));
+        const data = await responseJson(response);
+        if (!data.ok) throw new Error("invalid_response");
+        state.editingKnowledgeId = null;
+        state.knowledgeTitle = "";
+        state.knowledgeUrl = "";
+        state.knowledgeContent = "";
+        state.knowledgeEnabled = true;
+        state.knowledgeRestoreConfirm = null;
+        setToast("تم استعادة الإصدار وحفظ الحالة السابقة.", "success");
+      } catch (_) {
+        state.knowledgeSaveError = "تعذر استعادة الإصدار.";
+      } finally {
+        state.knowledgeHistoryBusy = false;
+      }
+      if (!state.disposed) {
+        await loadKnowledge();
+        await loadKnowledgeHistory(sourceId);
+      }
+    }
+
     function renderKnowledgeCard() {
       const card = el("section", "prime-ai-card");
       card.setAttribute("aria-labelledby", "prime-ai-knowledge-title");
@@ -2704,6 +2763,24 @@
           const edit = button("تعديل", "edit-knowledge", "prime-ai-button prime-ai-button-secondary", Boolean(state.knowledgeDeletingId));
           edit.dataset.sourceId = String(source.source_id);
           itemActions.append(edit);
+          const history = button("الإصدارات", "knowledge-history", "prime-ai-button prime-ai-button-secondary", state.knowledgeHistoryBusy);
+          history.dataset.sourceId = String(source.source_id);
+          itemActions.append(history);
+          if (String(state.knowledgeHistoryId) === String(source.source_id)) {
+            const historyPane = el("div", "prime-ai-memory-list");
+            historyPane.append(el("p", "prime-ai-help", state.knowledgeHistoryBusy ? "جارٍ تحميل الإصدارات..." : "آخر 10 إصدارات قبل التعديل؛ الحذف يزيلها نهائياً."));
+            state.knowledgeRevisions.forEach((revision) => {
+              const row = el("div", "prime-ai-memory-item");
+              row.append(el("p", "", revision.title + " · " + readableDate(revision.saved_at)));
+              const key = String(source.source_id) + ":" + String(revision.revision_id);
+              const restore = button(state.knowledgeRestoreConfirm === key ? "تأكيد الاستعادة" : "استعادة", "restore-knowledge-revision", "prime-ai-button prime-ai-button-secondary", state.knowledgeHistoryBusy);
+              restore.dataset.sourceId = String(source.source_id);
+              restore.dataset.revisionId = String(revision.revision_id);
+              row.append(restore);
+              historyPane.append(row);
+            });
+            item.append(historyPane);
+          }
           const deleteLabel = String(state.knowledgeDeleteConfirmId) === String(source.source_id) ? "تأكيد الحذف" : "حذف";
           const remove = button(deleteLabel, "delete-knowledge", "prime-ai-button prime-ai-button-danger", Boolean(state.knowledgeDeletingId));
           remove.dataset.sourceId = String(source.source_id);
@@ -3213,6 +3290,8 @@
       } else if (action === "save-settings") saveSettings();
       else if (action === "reload-knowledge") loadKnowledge();
       else if (action === "edit-knowledge") loadKnowledgeSource(target.dataset.sourceId);
+      else if (action === "knowledge-history") loadKnowledgeHistory(target.dataset.sourceId);
+      else if (action === "restore-knowledge-revision") restoreKnowledgeRevision(target.dataset.sourceId, target.dataset.revisionId);
       else if (action === "delete-knowledge") deleteKnowledge(target.dataset.sourceId);
       else if (action === "cancel-knowledge-edit") {
         state.editingKnowledgeId = null;
