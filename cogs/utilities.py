@@ -636,6 +636,17 @@ class Utilities(commands.Cog):
                 for alias in aliases
             ):
                 raise ValueError("aliases must contain up to 20 single words")
+        if aliases is not None:
+            controls = await get_command_policies(guild_id, refresh=True)
+            requested_keys = {_normalize_route_text(alias) for alias in aliases}
+            if "" in requested_keys:
+                raise ValueError("الاختصار فارغ بعد التطبيع")
+            for other_name, policy in controls.items():
+                if other_name == name:
+                    continue
+                collision = requested_keys & {_normalize_route_text(alias) for alias in policy.get("aliases", [])}
+                if collision:
+                    raise ValueError(f"الاختصار «{sorted(collision)[0]}» مرتبط بالأمر {other_name}")
         result = await save_command_policy(
             guild_id,
             name,
@@ -1657,10 +1668,18 @@ class Utilities(commands.Cog):
             required = bool(getattr(parameter, "required", False))
             kind = self._parameter_kind(parameter)
             remaining = tokens[index:]
+            if kind == "member" and position == 0:
+                reference = getattr(message, "reference", None)
+                replied = getattr(getattr(reference, "resolved", None), "author", None)
+                if replied is not None and (not remaining or self._resolve_alias_member(message, remaining[0]) is None):
+                    # A reply can supply the first target without consuming a duration or reason.
+                    if getattr(replied, "guild", None) == message.guild:
+                        values[name] = replied
+                        continue
             if kind == "string":
-                value = " ".join(remaining).strip()
+                value = " ".join(remaining).strip() if position == len(parameters) - 1 else (remaining[0] if remaining else "")
                 if value:
-                    values[name], index = value, len(tokens)
+                    values[name], index = value, (len(tokens) if position == len(parameters) - 1 else index + 1)
                 elif required:
                     return {}, self._alias_usage(command, requested)
                 continue
