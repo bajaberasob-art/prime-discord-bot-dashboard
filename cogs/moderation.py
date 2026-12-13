@@ -16,6 +16,7 @@ from database import (
     add_warning,
     delete_warning,
     get_guild_settings,
+    get_command_policies,
     get_recent_warnings,
     get_warning,
     get_warnings,
@@ -519,64 +520,88 @@ class Moderation(commands.Cog):
             raise RuntimeError("discord_timeout_not_confirmed")
         return expires_at
 
-    @app_commands.command(name="timeout", description="كتم عضو بالدقائق")
-    @app_commands.checks.has_permissions(moderate_members=True)
-    async def timeout(
-        self,
-        itx: discord.Interaction,
-        member: discord.Member,
-        minutes: int,
-        reason: str = "غير محدد",
-    ):
-        if not 1 <= minutes <= 40320:
-            return await itx.response.send_message(
-                "❌ مدة الكتم يجب أن تكون بين دقيقة و28 يوماً.",
-                ephemeral=True,
-            )
-        if member.top_role >= itx.user.top_role and itx.user.id != itx.guild.owner_id:
-            return await itx.response.send_message(
-                "❌ لا تملك صلاحية على هذا العضو.",
-                ephemeral=True,
-            )
+    async def _moderation_receipt(self, itx, key, member, text, *, color=0x22C55E, values=None):
+        """Apply saved response settings without changing action outcome."""
         try:
-            expires_at = await self.execute_timeout_command(
-                itx.guild, member, minutes, reason
-            )
-            emb = discord.Embed(
-                title="🔇 كتم عضو",
-                description=f"{member.mention} لمدة {minutes}د | السبب: {reason}",
-                color=0xE67E22,
-            )
-            emb.set_thumbnail(url=member.display_avatar.url)
-            await itx.response.send_message(embed=emb)
+            policy = (await get_command_policies(itx.guild.id)).get(key, {})
+        except Exception:
+            logger.exception("Unable to load response policy for %s", key)
+            policy = {}
+        template = str(policy.get("response_template") or "")
+        replacements = {
+            "member": member.mention,
+            "user": member.mention,
+            "actor": itx.user.mention,
+            **(values or {}),
+        }
+        if template:
+            text = re.sub(r"\{([a-z_]+)\}", lambda m: str(replacements.get(m[1], m[0])), template)[:2000]
+        style = policy.get("response_style", "default")
+        payload = {"allowed_mentions": discord.AllowedMentions.none(), "ephemeral": style == "silent"}
+        if style == "embed" or (style == "default" and key == "timeout"):
+            payload["embed"] = discord.Embed(description=text, color=color)
+        else:
+            payload["content"] = text
+        try:
+            if itx.response.is_done():
+                message = await itx.followup.send(wait=True, **payload)
+            else:
+                await itx.response.send_message(**payload)
+                message = None
+                if not payload["ephemeral"] and hasattr(itx, "original_response"):
+                    message = await itx.original_response()
+            delay = int(policy.get("auto_delete_seconds") or 0)
+            if delay > 0 and not payload["ephemeral"] and message is not None:
+                await message.delete(delay=delay)
+        except Exception:
+            logger.exception("Moderation action completed but receipt delivery failed: %s", key)
+
+    async def _audit_moderation(self, itx, member, title, description, *, color, event_type):
+        try:
+            emb = discord.Embed(title=title, description=description, color=color)
             await self.send_log(
                 itx.guild, emb, category="log_sanctions",
-                event_type="timeout_add", source_channel=itx.channel, actor=itx.user,
+                event_type=event_type, source_channel=itx.channel, actor=itx.user,
             )
+        except Exception:
+            logger.exception("Moderation action completed but audit failed: %s", event_type)
+
+    @app_commands.command(name="timeout", description="كتم عضو بالدقائق")
+    @app_commands.checks.has_permissions(moderate_members=True)
+    async def timeout(self, itx: discord.Interaction, member: discord.Member,
+                      minutes: int, reason: str = "غير محدد"):
+        if not 1 <= minutes <= 40320:
+            return await itx.response.send_message("❌ مدة الكتم يجب أن تكون بين دقيقة و28 يوماً.", ephemeral=True)
+        if member.top_role >= itx.user.top_role and itx.user.id != itx.guild.owner_id:
+            return await itx.response.send_message("❌ لا تملك صلاحية على هذا العضو.", ephemeral=True)
+        try:
+            expires_at = await self.execute_timeout_command(itx.guild, member, minutes, reason)
+        except (discord.Forbidden, discord.HTTPException, RuntimeError):
+            return await itx.response.send_message("❌ تعذر تأكيد الكتم؛ تحقق من صلاحية ورتبة البوت.", ephemeral=True)
+        text = f"🔇 تم كتم {member.mention} لمدة {minutes} دقيقة.\nالسبب: {reason}"
+        await self._moderation_receipt(itx, "timeout", member, text, color=0xE67E22,
+                                       values={"minutes": minutes, "duration": f"{minutes} دقيقة", "reason": reason})
+        await self._audit_moderation(itx, member, "كتم عضو", text, color=0xE67E22, event_type="timeout_add")
+        try:
             analytics = self.bot.get_cog("Analytics")
             if analytics:
-                await analytics.log_timeout(
-                    itx.guild, member, itx.user, minutes, reason,
-                    expires_at.strftime("%Y-%m-%d %H:%M UTC"),
-                    source_channel=itx.channel,
-                )
-        except (discord.Forbidden, discord.HTTPException, RuntimeError):
-            await itx.response.send_message(
-                "❌ فشل الكتم؛ تأكد من صلاحية ورتبة البوت.",
-                ephemeral=True,
-            )
+                await analytics.log_timeout(itx.guild, member, itx.user, minutes, reason,
+                                            expires_at.strftime("%Y-%m-%d %H:%M UTC"), source_channel=itx.channel)
+        except Exception:
+            logger.exception("Timeout completed but analytics failed")
 
     @app_commands.command(name="untimeout", description="فك الكتم عن عضو")
     @app_commands.checks.has_permissions(moderate_members=True)
     async def untimeout(self, itx: discord.Interaction, member: discord.Member):
+        if member.top_role >= itx.user.top_role and itx.user.id != itx.guild.owner_id:
+            return await itx.response.send_message("❌ لا تملك صلاحية على هذا العضو.", ephemeral=True)
         try:
-            await member.timeout(None)
-            await itx.response.send_message(f"🔊 تم فك الكتم عن {member.mention}.")
+            await member.timeout(None, reason=f"Untimeout by {itx.user.id}")
         except (discord.Forbidden, discord.HTTPException):
-            await itx.response.send_message(
-                "❌ فشل الإجراء؛ تحقق من الصلاحيات.",
-                ephemeral=True,
-            )
+            return await itx.response.send_message("❌ تعذر فك الكتم؛ تحقق من الصلاحيات.", ephemeral=True)
+        text = f"🔊 تم فك الكتم عن {member.mention}."
+        await self._moderation_receipt(itx, "untimeout", member, text)
+        await self._audit_moderation(itx, member, "فك الكتم", text, color=0x22C55E, event_type="timeout_remove")
 
     @app_commands.command(name="warn", description="تحذير عضو")
     @app_commands.checks.has_permissions(kick_members=True)
