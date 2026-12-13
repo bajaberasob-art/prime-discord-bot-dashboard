@@ -94,6 +94,19 @@ async def _ensure_schema() -> None:
                 "CREATE INDEX IF NOT EXISTS idx_prime_ai_knowledge_guild "
                 "ON prime_ai_knowledge_sources(guild_id, enabled, updated_at)"
             )
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS prime_p1_knowledge_revisions (
+                    revision_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    guild_id INTEGER NOT NULL,
+                    source_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    source_url TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    enabled INTEGER NOT NULL,
+                    saved_at TEXT NOT NULL
+                )
+            """)
+            await db.execute("CREATE INDEX IF NOT EXISTS idx_p1_knowledge_revision ON prime_p1_knowledge_revisions(guild_id, source_id, revision_id)")
             await db.commit()
         _SCHEMA_DATABASE = cache_key
 
@@ -244,6 +257,8 @@ async def update_source(
         raise KnowledgeBaseError("invalid_knowledge_enabled")
     await _ensure_schema()
     async with database.connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        await _snapshot_revision(db, guild_id, source_id)
         cursor = await db.execute(
             """
             UPDATE prime_ai_knowledge_sources
@@ -264,12 +279,115 @@ async def update_source(
 async def delete_source(guild_id: int, source_id: int) -> bool:
     await _ensure_schema()
     async with database.connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        await db.execute("DELETE FROM prime_p1_knowledge_revisions WHERE guild_id=? AND source_id=?", (int(guild_id), int(source_id)))
         cursor = await db.execute(
             "DELETE FROM prime_ai_knowledge_sources WHERE guild_id = ? AND source_id = ?",
             (int(guild_id), int(source_id)),
         )
         await db.commit()
     return cursor.rowcount == 1
+
+
+async def export_sources(guild_id):
+    """Manager-only caller exports current sources; no user memories or history."""
+    await _ensure_schema()
+    async with database.connect(aiosqlite.Row) as db:
+        async with db.execute("""
+            SELECT title,source_url,content,enabled FROM prime_ai_knowledge_sources
+            WHERE guild_id=? ORDER BY source_id LIMIT ?
+        """, (int(guild_id), MAX_SOURCES_PER_GUILD)) as cur:
+            sources = [dict(row) for row in await cur.fetchall()]
+    for source in sources:
+        source["enabled"] = bool(source["enabled"])
+    return {"format": "prime-knowledge-v1", "sources": sources}
+
+
+async def import_sources(guild_id, actor_id, bundle):
+    """All-or-nothing import; imported sources always require explicit activation."""
+    if not isinstance(bundle, dict) or bundle.get("format") != "prime-knowledge-v1":
+        raise KnowledgeBaseError("invalid_knowledge_bundle")
+    items = bundle.get("sources")
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_SOURCES_PER_GUILD:
+        raise KnowledgeBaseError("invalid_knowledge_bundle")
+    cleaned = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise KnowledgeBaseError("invalid_knowledge_bundle")
+        cleaned.append(validate_source(item.get("title"), item.get("content"), item.get("source_url", "")))
+    await _ensure_schema()
+    async with database.connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("SELECT COUNT(*) FROM prime_ai_knowledge_sources WHERE guild_id=?", (int(guild_id),)) as cur:
+            count = int((await cur.fetchone())[0])
+        if count + len(cleaned) > MAX_SOURCES_PER_GUILD:
+            await db.rollback()
+            raise KnowledgeBaseError("knowledge_source_limit_reached")
+        now = _now()
+        await db.executemany("""
+            INSERT INTO prime_ai_knowledge_sources
+                (guild_id,title,source_url,content,enabled,created_by,created_at,updated_at)
+            VALUES (?,?,?,?,0,?,?,?)
+        """, [(int(guild_id), item["title"], item["source_url"], item["content"], int(actor_id), now, now)
+              for item in cleaned])
+        await db.commit()
+    return len(cleaned)
+
+
+async def _snapshot_revision(db, guild_id, source_id):
+    """Save the previous state in the same transaction as the edit."""
+    keys = (int(guild_id), int(source_id))
+    await db.execute("""
+        INSERT INTO prime_p1_knowledge_revisions
+            (guild_id,source_id,title,source_url,content,enabled,saved_at)
+        SELECT guild_id,source_id,title,source_url,content,enabled,?
+        FROM prime_ai_knowledge_sources WHERE guild_id=? AND source_id=?
+    """, (_now(), *keys))
+    await db.execute("""
+        DELETE FROM prime_p1_knowledge_revisions
+        WHERE guild_id=? AND source_id=? AND revision_id NOT IN
+        (SELECT revision_id FROM prime_p1_knowledge_revisions
+         WHERE guild_id=? AND source_id=? ORDER BY revision_id DESC LIMIT 10)
+    """, (*keys, *keys))
+
+
+async def list_source_revisions(guild_id, source_id):
+    await _ensure_schema()
+    async with database.connect(aiosqlite.Row) as db:
+        async with db.execute("""
+            SELECT revision_id,title,saved_at,enabled
+            FROM prime_p1_knowledge_revisions WHERE guild_id=? AND source_id=?
+            ORDER BY revision_id DESC LIMIT 10
+        """, (int(guild_id), int(source_id))) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
+
+async def restore_source_revision(guild_id, source_id, revision_id):
+    """Restore existing source only; cross-guild and deleted sources fail closed."""
+    await _ensure_schema()
+    keys = (int(guild_id), int(source_id))
+    async with database.connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("""
+            SELECT title,source_url,content,enabled FROM prime_p1_knowledge_revisions
+            WHERE guild_id=? AND source_id=? AND revision_id=?
+        """, (*keys, int(revision_id))) as cur:
+            previous = await cur.fetchone()
+        if previous is None:
+            await db.rollback()
+            return None
+        await _snapshot_revision(db, *keys)
+        cursor = await db.execute("""
+            UPDATE prime_ai_knowledge_sources
+            SET title=?,source_url=?,content=?,enabled=?,updated_at=?
+            WHERE guild_id=? AND source_id=?
+        """, (previous["title"], previous["source_url"], previous["content"],
+              previous["enabled"], _now(), *keys))
+        if cursor.rowcount != 1:
+            await db.rollback()
+            return None
+        await db.commit()
+    return await get_source(*keys)
 
 
 def _normalize_text(value: str) -> str:

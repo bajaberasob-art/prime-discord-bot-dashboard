@@ -1466,6 +1466,10 @@ class Utilities(commands.Cog):
         message: discord.Message,
         command_name: str,
         arguments: str,
+        *,
+        resolved_member=None,
+        purge_before=None,
+        resolved_role=None,
     ) -> bool:
         """Resolve and invoke a registered Slash command from message text."""
         # Keep the complete qualified name.  Reducing ``/chat lock`` to
@@ -1488,7 +1492,22 @@ class Utilities(commands.Cog):
             await self._send_alias_error(message, requested, error, command=command)
             return False
 
+        if resolved_member is not None:
+            # Local P1 may supply a freshly fetched member. Do not replace a
+            # different target or let a stale cached Member reach the callback.
+            if getattr(values.get("member"), "id", None) != resolved_member.id:
+                await self._send_alias_error(message, requested, "تعذر التحقق من هوية العضو.", command=command)
+                return False
+            values["member"] = resolved_member
+
+        if resolved_role is not None:
+            if getattr(values.get("role"), "id", None) != resolved_role.id:
+                await self._send_alias_error(message, requested, "تعذر التحقق من هوية الرتبة.", command=command)
+                return False
+            values["role"] = resolved_role
         interaction = ShortcutInteraction(message, command)
+        if requested == "clear" and purge_before is not None:
+            interaction._prime_purge_before = discord.Object(id=int(purge_before))
         for name, value in values.items():
             setattr(interaction.namespace, name, value)
         try:

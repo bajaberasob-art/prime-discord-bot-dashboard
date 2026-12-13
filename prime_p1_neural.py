@@ -1,0 +1,261 @@
+"""Opt-in, CPU-only local inference. No provider keys, Discord APIs or action tools.
+
+A fresh llama-server child handles one request on loopback, then exits. The
+deployment owner supplies a trusted binary and a pinned, local GGUF file.
+"""
+from __future__ import annotations
+import asyncio
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import time
+
+import aiohttp
+
+log = logging.getLogger(__name__)
+MIB = 1024 * 1024
+HOST_BUDGET = 2048 * MIB
+START_HEADROOM = 1152 * MIB
+STOP_HEADROOM = 320 * MIB
+MAX_MODEL_BYTES = 700 * MIB
+MAX_PROMPT_CHARS = 500
+MAX_RESPONSE_BYTES = 64 * 1024
+TIMEOUT = 40
+_GATE = asyncio.Lock()
+_retry_after = 0.0
+_verified = None
+
+
+def _memory():
+    """Conservative cgroup v2/v1 remaining memory; fail closed if unavailable."""
+    try:
+        groups = Path("/proc/self/cgroup").read_text().splitlines()
+        candidates = []
+        for line in groups:
+            _, controllers, relative = line.split(":", 2)
+            if controllers == "":
+                root, limit_name, use_name = Path("/sys/fs/cgroup"), "memory.max", "memory.current"
+            elif "memory" in controllers.split(","):
+                root, limit_name, use_name = Path("/sys/fs/cgroup/memory"), "memory.limit_in_bytes", "memory.usage_in_bytes"
+            else:
+                continue
+            current = root / relative.lstrip("/")
+            if not (current / use_name).is_file():
+                current = root
+            while current == root or root in current.parents:
+                try:
+                    limit_text = (current / limit_name).read_text().strip()
+                    used = int((current / use_name).read_text().strip())
+                    if limit_text != "max":
+                        limit = int(limit_text)
+                        if 0 < limit < (1 << 60) and used >= 0:
+                            candidates.append((min(limit, HOST_BUDGET), used))
+                except (OSError, ValueError):
+                    pass
+                if current == root:
+                    break
+                current = current.parent
+        return min(candidates, key=lambda item: item[0] - item[1]) if candidates else None
+    except (OSError, ValueError):
+        return None
+
+
+def _headroom():
+    memory = _memory()
+    return max(0, memory[0] - memory[1]) if memory else None
+
+
+def _paths():
+    if os.getenv("P1_NEURAL_ENABLE", "").strip() != "1":
+        return None
+    binary = Path(os.getenv("P1_LLAMA_SERVER", ""))
+    model = Path(os.getenv("P1_GGUF_PATH", ""))
+    digest = os.getenv("P1_GGUF_SHA256", "").strip().lower()
+    if (not binary.is_absolute() or not model.is_absolute()
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+        return None
+    try:
+        if not binary.is_file() or not os.access(binary, os.X_OK) or not model.is_file():
+            return None
+        stat = model.stat()
+        if not 0 < stat.st_size <= MAX_MODEL_BYTES:
+            return None
+        with model.open("rb") as stream:
+            if stream.read(4) != b"GGUF":
+                return None
+        return binary, model, digest, (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        return None
+
+
+def _verify(paths):
+    global _verified
+    _, model, expected, stamp = paths
+    key = (str(model), expected, stamp)
+    if _verified == key:
+        return True
+    with model.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if actual != expected:
+        return False
+    _verified = key
+    return True
+
+
+def status():
+    memory = _memory()
+    paths = _paths()
+    free = _headroom()
+    return {
+        "host_enabled": os.getenv("P1_NEURAL_ENABLE", "").strip() == "1",
+        "files_present": paths is not None,
+        "memory_known": memory is not None,
+        "headroom_mib": free // MIB if free is not None else None,
+        "required_mib": START_HEADROOM // MIB,
+        "busy": _GATE.locked(),
+        "cooldown": time.monotonic() < _retry_after,
+        "model": "Qwen 0.8B GGUF (operator supplied)",
+        "ready": bool(paths and free is not None and free >= START_HEADROOM
+                      and not _GATE.locked() and time.monotonic() >= _retry_after),
+    }
+
+
+def _port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+async def _stop(process):
+    if process.returncode is None:
+        try:
+            process.terminate()
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.wait_for(process.wait(), 2)
+        except asyncio.TimeoutError:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            await process.wait()
+
+
+async def _watch(process):
+    while process.returncode is None:
+        free = _headroom()
+        if free is None or free < STOP_HEADROOM:
+            await _stop(process)
+            return
+        await asyncio.sleep(0.2)
+
+
+def clean_answer(payload):
+    try:
+        message = payload["choices"][0]["message"]
+        if message.get("tool_calls") or message.get("function_call"):
+            return None
+        text = message["content"]
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return None
+    if not isinstance(text, str):
+        return None
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    if "<think>" in text or "<tool_call" in text or not text:
+        return None
+    return text[:1200]
+
+
+async def _json_request(session, method, url, **kwargs):
+    async with session.request(method, url, allow_redirects=False, **kwargs) as response:
+        if response.status != 200:
+            return None
+        raw = await response.content.read(MAX_RESPONSE_BYTES + 1)
+        # A single read is not guaranteed to reach EOF; collect bounded chunks.
+        while not response.content.at_eof() and len(raw) <= MAX_RESPONSE_BYTES:
+            raw += await response.content.read(min(4096, MAX_RESPONSE_BYTES + 1 - len(raw)))
+        if len(raw) > MAX_RESPONSE_BYTES:
+            return None
+        return json.loads(raw)
+
+
+async def _infer(paths, prompt):
+    binary, model, _, _ = paths
+    port, key = _port(), secrets.token_urlsafe(32)
+    # Do not inherit provider tokens, Discord tokens or other service credentials.
+    env = {name: os.environ[name] for name in ("PATH", "LD_LIBRARY_PATH", "LANG", "LC_ALL", "TZ") if name in os.environ}
+    env["LLAMA_API_KEY"] = key
+    args = [str(binary), "-m", str(model), "--host", "127.0.0.1", "--port", str(port),
+            "-c", "1024", "-np", "1", "-t", "1", "-tb", "1", "-b", "64", "-ub", "64",
+            "-ngl", "0", "--no-webui", "--reasoning", "off", "--no-context-shift"]
+    process = await asyncio.create_subprocess_exec(*args, env=env, stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    watcher = asyncio.create_task(_watch(process))
+    try:
+        base = f"http://127.0.0.1:{port}"
+        async with aiohttp.ClientSession(trust_env=False, headers={"Authorization": "Bearer " + key},
+                                         timeout=aiohttp.ClientTimeout(total=TIMEOUT)) as session:
+            deadline = time.monotonic() + 15
+            while process.returncode is None and time.monotonic() < deadline:
+                try:
+                    result = await _json_request(session, "GET", base + "/v1/models")
+                    if isinstance(result, dict) and result.get("data"):
+                        break
+                except (aiohttp.ClientError, OSError, ValueError):
+                    pass
+                await asyncio.sleep(0.25)
+            else:
+                return None
+            if process.returncode is not None:
+                return None
+            model_id = result["data"][0]["id"]
+            # No tools, no member records, no stored conversation, no source text.
+            result = await _json_request(session, "POST", base + "/v1/chat/completions", json={
+                "model": model_id,
+                "messages": [
+                    {"role": "system", "content": "أنت مساعد P1. أجب بالعربية باختصار. لا تستطيع تنفيذ إجراءات أو قراءة بيانات السيرفر. لا تدّع أنك نفذت أمراً. إذا طلب المستخدم إجراءً أو بيانات خاصة فاطلب توضيحاً أو وجهه للأوامر المحلية. لا تخترع معلومات عن السيرفر. هذا رد لغوي فقط."},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.2, "max_tokens": 160, "stream": False,
+                "chat_template_kwargs": {"enable_thinking": False},
+            })
+            return clean_answer(result)
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+        await _stop(process)
+
+
+async def answer(prompt, config):
+    """One nonqueued request globally; no automatic download or persistent model."""
+    global _retry_after
+    natural = config.get("natural_commands", {})
+    if not natural.get("local_neural", False) or not isinstance(prompt, str) or not 1 <= len(prompt) <= MAX_PROMPT_CHARS:
+        return None
+    if _GATE.locked() or time.monotonic() < _retry_after:
+        return None
+    async with _GATE:
+        paths = _paths()
+        free = _headroom()
+        if paths is None or free is None or free < START_HEADROOM:
+            return None
+        try:
+            if not await asyncio.to_thread(_verify, paths):
+                return None
+            free = _headroom()
+            if free is None or free < START_HEADROOM:
+                return None
+            result = await asyncio.wait_for(_infer(paths, prompt), TIMEOUT)
+            if not result:
+                _retry_after = time.monotonic() + 60
+            return result
+        except (OSError, ValueError, KeyError, IndexError, TypeError, asyncio.TimeoutError, aiohttp.ClientError):
+            _retry_after = time.monotonic() + 60
+            log.warning("P1 local inference unavailable; no action executed")
+            return None

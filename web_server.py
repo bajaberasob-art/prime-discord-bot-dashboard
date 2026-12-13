@@ -1025,7 +1025,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v84";
+    return """const CACHE = "prime-dashboard-shell-v85";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
@@ -5992,6 +5992,73 @@ async def api_get_prime_ai_knowledge(req):
     })
 
 
+@routes.get('/api/guild/{guild_id}/ai/p1-neural-status')
+async def api_p1_neural_status(req):
+    session, guild = await authorize(req, write=True)
+    if prime_ai_service.allow_request(guild.id, int(session["id"]), action="p1-neural-status", limit=10, window_seconds=60):
+        return json_error(429, "rate_limited")
+    from prime_p1_neural import status
+    state = await asyncio.to_thread(status)
+    return web.json_response(state, headers={"Cache-Control": "no-store"})
+
+
+@routes.post('/api/guild/{guild_id}/ai/p1-card-preview')
+async def api_p1_card_preview(req):
+    session, guild = await authorize(req, write=True)
+    if prime_ai_service.allow_request(guild.id, int(session["id"]), action="p1-card-preview", limit=8, window_seconds=60):
+        return json_error(429, "rate_limited")
+    try:
+        raw = await read_json_body(req, max_bytes=8192)
+        if not isinstance(raw, dict):
+            raise ValueError("invalid_card_style")
+        keys = {"local_name", "local_color", "local_card_theme", "local_card_size", "local_card_footer"}
+        config = prime_ai_control.normalize_control_settings({"natural_commands": {key: raw[key] for key in keys if key in raw}})
+        style = config["natural_commands"]
+        from prime_p1_presentation import render_card
+        import base64
+        image = await asyncio.to_thread(render_card, "مرحباً بك في برايم. هذه معاينة محلية للبطاقة.\nالمصدر المعتمد يبقى متاحاً في نص الرسالة.",
+                                        style["local_name"], style["local_color"], theme=style["local_card_theme"],
+                                        size=style["local_card_size"], footer=style["local_card_footer"])
+        return web.json_response({"ok": True, "png_base64": base64.b64encode(image.getvalue()).decode("ascii")}, headers={"Cache-Control": "no-store"})
+    except (ValueError, RuntimeError, OSError, TypeError):
+        return json_error(400, "invalid_card_style", message="تعذر رسم المعاينة؛ تحقق من الإعدادات والخط العربي.")
+    except Exception:
+        logger.exception("P1 preview failed")
+        return json_error(503, "ai_storage_unavailable")
+
+
+@routes.get('/api/guild/{guild_id}/ai/knowledge-export')
+async def api_export_p1_knowledge(req):
+    _, guild = await authorize(req, write=True)
+    try:
+        bundle = await prime_ai_knowledge.export_sources(guild.id)
+    except Exception:
+        logger.exception("P1 knowledge export failed")
+        return json_error(503, "ai_storage_unavailable")
+    return web.json_response(bundle, headers={"Cache-Control": "no-store"})
+
+
+@routes.post('/api/guild/{guild_id}/ai/knowledge-import')
+async def api_import_p1_knowledge(req):
+    session, guild = await authorize(req, write=True)
+    try:
+        bundle = await read_json_body(req, max_bytes=8 * 1024 * 1024)
+        count = await prime_ai_knowledge.import_sources(guild.id, int(session["id"]), bundle)
+    except prime_ai_knowledge.KnowledgeBaseError as error:
+        return json_error(400, "validation", fields={"_": str(error)})
+    except (ValueError, UnicodeDecodeError):
+        return json_error(400, "invalid_json")
+    except Exception:
+        logger.exception("P1 knowledge import failed")
+        return json_error(503, "ai_storage_unavailable")
+    try:
+        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة P1",
+                                            "استيراد مصادر متوقفة", f"count={count}")
+    except Exception:
+        logger.exception("P1 import audit failed")
+    return web.json_response({"ok": True, "count": count})
+
+
 @routes.get('/api/guild/{guild_id}/ai/knowledge/{source_id}')
 async def api_get_prime_ai_knowledge_source(req):
     _, guild = await authorize(req)
@@ -6103,6 +6170,41 @@ async def api_delete_prime_ai_knowledge_source(req):
     except Exception:
         logger.exception("Could not record PRIME AI knowledge-source audit for guild %s", guild.id)
     return web.json_response({"ok": True})
+
+
+@routes.get('/api/guild/{guild_id}/ai/knowledge/{source_id}/revisions')
+async def api_list_p1_knowledge_revisions(req):
+    _, guild = await authorize(req, write=True)
+    raw_id = str(req.match_info.get("source_id", ""))
+    if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 18:
+        return json_error(404, "not_found")
+    try:
+        revisions = await prime_ai_knowledge.list_source_revisions(guild.id, int(raw_id))
+    except Exception:
+        logger.exception("P1 revision lookup failed")
+        return json_error(503, "ai_storage_unavailable")
+    return web.json_response({"revisions": revisions})
+
+
+@routes.post('/api/guild/{guild_id}/ai/knowledge/{source_id}/revisions/{revision_id}/restore')
+async def api_restore_p1_knowledge_revision(req):
+    session, guild = await authorize(req, write=True)
+    ids = [str(req.match_info.get(key, "")) for key in ("source_id", "revision_id")]
+    if any(not value.isascii() or not value.isdigit() or len(value) > 18 for value in ids):
+        return json_error(404, "not_found")
+    try:
+        source = await prime_ai_knowledge.restore_source_revision(guild.id, *map(int, ids))
+    except Exception:
+        logger.exception("P1 revision restore failed")
+        return json_error(503, "ai_storage_unavailable")
+    if source is None:
+        return json_error(404, "not_found")
+    try:
+        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة P1",
+                                            "استعادة إصدار", f"source_id={ids[0]} · revision_id={ids[1]}")
+    except Exception:
+        logger.exception("P1 revision audit failed")
+    return web.json_response({"ok": True, "source": source})
 
 
 @routes.post('/api/guild/{guild_id}/ai/skills/{skill_key}')
@@ -6266,10 +6368,11 @@ async def api_prime_ai_sandbox(req):
 
     bot = request_bot(req)
     shared_session = getattr(bot, "session", None) if bot else None
+    from prime_p1_local import strip_p1_wake
+    p1_preview, _ = strip_p1_wake(prompt)
     if (
         bot is None
-        or shared_session is None
-        or getattr(shared_session, "closed", False)
+        or (not p1_preview and (shared_session is None or getattr(shared_session, "closed", False)))
     ):
         return json_error(503, "ai_runtime_unavailable")
     bot_member = getattr(guild, "me", None)
@@ -6297,15 +6400,19 @@ async def api_prime_ai_sandbox(req):
         return json_error(429, "rate_limited", retry_after=int(wait) + 1)
     try:
         snapshot = await prime_ai_control.get_control_settings(guild.id)
-        preview = await prime_ai_runtime.sandbox_plan(
-            shared_session,
-            bot,
-            guild,
-            actor,
-            channel,
-            prompt.strip(),
-            config=snapshot["config"],
-        )
+        if p1_preview:
+            from prime_p1_router import local_preview
+            preview = await local_preview(bot, guild, actor, channel, prompt.strip())
+        else:
+            preview = await prime_ai_runtime.sandbox_plan(
+                shared_session,
+                bot,
+                guild,
+                actor,
+                channel,
+                prompt.strip(),
+                config=snapshot["config"],
+            )
     except prime_ai_service.AIProviderUnavailable as error:
         reason = str(error or "")
         if reason in {"no_free_provider_configured", "no_free_text_provider_configured", "groq_api_key_missing", "openrouter_api_key_missing"}:
