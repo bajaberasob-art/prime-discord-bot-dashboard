@@ -347,7 +347,7 @@ class CommunityEvents(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="event_create", description="إنشاء فعالية مجتمعية مع تسجيل حضور")
+    @app_commands.command(name="event_create", description="إنشاء فعالية وتسجيل حضور")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def event_create(self, interaction: discord.Interaction, title: str, starts_at: str,
@@ -371,12 +371,12 @@ class CommunityEvents(commands.Cog):
             logger.exception("Unexpected community event creation failure in guild %s", interaction.guild.id)
             await interaction.edit_original_response(content="حدث خطأ غير متوقع أثناء إنشاء الفعالية.")
 
-    @app_commands.command(name="events", description="عرض الفعاليات القادمة")
+    @app_commands.command(name="events", description="الفعاليات القادمة")
     @app_commands.guild_only()
     async def events(self, interaction: discord.Interaction):
         items = await list_events(interaction.guild.id)
         if not items:
-            return await interaction.response.send_message("لا توجد فعاليات مجدولة حالياً.", ephemeral=True)
+            return await interaction.response.send_message("لا توجد فعاليات قادمة.", ephemeral=True)
         lines = [
             f"**#{item['id']} {discord.utils.escape_markdown(item['title'])}** — "
             f"<t:{int(datetime.fromisoformat(item['starts_at']).timestamp())}:R> — "
@@ -385,7 +385,7 @@ class CommunityEvents(commands.Cog):
         ]
         await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
-    @app_commands.command(name="event_reward", description="صرف مكافأة للمشاركين المسجلين وإنهاء الفعالية")
+    @app_commands.command(name="event_reward", description="مكافأة المشاركين وإنهاء الفعالية")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def event_reward(
@@ -418,16 +418,16 @@ class CommunityEvents(commands.Cog):
             logger.exception("Event reward payout failed for event %s", event_id)
             await interaction.edit_original_response(content="تعذر صرف المكافآت. لم يتم اعتماد عملية الصرف.")
 
-    @app_commands.command(name="event_cancel", description="إلغاء فعالية مجدولة")
+    @app_commands.command(name="event_cancel", description="إلغاء فعالية")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
     async def event_cancel(self, interaction: discord.Interaction, event_id: int):
         event = await get_event(interaction.guild.id, event_id)
         if not event:
-            return await interaction.response.send_message("لم يتم العثور على الفعالية.", ephemeral=True)
+            return await interaction.response.send_message("الفعالية غير موجودة.", ephemeral=True)
         changed = await cancel_event(interaction.guild.id, event_id)
         if not changed:
-            return await interaction.response.send_message("الفعالية ملغاة أو منتهية مسبقاً.", ephemeral=True)
+            return await interaction.response.send_message("الفعالية ملغاة أو منتهية.", ephemeral=True)
         channel = interaction.guild.get_channel(int(event["channel_id"])) if event.get("channel_id") else None
         if isinstance(channel, discord.TextChannel) and event.get("message_id"):
             try:
