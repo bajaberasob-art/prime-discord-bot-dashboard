@@ -86,6 +86,8 @@
       knowledgeRevisions: [],
       knowledgeHistoryBusy: false,
       knowledgeRestoreConfirm: null,
+      p1CardPreview: "",
+      p1CardPreviewBusy: false,
       selectedPersonaChannel: "",
       selectedOverrideRole: "",
       activeDestination: config.initialDestination || "overview",
@@ -1169,6 +1171,27 @@
         ]),
       );
       naturalSection.content.append(naturalGrid);
+      const cardDesigner = controlDisclosure("مصمم بطاقات P1", "معاينة حقيقية محلية قبل حفظ الإعدادات.", false);
+      cardDesigner.content.append(
+        controlSelect("natural_commands.local_card_theme", "الثيم", natural.local_card_theme || "midnight", [
+          {value: "midnight", label: "ليلي"}, {value: "paper", label: "فاتح"}, {value: "forest", label: "زمردي"}
+        ]),
+        controlSelect("natural_commands.local_card_size", "حجم الخط", natural.local_card_size || "comfortable", [
+          {value: "compact", label: "صغير"}, {value: "comfortable", label: "متوسط"}, {value: "large", label: "كبير"}
+        ]),
+        controlInput("natural_commands.local_card_footer", "تذييل البطاقة", natural.local_card_footer || "", {maxLength: 60}),
+        button(state.p1CardPreviewBusy ? "جارٍ الرسم..." : "معاينة البطاقة", "preview-p1-card", "prime-ai-button prime-ai-button-secondary", state.p1CardPreviewBusy)
+      );
+      if (state.p1CardPreview) {
+        const preview = el("img");
+        preview.src = "data:image/png;base64," + state.p1CardPreview;
+        preview.alt = "معاينة بطاقة P1";
+        preview.style.maxWidth = "100%";
+        preview.style.borderRadius = "12px";
+        cardDesigner.details.open = true;
+        cardDesigner.content.append(preview);
+      }
+      naturalSection.content.append(cardDesigner.details);
       naturalSection.content.append(el(
         "p",
         "prime-ai-help",
@@ -2660,6 +2683,29 @@
       }
     }
 
+    async function previewP1Card() {
+      if (state.p1CardPreviewBusy) return;
+      state.p1CardPreviewBusy = true;
+      state.p1CardPreview = "";
+      render();
+      try {
+        const natural = controlConfig().natural_commands || {};
+        const payload = {};
+        ["local_name", "local_color", "local_card_theme", "local_card_size", "local_card_footer"].forEach((key) => {
+          if (natural[key] !== undefined) payload[key] = natural[key];
+        });
+        const response = ensureOk(await request("POST", guildPath + "/p1-card-preview", payload));
+        const data = await responseJson(response);
+        if (!data.ok || typeof data.png_base64 !== "string" || !/^[A-Za-z0-9+/=]+$/.test(data.png_base64)) throw new Error("invalid_response");
+        state.p1CardPreview = data.png_base64;
+      } catch (_) {
+        setToast("تعذر إنشاء المعاينة. تحقق من إعدادات البطاقة والخط.", "error");
+      } finally {
+        state.p1CardPreviewBusy = false;
+        if (!state.disposed) render();
+      }
+    }
+
     async function exportKnowledge() {
       try {
         const response = ensureOk(await request("GET", guildPath + "/knowledge-export"));
@@ -2681,8 +2727,8 @@
     async function importKnowledge(file) {
       if (!file || state.knowledgeSaving) return;
       state.knowledgeSaveError = "";
-      if (file.size > 2 * 1024 * 1024) {
-        state.knowledgeSaveError = "حجم الملف أكبر من 2 ميجابايت.";
+      if (file.size > 8 * 1024 * 1024) {
+        state.knowledgeSaveError = "حجم الملف أكبر من 8 ميجابايت.";
         render();
         return;
       }
@@ -3349,6 +3395,7 @@
       } else if (action === "save-settings") saveSettings();
       else if (action === "reload-knowledge") loadKnowledge();
       else if (action === "export-knowledge") exportKnowledge();
+      else if (action === "preview-p1-card") previewP1Card();
       else if (action === "edit-knowledge") loadKnowledgeSource(target.dataset.sourceId);
       else if (action === "knowledge-history") loadKnowledgeHistory(target.dataset.sourceId);
       else if (action === "restore-knowledge-revision") restoreKnowledgeRevision(target.dataset.sourceId, target.dataset.revisionId);
