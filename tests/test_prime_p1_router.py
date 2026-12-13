@@ -100,6 +100,31 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
             self.message.guild.fetch_member.return_value.send.assert_awaited_once()
 
 
+    async def test_context_repeat_requires_explicit_target_and_confirmation(self):
+        self.router.action_context.put(self.router.key(self.message), LocalIntent("ready", "timeout", A + " 10"), M)
+        with patch("prime_p1_router.prime_ai_service.allow_request", return_value=0), \
+             patch.object(self.router, "_authorize", new_callable=AsyncMock), \
+             patch.object(self.router, "execute", new_callable=AsyncMock) as execute:
+            await self.router.handle(self.message, "سو له نفس الشي", addressed=True, explicit_p1=True, referenced=None)
+            self.assertIsNone(self.message.reply.await_args.kwargs.get("view"))
+            await self.router.handle(self.message, f"سو له نفس الشي <@{M}>", addressed=True, explicit_p1=True, referenced=None)
+            view = self.message.reply.await_args.kwargs["view"]
+            self.assertEqual(view.plan.arguments, str(M) + " 10")
+            execute.assert_not_awaited()
+            view.stop()
+
+    async def test_read_context_refreshes_canonical_topic_not_stored_answer(self):
+        self.message.guild.fetch_member = AsyncMock(return_value=NS(id=int(A), send=AsyncMock()))
+        with patch("prime_p1_router.prime_ai_service.allow_request", return_value=0), \
+             patch("prime_p1_router.knowledge_answer", new_callable=AsyncMock, return_value="first") as answer:
+            await self.router.handle(self.message, "وين أقدم؟", addressed=True, explicit_p1=True, referenced=None)
+            answer.return_value = "updated"
+            await self.router.handle(self.message, "وضح أكثر", addressed=True, explicit_p1=True, referenced=None)
+            self.assertEqual(answer.await_args.args[2], "التقديم")
+            self.assertEqual(self.message.guild.fetch_member.return_value.send.await_args.args[0], "updated")
+            self.assertFalse(await self.router.handle(self.message, "وضح أكثر", addressed=False, explicit_p1=False, referenced=None))
+
+
 class KnowledgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_private_cross_guild_deleted_sources_are_not_ranked(self):
         source = {"source_id": 1, "title": "العاب", "enabled": True,
