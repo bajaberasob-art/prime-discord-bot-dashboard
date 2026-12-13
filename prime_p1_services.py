@@ -54,6 +54,32 @@ def contextual_query(prompt, previous):
     return None
 
 
+def game_request(prompt):
+    import re
+    if not isinstance(prompt, str) or len(prompt) > 100 or "\n" in prompt or prompt.rstrip().endswith(("?", "؟")):
+        return None
+    match = re.fullmatch(r"(?:شغل|ابدأ|ابدا|العب)\s+لعبة\s+(.{1,64})", normalize(prompt))
+    return match[1] if match else None
+
+
+async def game_shortcut(guild_id, name):
+    """Resolve only an exact configured game name/alias, never a generic command."""
+    from prime_games.game_catalog import catalog, resolve_guild_shortcut
+    rows = await catalog(guild_id)
+    candidates = [row for row in rows if name in {normalize(row["name"]), normalize(row["key"]),
+                        *(normalize(alias) for alias in row.get("aliases", []))}]
+    if len(candidates) != 1:
+        return None
+    row = candidates[0]
+    if not row.get("enabled"):
+        return None
+    for alias in row.get("aliases", []):
+        shortcut = "." + alias
+        if await resolve_guild_shortcut(guild_id, shortcut) == (row["family"], row["key"]):
+            return shortcut
+    return None
+
+
 def service_intent(prompt):
     return _QUERIES.get(normalize(prompt))
 
