@@ -229,3 +229,19 @@ def parse_named_intent(prompt: str, members, *, reply_id=None, aliases="") -> Lo
             return LocalIntent("clarify", question="الاسم والرد يشيران إلى عضوين مختلفين؛ من تقصد؟")
         return plan
     return baseline
+
+
+
+def parse_composite(prompt: str, *, addressed: bool):
+    """Bounded first composite: lock current channel, then clear N messages."""
+    if not addressed or not re.search(r"\s+ثم\s+", prompt):
+        return None
+    parts = re.split(r"\s+ثم\s+", prompt)
+    if len(parts) != 2 or len(prompt) > 300:
+        return ()
+    plans = tuple(parse_local_intent(part, addressed=True) for part in parts)
+    if (all(plan.status == "ready" for plan in plans)
+            and plans[0].command == "lockdown" and plans[0].arguments == "true"
+            and plans[1].command == "clear"):
+        return plans
+    return ()
