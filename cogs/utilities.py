@@ -315,11 +315,7 @@ class ShortcutInteractionResponse:
     async def send_message(self, content=None, **kwargs):
         self._done = True
         self.interaction._record_response(content, kwargs)
-        # Discord does not support ephemeral messages in a regular channel.
-        # Shortcut execution is a message-driven adapter, so discard this
-        # interaction-only flag instead of passing it to TextChannel.send().
-        kwargs.pop("ephemeral", None)
-        await self.interaction.channel.send(content, **kwargs)
+        return await self.interaction._deliver(content, **kwargs)
 
 
 class ShortcutFollowup:
@@ -328,8 +324,7 @@ class ShortcutFollowup:
 
     async def send(self, content=None, **kwargs):
         self.interaction._record_response(content, kwargs)
-        kwargs.pop("ephemeral", None)
-        return await self.interaction.channel.send(content, **kwargs)
+        return await self.interaction._deliver(content, **kwargs)
 
 
 class ShortcutInteraction:
@@ -354,9 +349,36 @@ class ShortcutInteraction:
             )
         self._shortcut_adapter = True
         self.response_error = False
+        self._last_message = None
         self.response_messages: list[tuple[Any, dict[str, Any]]] = []
         self.response = ShortcutInteractionResponse(self)
         self.followup = ShortcutFollowup(self)
+
+    async def _deliver(self, content=None, **kwargs):
+        """A text shortcut cannot send an ephemeral Discord interaction reply."""
+        private = bool(kwargs.pop("ephemeral", False))
+        kwargs.pop("wait", None)
+        kwargs.setdefault("allowed_mentions", discord.AllowedMentions.none())
+        if private:
+            try:
+                self._last_message = await self.user.send(content, **kwargs)
+            except (discord.Forbidden, discord.HTTPException):
+                # Never expose the private content to the public channel.
+                self._last_message = await self.channel.send(
+                    "تعذر إرسال الرد الخاص. فعّل الرسائل الخاصة أو استخدم أمر السلاش.",
+                    delete_after=7, allowed_mentions=discord.AllowedMentions.none(),
+                )
+        else:
+            self._last_message = await self.channel.send(content, **kwargs)
+        return self._last_message
+
+    async def original_response(self):
+        return self._last_message
+
+    async def edit_original_response(self, **kwargs):
+        if self._last_message is None:
+            return await self._deliver(**kwargs)
+        return await self._last_message.edit(**kwargs)
 
     def _record_response(self, content: Any, kwargs: dict[str, Any]) -> None:
         self.response_messages.append((content, dict(kwargs)))
@@ -1219,11 +1241,6 @@ class Utilities(commands.Cog):
                 return True
             arguments = _route_arguments_after_prefix(source_variant, alias)
             succeeded = await self._execute_alias_command(message, command_name, arguments)
-            if succeeded:
-                await self._send_alias_confirmation(
-                    message, alias, command_name,
-                    details=arguments or "بدون وسائط إضافية",
-                )
             return True
 
         # 2) Saved dashboard shortcuts. Longest trigger wins; preserve arguments.
@@ -1266,13 +1283,6 @@ class Utilities(commands.Cog):
                 succeeded = await self._execute_alias_command(
                     message, command_name, arguments
                 )
-                if succeeded:
-                    await self._send_alias_confirmation(
-                        message,
-                        str(shortcut.get("trigger", trigger)),
-                        command_name,
-                        details=arguments or "بدون وسائط إضافية",
-                    )
                 return True
 
         # 3) If the raw message matches a responder, let Utilities.on_message
@@ -1352,11 +1362,6 @@ class Utilities(commands.Cog):
             succeeded = await self._execute_alias_command(
                 message, command_name, arguments
             )
-            if succeeded:
-                await self._send_alias_confirmation(
-                    message, alias, command_name,
-                    details=arguments or "بدون وسائط إضافية",
-                )
             return True
 
         # 5) Otherwise route a responder matched by the de-quoted prompt.
@@ -1425,13 +1430,6 @@ class Utilities(commands.Cog):
             command_name,
             arguments,
         )
-        if succeeded:
-            await self._send_alias_confirmation(
-                message,
-                alias,
-                command_name,
-                details=arguments.strip() or "بدون وسائط إضافية",
-            )
         return True
 
     @staticmethod
@@ -1484,15 +1482,9 @@ class Utilities(commands.Cog):
                 await callback(binding, interaction, **values)
             else:
                 await callback(interaction, **values)
-            if interaction.response_error:
-                await self._send_alias_error(
-                    message,
-                    requested,
-                    "⚠️ أبلغ الأمر عن تعذر تنفيذ العملية.",
-                    command=command,
-                )
-                return False
-            return True
+            # The callback owns its user-facing response. Do not send a
+            # second failure or success receipt after it has already replied.
+            return not interaction.response_error
         except discord.Forbidden:
             LOGGER.exception("[COMMAND_ALIAS] Discord رفض تنفيذ /%s", requested)
             await self._send_alias_error(
@@ -2070,10 +2062,21 @@ class Utilities(commands.Cog):
 
     async def _dispatch_shortcut(self, message: discord.Message) -> bool:
         trigger = _normalize_route_text(message.content)
-        for shortcut in self.shortcuts.get(int(message.guild.id), []):
+        candidates = sorted(
+            self.shortcuts.get(int(message.guild.id), []),
+            key=lambda item: len(_normalize_route_text(item.get("trigger", ""))),
+            reverse=True,
+        )
+        for shortcut in candidates:
             if not shortcut.get("enabled", True):
                 continue
-            if _normalize_route_text(shortcut.get("trigger", "")) != trigger:
+            key = _normalize_route_text(shortcut.get("trigger", ""))
+            if not key or not (
+                trigger == key or (
+                    shortcut.get("target_type") == "command"
+                    and trigger.startswith(key + " ")
+                )
+            ):
                 continue
             if not self._claim_message_dispatch(message):
                 return True
@@ -2087,15 +2090,8 @@ class Utilities(commands.Cog):
             if shortcut["target_type"] == "help":
                 await self._send_command_help(message, shortcut["target"])
                 return True
-            succeeded = await self._dispatch_command_shortcut(message, shortcut["target"])
-            if succeeded:
-                command_target = str(shortcut.get("target", "")).strip().lstrip("!/").strip()
-                await self._send_alias_confirmation(
-                    message,
-                    str(shortcut.get("trigger", "")),
-                    command_target,
-                    details="تم تنفيذ الاختصار بنجاح",
-                )
+            arguments = _route_arguments_after_prefix(str(message.content or "").strip(), key)
+            await self._execute_alias_command(message, shortcut["target"], arguments)
             # A matched shortcut consumes the message even if its target reports
             # an error; do not route the same trigger into an auto-response or AI.
             return True
