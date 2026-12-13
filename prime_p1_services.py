@@ -15,6 +15,11 @@ _QUERIES = {
     "كيف افتح المتجر": "store", "وين المتجر": "store",
     "كيف العب": "arcade", "كيف افتح الالعاب": "arcade",
     "وش تقدر تسوي": "help", "اوامرك": "help", "ساعدني": "help", "مساعدة": "help",
+    "وش صلاحياتك": "permissions", "ايش صلاحياتك": "permissions", "ما هي صلاحياتك": "permissions", "صلاحياتك": "permissions",
+    "كيف اعطي تايم": "timeout_help", "كيف اعطي تايم اوت": "timeout_help",
+    "كيف اعط تايم": "timeout_help", "كيف اسوي تايم اوت": "timeout_help", "كيف اكتم عضو": "timeout_help",
+    "كيف انظف الشات": "clear_help", "كيف احذف الرسائل": "clear_help",
+    "كيف اقفل الشات": "lock_help", "كيف اسكر الشات": "lock_help",
     "كم عدد الاعضاء": "members", "عدد الاعضاء": "members", "كم عضو بالسيرفر": "members",
     "ما اسم السيرفر": "server", "اسم السيرفر": "server",
 }
@@ -95,6 +100,26 @@ async def service_answer(guild, actor, kind, visible_channel):
                 "الإدارة: نظف 20 رسالة، قفل الشات، تايم @عضو 10 دقائق.\n"
                 "التذكير: ذكرني بعد 10 دقائق: نص التذكير.\n"
                 "الإجراءات الحساسة تحتاج الصلاحيات والتأكيد؛ الميزات الاختيارية تعتمد على إعدادات السيرفر.")
+    if kind == "permissions":
+        me = getattr(guild, "me", None)
+        if me is None:
+            return "لم أتمكن من التحقق من صلاحياتي الآن."
+        me = await guild.fetch_member(me.id)
+        perms = me.guild_permissions
+        labels = (("moderate_members", "كتم الأعضاء"), ("manage_messages", "حذف الرسائل"),
+                  ("manage_channels", "إدارة القنوات"), ("manage_roles", "إدارة الرتب"),
+                  ("kick_members", "الطرد"), ("ban_members", "الحظر"))
+        return ("**صلاحياتي العامة في السيرفر**\n" +
+                "\n".join(f"{'✅' if getattr(perms, key, False) else '❌'} {label}" for key, label in labels) +
+                "\nصلاحيات القناة وسياسة الإدارة وإعدادات P1 وترتيب الرتب تُفحص قبل كل إجراء؛ هذه القائمة ليست إذناً بالتنفيذ.")
+    if kind == "timeout_help":
+        return ("لإسكات عضو، اكتب: برايم اعطي @العضو تايم اوت 1m\n"
+                "أو استخدم /timeout. حدّد عضواً واحداً والمدة، ثم أكّد الطلب عند ظهور الزر. "
+                "يلزم أن تسمح الصلاحيات وسياسة السيرفر بذلك.")
+    if kind == "clear_help":
+        return "اكتب: P1 نظف الشات عشرين رسالة، ثم أكّد الطلب. الحذف يحتاج صلاحية إدارة الرسائل، والحد 100 رسالة."
+    if kind == "lock_help":
+        return "اكتب: برايم سكر الشات، أو برايم افتح الشات، ثم أكّد الطلب إذا سمحت الصلاحيات وسياسة السيرفر."
     if kind == "members":
         count = getattr(guild, "member_count", None)
         return f"عدد أعضاء السيرفر: {count:,}." if isinstance(count, int) else "عدد الأعضاء غير متاح حالياً."
