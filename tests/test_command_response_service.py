@@ -15,7 +15,8 @@ class CommandResponseServiceTests(unittest.TestCase):
         )
         self.assertEqual(plan["description"], "صلاحية البوت غير كافية")
         self.assertTrue(plan["ephemeral"])
-        self.assertFalse(plan["compact"])
+        self.assertTrue(plan["compact"])
+        self.assertEqual(plan["content"], "⚠️ صلاحية البوت غير كافية")
 
     def test_template_only_replaces_literal_variables(self):
         self.assertEqual(
@@ -38,3 +39,11 @@ class CommandResponseServiceTests(unittest.TestCase):
         target = SimpleNamespace(set_command_outcome=Mock())
         set_command_outcome(SimpleNamespace(_interaction=target), CommandOutcome.FAILURE)
         target.set_command_outcome.assert_called_once_with(CommandOutcome.FAILURE)
+
+
+    def test_factory_action_reply_is_compact_without_custom_configuration(self):
+        plan = response_presentation({}, "حظر عضو", "تم حظر @Hana.", command_key="sanctions ban", fields=[("السبب", "إزعاج", False)])
+        self.assertTrue(plan["compact"])
+        self.assertEqual(plan["content"], "تم حظر @Hana.\nالسبب: إزعاج")
+        self.assertFalse(response_presentation({}, "معلومات", "عضو", command_key="userinfo")["compact"])
+        self.assertFalse(response_presentation({"response_style": "embed"}, "حظر", "تم الحظر", command_key="ban")["compact"])
