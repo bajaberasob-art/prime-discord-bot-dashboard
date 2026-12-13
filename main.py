@@ -360,6 +360,7 @@ class EnterpriseBot(commands.Bot):
                 self,
                 PRIME_SELECTIVE_COMMANDS,
                 guild=self.sync_guild,
+                refresh_existing=True,
             )
             if not published:
                 logger.error(
@@ -661,42 +662,21 @@ async def on_app_command_error(
     error: app_commands.AppCommandError,
 ):
     if isinstance(error, app_commands.CommandOnCooldown):
-        message = (
-            f"⏳ يرجى الانتظار `{error.retry_after:.1f}` ثانية "
-            "قبل إعادة استخدام هذا الأمر."
-        )
+        message = f"⏳ انتظر {error.retry_after:.1f} ثانية."
     elif isinstance(error, app_commands.MissingPermissions):
-        missing = ", ".join(
-            f"`{permission}`"
-            for permission in error.missing_permissions
-        )
-        message = (
-            "⛔ لا تمتلك الصلاحيات الكافية لتنفيذ هذا الإجراء: "
-            f"{missing}"
-        )
+        message = "⛔ لا تملك صلاحية تنفيذ الأمر."
+        logger.info("Command denied: %s", error.missing_permissions)
     elif isinstance(error, app_commands.BotMissingPermissions):
-        missing = ", ".join(
-            f"`{permission}`"
-            for permission in error.missing_permissions
-        )
-        message = (
-            "❌ يفتقر البوت إلى الصلاحيات المطلوبة في هذه القناة: "
-            f"{missing}"
-        )
+        message = "⚠️ صلاحيات البوت غير كافية هنا."
+        logger.warning("Bot missing command permissions: %s", error.missing_permissions)
     elif isinstance(error, app_commands.NoPrivateMessage):
-        message = (
-            "🔒 هذا الأمر متاح للاستخدام داخل السيرفرات فقط "
-            "وليس في الرسائل الخاصة."
-        )
+        message = "استخدم الأمر داخل السيرفر."
+    elif isinstance(error, app_commands.CheckFailure):
+        message = "⛔ الأمر غير مسموح لك هنا."
     else:
         command_name = itx.command.name if itx.command else "مجهول"
-        logger.error(
-            f"خطأ غير معالج في الأمر [{command_name}]: {error}"
-        )
-        message = (
-            "⚠️ حدث خطأ تقني غير متوقع أثناء معالجة الطلب، "
-            "تم تدوين الخطأ لمراجعته."
-        )
+        logger.error("Unhandled command error [%s]: %s", command_name, error)
+        message = "⚠️ تعذر التنفيذ. سُجّل الخطأ للمراجعة."
 
     await send_interaction_message(itx, message, ephemeral=True)
 
