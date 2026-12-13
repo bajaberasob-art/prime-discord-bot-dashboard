@@ -94,7 +94,7 @@ class ToolsChannelsCog(commands.Cog):
         *, category: str = "log_member", color: int = 0x5865F2,
         fields: list[tuple[str, str, bool]] | None = None, ephemeral: bool = False,
         view: discord.ui.View | None = None, image_url: str | None = None,
-        failed: bool = False,
+        failed: bool = False, audit_text: str | None = None,
     ):
         original_text = text
         set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
@@ -163,7 +163,7 @@ class ToolsChannelsCog(commands.Cog):
                     interaction.guild,
                     category,
                     title,
-                    original_text,
+                    audit_text if audit_text is not None else original_text,
                     author=interaction.user,
                     fields=audit_fields,
                     color=color,
@@ -325,22 +325,24 @@ class ToolsChannelsCog(commands.Cog):
 
     @app_commands.command(name="snipe", description="عرض آخر رسالة محذوفة")
     @app_commands.check(tools_policy_check)
+    @app_commands.checks.has_permissions(manage_messages=True)
     async def snipe(self, interaction: discord.Interaction):
         item = LAST_DELETED_MESSAGE.get(interaction.channel.id)
         if not item:
-            return await self._reply(interaction, "snipe", "🕵️ آخر رسالة محذوفة", "لا توجد رسالة محفوظة.", category="log_message")
+            return await self._reply(interaction, "snipe", "🕵️ آخر رسالة محذوفة", "لا توجد رسالة محفوظة.", category="log_message", ephemeral=True)
         attachments = "\n".join(item.get("attachments") or [])
         text = f"{item['author'].mention}: {_safe(item['content'], 1600)}\n<t:{int(item['timestamp'].timestamp())}:R>"
         if attachments:
             text += f"\nالمرفقات:\n{_safe(attachments, 900)}"
-        return await self._reply(interaction, "snipe", "🕵️ آخر رسالة محذوفة", text, category="log_message")
+        return await self._reply(interaction, "snipe", "🕵️ آخر رسالة محذوفة", text, category="log_message", ephemeral=True)
 
     @app_commands.command(name="editsnipe", description="عرض آخر تعديل")
     @app_commands.check(tools_policy_check)
+    @app_commands.checks.has_permissions(manage_messages=True)
     async def editsnipe(self, interaction: discord.Interaction):
         item = LAST_EDITED_MESSAGE.get(interaction.channel.id)
         text = f"{item['author'].mention}\nقبل: {_safe(item['before'], 900)}\nبعد: {_safe(item['after'], 900)}" if item else "لا يوجد تعديل محفوظ."
-        return await self._reply(interaction, "editsnipe", "✏️ آخر تعديل", text, category="log_message")
+        return await self._reply(interaction, "editsnipe", "✏️ آخر تعديل", text, category="log_message", ephemeral=True)
 
     @app_commands.command(name="firstmsg", description="عرض أول رسالة في القناة")
     @app_commands.check(tools_policy_check)
@@ -437,12 +439,36 @@ class ToolsChannelsCog(commands.Cog):
         match = re.search(r"/channels/(\d+)/(\d+)/(\d+)", url)
         if not match or int(match.group(1)) != interaction.guild.id:
             return await self._error(interaction, "quote", "أرسل رابط رسالة من هذا السيرفر.")
-        channel = interaction.guild.get_channel(int(match.group(2)))
+        channel_id = int(match.group(2))
+        channel = interaction.guild.get_channel(channel_id)
+        if channel is None:
+            getter = getattr(interaction.guild, "get_thread", None)
+            channel = getter(channel_id) if getter else None
+        if not await self._may_read_quote_source(interaction.user, channel):
+            return await self._error(interaction, "quote", "لا تملك صلاحية قراءة هذه القناة.")
         try:
             msg = await channel.fetch_message(int(match.group(3)))
         except (AttributeError, discord.Forbidden, discord.NotFound, discord.HTTPException):
             return await self._error(interaction, "quote", "تعذر جلب الرسالة.")
-        return await self._reply(interaction, "quote", "💬 اقتباس", f"{msg.author.mention}: {_safe(msg.content, 1800)}\n[الرسالة]({msg.jump_url})", category="log_message")
+        # Cross-channel quotes stay private so readers of the destination
+        # cannot see content from a restricted source.
+        return await self._reply(interaction, "quote", "💬 اقتباس", f"{msg.author.mention}: {_safe(msg.content, 1800)}\n[الرسالة]({msg.jump_url})", category="log_message", ephemeral=channel_id != interaction.channel_id, audit_text=f"اقتباس رسالة من القناة {channel_id}.")
+
+    @staticmethod
+    async def _may_read_quote_source(actor, channel) -> bool:
+        if channel is None or not hasattr(channel, "fetch_message"):
+            return False
+        try:
+            permissions = channel.permissions_for(actor)
+            if not permissions.view_channel or not permissions.read_message_history:
+                return False
+            if isinstance(channel, discord.Thread) and channel.is_private() and not permissions.manage_threads:
+                # Thread visibility also depends on membership, not only
+                # permissions inherited from its parent.
+                await channel.fetch_member(actor.id)
+            return True
+        except (AttributeError, TypeError, discord.HTTPException):
+            return False
 
     @app_commands.command(name="timestamp", description="تحويل الوقت")
     @app_commands.check(tools_policy_check)
