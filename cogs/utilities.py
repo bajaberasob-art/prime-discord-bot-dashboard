@@ -340,14 +340,16 @@ class ShortcutInteraction:
         self.command = command
         self.client = message._state._get_client() if getattr(message, "_state", None) else None
         self.namespace = SimpleNamespace()
-        self.permissions = getattr(message.author, "guild_permissions", None)
-        if self.permissions is None:
-            permissions_for = getattr(message.channel, "permissions_for", None)
-            self.permissions = (
-                permissions_for(message.author)
-                if permissions_for is not None
-                else discord.Permissions.none()
-            )
+        permissions_for = getattr(message.channel, "permissions_for", None)
+        self.permissions = (
+            permissions_for(message.author) if permissions_for is not None
+            else getattr(message.author, "guild_permissions", discord.Permissions.none())
+        )
+        me = getattr(message.guild, "me", None)
+        self.app_permissions = (
+            permissions_for(me) if permissions_for is not None and me is not None
+            else getattr(me, "guild_permissions", discord.Permissions.none())
+        )
         self._shortcut_adapter = True
         self.response_error = False
         self.command_outcome = None
@@ -894,12 +896,12 @@ class Utilities(commands.Cog):
             return True
         member = ctx.author
         permissions = getattr(member, "guild_permissions", None)
-        if permissions and getattr(permissions, "administrator", False):
-            return True
         if not control["enabled"]:
             raise CommandIntercepted(
                 f"الأمر `{ctx.command.qualified_name}` معطّل في هذا السيرفر."
             )
+        if permissions and getattr(permissions, "administrator", False):
+            return True
         allowed_channels = {
             str(channel_id) for channel_id in control.get("allowed_channels", [])
         }
@@ -957,11 +959,11 @@ class Utilities(commands.Cog):
         if not control:
             return True
         permissions = getattr(interaction.user, "guild_permissions", None)
-        if permissions and getattr(permissions, "administrator", False):
-            return True
         reason = None
         if not control["enabled"]:
             reason = f"الأمر `/{interaction.command.qualified_name}` معطّل في هذا السيرفر."
+        elif permissions and getattr(permissions, "administrator", False):
+            return True
         else:
             allowed_channels = {
                 str(channel_id) for channel_id in control.get("allowed_channels", [])
@@ -1399,16 +1401,18 @@ class Utilities(commands.Cog):
         content = str(message.content or "").strip()
         if not content or not getattr(message.channel, "send", None):
             return False
-        parts = content.split(maxsplit=1)
-        token = parts[0].lstrip("!/")
+        token = _normalize_route_text(content)
         if not token:
             return False
         guild_id = int(message.guild.id)
         if guild_id not in self.command_aliases:
             await self._load_command_controls(guild_id)
-        binding = self.command_aliases.get(guild_id, {}).get(_normalize_route_text(token))
-        if binding is None:
+        index = self.command_aliases.get(guild_id, {})
+        matched = _match_leading_key(token, index)
+        if matched is None:
             return False
+        alias_key, _ = matched
+        binding = index[alias_key]
         # Claim before the first execution await so the assistant listener cannot
         # run this same message through a natural-language route concurrently.
         if not self._claim_message_dispatch(message):
@@ -1442,8 +1446,7 @@ class Utilities(commands.Cog):
             )
             return True
 
-        arguments = parts[1] if len(parts) > 1 else ""
-        alias = parts[0].lstrip("!/")
+        arguments = _route_arguments_after_prefix(content, alias_key)
         succeeded = await self._execute_alias_command(
             message,
             command_name,
@@ -1607,49 +1610,46 @@ class Utilities(commands.Cog):
         return False
 
     def _registered_command(self, requested: str):
-        """Find a loaded leaf command rather than maintaining a second registry."""
+        """Resolve exact callable leaves first; never guess between two actions."""
         normalized = str(requested or "").strip().lstrip("!/").casefold()
-        synonyms = {
-            "purge": "clear",
-            "mute": "timeout",
-            "unmute": "untimeout",
-            "lock": "lockdown",
-            "unlock": "lockdown",
-            "قفل": "lockdown",
-        }
-        wanted = {normalized, synonyms.get(normalized, normalized)}
+        synonyms = {"purge": "clear", "mute": "timeout", "unmute": "untimeout",
+                    "lock": "lockdown", "unlock": "lockdown", "قفل": "lockdown",
+                    "voice_mute": "vmute", "voice_unmute": "vunmute",
+                    "voice_move": "vmove", "voice_disconnect": "vkick"}
         tree = getattr(self.bot, "tree", None)
-        if tree is not None:
-            getter = getattr(tree, "get_command", None)
-            if getter is not None:
-                for name in wanted:
-                    try:
-                        command = getter(name)
-                    except (AttributeError, TypeError):
-                        command = None
-                    if command is not None:
-                        return command
-            walker = getattr(tree, "walk_commands", None)
-            if walker is not None:
-                try:
-                    candidates = list(walker())
-                except (AttributeError, TypeError):
-                    candidates = []
-                for command in candidates:
-                    names = {
-                        str(getattr(command, "name", "")).casefold(),
-                        str(getattr(command, "qualified_name", "")).casefold(),
-                    }
-                    if wanted.intersection(names):
-                        return command
-        for command in getattr(self.bot, "commands", []) or []:
-            names = {
+        getter = getattr(tree, "get_command", None)
+        walker = getattr(tree, "walk_commands", None)
+        candidates = list(walker()) if walker else []
+        def leaf(command):
+            return command is not None and not isinstance(command, app_commands.Group) and callable(getattr(command, "callback", None))
+        candidates = [command for command in candidates if leaf(command)]
+        prefixes = list(getattr(self.bot, "commands", []) or [])
+        def resolve(name):
+            exact = [command for command in candidates
+                     if str(getattr(command, "qualified_name", "")).casefold() == name]
+            if len(exact) == 1:
+                return exact[0]
+            direct = getter(name) if getter else None
+            if leaf(direct):
+                return direct
+            matches = [command for command in candidates
+                       if str(getattr(command, "name", "")).casefold() == name]
+            if matches:
+                return matches[0] if len(matches) == 1 else None
+            matches = [command for command in prefixes if leaf(command) and name in {
                 str(getattr(command, "name", "")).casefold(),
                 str(getattr(command, "qualified_name", "")).casefold(),
-            }
-            if wanted.intersection(names):
-                return command
-        return None
+                *(str(alias).casefold() for alias in getattr(command, "aliases", ()) or ()),
+            }]
+            return matches[0] if len(matches) == 1 else None
+        found = resolve(normalized)
+        if found is not None:
+            return found
+        # An ambiguous real leaf must not fall through to a different action.
+        if any(str(getattr(command, "name", "")).casefold() == normalized for command in candidates):
+            return None
+        fallback = synonyms.get(normalized)
+        return resolve(fallback) if fallback else None
 
     @staticmethod
     def _parameter_kind(parameter) -> str:
@@ -1681,12 +1681,20 @@ class Utilities(commands.Cog):
             if kind == "member" and position == 0:
                 reference = getattr(message, "reference", None)
                 replied = getattr(getattr(reference, "resolved", None), "author", None)
-                if replied is not None and (not remaining or self._resolve_alias_member(message, remaining[0]) is None):
+                if replied is not None and (not remaining or (self._resolve_alias_member(message, remaining[0]) is None and not re.match(r"^(?:<@|\d+$)", remaining[0]))):
                     # A reply can supply the first target without consuming a duration or reason.
                     if getattr(replied, "guild", None) == message.guild:
                         values[name] = replied
                         continue
             if kind == "string":
+                if name in {"members", "users", "targets"} and remaining:
+                    count = 0
+                    while count < len(remaining) and re.fullmatch(r"(?:<@!?\d+>|\d+)[,،]?", remaining[count]):
+                        count += 1
+                    if count:
+                        values[name] = " ".join(remaining[:count])
+                        index += count
+                        continue
                 value = " ".join(remaining).strip() if position == len(parameters) - 1 else (remaining[0] if remaining else "")
                 if value:
                     values[name], index = value, (len(tokens) if position == len(parameters) - 1 else index + 1)
@@ -1730,6 +1738,23 @@ class Utilities(commands.Cog):
             values[name], index = entity, index + 1
         if index < len(tokens):
             return {}, self._alias_usage(command, requested)
+        for parameter in parameters:
+            name = getattr(parameter, "name", "")
+            if name not in values:
+                continue
+            value = values[name]
+            kind = self._parameter_kind(parameter)
+            minimum = getattr(parameter, "min_value", None)
+            maximum = getattr(parameter, "max_value", None)
+            measured = len(value) if kind == "string" else value if kind in {"integer", "number"} else None
+            if measured is not None and ((minimum is not None and measured < minimum) or (maximum is not None and measured > maximum)):
+                return {}, f"⚠️ قيمة `{name}` خارج النطاق المسموح."
+            choices = getattr(parameter, "choices", None) or []
+            if choices and value not in [choice.value for choice in choices]:
+                return {}, f"⚠️ قيمة `{name}` ليست ضمن الخيارات المسموحة."
+            channel_types = getattr(parameter, "channel_types", None) or []
+            if kind == "channel" and channel_types and getattr(value, "type", None) not in channel_types:
+                return {}, f"⚠️ نوع القناة غير مناسب لـ `{name}`."
         return values, None
 
     @staticmethod
