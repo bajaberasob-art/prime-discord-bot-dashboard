@@ -21,6 +21,16 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(service_intent("كم رصيد أحمد"))
         self.assertIsNone(entry_command("افتح مركز الخدمات ثم احظر أحمد"))
 
+    async def test_moderation_help_and_permissions_are_read_only(self):
+        self.assertEqual(service_intent("وش صلاحياتك"), "permissions")
+        self.assertEqual(service_intent("كيف اعطي تايم"), "timeout_help")
+        self.assertEqual(service_intent("كيف انظف الشات"), "clear_help")
+        guild = NS(me=NS(id=1), fetch_member=AsyncMock(return_value=NS(guild_permissions=NS(manage_messages=True))))
+        answer = await service_answer(guild, NS(), "permissions", None)
+        self.assertIn("✅ حذف الرسائل", answer)
+        self.assertIn("❌ حظر الأعضاء", answer)
+        self.assertIn("/timeout", await service_answer(guild, NS(), "timeout_help", None))
+
     def test_voice_and_slowmode_grammar(self):
         for phrase, command, args in (
             (f"اكتم مايك <@{A}>", "vmute", A),
