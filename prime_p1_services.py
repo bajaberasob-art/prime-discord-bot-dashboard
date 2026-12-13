@@ -29,6 +29,20 @@ _ENTRY = {"افتح قائمة الالعاب": "arcade", "افتح الالعا
           "اعرض محفظتي": "wallet", "اعرض قائمة الالعاب": "game list"}
 
 
+_TOPIC_CANONICAL = {
+    "rules": "القوانين", "tickets": "الدعم", "applications": "التقديم",
+    "application_status": "حالة طلبي", "events": "الفعاليات", "games": "الالعاب",
+    "ranks": "الرتب", "levels": "المستويات", "store": "المتجر",
+}
+
+
+def canonical_query(prompt, topic):
+    kind = service_intent(prompt)
+    if kind:
+        return next((phrase for phrase, value in _QUERIES.items() if value == kind), None)
+    return _TOPIC_CANONICAL.get(topic)
+
+
 def contextual_query(prompt, previous):
     """Repeat only a canonical read-only query. Never retain answers or chat text."""
     if previous and normalize(prompt) in {"وضح اكثر", "وضح لي اكثر", "كرر الاجابة", "عيد الاجابة", "حدث المعلومات", "وش وضعها الحين", "وش وضعه الحين", "وينه", "وينها"}:
