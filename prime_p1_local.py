@@ -124,3 +124,59 @@ def parse_local_intent(prompt: str, *, addressed: bool, reply_id: str | None = N
     if re.search(rf'(?:^|\s)(?:{_MUTE}|{_UNMUTE}|نظف|نضف|امسح|احذف|قفل|اقفل|افتح)(?:\s|$)', text):
         return LocalIntent('clarify', question='حدد إجراءً واحداً واضحاً مع الهدف والمدة أو العدد عند الحاجة.')
     return LocalIntent('unmatched')
+
+
+
+_ALIAS_CANONICAL = {
+    "timeout": "تايم", "untimeout": "عيش", "clear": "نظف",
+    "lock": "قفل الشات", "unlock": "افتح الشات", "warn": "حذر",
+    "kick": "اطرد", "ban": "احظر", "jail": "اسجن", "unjail": "فك السجن",
+}
+_ALIAS_FORBIDDEN = {"لا", "مو", "مش", "ليس", "بدون", "كيف", "هل", "ليش",
+                    "لماذا", "لو", "اذا", "مثلا", "الغاء", "الغي", "cancel", "p1", "prime"}
+
+
+def validate_local_aliases(raw: str) -> dict[str, str]:
+    if not isinstance(raw, str) or len(raw) > 2000:
+        raise ValueError("invalid_p1_aliases")
+    result = {}
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        if line.count("=") != 1:
+            raise ValueError("invalid_p1_aliases")
+        alias, command = line.split("=", 1)
+        alias, command = normalize(alias), command.strip().casefold()
+        if (not re.fullmatch(r"[a-z\u0621-\u064a]+(?: [a-z\u0621-\u064a]+){0,3}", alias)
+                or len(alias) > 40 or set(alias.split()) & _ALIAS_FORBIDDEN
+                or command not in _ALIAS_CANONICAL or alias in result
+                or parse_local_intent(alias, addressed=True).status != "unmatched"
+                or any(alias.startswith(old + " ") or old.startswith(alias + " ") for old in result)):
+            raise ValueError("invalid_p1_aliases")
+        result[alias] = command
+        if len(result) > 30:
+            raise ValueError("invalid_p1_aliases")
+    return result
+
+
+def parse_taught_intent(prompt: str, *, addressed: bool, reply_id=None, aliases="") -> LocalIntent:
+    plan = parse_local_intent(prompt, addressed=addressed, reply_id=reply_id)
+    if not addressed or plan.status != "unmatched" or not aliases:
+        return plan
+    if len(prompt) > 300 or "\n" in prompt or "\r" in prompt or prompt.rstrip().endswith(("?", "؟")):
+        return plan
+    value = normalize(prompt)
+    if any(c in value for c in ('"', "'", '«', '»', chr(96))):
+        return plan
+    try:
+        mapping = validate_local_aliases(aliases)
+    except ValueError:
+        return plan
+    for alias, command in mapping.items():
+        if value == alias or value.startswith(alias + " "):
+            suffix = value[len(alias):].strip()
+            if command in {"lock", "unlock"} and suffix:
+                return LocalIntent("clarify", question="حدد القناة الحالية دون إضافات.")
+            return parse_local_intent((_ALIAS_CANONICAL[command] + " " + suffix).strip(),
+                                      addressed=True, reply_id=reply_id)
+    return plan
