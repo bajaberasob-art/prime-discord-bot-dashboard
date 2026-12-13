@@ -1017,6 +1017,59 @@
     show();
     dialog.showModal();
   }
+  // Personal presentation only; no server settings or credentials in storage.
+  const pc3LayoutDefaults = ["summary","quick","kpis","primary","secondary","insights","channels"];
+  const pc3LayoutKey = () => "prime-control-layout:" + (state.session?.user_id || state.session?.username || "local") + ":" + (state.guild?.id || "");
+  function pc3Layout() {
+    let value;
+    try { value = JSON.parse(localStorage.getItem(pc3LayoutKey()) || "{}"); } catch {}
+    const order = Array.isArray(value?.order) ? [...new Set(value.order.filter(k => pc3LayoutDefaults.includes(k)))] : [];
+    return {order: [...order,...pc3LayoutDefaults.filter(k => !order.includes(k))], hidden: Array.isArray(value?.hidden) ? value.hidden.filter(k => pc3LayoutDefaults.includes(k)) : []};
+  }
+  function pc3Dialog(title, content) {
+    const dialog = el("dialog", {class:"pc3-notice-dialog pc3-detail-dialog", "aria-label":title},
+      el("header",{class:"pc3-notice-head"},el("h2",{text:title}),el("button",{type:"button",class:"pc3-tool-button",text:"إغلاق",onClick:()=>dialog.close()})),content);
+    dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+    document.body.append(dialog); dialog.showModal();
+  }
+  function pc3CustomizeOverview() {
+    let layout = pc3Layout();
+    const labels = {summary:"ملخص التحليلات",quick:"الوصول السريع",kpis:"المؤشرات",primary:"الصحة والنشاط",secondary:"آخر العمليات",insights:"تحليل القنوات",channels:"القنوات"};
+    const host = el("div",{class:"pc3-layout-list"});
+    function draw() {
+      host.replaceChildren(...layout.order.map((key,i)=>el("div",{class:"pc3-layout-row"},
+        el("label",{},el("input",{type:"checkbox",checked:!layout.hidden.includes(key),onChange:e=>{layout.hidden=layout.hidden.filter(k=>k!==key);if(!e.target.checked)layout.hidden.push(key);}}),labels[key]),
+        ...[-1,1].map(step=>el("button",{type:"button",class:"pc3-tool-button",disabled:i+step<0||i+step>=layout.order.length,text:step<0?"↑":"↓","aria-label":labels[key]+(step<0?" إلى الأعلى":" إلى الأسفل"),onClick:()=>{[layout.order[i],layout.order[i+step]]=[layout.order[i+step],layout.order[i]];draw();}})))));
+    }
+    draw();
+    pc3Dialog("تخصيص مركز القيادة",el("div",{},host,el("div",{class:"pc3-layout-row"},
+      el("button",{type:"button",class:"pc3-tool-button",text:"استعادة الترتيب",onClick:()=>{layout={order:[...pc3LayoutDefaults],hidden:[]};draw();}}),
+      el("button",{type:"button",class:"pc3-tool-button",text:"تطبيق",onClick:()=>{try{localStorage.setItem(pc3LayoutKey(),JSON.stringify(layout));}catch{toast("تعذر حفظ ترتيب العرض","warn");return;}$(".pc3-detail-dialog")?.close();if(state.activeView==="overview")renderPage();}}))));
+  }
+  function pc3ArrangeOverview() {
+    const section = $(".overview-pro-view");
+    if (!section) return;
+    const layout = pc3Layout();
+    const selectors = [".overview-analytics-summary-strip",".pc3-quick-access",".overview-pro-kpis",".overview-grid-primary",".overview-grid-secondary",".analytics-grid-bottom"];
+    // Use direct children only and keep chart nodes intact.
+    const nodes = new Map();
+    selectors.forEach((selector,i)=>{const node=section.querySelector(":scope > "+selector);if(node)nodes.set(pc3LayoutDefaults[i],node);});
+    const last=section.lastElementChild;
+    if(last && ![...nodes.values()].includes(last) && !last.matches(".overview-command-center,.overview-brand-lockup"))nodes.set("channels",last);
+    layout.order.forEach(key=>{const node=nodes.get(key);if(node){node.hidden=layout.hidden.includes(key);section.append(node);}});
+  }
+  function pc3CompareDraft() {
+    const pending={...changes(),...onboardingChanges()};
+    const format=value=>typeof value==="object"?JSON.stringify(value):String(value??"—");
+    pc3Dialog("مراجعة التعديلات قبل الحفظ",el("div",{class:"pc3-layout-list"},
+      ...Object.keys(pending).map(key=>el("article",{class:"pc3-compare-row"},el("strong",{text:key}),el("small",{text:"قبل: "+format(state.baseline[key])}),el("span",{text:"بعد: "+format(pending[key])}))),
+      !Object.keys(pending).length?el("p",{text:"لا توجد تعديلات معلّقة في الإعدادات العامة والترحيب."}):null));
+  }
+  function pc3ToggleFocus() {
+    const active=app.classList.toggle("pc3-focus");
+    if(active)closeNavigationOverlays();
+    $(".pc3-focus-toggle")?.setAttribute("aria-pressed",String(active));
+  }
   function workspaceToolbar(view) {
     const group = workspaceGroups.find(item => item.views.includes(view));
     return el("div", { class: "pc3-workspace-toolbar" },
@@ -1029,7 +1082,10 @@
       ),
       el("div", { class: "pc3-workspace-actions" },
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-favorite": view, "aria-pressed": String(favoriteViews().includes(view)), text: favoriteViews().includes(view) ? "★ مثبت" : "☆ تثبيت", onClick: () => toggleFavorite(view) }),
-        el("button", { class: "pc3-tool-button", type: "button", text: "بحث الأقسام", onClick: openCommandPalette }),
+        el("button", { class: "pc3-tool-button", type: "button", text: "بحث الأقسام", onClick: openCommandPalette, title:"Ctrl+K" }),
+        el("button",{class:"pc3-tool-button pc3-focus-toggle",type:"button",text:"تركيز","aria-pressed":String(app.classList.contains("pc3-focus")),onClick:pc3ToggleFocus}),
+        el("button",{class:"pc3-tool-button",type:"button",text:"مراجعة التعديلات",onClick:pc3CompareDraft}),
+        el("button",{class:"pc3-tool-button",type:"button",text:"المساعد الذكي",onClick:()=>navigateView("talk")}),
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-density": "", "aria-pressed": String(workspaceDensity() === "compact"), text: workspaceDensity() === "compact" ? "عرض مريح" : "عرض مدمج", onClick: toggleWorkspaceDensity }),
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-notices": "", text: currentNotices().some(item => item.unread) ? `الإشعارات (${currentNotices().filter(item => item.unread).length})` : "الإشعارات", onClick: openWorkspaceNotices }),
       ),
@@ -6638,7 +6694,7 @@
         ),
         el("div", { class: "overview-command-actions" },
           el("button", { type: "button", text: "تحديث الآن", onClick: () => refreshDashboardStats(state.guild.id, true) }),
-          el("button", { type: "button", text: "تصدير PDF", onClick: () => toast("التصدير سيستخدم بيانات القياسات الحالية", "success", 1800) }),
+          el("button", { type: "button", text: "تخصيص العرض", onClick: pc3CustomizeOverview }),
         ),
       ),
       overviewAnalyticsSummaryStrip(),
@@ -11944,6 +12000,7 @@
     else main.append(settingsView());
     renderDock();
     renderDynamic();
+    if(view==="overview")pc3ArrangeOverview();
     drawDashboardCharts();
     motion.page(main, entering);
   }
@@ -13138,6 +13195,9 @@
   }
   addEventListener("keydown", (e) => {
     if (publicLeaderboardPath) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && state.guild && app.classList.contains("pc3-shell") && (dirty() || onboardingDirty()) && !document.querySelector("dialog[open]")) {
+      e.preventDefault(); saveAll(); return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       openCommandPalette();
@@ -13175,7 +13235,7 @@
     addEventListener("offline", () => setOffline(true));
     addEventListener("beforeunload", (e) => {
       closeSSE();
-      if (dirty()) {
+      if (dirty() || onboardingDirty() || state.themeDirty) {
         e.preventDefault();
         e.returnValue = "";
       }
