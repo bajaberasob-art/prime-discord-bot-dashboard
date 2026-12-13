@@ -276,7 +276,7 @@ class Connect4PowerGame:
                 await interaction.response.send_message("هذه القدرة معطلة في المباراة.",ephemeral=True)
                 return
             if power in player.used_powers:
-                await interaction.response.send_message("استخدمت هذه القدرة سابقًا في المباراة.", ephemeral=True)
+                await interaction.response.send_message("استخدمت هذه القدرة بالفعل.", ephemeral=True)
                 return
             if power == "freeze_column" and self.state.frozen_column is not None:
                 await interaction.response.send_message("يوجد عمود مجمّد بالفعل.", ephemeral=True)
@@ -382,7 +382,7 @@ class Connect4Power(commands.Cog):
                 if self.games.get(int(guild_id)) is game:
                     self.games.pop(int(guild_id), None)
 
-    @app_commands.command(name="connect4_power", description="ابدأ لعبة توصيل 4 بالقدرات الخارقة")
+    @app_commands.command(name="connect4_power", description="توصيل 4 بالقدرات الخاصة")
     @app_commands.guild_only()
     async def connect4_power(self, interaction: discord.Interaction) -> None:
         await self.launch_arcade(interaction)
