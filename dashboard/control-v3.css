@@ -216,3 +216,63 @@
   .pc3-shell #view-broadcast .broadcast-history-row button { min-height: 44px; }
 }
 @media (max-width: 360px) { .pc3-shell .pc3-summary-grid { grid-template-columns: minmax(0,1fr); } }
+
+
+/* Phase 4 — service-specific visual hierarchy. Existing controls and previews remain intact. */
+.pc3-shell #main :is(.section-intro,.studio-hero,.ticket-next-hero,.arcade-hero) {
+  border-inline-start: 3px solid var(--pc3-service-accent,var(--pc3-accent));
+  padding: clamp(16px,2.5vw,28px);
+  overflow-wrap: anywhere;
+}
+.pc3-shell #main :is(.ticket-nextgen,.tickets-view) { --pc3-service-accent: color-mix(in srgb,var(--pc3-accent) 65%,#38b9ad); }
+.pc3-shell #main .prime-arcade-workspace { --pc3-service-accent: color-mix(in srgb,var(--pc3-accent) 65%,#a796f4); }
+.pc3-shell #main :is(.economy-view,.clan-ops-view) { --pc3-service-accent: color-mix(in srgb,var(--pc3-accent) 65%,#c4aa64); }
+.pc3-shell #main :is(.broadcast-view,.onboarding-view,.prime-applications-view) { --pc3-service-accent: color-mix(in srgb,var(--pc3-accent) 65%,#6ab4dd); }
+.pc3-shell #main :is(.overview-pro-view,.analytics-view) { --pc3-service-accent: var(--pc3-accent); }
+.pc3-shell #main :is(.ticket-card-heading,.arcade-panel-head,.overview-pro-card-head,.theme-section-heading) {
+  gap: 10px; padding-block-end: 12px;
+  border-block-end: 1px solid var(--pc3-line);
+  margin-block-end: 14px; min-width: 0;
+}
+.pc3-shell #main :is(.ticket-card-heading,.arcade-panel-head,.overview-pro-card-head,.theme-section-heading) :is(h2,h3) {
+  font-size: clamp(15px,1.4vw,19px); line-height: 1.55; overflow-wrap: anywhere;
+}
+.pc3-shell #main :is(.arcade-panel-head,.theme-section-heading) p { line-height: 1.75; }
+.pc3-shell #main :is(.ticket-next-card,.arcade-panel,.overview-pro-card,.theme-editor-panel,.analytics-route-card) {
+  border-color: var(--pc3-line); min-inline-size: 0;
+}
+.pc3-shell #main :is(.ticket-next-metrics,.overview-pro-kpis) {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); gap: 12px;
+}
+.pc3-shell #main :is(.ticket-next-metrics,.overview-pro-kpis,.ticket-bento-grid,.overview-pro-grid) > * { min-width: 0; }
+.pc3-shell #main :is(.ticket-next-empty,.pc3-search-empty) {
+  padding: 20px 14px; border: 1px dashed var(--pc3-line); border-radius: 12px;
+  text-align: center; line-height: 1.8; overflow-wrap: anywhere;
+}
+.pc3-shell #main :is(.ticket-collection-row,.broadcast-history-row,.clan-roster-player) {
+  transition: border-color 160ms ease;
+}
+.pc3-shell #main :is(.ticket-collection-row,.broadcast-history-row,.clan-roster-player):focus-within {
+  border-color: var(--pc3-service-accent,var(--pc3-accent));
+}
+.pc3-shell #main :is(.ticket-next-tabs,.arcade-nav,.pc3-section-tabs,.pc3-command-tabs) button:focus-visible {
+  outline: 2px solid var(--pc3-accent); outline-offset: 2px;
+}
+.pc3-shell #main .theme-settings-main { display: grid; gap: var(--pc3-section-gap); min-width: 0; }
+.pc3-shell #main .theme-save-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pc3-shell #main .theme-save-actions button { flex: 1 1 auto; min-height: 44px; }
+.pc3-shell #main .security-view .tactical-card { border-radius: var(--pc3-radius); min-width: 0; }
+.pc3-shell #main .security-view .lockdown-card { border-radius: var(--pc3-radius); overflow-wrap: anywhere; }
+.pc3-shell #main .security-view .lockdown-trigger { min-height: 44px; white-space: normal; }
+@media (max-width: 720px) {
+  .pc3-shell #main :is(.ticket-bento-grid,.overview-pro-grid,.theme-settings-layout) { grid-template-columns: minmax(0,1fr); }
+  .pc3-shell #main :is(.ticket-next-metrics,.overview-pro-kpis) { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .pc3-shell #main :is(.ticket-card-heading,.theme-section-heading) { flex-wrap: wrap; }
+  .pc3-shell #main :is(.ticket-next-tabs,.arcade-nav) button { min-height: 44px; white-space: normal; }
+}
+@media (max-width: 360px) {
+  .pc3-shell #main :is(.ticket-next-metrics,.overview-pro-kpis) { grid-template-columns: minmax(0,1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc3-shell #main :is(.ticket-collection-row,.broadcast-history-row,.clan-roster-player) { transition: none; }
+}
