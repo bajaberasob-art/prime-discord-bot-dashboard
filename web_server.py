@@ -5989,6 +5989,31 @@ async def api_get_prime_ai_knowledge(req):
     })
 
 
+@routes.post('/api/guild/{guild_id}/ai/p1-card-preview')
+async def api_p1_card_preview(req):
+    session, guild = await authorize(req, write=True)
+    if prime_ai_service.allow_request(guild.id, int(session["id"]), action="p1-card-preview", limit=8, window_seconds=60):
+        return json_error(429, "rate_limited")
+    try:
+        raw = await read_json_body(req, max_bytes=8192)
+        if not isinstance(raw, dict):
+            raise ValueError("invalid_card_style")
+        keys = {"local_name", "local_color", "local_card_theme", "local_card_size", "local_card_footer"}
+        config = prime_ai_control.normalize_control_settings({"natural_commands": {key: raw[key] for key in keys if key in raw}})
+        style = config["natural_commands"]
+        from prime_p1_presentation import render_card
+        import base64
+        image = await asyncio.to_thread(render_card, "مرحباً بك في برايم. هذه معاينة محلية للبطاقة.\nالمصدر المعتمد يبقى متاحاً في نص الرسالة.",
+                                        style["local_name"], style["local_color"], theme=style["local_card_theme"],
+                                        size=style["local_card_size"], footer=style["local_card_footer"])
+        return web.json_response({"ok": True, "png_base64": base64.b64encode(image.getvalue()).decode("ascii")}, headers={"Cache-Control": "no-store"})
+    except (ValueError, RuntimeError, OSError, TypeError):
+        return json_error(400, "invalid_card_style", message="تعذر رسم المعاينة؛ تحقق من الإعدادات والخط العربي.")
+    except Exception:
+        logger.exception("P1 preview failed")
+        return json_error(503, "ai_storage_unavailable")
+
+
 @routes.get('/api/guild/{guild_id}/ai/knowledge-export')
 async def api_export_p1_knowledge(req):
     _, guild = await authorize(req, write=True)
@@ -6004,7 +6029,7 @@ async def api_export_p1_knowledge(req):
 async def api_import_p1_knowledge(req):
     session, guild = await authorize(req, write=True)
     try:
-        bundle = await read_json_body(req)
+        bundle = await read_json_body(req, max_bytes=8 * 1024 * 1024)
         count = await prime_ai_knowledge.import_sources(guild.id, int(session["id"]), bundle)
     except prime_ai_knowledge.KnowledgeBaseError as error:
         return json_error(400, "validation", fields={"_": str(error)})
