@@ -2720,6 +2720,7 @@ class AITools(commands.Cog):
                 if await self._p1_router.handle(
                     message, prompt, addressed=bool(is_mention or wake_triggered or replied_to_bot),
                     explicit_p1=explicit_p1, referenced=referenced,
+                    local_settings=natural_settings,
                 ):
                     return
                 if p1_followup:
