@@ -369,12 +369,12 @@ class ChatJailCog(commands.Cog):
             old_role = guild.get_role(int(old_id)) if old_id else None
             if old_role and old_role in member.roles:
                 jail_role = old_role
-        if jail_role:
-            await member.remove_roles(jail_role, reason=reason)
         roles = [guild.get_role(int(role_id)) for role_id in json.loads(record.get("saved_roles") or "[]")]
         roles = [role for role in roles if role is not None and not role.managed and role != jail_role]
         if any(role >= guild.me.top_role for role in roles):
             raise RuntimeError("saved roles are no longer manageable")
+        if jail_role and jail_role in member.roles:
+            await member.remove_roles(jail_role, reason=reason)
         if roles:
             await member.add_roles(*roles, reason=reason)
 
@@ -475,8 +475,26 @@ class ChatJailCog(commands.Cog):
                     record["jail_type"], channel_id, "{}", channel.id, role.id if role else 0,
                 )
                 record = await get_jailed_user(*key)
-            if member.guild_permissions.administrator:
-                logger.warning("Jailed member %s has administrator permission; isolation cannot be enforced", member.id)
+            guild = member.guild
+            jail_role = guild.get_role(int(record.get("jail_role_id") or 0))
+            if jail_role is None:
+                jail_role = await self._jail_role(guild)
+            if guild.me is None or member.id == guild.owner_id or member.top_role >= guild.me.top_role:
+                logger.warning("Cannot reconcile jail hierarchy for %s", member.id)
+                return
+            if jail_role and (jail_role.managed or jail_role >= guild.me.top_role or jail_role.permissions.administrator):
+                logger.warning("Jail role is not safely manageable for %s", member.id)
+                return
+            # Keep the original role snapshot unchanged. Remove newly acquired
+            # manageable roles so they cannot bypass the ongoing restriction.
+            extra_roles = [role for role in member.roles
+                           if not role.is_default() and not role.managed and role != jail_role]
+            if extra_roles:
+                await member.remove_roles(*extra_roles, reason="PRIME jail reconciliation")
+            if jail_role and jail_role not in member.roles:
+                await member.add_roles(jail_role, reason="PRIME jail reconciliation")
+            if any(role.managed and role.permissions.administrator for role in member.roles):
+                logger.warning("Managed administrator role prevents jail isolation for %s", member.id)
                 return
             for channel in self._jail_channels(member.guild):
                 await self._enforce_jail_channel(channel, member, record)
@@ -523,26 +541,44 @@ class ChatJailCog(commands.Cog):
                         logger.exception("Could not isolate new channel for jailed member %s", member.id)
 
     @commands.Cog.listener()
+    async def on_guild_channel_update(self, before, after):
+        if before.overwrites == after.overwrites:
+            return
+        # Category synchronisation can replace a child's member overwrite.
+        channels = list(after.channels) if isinstance(after, discord.CategoryChannel) else [after]
+        for record in await list_jailed_users(after.guild.id):
+            member = after.guild.get_member(int(record["user_id"]))
+            if member is None or not record.get("jail_channel_id"):
+                continue
+            key = (after.guild.id, member.id)
+            if self._jail_locks[key].locked():
+                continue
+            async with self._jail_locks[key]:
+                for channel in channels:
+                    current = await get_jailed_user(*key)
+                    if not current:
+                        break
+                    try:
+                        await self._enforce_jail_channel(channel, member, current)
+                    except Exception:
+                        logger.exception("Unable to reapply jail overwrite for %s", member.id)
+
+    @commands.Cog.listener()
     async def on_member_update(self, before, after):
-        role = await self._jail_role(after.guild)
-        if role is None or role not in after.roles or role in before.roles:
+        if before.roles == after.roles or after.bot:
             return
         key = (after.guild.id, after.id)
-        # A command already applying the same role owns the operation.
         if self._jail_locks[key].locked():
             return
-        async with self._jail_locks[key]:
+        try:
             if await get_jailed_user(*key):
+                await self._reconcile_member_jail(after)
                 return
-            try:
-                result = await self._apply_jail_roles(
-                    SimpleNamespace(guild=after.guild, user=after.guild.me),
-                    after, "PRIME jail role assigned", "general",
-                )
-                if result is None:
-                    logger.warning("Manual jail role assignment could not isolate member %s", after.id)
-            except Exception:
-                logger.exception("Manual jail role assignment failed for %s", after.id)
+            role = await self._jail_role(after.guild)
+            if role and role in after.roles and role not in before.roles:
+                await self._reconcile_member_jail(after)
+        except Exception:
+            logger.exception("Unable to reconcile jail role changes for %s", after.id)
 
     async def _channel_response(
         self,
