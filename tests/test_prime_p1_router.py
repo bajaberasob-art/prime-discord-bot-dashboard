@@ -1,0 +1,131 @@
+"""P1 regression coverage for state, ACL filtering and single dispatch."""
+import unittest
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, Mock, patch
+
+from prime_p1_local import LocalIntent, parse_local_intent
+from prime_p1_router import P1Router, SessionStore, continuation, knowledge_answer, topic_for
+
+A = "123456789012345678"
+G = 123456789012345678
+C = 223456789012345678
+M = 323456789012345678
+
+
+class SessionTests(unittest.TestCase):
+    def test_scope_and_expiry(self):
+        clock = Mock(return_value=10)
+        store = SessionStore(clock)
+        plan = LocalIntent("clarify", "timeout", A)
+        store.put((1, 2, 3), plan, 99)
+        self.assertIsNone(store.get((1, 2, 4)))
+        self.assertIsNone(store.get((1, 3, 3)))
+        self.assertIsNone(store.get((2, 2, 3)))
+        self.assertEqual(store.get((1, 2, 3)).plan, plan)
+        clock.return_value = 131
+        self.assertIsNone(store.get((1, 2, 3)))
+
+    def test_continuation_exact_slots(self):
+        pending = LocalIntent("clarify", "timeout", A)
+        result = continuation(pending, "عشر دقايق")
+        self.assertEqual((result.command, result.arguments), ("timeout", A + " 10"))
+        self.assertNotEqual(continuation(pending, "عشر دقايق وقفل الشات").status, "ready")
+        self.assertEqual(continuation(pending, "الغاء").status, "blocked")
+        result = continuation(LocalIntent("clarify", "clear"), "٢٠ رسالة")
+        self.assertEqual((result.command, result.arguments, result.confirm), ("clear", "20", True))
+
+    def test_dialect_knowledge(self):
+        for phrase, topic in (("وين أقدم؟", "applications"), ("كيف افتح تكت؟", "tickets"),
+                              ("متى الفعاليات؟", "events"), ("وش القوانين؟", "rules")):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(topic_for(phrase), topic)
+
+
+class RouterTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.utilities = NS(_claim_message_dispatch=Mock(return_value=True))
+        self.bot = NS(get_cog=Mock(return_value=self.utilities))
+        self.router = P1Router(self.bot)
+        guild = NS(id=G)
+        actor = NS(id=int(A), bot=False)
+        self.message = NS(guild=guild, author=actor, channel=NS(id=C, mention="#chat"),
+                          id=M, reply=AsyncMock(return_value=NS(id=7)), attachments=[], stickers=[])
+
+    async def test_unaddressed_command_never_runs(self):
+        with patch.object(self.router, "execute", new_callable=AsyncMock) as execute:
+            self.assertFalse(await self.router.handle(self.message, "قفل الشات",
+                             addressed=False, explicit_p1=False, referenced=None))
+            execute.assert_not_awaited()
+            self.message.reply.assert_not_awaited()
+
+    async def test_pending_count_not_executed_without_confirmation(self):
+        with patch("prime_p1_router.prime_ai_service.allow_request", return_value=0), \
+             patch.object(self.router, "_authorize", new_callable=AsyncMock), \
+             patch.object(self.router, "execute", new_callable=AsyncMock) as execute:
+            self.assertTrue(await self.router.handle(self.message, "نظف المحادثة",
+                            addressed=True, explicit_p1=True, referenced=None))
+            self.assertTrue(self.router.accepts_followup(self.message, "20 رسالة"))
+            self.assertFalse(self.router.accepts_followup(self.message, "عادي عندي 20 رسالة"))
+            self.assertTrue(await self.router.handle(self.message, "20 رسالة",
+                            addressed=False, explicit_p1=False, referenced=None))
+            self.assertIsNotNone(self.message.reply.await_args.kwargs.get("view"))
+            execute.assert_not_awaited()
+
+    async def test_duplicate_claim(self):
+        self.utilities._claim_message_dispatch.return_value = False
+        with patch.object(self.router, "execute", new_callable=AsyncMock) as execute:
+            self.assertTrue(await self.router.handle(self.message, "قفل الشات",
+                            addressed=True, explicit_p1=True, referenced=None))
+            execute.assert_not_awaited()
+            self.message.reply.assert_not_awaited()
+
+    async def test_denial_does_not_dispatch(self):
+        with patch("prime_p1_router.prime_ai_service.allow_request", return_value=0), \
+             patch.object(self.router, "_authorize", new_callable=AsyncMock,
+                          side_effect=PermissionError("denied")), \
+             patch.object(self.router, "execute", new_callable=AsyncMock) as execute:
+            self.assertTrue(await self.router.handle(self.message, "قفل الشات",
+                            addressed=True, explicit_p1=True, referenced=None))
+            execute.assert_not_awaited()
+            self.message.reply.assert_awaited_once()
+
+    async def test_local_knowledge_never_calls_external_provider(self):
+        self.message.guild.fetch_member = AsyncMock(return_value=NS(send=AsyncMock()))
+        with patch("prime_p1_router.prime_ai_service.allow_request", return_value=0), \
+             patch("prime_p1_router.knowledge_answer", new_callable=AsyncMock, return_value="local result"), \
+             patch("prime_p1_router.prime_ai_service.generate_response", new_callable=AsyncMock) as provider:
+            self.assertTrue(await self.router.handle(self.message, "وين أقدم؟",
+                            addressed=True, explicit_p1=True, referenced=None))
+            provider.assert_not_awaited()
+            self.message.guild.fetch_member.return_value.send.assert_awaited_once()
+
+
+class KnowledgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_private_cross_guild_deleted_sources_are_not_ranked(self):
+        source = {"source_id": 1, "title": "العاب", "enabled": True,
+                  "source_url": f"https://discord.com/channels/{G}/{C}/{M}"}
+        cross = dict(source, source_id=2,
+                     source_url=f"https://discord.com/channels/{G+1}/{C}/{M}")
+        guild = NS(id=G, fetch_member=AsyncMock(return_value=NS(id=int(A))))
+        actor = NS(id=int(A))
+        with patch("prime_p1_router.prime_ai_knowledge.list_sources", new_callable=AsyncMock,
+                   return_value=[cross, source]), \
+             patch("prime_p1_router._live_message", new_callable=AsyncMock, return_value=None) as live, \
+             patch("prime_p1_router.prime_ai_knowledge.rank_sources", return_value=[]) as rank:
+            result = await knowledge_answer(guild, actor, "وش الألعاب؟")
+            self.assertIn("ما عندي", result)
+            live.assert_awaited_once()
+            self.assertEqual(rank.call_args.args[1], [])
+
+    async def test_live_content_not_stale_copy(self):
+        source = {"source_id": 1, "title": "العاب", "enabled": True, "excerpt": "STALE",
+                  "source_url": f"https://discord.com/channels/{G}/{C}/{M}"}
+        msg = NS(id=M, channel=NS(id=C), content="العاب السيرفر الجديدة",
+                 jump_url=source["source_url"])
+        guild = NS(id=G, fetch_member=AsyncMock(return_value=NS(id=int(A))))
+        with patch("prime_p1_router.prime_ai_knowledge.list_sources", new_callable=AsyncMock,
+                   return_value=[source]), \
+             patch("prime_p1_router._live_message", new_callable=AsyncMock, return_value=msg):
+            result = await knowledge_answer(guild, NS(id=int(A)), "وش الألعاب؟")
+            self.assertIn("الجديدة", result)
+            self.assertNotIn("STALE", result)
