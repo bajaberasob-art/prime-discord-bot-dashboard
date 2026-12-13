@@ -381,6 +381,15 @@ class P1Router:
         if getattr(message, "attachments", None) or getattr(message, "stickers", None):
             await self.reply(message, "أرسل الطلب النصي دون مرفقات.")
             return True
+        # Record recognition, not action success. Do not store prompts, member
+        # identifiers, targets, channel IDs, or source content in these metrics.
+        try:
+            await prime_ai_control.record_request(
+                message.guild.id, None, None, skill="p1_" + (plan.command or "knowledge"),
+                mode="LOCAL", result="recognized" if plan.status == "ready" else plan.status,
+                latency_ms=0, provider="local", model="p1-rules")
+        except Exception:
+            log.debug("P1 route metrics unavailable", exc_info=True)
         if plan.status == "ready":
             self.sessions.pop(key)
             try:
