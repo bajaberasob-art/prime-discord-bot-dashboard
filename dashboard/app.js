@@ -883,6 +883,84 @@
     backup: { label: "النسخ الاحتياطي", icon: "⤓", hint: "Guild Backup & Restore" },
     system: { label: "النظام", icon: "⌁", hint: "Runtime" },
   };
+  // PRIME CONTROL 3.0: stable routes organized by task, not implementation.
+  const workspaceGroups = [
+    { id: "home", label: "الرئيسية", views: ["overview"] },
+    { id: "management", label: "الإدارة والحماية", views: ["controlCenter", "moderation", "security", "reputation"] },
+    { id: "automation", label: "الأوامر والتفاعل", views: ["commands", "interactiveInfo", "broadcast", "announcements"] },
+    { id: "community", label: "الخدمات والمجتمع", views: ["tickets", "applications", "onboarding", "tempVoice", "community"] },
+    { id: "play", label: "الترفيه والاقتصاد", views: ["gaming", "clan", "economy", "subscriptions"] },
+    { id: "identity", label: "الهوية والتصميم", views: ["leveling", "appearance"] },
+    { id: "ai", label: "PRIME AI", views: ["ai", "talk"] },
+    { id: "system", label: "النظام والإعدادات", views: ["analytics", "settings", "backup", "system"] },
+  ];
+  const favoriteKey = () => "prime-control-v3-favorites:" + (state.session?.user_id || state.session?.username || "local");
+  function favoriteViews() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(favoriteKey()) || "[]");
+      return Array.isArray(saved) ? [...new Set(saved.filter(view => Object.hasOwn(viewLabels, view)))].slice(0, 8) : [];
+    } catch { return []; }
+  }
+  function toggleFavorite(view) {
+    if (!Object.hasOwn(viewLabels, view)) return;
+    const current = favoriteViews();
+    if (!current.includes(view) && current.length >= 8) {
+      toast("يمكن تثبيت ثمانية أقسام كحد أقصى.", "warn");
+      return;
+    }
+    try {
+      localStorage.setItem(favoriteKey(), JSON.stringify(current.includes(view) ? current.filter(item => item !== view) : [...current, view]));
+    } catch {
+      toast("تعذر حفظ المفضلة في هذا المتصفح.", "warn");
+      return;
+    }
+    refreshFavoriteViews();
+  }
+  function refreshFavoriteViews() {
+    const favorites = favoriteViews();
+    document.querySelectorAll(".pc3-favorites-list").forEach(host => {
+      host.replaceChildren(...(favorites.length ? favorites.map(navButton) : [el("small", { class: "pc3-favorites-empty", text: "ثبّت أقسامك من أعلى الصفحة." })]));
+    });
+    document.querySelectorAll("[data-pc3-favorite]").forEach(button => {
+      const pinned = favorites.includes(button.dataset.pc3Favorite);
+      button.setAttribute("aria-pressed", String(pinned));
+      button.textContent = pinned ? "★ مثبت" : "☆ تثبيت";
+    });
+  }
+  function groupedNavigation(excluded = []) {
+    return workspaceGroups.map(group => {
+      const views = group.views.filter(view => !excluded.includes(view));
+      const store = group.id === "identity" ? profileStoreAdminLink() : null;
+      if (!views.length && !store) return null;
+      return el("details", { class: "pc3-nav-group", "data-pc3-group": group.id, open: views.includes(state.activeView) || group.id === "home" },
+        el("summary", {}, el("span", { text: group.label }), el("span", { class: "pc3-chevron", text: "⌄", "aria-hidden": "true" })),
+        el("div", { class: "pc3-nav-group-items" }, ...views.map(navButton), store),
+      );
+    }).filter(Boolean);
+  }
+  function favoriteNavigation() {
+    const favorites = favoriteViews();
+    return el("section", { class: "pc3-favorites" },
+      el("h3", { text: "المفضلة" }),
+      el("div", { class: "pc3-favorites-list" }, ...(favorites.length ? favorites.map(navButton) : [el("small", { class: "pc3-favorites-empty", text: "ثبّت أقسامك من أعلى الصفحة." })])),
+    );
+  }
+  function workspaceToolbar(view) {
+    const group = workspaceGroups.find(item => item.views.includes(view));
+    return el("div", { class: "pc3-workspace-toolbar" },
+      el("div", { class: "pc3-breadcrumb" },
+        el("button", { type: "button", text: "مركز القيادة", onClick: () => navigateView("overview") }),
+        el("span", { text: "/", "aria-hidden": "true" }),
+        el("span", { text: group?.label || "الأقسام" }),
+        el("span", { text: "/", "aria-hidden": "true" }),
+        el("strong", { text: viewLabels[view]?.label || view }),
+      ),
+      el("div", { class: "pc3-workspace-actions" },
+        el("button", { class: "pc3-tool-button", type: "button", "data-pc3-favorite": view, "aria-pressed": String(favoriteViews().includes(view)), text: favoriteViews().includes(view) ? "★ مثبت" : "☆ تثبيت", onClick: () => toggleFavorite(view) }),
+        el("button", { class: "pc3-tool-button", type: "button", text: "بحث الأقسام", onClick: openCommandPalette }),
+      ),
+    );
+  }
   function closeMobileMoreMenus() {
     document.querySelectorAll(".mobile-more-menu").forEach((menu) => {
       menu.hidden = true;
@@ -915,6 +993,9 @@
     document.querySelectorAll("[data-nav-view]").forEach((item) => {
       item.classList.toggle("active", item.dataset.navView === view);
       item.setAttribute("aria-current", item.dataset.navView === view ? "page" : "false");
+    });
+    document.querySelectorAll(".pc3-nav-group").forEach(group => {
+      if (group.querySelector(`[data-nav-view="${view}"]`)) group.open = true;
     });
     renderPage();
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -1076,14 +1157,14 @@
       el(
         "nav",
         { class: "nav-list" },
-        ...Object.keys(viewLabels).map((view) => navButton(view)),
-        profileStoreAdminLink(),
+        favoriteNavigation(),
+        ...groupedNavigation(),
       ),
       el(
         "div",
         { class: "workspace-nav-foot" },
         el("span", { class: "nav-status-dot" }),
-        el("span", { text: state.online ? "الخدمات تعمل بشكل طبيعي" : "الاتصال يحتاج مراجعة" }),
+        el("span", { text: state.online ? "الاتصال متاح" : "الاتصال يحتاج مراجعة" }),
       ),
     );
   }
@@ -1092,30 +1173,8 @@
     const moreMenu = el(
       "div",
       { class: "mobile-more-menu", hidden: true },
-      navButton("onboarding"),
-      navButton("gaming"),
-      navButton("subscriptions"),
-      navButton("clan"),
-      navButton("broadcast"),
-      navButton("announcements"),
-      navButton("interactiveInfo"),
-      navButton("tempVoice"),
-      navButton("security"),
-      navButton("moderation"),
-      navButton("analytics"),
-      navButton("controlCenter"),
-      navButton("reputation"),
-      navButton("leveling"),
-      navButton("economy"),
-      navButton("community"),
-      navButton("applications"),
-      navButton("ai"),
-      navButton("talk"),
-      navButton("appearance"),
-      navButton("settings"),
-      navButton("backup"),
-      navButton("system"),
-      profileStoreAdminLink(),
+      favoriteNavigation(),
+      ...groupedNavigation(primary),
     );
     const moreButton = el(
       "button",
@@ -1177,6 +1236,7 @@
       }),
       mobileNav(),
     );
+    app.classList.add("pc3-shell");
     updatePing(state.online ? "online" : "offline");
   }
   // Form components
@@ -11528,6 +11588,7 @@
       }
     }
     document.body.classList.toggle("leveling-route", view === "leveling");
+    if (viewLabels[view]) main.append(workspaceToolbar(view));
     if (view === "overview") main.append(enhancedOverviewView());
     else if (view === "controlCenter") {
       const host = el("section", { id: "view-control-center" });
