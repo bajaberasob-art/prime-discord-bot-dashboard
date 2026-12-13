@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import logging
+import math
 import os
 import random
 import re
@@ -34,7 +35,7 @@ from database import (
     save_command_policy,
     save_shortcut,
 )
-from interaction_runtime import InteractionProxy, defer_if_needed
+from interaction_runtime import InteractionProxy, defer_if_needed, send_interaction_message
 from management_access import member_has_management_tier
 
 
@@ -992,7 +993,8 @@ class Utilities(commands.Cog):
         command_name = str(
             getattr(getattr(interaction, "command", None), "qualified_name", "")
         ).lower()
-        required_permission = BOT_ACTION_PERMISSIONS.get(command_name)
+        leaf_name = str(getattr(getattr(interaction, "command", None), "name", "")).lower()
+        required_permission = BOT_ACTION_PERMISSIONS.get(command_name) or BOT_ACTION_PERMISSIONS.get(leaf_name)
         guild = getattr(interaction, "guild", None)
         channel = getattr(interaction, "channel", None)
         me = getattr(guild, "me", None)
@@ -1004,7 +1006,7 @@ class Utilities(commands.Cog):
             if permissions is not None and not getattr(permissions, required_permission, False):
                 return f"❌ البوت لا يملك صلاحية `{required_permission}` في هذه القناة."
 
-        if command_name not in TARGET_HIERARCHY_COMMANDS:
+        if command_name not in TARGET_HIERARCHY_COMMANDS and leaf_name not in TARGET_HIERARCHY_COMMANDS:
             return None
         namespace = getattr(interaction, "namespace", None)
         target = getattr(namespace, "member", None)
@@ -1031,10 +1033,7 @@ class Utilities(commands.Cog):
     @staticmethod
     async def _send_policy_denial(interaction: discord.Interaction, reason: str) -> None:
         try:
-            if interaction.response.is_done():
-                await interaction.followup.send(reason, ephemeral=True)
-            else:
-                await interaction.response.send_message(reason, ephemeral=True)
+            await send_interaction_message(interaction, reason, ephemeral=True)
         except (discord.Forbidden, discord.HTTPException, discord.NotFound):
             LOGGER.error("[COMMAND_POLICY] تعذر إرسال رسالة الرفض", exc_info=True)
 
@@ -1621,7 +1620,7 @@ class Utilities(commands.Cog):
         walker = getattr(tree, "walk_commands", None)
         candidates = list(walker()) if walker else []
         def leaf(command):
-            return command is not None and not isinstance(command, app_commands.Group) and callable(getattr(command, "callback", None))
+            return command is not None and not isinstance(command, app_commands.Group) and not (hasattr(command, "commands") and not callable(getattr(command, "callback", None)))
         candidates = [command for command in candidates if leaf(command)]
         prefixes = list(getattr(self.bot, "commands", []) or [])
         def resolve(name):
@@ -1768,20 +1767,23 @@ class Utilities(commands.Cog):
 
     @staticmethod
     def _parse_numeric(value, name, kind):
-        match = re.fullmatch(
-            r"(\d+(?:\.\d+)?)(s|sec|m|min|h|d)?",
-            str(value).strip().casefold(),
-        )
+        match = re.fullmatch(r"([+-]?\d+(?:\.\d+)?)(s|sec|m|min|h|d)?", str(value).strip().casefold())
         if not match:
             return None
-        number = float(match.group(1))
-        unit = match.group(2)
+        raw, unit = match.groups()
+        if not unit and kind == "integer" and "." not in raw:
+            return int(raw)
+        number = float(raw)
+        if not math.isfinite(number):
+            return None
         if unit:
             multiplier = {"s": 1, "sec": 1, "m": 60, "min": 60, "h": 3600, "d": 86400}[unit]
             if name.casefold() in {"minutes", "minute", "duration"}:
                 number = number * multiplier / 60
             elif name.casefold() in {"seconds", "second", "slowmode"}:
                 number *= multiplier
+            else:
+                return None
         if kind == "integer":
             return int(number) if number.is_integer() else None
         return number
@@ -1806,17 +1808,15 @@ class Utilities(commands.Cog):
         for member in getattr(message, "mentions", []) or []:
             if query in {str(getattr(member, "mention", "")).casefold(), str(getattr(member, "id", "")).casefold()}:
                 return member
-        return next(
-            (
-                member for member in getattr(guild, "members", []) or []
-                if query in {
-                    str(getattr(member, "name", "")).casefold(),
-                    str(getattr(member, "display_name", "")).casefold(),
-                    str(getattr(member, "global_name", "")).casefold(),
-                }
-            ),
-            None,
-        )
+        matches = [
+            member for member in getattr(guild, "members", []) or []
+            if query in {
+                str(getattr(member, "name", "")).casefold(),
+                str(getattr(member, "display_name", "")).casefold(),
+                str(getattr(member, "global_name", "")).casefold(),
+            }
+        ]
+        return matches[0] if len(matches) == 1 else None
 
     @staticmethod
     def _resolve_alias_role(message, value):
