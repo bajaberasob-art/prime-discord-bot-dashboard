@@ -13,7 +13,7 @@ import prime_ai_control
 import prime_ai_runtime
 import prime_ai_service
 import prime_ai_knowledge
-from prime_p1_local import LocalIntent, normalize, parse_local_intent, parse_taught_intent, parse_named_intent
+from prime_p1_local import LocalIntent, normalize, parse_local_intent, parse_taught_intent, parse_named_intent, parse_composite
 
 log = logging.getLogger(__name__)
 TTL = 120
@@ -255,7 +255,10 @@ class ConfirmView(discord.ui.View):
         self.used = True
         self.stop()
         await interaction.response.edit_message(view=None)
-        await self.router.execute(self.original, self.plan)
+        if isinstance(self.plan, tuple):
+            await self.router.execute_batch(self.original, self.plan)
+        else:
+            await self.router.execute(self.original, self.plan)
 
     @discord.ui.button(label="إلغاء", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction, button):
@@ -350,16 +353,45 @@ class P1Router:
         try:
             utilities, fresh, target = await self._authorize(message, plan)
         except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan) as error:
-            return await self.reply(message, "لم يُنفّذ الإجراء: " + (str(error) if isinstance(error, PermissionError) else "تعذر التحقق من الصلاحيات أو الهدف."))
+            await self.reply(message, "لم يُنفّذ الإجراء: " + (str(error) if isinstance(error, PermissionError) else "تعذر التحقق من الصلاحيات أو الهدف."))
+            return False
         except Exception:
             log.exception("P1 authorization failed")
-            return await self.reply(message, "تعذر التحقق من الطلب؛ لم يُنفّذ الإجراء.")
+            await self.reply(message, "تعذر التحقق من الطلب؛ لم يُنفّذ الإجراء.")
+            return False
         try:
             # Exactly the same command checks, callback, receipts and logs as Slash.
-            await utilities._execute_alias_command(fresh, plan.command, plan.arguments, resolved_member=target)
+            return await utilities._execute_alias_command(fresh, plan.command, plan.arguments, resolved_member=target)
         except Exception:
             log.exception("P1 command dispatch failed; no retry")
             await self.reply(message, "تعذر تأكيد نتيجة الإجراء؛ راجع السجل قبل إعادة المحاولة.")
+            return False
+
+    async def authorize_batch(self, message, plans):
+        config = (await prime_ai_control.get_control_settings(message.guild.id))["config"]
+        if not config.get("natural_commands", {}).get("local_composite", False):
+            raise PermissionError("الأوامر المركبة متوقفة.")
+        if len(plans) != 2 or len(plans) > int(config.get("safety", {}).get("max_action_count", 1)):
+            raise PermissionError("عدد الإجراءات المركبة غير مسموح.")
+        for plan in plans:
+            await self._authorize(message, plan)
+
+    async def execute_batch(self, message, plans):
+        try:
+            await self.authorize_batch(message, plans)
+        except Exception:
+            await self.reply(message, "تعذر التحقق من المجموعة؛ لم يبدأ تنفيذها.")
+            return
+        completed = 0
+        for plan in plans:
+            # Each step rechecks permissions; a failed step stops the chain.
+            if not await self.execute(message, plan):
+                await message.channel.send(f"توقفت المجموعة بعد {completed} خطوة مؤكدة. لا يوجد تراجع تلقائي.",
+                                           allowed_mentions=discord.AllowedMentions.none())
+                return
+            completed += 1
+        await message.channel.send("اكتملت خطوتا المجموعة. راجع إيصالات الأوامر للنتائج.",
+                                   allowed_mentions=discord.AllowedMentions.none())
 
     def accepts_followup(self, message, prompt):
         pending = self.sessions.get(self.key(message))
@@ -392,6 +424,9 @@ class P1Router:
                 plan = parse_named_intent(prompt, members, reply_id=member_id, aliases=aliases)
             else:
                 plan = parse_taught_intent(prompt, addressed=True, reply_id=member_id, aliases=aliases)
+        batch = parse_composite(prompt, addressed=explicit_p1)
+        if batch is not None:
+            plan = LocalIntent("composite")
         if is_followup and plan.status == "unmatched":
             self.sessions.pop(key)
             plan = continuation(pending.plan, prompt)
@@ -399,7 +434,7 @@ class P1Router:
             re.search(r"^(?:وين|اين|كيف|متى|وش|ايش|ما|هل|كم|ماهي|ما هي)(?:\s|$)", normalize(prompt))
             or prompt.rstrip().endswith(("؟", "?"))
         )
-        if local_question and plan.status != "ready" and not is_followup:
+        if local_question and plan.status not in {"ready", "composite"} and not is_followup:
             plan = LocalIntent("unmatched")
         if plan.status == "unmatched" and not explicit_p1 and not local_question:
             return False
@@ -414,6 +449,19 @@ class P1Router:
             return True
         if getattr(message, "attachments", None) or getattr(message, "stickers", None):
             await self.reply(message, "أرسل الطلب النصي دون مرفقات.")
+            return True
+        if batch is not None:
+            self.sessions.pop(key)
+            if not batch:
+                await self.reply(message, "المجموعة المدعومة حالياً: قفل الشات ثم نظف آخر 20 رسالة.")
+                return True
+            try:
+                await self.authorize_batch(message, batch)
+            except Exception:
+                await self.reply(message, "الأوامر المركبة متوقفة أو لا تسمح بها الصلاحيات.")
+                return True
+            view = ConfirmView(self, message, batch)
+            view.message = await self.reply(message, f"**تأكيد المجموعة:** قفل القناة ثم حذف آخر {batch[1].arguments} رسالة وقت التنفيذ. إذا فشلت خطوة يتوقف التنفيذ دون تراجع تلقائي.", view=view)
             return True
         # Record recognition, not action success. Do not store prompts, member
         # identifiers, targets, channel IDs, or source content in these metrics.
