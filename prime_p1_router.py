@@ -1,0 +1,377 @@
+"""Provider-free P1 routing over the existing PRIME command and knowledge services."""
+from __future__ import annotations
+
+import logging
+import re
+import time
+from dataclasses import dataclass
+from datetime import datetime
+
+import discord
+import database
+import prime_ai_control
+import prime_ai_runtime
+import prime_ai_service
+import prime_ai_knowledge
+from prime_p1_local import LocalIntent, normalize, parse_local_intent
+
+log = logging.getLogger(__name__)
+TTL = 120
+MAX_PENDING = 1024
+_PERMISSIONS = {"timeout": "moderate_members", "untimeout": "moderate_members",
+                "clear": "manage_messages", "lockdown": "manage_channels"}
+_LINK = re.compile(r"https://(?:www\.)?discord(?:app)?\.com/channels/(\d{15,22})/(\d{15,22})(?:/(\d{15,22}))?/?")
+_TOPICS = {
+    "rules": ("قوانين", "القوانين", "قواعد", "القواعد", "نظام السيرفر"),
+    "tickets": ("تكت", "تذكرة", "تذاكر", "الدعم"),
+    "applications": ("اقدم", "التقديم", "تقديم", "طلبات الانضمام"),
+    "events": ("فعالية", "فعاليات", "الفعاليات", "مسابقة", "مسابقات"),
+    "games": ("العاب", "الالعاب", "لعبة"),
+    "ranks": ("رتب", "رتبة", "الرتب", "صلاحيات"),
+    "levels": ("لفل", "مستوى", "المستويات"),
+    "store": ("متجر", "المتجر"),
+}
+_TOPIC_SEARCH = {"rules": "قوانين", "tickets": "تذاكر", "applications": "تقديم", "events": "فعاليات",
+                 "games": "العاب", "ranks": "رتب", "levels": "مستويات", "store": "متجر"}
+
+
+def topic_for(prompt: str) -> str | None:
+    value = normalize(prompt)
+    for topic, terms in _TOPICS.items():
+        if any(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", value) for term in terms):
+            return topic
+    return None
+
+
+@dataclass(frozen=True)
+class Pending:
+    plan: LocalIntent
+    expires: float
+    prompt_id: int
+
+
+class SessionStore:
+    """Only structured clarification state; no chat history or member profiles."""
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.items = {}
+
+    def get(self, key):
+        item = self.items.get(key)
+        if item and item.expires > self.clock():
+            return item
+        self.items.pop(key, None)
+        return None
+
+    def put(self, key, plan, prompt_id):
+        for old in list(self.items):
+            self.get(old)
+        if len(self.items) >= MAX_PENDING:
+            self.items.pop(next(iter(self.items)))
+        self.items[key] = Pending(plan, self.clock() + TTL, prompt_id)
+
+    def pop(self, key):
+        self.items.pop(key, None)
+
+
+def continuation(plan: LocalIntent, prompt: str) -> LocalIntent:
+    """Only accept complete slot values; never concatenate arbitrary conversation."""
+    value = normalize(prompt)
+    if value in {"الغاء", "الغ الطلب", "الغي", "الغي الطلب", "لا", "cancel", "وقف الطلب"}:
+        return LocalIntent("blocked", question="ألغيت الطلب.")
+    if plan.command == "clear":
+        return parse_local_intent("نظف " + prompt, addressed=True)
+    if plan.command == "timeout" and plan.arguments:
+        return parse_local_intent("تايم " + plan.arguments + " " + prompt, addressed=True)
+    if plan.command in {"timeout", "untimeout"} and re.fullmatch(r"<@!?\d{15,22}>|\d{15,22}", value):
+        return parse_local_intent(("تايم " if plan.command == "timeout" else "عيش ") + value, addressed=True)
+    return LocalIntent("clarify", question="أعد كتابة الطلب كاملاً وحدد الهدف بوضوح.")
+
+
+class FreshMessage:
+    """Use live actor/channel with the existing shortcut interaction adapter."""
+    def __init__(self, original, actor, channel, target=None):
+        self.original = original
+        self.author = actor
+        self.channel = channel
+        self.guild = channel.guild
+        self.reference = None
+        self.mentions = [target] if target is not None else []
+
+    def __getattr__(self, key):
+        return getattr(self.original, key)
+
+
+async def _visible_channel(guild, actor, channel_id):
+    """Resolve a live channel and fail closed on missing or private sources."""
+    try:
+        channel = await guild.fetch_channel(int(channel_id))
+    except (discord.HTTPException, ValueError, TypeError):
+        return None
+    # Thread membership has distinct privacy semantics. Do not expose threads
+    # until explicit membership authorization is implemented.
+    if not isinstance(channel, discord.TextChannel) or channel.guild.id != guild.id:
+        return None
+    permissions = channel.permissions_for(actor)
+    if not permissions.view_channel or not permissions.read_message_history:
+        return None
+    return channel
+
+
+async def _live_message(guild, actor, channel_id, message_id):
+    channel = await _visible_channel(guild, actor, channel_id)
+    if channel is None:
+        return None
+    try:
+        return await channel.fetch_message(int(message_id))
+    except (discord.HTTPException, ValueError, TypeError):
+        return None
+
+
+async def knowledge_answer(guild, actor, prompt):
+    """Return only live, authorized sources. Never forward stored private text."""
+    topic = topic_for(prompt)
+    if topic == "rules":
+        settings = (await database.get_guild_settings(guild.id)).get("settings", {})
+        channel = await _visible_channel(guild, actor, settings.get("rules_channel_id"))
+        if channel:
+            return f"قوانين السيرفر: {channel.mention}\nhttps://discord.com/channels/{guild.id}/{channel.id}"
+    elif topic == "tickets":
+        for loader in (database.get_ticket_config, database.get_ticket_dropdown_config):
+            config = await loader(guild.id)
+            if not config or not config.get("channel_id") or not config.get("message_id"):
+                continue
+            message = await _live_message(guild, actor, config["channel_id"], config["message_id"])
+            if message:
+                return f"تقدر تفتح تذكرة من لوحة الدعم هنا:\n{message.jump_url}"
+    elif topic == "events":
+        from cogs.community_events import list_events
+        for event in await list_events(guild.id, limit=10):
+            if not event.get("channel_id") or not event.get("message_id"):
+                continue
+            message = await _live_message(guild, actor, event["channel_id"], event["message_id"])
+            if message:
+                try:
+                    stamp = int(datetime.fromisoformat(event["starts_at"]).timestamp())
+                except (ValueError, TypeError, KeyError):
+                    continue
+                title = discord.utils.escape_markdown(str(event["title"])[:100])
+                return f"أقرب فعالية متاحة لك: **{title}**\n<t:{stamp}:F>\n{message.jump_url}"
+    elif topic == "applications":
+        # The application command is a public entry point; it performs its own
+        # eligibility checks and does not disclose hidden forms or reviews.
+        return "للتقديم وطلب الخدمات استخدم أمر /apply داخل السيرفر؛ ستظهر لك الخيارات المتاحة وفق صلاحياتك."
+    # Existing dashboard sources are approved by a manager, but the legacy
+    # schema has no per-user ACL. Only trust live Discord message links with
+    # same-guild permission checks, never copied text or external URLs.
+    if not topic:
+        return None
+    ranked = await prime_ai_knowledge.retrieve(guild.id, _TOPIC_SEARCH[topic], limit=4)
+    for item in ranked:
+        match = _LINK.fullmatch(str(item.get("source_url") or ""))
+        if not match or int(match[1]) != guild.id or not match[3]:
+            continue
+        message = await _live_message(guild, actor, match[2], match[3])
+        if message is None or not message.content.strip():
+            continue
+        # Use the live source, not the saved copy; do not interpret its content.
+        excerpt = discord.utils.escape_markdown(message.content.strip()[:1000])
+        return f"من المصدر المعتمد:\n{excerpt}\n\n{message.jump_url}"
+    return "ما عندي معلومة مؤكدة ومتاحة لك عن هذا الموضوع حالياً."
+
+
+class ConfirmView(discord.ui.View):
+    def __init__(self, router, original, plan):
+        super().__init__(timeout=TTL)
+        self.router, self.original, self.plan = router, original, plan
+        self.used = False
+        self.deadline = time.monotonic() + TTL
+        self.message = None
+
+    async def interaction_check(self, interaction):
+        if interaction.user.id != self.original.author.id:
+            await interaction.response.send_message("التأكيد لصاحب الطلب فقط.", ephemeral=True)
+            return False
+        if self.used or time.monotonic() >= self.deadline:
+            await interaction.response.send_message("انتهت صلاحية الطلب.", ephemeral=True)
+            return False
+        if interaction.guild_id != self.original.guild.id or interaction.channel_id != self.original.channel.id:
+            await interaction.response.send_message("هذا الطلب مرتبط بقناته الأصلية.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="تأكيد", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction, button):
+        # Claim before the first await. A duplicate click cannot execute twice.
+        if self.used:
+            return await interaction.response.send_message("الطلب معالج مسبقاً.", ephemeral=True)
+        self.used = True
+        self.stop()
+        await interaction.response.edit_message(view=None)
+        await self.router.execute(self.original, self.plan)
+
+    @discord.ui.button(label="إلغاء", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction, button):
+        self.used = True
+        self.stop()
+        await interaction.response.edit_message(content="ألغيت الطلب.", view=None)
+
+    async def on_timeout(self):
+        self.used = True
+        if self.message is not None:
+            try:
+                await self.message.edit(content="انتهت مهلة التأكيد؛ لم يُنفّذ الإجراء.", view=None)
+            except discord.HTTPException:
+                pass
+
+
+class P1Router:
+    def __init__(self, bot):
+        self.bot = bot
+        self.sessions = SessionStore()
+
+    @staticmethod
+    def key(message):
+        return (message.guild.id, message.channel.id, message.author.id)
+
+    async def reply(self, message, text, **kwargs):
+        return await message.reply(text, mention_author=False,
+                                   allowed_mentions=discord.AllowedMentions.none(), **kwargs)
+
+    async def _authorize(self, message, plan):
+        guild = message.guild
+        actor = await guild.fetch_member(message.author.id)
+        channel = await guild.fetch_channel(message.channel.id)
+        settings = await prime_ai_service.get_settings(guild.id)
+        config = (await prime_ai_control.get_control_settings(guild.id))["config"]
+        if (not settings["enabled"] or not config.get("natural_commands", {}).get("enabled", True)
+                or not config.get("natural_commands", {}).get("local_enabled", True)
+                or not prime_ai_runtime.talk_channel_allows(config, channel.id)
+                or not prime_ai_runtime.access_allowed(config, actor, channel)[0]
+                or (settings["allowed_channel_ids"] and str(channel.id) not in settings["allowed_channel_ids"])):
+            raise PermissionError("سياسة الوصول لا تسمح بالطلب.")
+        if not isinstance(channel, discord.TextChannel):
+            raise PermissionError("هذا الإجراء متاح في القنوات النصية العادية فقط.")
+        if not config.get("safety", {}).get("enabled", False):
+            raise PermissionError("محرك الإجراءات متوقف.")
+        if config.get("safety", {}).get("dry_run", False):
+            raise PermissionError("وضع المعاينة مفعّل؛ لم ينفّذ أي إجراء.")
+        permission = _PERMISSIONS[plan.command]
+        me = await guild.fetch_member(self.bot.user.id)
+        for member in (actor, me):
+            if not getattr(channel.permissions_for(member), permission, False):
+                raise PermissionError(f"صلاحية {permission} غير متاحة.")
+        if plan.command == "clear" and not channel.permissions_for(me).read_message_history:
+            raise PermissionError("البوت لا يملك صلاحية قراءة سجل الرسائل.")
+        target = None
+        if plan.command in {"timeout", "untimeout"}:
+            target = await guild.fetch_member(int(plan.arguments.split()[0]))
+            if (target.id in {actor.id, me.id, guild.owner_id} or target.bot
+                    or (actor.id != guild.owner_id and target.top_role >= actor.top_role)
+                    or target.top_role >= me.top_role or target.guild_permissions.administrator):
+                raise PermissionError("ترتيب الرتب أو نوع الحساب يمنع الإجراء.")
+            step = {"tool": "timeout_member", "arguments": {"user_id": str(target.id),
+                    "minutes": int(plan.arguments.split()[1]) if plan.command == "timeout" else 1}}
+            await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
+        elif plan.command == "lockdown":
+            step = {"tool": "set_channel_mode", "arguments": {"channel_id": str(channel.id),
+                    "mode": "read_only" if plan.arguments == "true" else "open"}}
+            await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
+        utilities = self.bot.get_cog("Utilities")
+        if utilities is None:
+            raise PermissionError("محرك أوامر PRIME غير متاح.")
+        await utilities._load_command_controls(guild.id)
+        command = utilities._registered_command(plan.command)
+        if command is None or not hasattr(command, "_check_can_run"):
+            raise PermissionError("الأمر المطلوب غير متاح.")
+        return utilities, FreshMessage(message, actor, channel, target), target
+
+    async def execute(self, message, plan):
+        try:
+            utilities, fresh, target = await self._authorize(message, plan)
+        except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan) as error:
+            return await self.reply(message, "لم يُنفّذ الإجراء: " + (str(error) if isinstance(error, PermissionError) else "تعذر التحقق من الصلاحيات أو الهدف."))
+        except Exception:
+            log.exception("P1 authorization failed")
+            return await self.reply(message, "تعذر التحقق من الطلب؛ لم يُنفّذ الإجراء.")
+        try:
+            # Exactly the same command checks, callback, receipts and logs as Slash.
+            await utilities._execute_alias_command(fresh, plan.command, plan.arguments, resolved_member=target)
+        except Exception:
+            log.exception("P1 command dispatch failed; no retry")
+            await self.reply(message, "تعذر تأكيد نتيجة الإجراء؛ راجع السجل قبل إعادة المحاولة.")
+
+    async def handle(self, message, prompt, *, addressed, explicit_p1, referenced):
+        key = self.key(message)
+        pending = self.sessions.get(key)
+        reply_id = getattr(referenced, "id", None)
+        is_followup = bool(pending and (explicit_p1 or reply_id == pending.prompt_id))
+        if not addressed and not is_followup:
+            return False
+        if not prompt.strip():
+            if not explicit_p1:
+                return False
+            plan = LocalIntent("unmatched")
+        else:
+            replied = getattr(referenced, "author", None)
+            member_id = str(replied.id) if replied and not replied.bot and getattr(replied, "guild", None) == message.guild else None
+            plan = parse_local_intent(prompt, addressed=True, reply_id=member_id)
+        if is_followup and plan.status != "ready":
+            self.sessions.pop(key)
+            plan = continuation(pending.plan, prompt)
+        if plan.status == "unmatched" and not explicit_p1:
+            return False
+        utilities = self.bot.get_cog("Utilities")
+        if utilities is None:
+            return False
+        if not utilities._claim_message_dispatch(message):
+            return True
+        if getattr(message, "attachments", None) or getattr(message, "stickers", None):
+            await self.reply(message, "أرسل الطلب النصي دون مرفقات.")
+            return True
+        if plan.status == "ready":
+            self.sessions.pop(key)
+            try:
+                await self._authorize(message, plan)
+            except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan):
+                await self.reply(message, "لا تسمح الصلاحيات أو سياسة السيرفر بهذا الإجراء.")
+                return True
+            except Exception:
+                log.exception("P1 preflight failed")
+                await self.reply(message, "تعذر التحقق من الطلب.")
+                return True
+            # Preserve existing mandatory confirmations for dangerous AI actions.
+            if plan.confirm or plan.command in {"timeout", "lockdown"}:
+                label = {"clear": f"حذف آخر {plan.arguments} رسالة وقت التأكيد",
+                         "timeout": f"كتم العضو <@{plan.arguments.split()[0]}> لمدة {plan.arguments.split()[-1]} دقيقة",
+                         "lockdown": "قفل القناة" if plan.arguments == "true" else "فتح القناة"}[plan.command]
+                view = ConfirmView(self, message, plan)
+                view.message = await self.reply(message, f"**تأكيد:** {label} في {message.channel.mention}\nتنتهي المهلة بعد دقيقتين.", view=view)
+            else:
+                await self.execute(message, plan)
+        elif plan.status in {"clarify", "blocked"}:
+            self.sessions.pop(key)
+            sent = await self.reply(message, plan.question)
+            if plan.status == "clarify" and plan.command:
+                self.sessions.put(key, plan, sent.id)
+        else:
+            # Explicit P1 requests never enter an external planner or leak context.
+            # Unrecognized general questions get an honest local-only response.
+            try:
+                actor = await message.guild.fetch_member(message.author.id)
+                answer = await knowledge_answer(message.guild, actor, prompt)
+            except Exception:
+                log.exception("P1 knowledge lookup failed")
+                answer = None
+            if answer:
+                try:
+                    # A source visible to the requester may still be hidden from
+                    # OTHER people in the current channel. Always deliver privately.
+                    await actor.send(answer, allowed_mentions=discord.AllowedMentions.none())
+                except discord.HTTPException:
+                    await self.reply(message, "ما قدرت أرسل الإجابة بشكل خاص. فعّل الرسائل الخاصة وحاول مجدداً.")
+                else:
+                    await self.reply(message, "أرسلت لك الإجابة بالخاص.")
+            else:
+                await self.reply(message, "معك P1. أقدر أساعدك بأوامر الإدارة ومعلومات السيرفر المعتمدة." if not prompt.strip() else "ما عندي جواب محلي مؤكد لهذا الطلب.")
+        return True
