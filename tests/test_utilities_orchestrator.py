@@ -700,6 +700,16 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(message.channel.sent), 1)
         self.assertEqual(message.channel.sent[0][0], "تم التنفيذ")
 
+    async def test_factory_alias_requires_prefix_and_routes_real_command(self):
+        command = SimpleNamespace(name="ban", qualified_name="ban", callback=AsyncMock())
+        self.bot.tree.get_command = lambda name: command if name == "ban" else None
+        self.bot.tree.walk_commands = lambda: [command]
+        with patch.object(self.cog, "_execute_alias_command", new=AsyncMock(return_value=True)) as execute:
+            self.assertFalse(await self.cog._dispatch_factory_alias(FakeMessage("حظر <@42>")))
+            message = FakeMessage("!حظر <@42> إزعاج")
+            self.assertTrue(await self.cog._dispatch_factory_alias(message))
+            execute.assert_awaited_once_with(message, "ban", "<@42> إزعاج")
+
     async def test_exact_command_and_group_leaf_win_over_legacy_synonym(self):
         callback = AsyncMock()
         mute = SimpleNamespace(name="mute", qualified_name="mute", callback=callback)
