@@ -3041,16 +3041,32 @@
       "aria-label": "قالب الرد المخصص",
     });
     responseTemplate.value = effectivePolicy.custom_template || effectivePolicy.response_template || "";
+    responseTemplate.maxLength = 2000;
     const responsePreview = el("div", { class: "command-response-preview" });
+    const responseLength = el("small", { class: "hint" });
+    const sampleValues = { text: "تم تنفيذ الإجراء بنجاح.", title: "نتيجة الإجراء", member: "@Hana", user: "@Hana", actor: "@Moderator", guild: "PRIME TEAM", reason: "مخالفة القوانين", minutes: "10", channel: "#chat", duration: "10 دقائق" };
+    const variables = el("div", { class: "command-template-variables" },
+      ...Object.keys(sampleValues).map(key => el("button", {
+        type: "button", class: "command-choice-button", text: "{" + key + "}",
+        title: "إدراج متغير؛ يعتمد توفره على الأمر",
+        onClick: () => insertVariable(responseTemplate, "{" + key + "}"),
+      })),
+    );
+    const resetTemplate = el("button", {
+      class: "command-choice-button", type: "button", text: "استعادة النص الافتراضي",
+      onClick: () => { responseTemplate.value = ""; updateResponsePreview(); },
+    });
     function updateResponsePreview() {
-      const template = responseTemplate.value.trim() || "تم تنفيذ الإجراء بنجاح.";
-      const samples = { member: "@Hana", user: "@Hana", actor: "@Moderator", reason: "مخالفة القوانين", minutes: "10", channel: "#chat", duration: "10 دقائق" };
-      const preview = template.replace(/\{([a-z_]+)\}/gi, (full, key) => samples[key] || full);
+      const template = responseTemplate.value.trim() || sampleValues.text;
+      const preview = template.replace(/\{([a-zA-Z_][a-zA-Z_0-9]*)\}/g, (full, key) => sampleValues[key] || full);
+      const mode = responseStyleSelect.value;
+      responseLength.textContent = `${responseTemplate.value.length} / 2000 حرف`;
       responsePreview.replaceChildren(
-        el("small", { class: "hint", text: "معاينة توضيحية · ليست رسالة فعلية" }),
-        el("strong", { text: "P1 BOT" }),
-        el("div", { text: preview }),
-        el("small", { class: "hint", text: responseStyleSelect.value === "silent" ? "رد خاص للأوامر التي تدعم هذا النمط" : "معاينة الرد في الشات" }),
+        el("small", { class: "hint", text: "معاينة توضيحية للنجاح" }),
+        el("div", { class: "command-preview-bot", text: "P1 BOT" }),
+        el("div", { class: mode === "compact" ? "command-preview-text" : "command-preview-embed", text: preview }),
+        el("small", { class: "hint", text: mode === "silent" ? "رد خاص للأوامر التي تدعم هذا النمط" : "معاينة الرد في الشات" }),
+        el("small", { class: "hint", text: "عند فشل التنفيذ تبقى رسالة الخطأ الأصلية في الأوامر المحدّثة." }),
       );
     }
     responseStyleSelect.addEventListener("change", updateResponsePreview);
@@ -3064,6 +3080,9 @@
       responseStyleSelect,
       el("label", { class: "command-field-label", text: "القالب المخصص" }),
       responseTemplate,
+      responseLength,
+      variables,
+      resetTemplate,
       responsePreview,
       el("small", { class: "hint", text: "القوالب للأوامر المدعومة فقط. الاختصارات ترسل الرد الخاص إلى الرسائل الخاصة دون كشفه في الشات." }),
     );
