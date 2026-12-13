@@ -13,7 +13,7 @@ import prime_ai_control
 import prime_ai_runtime
 import prime_ai_service
 import prime_ai_knowledge
-from prime_p1_local import LocalIntent, normalize, parse_local_intent
+from prime_p1_local import LocalIntent, normalize, parse_local_intent, parse_taught_intent
 
 log = logging.getLogger(__name__)
 TTL = 120
@@ -370,7 +370,7 @@ class P1Router:
         parsed = continuation(pending.plan, prompt)
         return parsed.status == "ready"
 
-    async def handle(self, message, prompt, *, addressed, explicit_p1, referenced):
+    async def handle(self, message, prompt, *, addressed, explicit_p1, referenced, local_settings=None):
         started = time.monotonic()
         key = self.key(message)
         pending = self.sessions.get(key)
@@ -386,7 +386,8 @@ class P1Router:
         else:
             replied = getattr(referenced, "author", None)
             member_id = str(replied.id) if replied and not replied.bot and getattr(replied, "guild", None) == message.guild else None
-            plan = parse_local_intent(prompt, addressed=True, reply_id=member_id)
+            plan = parse_taught_intent(prompt, addressed=True, reply_id=member_id,
+                                       aliases=(local_settings or {}).get("local_aliases", "") if explicit_p1 else "")
         if is_followup and plan.status == "unmatched":
             self.sessions.pop(key)
             plan = continuation(pending.plan, prompt)
@@ -490,7 +491,8 @@ class P1Router:
 async def local_preview(bot, guild, actor, channel, prompt):
     """Read-only local sandbox. No provider, command callback, or confirmation."""
     raw = re.sub(r"^\s*(?:يا\s+)?p1(?=$|[\s,،:;.!؟?])[\s,،:;]*", "", prompt, flags=re.I)
-    plan = parse_local_intent(raw, addressed=True)
+    config = (await prime_ai_control.get_control_settings(guild.id))["config"]
+    plan = parse_taught_intent(raw, addressed=True, aliases=config.get("natural_commands", {}).get("local_aliases", ""))
     if plan.status == "unmatched":
         topic = topic_for(raw)
         return {"intent": "LOCAL_KNOWLEDGE" if topic else "UNMATCHED",
