@@ -122,7 +122,7 @@ class HeistDecisionView(discord.ui.View):
     def __init__(self,game:"BankHeistGame",user_id:int):super().__init__(timeout=rule_setting(game,'turn_seconds',35));self.game=game;self.user_id=int(user_id);self.stage=game.state.stage
     async def _choose(self,interaction:discord.Interaction,decision:str):
         if int(interaction.user.id)!=self.user_id:
-            await interaction.response.send_message("هذه الأزرار ليست مخصصة لك.",ephemeral=True);return
+            await interaction.response.send_message("هذه الأزرار ليست لك.",ephemeral=True);return
         try:await self.game.submit_decision(self.user_id,decision,expected_stage=self.stage)
         except ValueError as exc:await interaction.response.send_message(str(exc),ephemeral=True);return
         for item in self.children:item.disabled=True
@@ -144,7 +144,7 @@ class HeistBoardView(discord.ui.View):
     async def secret_decision(self,interaction:discord.Interaction,button:discord.ui.Button):
         p=next((p for p in self.game.state.active_players if p.user_id==int(interaction.user.id)),None)
         if p is None:await interaction.response.send_message("أنت لست لاعبًا نشطًا في هذه العملية.",ephemeral=True);return
-        if p.decision is not None:await interaction.response.send_message("تم تسجيل قرارك بالفعل لهذه المرحلة.",ephemeral=True);return
+        if p.decision is not None:await interaction.response.send_message("سُجّل قرارك لهذه المرحلة.",ephemeral=True);return
         view=HeistDecisionView(self.game,p.user_id)
         if self.game.state.stage!=3:view.betray.disabled=True
         await interaction.response.send_message("دورك: "+ROLE_LABELS[p.role]+" | المخطط يرفع النجاح، الداعم يخفض الإنذار، والمختص يزيد الغنيمة.\n"+"المرحلة {}/4: اختر سرًا. الغنيمة الحالية $".format(self.game.state.stage+1)+format(self.game.state.loot,",")+" والإنذار {}%.".format(self.game.state.heat),view=view,ephemeral=True)
@@ -218,7 +218,7 @@ class BankHeist(commands.Cog):
         if gid is None:return
         async with self._game_lock:
             if self.active_games.get(int(gid)) is game:self.active_games.pop(int(gid),None)
-    @app_commands.command(name="bank_heist",description="ابدأ عملية سرقة البنك: خيانة أو تقاسم")
+    @app_commands.command(name="bank_heist",description="سرقة البنك: خيانة أو تقاسم")
     @app_commands.guild_only()
     async def bank_heist(self,interaction:discord.Interaction):
         await self.launch_arcade(interaction)
