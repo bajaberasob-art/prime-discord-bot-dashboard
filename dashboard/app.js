@@ -1084,48 +1084,75 @@
     navigator.vibrate?.(12);
   }
   function openCommandPalette() {
-    $(".command-palette-back")?.remove();
-    const back = el("div", { class: "command-palette-back", role: "dialog", "aria-modal": "true" });
+    if (!state.guild || !app.classList.contains("pc3-shell")) return;
+    $(".command-palette-back")?.close();
+    const back = el("dialog", { class: "command-palette-back pc3-palette-dialog", "aria-label": "بحث وتنقل" });
     const input = el("input", {
-      class: "command-palette-input",
-      type: "search",
-      placeholder: "ابحث في أقسام مركز القيادة…",
-      "aria-label": "بحث الأقسام",
+      class: "command-palette-input", type: "search",
+      placeholder: "ابحث عن قسم أو أمر أو إعداد…", "aria-label": "بحث الأقسام والأوامر",
     });
-    const list = el("div", { class: "command-palette-list" });
+    const list = el("div", { class: "command-palette-list", "aria-label": "نتائج البحث" });
+    const shortcuts = [
+      ["commands", "الاختصارات والردود", "alias prefix اختصار ردود تلقائية سلاش", "responders"],
+      ["commands", "صلاحيات الأوامر وتسجيل السلاش", "رتب permissions slash سياسة مزامنة", "policy"],
+      ["controlCenter", "إدارة الأعضاء والسجن", "عقوبة سجن حظر طرد كتم", null],
+      ["onboarding", "الترحيب والوداع", "welcome ترحيب صورة عضو جديد", null],
+      ["leveling", "البروفايل والمستويات", "rank profile xp لفل بطاقة", null],
+      ["analytics", "قنوات السجل", "logs سجلات audit", null],
+      ["settings", "إعدادات الحماية", "spam captcha حماية سبام", null],
+    ];
+    const normalize = value => String(value ?? "").normalize("NFKC").toLocaleLowerCase().replace(/[\u064b-\u065f\u0670]/g, "").trim();
     const renderMatches = () => {
-      const query = input.value.trim().toLocaleLowerCase();
-      list.replaceChildren(
-        ...Object.entries(viewLabels)
-          .filter(([, meta]) => !query || `${meta.label} ${meta.hint}`.toLocaleLowerCase().includes(query))
-          .map(([view, meta]) => el(
-            "button",
-            {
-              class: "command-palette-item",
-              type: "button",
-              onClick: () => {
-                back.remove();
-                navigateView(view);
-              },
-            },
-            el("span", { class: "nav-icon", text: meta.icon }),
-            el("span", {}, el("strong", { text: meta.label }), el("small", { text: meta.hint })),
-          )),
-      );
+      const query = normalize(input.value);
+      const groups = Object.entries(viewLabels).map(([view, meta]) => ({
+        view, label: meta.label, hint: meta.hint,
+        keywords: workspaceGroups.find(group => group.views.includes(view))?.label || "",
+      }));
+      const special = shortcuts.map(([view, label, keywords, tab]) => ({ view, label, keywords, tab, hint: viewLabels[view].label }));
+      const commands = query ? (state.commandStudio?.commands || []).filter(command => command.command_name).map(command => ({
+        view: "commands", label: "/" + command.command_name,
+        keywords: [command.cog, ...(command.aliases || []), ...(command.custom_aliases || [])].join(" "),
+        hint: "قائمة الأوامر", tab: "commands", search: command.command_name,
+      })) : [];
+      const entries = (query ? [...groups, ...special, ...commands] : groups).filter(item =>
+        !query || normalize([item.label, item.hint, item.keywords].join(" ")).includes(query)
+      ).slice(0, 35);
+      list.replaceChildren(...(entries.length ? entries.map(item => el("button", {
+        class: "command-palette-item", type: "button",
+        onClick: () => {
+          if (item.tab) state.commandTab = item.tab;
+          if (item.search) {
+            state.commandSearch = item.search;
+            state.commandCogFilter = state.commandStatusFilter = state.commandRoleFilter = "all";
+          }
+          back.close();
+          navigateView(item.view);
+        },
+      }, navGlyph(item.view, viewLabels[item.view].icon),
+      el("span", {}, el("strong", { text: item.label }), el("small", { text: item.hint }))))
+      : [el("p", { class: "pc3-search-empty", text: "لا توجد نتائج مطابقة." })]));
     };
     input.addEventListener("input", renderMatches);
-    back.append(
-      el(
-        "div",
-        { class: "command-palette", onClick: (event) => event.stopPropagation() },
-        el("div", { class: "command-palette-head" }, el("strong", { text: "التنقل السريع" }), el("kbd", { text: "ESC" })),
-        input,
-        list,
-      ),
-    );
-    back.addEventListener("click", () => back.remove());
+    back.append(el("div", { class: "command-palette" },
+      el("div", { class: "command-palette-head" }, el("strong", { text: "البحث السريع" }),
+        el("button", { type: "button", class: "pc3-tool-button", text: "إغلاق", onClick: () => back.close() })),
+      input, list,
+    ));
+    back.addEventListener("keydown", event => {
+      const buttons = [...list.querySelectorAll("button")];
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const current = buttons.indexOf(document.activeElement);
+        const next = event.key === "ArrowDown" ? Math.min(current + 1, buttons.length - 1) : Math.max(current - 1, 0);
+        buttons[next]?.focus();
+      } else if (event.key === "Enter" && document.activeElement === input && buttons.length) {
+        event.preventDefault(); buttons[0].click();
+      }
+    });
+    back.addEventListener("close", () => back.remove(), { once: true });
     document.body.append(back);
     renderMatches();
+    back.showModal();
     input.focus();
   }
   const navPaths = {
@@ -12998,7 +13025,9 @@
       return;
     }
     if (e.key === "Escape") {
-      $(".command-palette-back")?.remove();
+      const palette = $(".command-palette-back");
+      if (palette?.open) { palette.close(); return; }
+      if ($(".pc3-notice-dialog")?.open) return;
       toggleDrawer(false);
     }
     if (e.key !== "Escape") return;
