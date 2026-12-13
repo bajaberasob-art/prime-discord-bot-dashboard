@@ -116,7 +116,6 @@ class _ResponseProxy:
             self._deferred = True
 
     async def send_message(self, content: str | None = None, **kwargs: Any) -> Any:
-        kwargs.pop("ephemeral", None) if getattr(self._interaction, "_shortcut_adapter", False) else None
         if self._deferred:
             return await self._interaction.followup.send(content, **kwargs)
         return await self._interaction.response.send_message(content, **kwargs)
