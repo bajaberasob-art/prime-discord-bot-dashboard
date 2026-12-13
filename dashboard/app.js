@@ -783,7 +783,8 @@
       el(
         "div",
         { class: "brand" },
-        el("strong", { text: "PRIME | TEAM" }),
+        pc3BrandImage(),
+        el("strong", { "data-pc3-brand-name":"", text: pc3ReadBrand().name || "PRIME | TEAM" }),
         el("i", { text: "تطوير abood2026" }),
       ),
       el("div", { class: "head-grow" }),
@@ -1026,8 +1027,58 @@
     const order = Array.isArray(value?.order) ? [...new Set(value.order.filter(k => pc3LayoutDefaults.includes(k)))] : [];
     return {order: [...order,...pc3LayoutDefaults.filter(k => !order.includes(k))], hidden: Array.isArray(value?.hidden) ? value.hidden.filter(k => pc3LayoutDefaults.includes(k)) : []};
   }
+  // Personal brand is local to this browser/account/guild; never fetch arbitrary image URLs.
+  const pc3BrandKey = () => pc3LayoutKey()+":brand";
+  function pc3ReadBrand() {
+    try {
+      const value=JSON.parse(localStorage.getItem(pc3BrandKey())||"{}");
+      return {name:typeof value?.name==="string"?value.name.slice(0,40):"",logo:typeof value?.logo==="string"&&value.logo.length<180000&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value.logo)?value.logo:""};
+    } catch { return {name:"",logo:""}; }
+  }
+  function pc3SyncBrand() {
+    const brand=pc3ReadBrand();
+    document.querySelectorAll("[data-pc3-brand-name]").forEach(n=>n.textContent=brand.name||"PRIME | TEAM");
+    document.querySelectorAll("[data-pc3-brand-logo]").forEach(n=>{n.hidden=!brand.logo;if(brand.logo)n.src=brand.logo;else n.removeAttribute("src");});
+  }
+  function pc3BrandImage() {
+    const logo=pc3ReadBrand().logo;
+    return el("img",{class:"pc3-brand-logo","data-pc3-brand-logo":"",alt:"",hidden:!logo,src:logo||null});
+  }
+  function pc3EditBrand() {
+    const brand=pc3ReadBrand(), key=pc3BrandKey();
+    let logo=brand.logo, pending=false;
+    const name=el("input",{type:"text",maxlength:"40",value:brand.name,placeholder:"PRIME | TEAM","aria-label":"اسم اللوحة"});
+    const image=el("img",{class:"pc3-brand-preview",alt:"معاينة الشعار",hidden:!logo,src:logo||null});
+    const status=el("p",{role:"status",class:"hint",text:"PNG أو JPEG أو WebP، بحد أقصى 2 ميغابايت. يحفظ على هذا المتصفح فقط."});
+    const file=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp","aria-label":"رفع شعار"});
+    const apply=el("button",{class:"pc3-tool-button",type:"button",text:"حفظ الهوية",onClick:()=>{
+      if(pending||key!==pc3BrandKey())return;
+      try{localStorage.setItem(key,JSON.stringify({name:name.value.trim().slice(0,40),logo}));}
+      catch{status.textContent="تعذر حفظ الهوية في المتصفح.";return;}
+      pc3SyncBrand(); image.closest("dialog")?.close();toast("تم حفظ الهوية الشخصية","success");
+    }});
+    file.addEventListener("change",async()=>{
+      const selected=file.files?.[0];if(!selected||pending)return;
+      if(!["image/png","image/jpeg","image/webp"].includes(selected.type)||selected.size>2*1024*1024){status.textContent="اختر صورة مدعومة لا تتجاوز 2 ميغابايت.";return;}
+      pending=true;apply.disabled=true;file.disabled=true;let url;
+      try{
+        url=URL.createObjectURL(selected);
+        const img=new Image();img.src=url;await img.decode();
+        if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>16000000)throw Error("size");
+        const canvas=document.createElement("canvas");canvas.width=128;canvas.height=128;
+        const factor=Math.min(128/img.naturalWidth,128/img.naturalHeight),w=img.naturalWidth*factor,h=img.naturalHeight*factor;
+        canvas.getContext("2d").drawImage(img,(128-w)/2,(128-h)/2,w,h);
+        logo=canvas.toDataURL("image/png");if(logo.length>=180000)throw Error("size");
+        image.src=logo;image.hidden=false;status.textContent="الشعار جاهز للحفظ.";
+      }catch{status.textContent="تعذر قراءة الصورة. جرّب صورة أصغر.";}
+      finally{if(url)URL.revokeObjectURL(url);pending=false;apply.disabled=false;file.disabled=false;}
+    });
+    pc3Dialog("تخصيص هوية الداشبورد",el("div",{class:"pc3-layout-list"},image,
+      el("label",{},el("span",{text:"اسم اللوحة"}),name),file,status,
+      el("div",{class:"pc3-layout-row"},el("button",{class:"pc3-tool-button",type:"button",text:"استعادة الافتراضي",onClick:()=>{if(pending)return;logo="";name.value="";image.hidden=true;image.removeAttribute("src");}}),apply)));
+  }
   function pc3Dialog(title, content) {
-    const dialog = el("dialog", {class:"pc3-notice-dialog pc3-detail-dialog", "aria-label":title},
+    const dialog = el("dialog", {class:"pc3-notice-dialog pc3-detail-dialog pc3-side-dialog", "aria-label":title},
       el("header",{class:"pc3-notice-head"},el("h2",{text:title}),el("button",{type:"button",class:"pc3-tool-button",text:"إغلاق",onClick:()=>dialog.close()})),content);
     dialog.addEventListener("close",()=>dialog.remove(),{once:true});
     document.body.append(dialog); dialog.showModal();
@@ -1119,6 +1170,7 @@
         el("button",{class:"pc3-tool-button pc3-focus-toggle",type:"button",text:"تركيز","aria-pressed":String(app.classList.contains("pc3-focus")),onClick:pc3ToggleFocus}),
         el("button",{class:"pc3-tool-button",type:"button",text:"مراجعة التعديلات",onClick:pc3CompareDraft}),
         el("button",{class:"pc3-tool-button",type:"button",text:"سجل التعديلات",onClick:pc3OpenHistory}),
+        el("button",{class:"pc3-tool-button",type:"button",text:"هوية اللوحة",onClick:pc3EditBrand}),
         el("button",{class:"pc3-tool-button",type:"button",text:"المساعد الذكي",onClick:()=>navigateView("talk")}),
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-density": "", "aria-pressed": String(workspaceDensity() === "compact"), text: workspaceDensity() === "compact" ? "عرض مريح" : "عرض مدمج", onClick: toggleWorkspaceDensity }),
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-notices": "", text: currentNotices().some(item => item.unread) ? `الإشعارات (${currentNotices().filter(item => item.unread).length})` : "الإشعارات", onClick: openWorkspaceNotices }),
@@ -12800,7 +12852,7 @@
   function chooseGuild(id) {
     if (id === state.guild.id) return;
     $(".pc3-notice-dialog")?.close();
-    if (dirty()) {
+    if (dirty() || onboardingDirty()) {
       const back = el("div", {
           class: "modal-back",
           role: "dialog",
@@ -12818,8 +12870,8 @@
           class: "save",
           text: "حفظ",
           onClick: async () => {
-            await save();
-            if (!dirty()) {
+            await saveAll();
+            if (!dirty() && !onboardingDirty()) {
               back.remove();
               loadGuild(id);
             }
@@ -12888,7 +12940,7 @@
   }
   let pc3HealthPending = false;
   async function health() {
-    if (pc3HealthPending) return;
+    if (pc3HealthPending || document.hidden) return;
     if (!navigator.onLine) {
       setOffline(true);
       return;
@@ -12902,7 +12954,7 @@
       $(".net-banner")?.remove();
       const b = $(".dock .primary");
       if (b) b.disabled = false;
-      await refreshDashboardStats(state.guild?.id, false);
+      if (["overview","analytics","moderation","community","system"].includes(state.activeView)) await refreshDashboardStats(state.guild?.id, false);
     } catch (e) {
       state.failures++;
       if (state.failures >= 2) setOffline(true);
@@ -13268,6 +13320,7 @@
       if (!isMobileWorkspace()) closeNavigationOverlays();
       syncWorkspaceNavAccessibility();
     });
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden)health();});
     addEventListener("online", health);
     addEventListener("offline", () => setOffline(true));
     addEventListener("beforeunload", (e) => {
