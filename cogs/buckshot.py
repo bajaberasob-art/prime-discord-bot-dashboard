@@ -135,7 +135,7 @@ class BuckshotTurnView(discord.ui.View):
     async def _choose(self, interaction: discord.Interaction, action: str,
                       target_id: int | None = None) -> None:
         if self.choice is not None:
-            await interaction.response.send_message("تم تسجيل قرارك بالفعل.", ephemeral=True)
+            await interaction.response.send_message("تم تسجيل قرارك.", ephemeral=True)
             return
         self.choice = (action, target_id)
         for child in self.children:
@@ -375,7 +375,7 @@ class Buckshot(commands.Cog):
         async with self._game_lock:
             self.active_games.clear()
 
-    @app_commands.command(name="buckshot", description="ابدأ الروليت الروسي التكتيكي")
+    @app_commands.command(name="buckshot", description="لعبة باك شوت التكتيكية")
     @app_commands.guild_only()
     async def buckshot(self, interaction: discord.Interaction) -> None:
         await self.launch_arcade(interaction)
