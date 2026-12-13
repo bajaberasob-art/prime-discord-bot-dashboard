@@ -1050,11 +1050,11 @@
     const section = $(".overview-pro-view");
     if (!section) return;
     const layout = pc3Layout();
-    const selectors = [".overview-analytics-summary-strip",".pc3-quick-access",".overview-pro-kpis",".overview-grid-primary",".overview-grid-secondary",".analytics-grid-bottom"];
+    const selectors = [".analytics-summary-strip",".pc3-quick-access",".overview-pro-kpis",".overview-grid-primary",".overview-grid-secondary",".analytics-grid-bottom"];
     // Use direct children only and keep chart nodes intact.
     const nodes = new Map();
     selectors.forEach((selector,i)=>{const node=section.querySelector(":scope > "+selector);if(node)nodes.set(pc3LayoutDefaults[i],node);});
-    const last=section.lastElementChild;
+    const last=section.querySelector(":scope > .overview-channels-card");
     if(last && ![...nodes.values()].includes(last) && !last.matches(".overview-command-center,.overview-brand-lockup"))nodes.set("channels",last);
     layout.order.forEach(key=>{const node=nodes.get(key);if(node){node.hidden=layout.hidden.includes(key);section.append(node);}});
   }
@@ -12852,11 +12852,14 @@
       if (b) b.disabled = true;
     }
   }
+  let pc3HealthPending = false;
   async function health() {
+    if (pc3HealthPending) return;
     if (!navigator.onLine) {
       setOffline(true);
       return;
     }
+    pc3HealthPending = true;
     try {
       const r = await api("api/health");
       if (!r.ok) throw Error();
@@ -12869,7 +12872,7 @@
     } catch (e) {
       state.failures++;
       if (state.failures >= 2) setOffline(true);
-    }
+    } finally { pc3HealthPending = false; }
   }
   async function start() {
     try {
