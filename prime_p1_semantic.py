@@ -27,6 +27,11 @@ _READ = {
     "lock_help": "كيف اقفل الشات",
 }
 _ACTIONS = frozenset(_MEMBER) | frozenset(_CHANNEL) | _ROLE
+_ENTRY = {"arcade": "افتح قائمة الالعاب", "profile": "اعرض بروفايلي",
+          "rank": "اعرض بطاقة مستواي", "apply": "افتح مركز الخدمات",
+          "shop": "افتح متجر الالعاب", "party": "افتح العاب الروم",
+          "practice": "افتح التدريب", "history": "سجل مبارياتي",
+          "world": "افتح المواجهات العالمية"}
 
 SYSTEM = (
     "Interpret the Arabic or English user's meaning, including dialects and typos. "
@@ -37,6 +42,8 @@ SYSTEM = (
     "null if unspecified or not needed. Never invent amounts. No target IDs in JSON. "
     'For a server information question: {"kind":"read","name":"my_level"} '
     "Allowed read names: " + ",".join(_READ) + ". "
+    'To open a native service menu: {"kind":"entry","name":"arcade"}. '
+    "Allowed entry names: " + ",".join(_ENTRY) + ". "
     'For general chat or a general question: {"kind":"chat","text":"brief Arabic answer"}. '
     'If unclear, multiple actions, negated, hypothetical or quoted: {"kind":"clarify"}. '
     "Questions about how to perform actions are help, not action requests. "
@@ -48,6 +55,7 @@ class Interpretation:
     plan: LocalIntent | None = None
     query: str | None = None
     text: str | None = None
+    entry: str | None = None
 
 
 def _unique_keys(pairs):
@@ -103,6 +111,11 @@ def decode(raw, prompt, *, reply_id=None):
         if re.search(r"<@!?\d{15,22}>|(?<!\d)\d{15,22}(?!\d)", prompt):
             return _clarify("أستطيع عرض بياناتك أنت والمعلومات العامة المسموحة فقط.")
         return Interpretation(query=_READ[name])
+    if kind == "entry" and set(item) == {"kind", "name"} and name in _ENTRY:
+        if not _action_allowed(prompt) or re.search(r"<[@#]", prompt):
+            return _clarify("حدد الخدمة التي تريد فتحها دون أهداف إضافية.")
+        from prime_p1_services import entry_command
+        return Interpretation(entry=entry_command(_ENTRY[name]))
     if kind != "action" or set(item) != {"kind", "name", "value"} or name not in _ACTIONS:
         return None
     if not _action_allowed(prompt):
