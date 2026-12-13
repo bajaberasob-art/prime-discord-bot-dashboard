@@ -635,7 +635,8 @@ class P1Router:
 
 async def local_preview(bot, guild, actor, channel, prompt):
     """Read-only local sandbox. No provider, command callback, or confirmation."""
-    raw = re.sub(r"^\s*(?:يا\s+)?p1(?=$|[\s,،:;.!؟?])[\s,،:;]*", "", prompt, flags=re.I)
+    from prime_p1_local import strip_p1_wake
+    _, raw = strip_p1_wake(prompt)
     config = (await prime_ai_control.get_control_settings(guild.id))["config"]
     batch = parse_composite(raw, addressed=True)
     if batch is not None:
