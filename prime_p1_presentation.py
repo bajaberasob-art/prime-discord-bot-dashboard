@@ -38,20 +38,34 @@ def persona_greeting(config):
     }.get(tone, f"معك {name}. كيف أساعدك؟")
 
 
-def render_card(body, name="P1", color="#6366F1"):
+CARD_THEMES = {
+    "midnight": ("#101521", "#182131", "#FFFFFF", "#F0F3FA"),
+    "paper": ("#E8EDF4", "#FFFFFF", "#14233B", "#23354C"),
+    "forest": ("#101D19", "#1B3029", "#FFFFFF", "#E5F6ED"),
+}
+CARD_SIZES = {"compact": 30, "comfortable": 34, "large": 40}
+
+
+def render_card(body, name="P1", color="#6366F1", *, theme="midnight", size="comfortable", footer=""):
     """Bounded local PNG; fall back to text if Arabic shaping/font is missing."""
     from PIL import Image, ImageDraw, ImageFont, features
     from game_engine import _font, draw_arabic_text, arabic_reshaper, get_display
     if not features.check("raqm") and not (arabic_reshaper and get_display):
         raise RuntimeError("Arabic shaping unavailable")
-    font, heading = _font(34), _font(46, bold=True)
+    if theme not in CARD_THEMES or size not in CARD_SIZES or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        raise ValueError("invalid_card_style")
+    if len(name) > 24 or len(footer) > 60:
+        raise ValueError("invalid_card_text")
+    background, panel, heading_color, text_color = CARD_THEMES[theme]
+    font, heading = _font(CARD_SIZES[size]), _font(46, bold=True)
+    line_height = CARD_SIZES[size] + 24
     if not isinstance(font, ImageFont.FreeTypeFont):
         raise RuntimeError("Arabic font unavailable")
     if len(body) > 850:
         raise ValueError("Prefer complete text to a truncated card")
     # Render at mobile-readable size. Each line is wrapped before bidi shaping.
     width, margin = 900, 56
-    image = Image.new("RGB", (width, 200), "#101521")
+    image = Image.new("RGB", (width, 200), background)
     draw = ImageDraw.Draw(image)
     lines = []
     for paragraph in body.splitlines():
@@ -69,13 +83,21 @@ def render_card(body, name="P1", color="#6366F1"):
             lines.append(current)
     if not lines or len(lines) > 18:
         raise ValueError("Prefer text for long content")
-    image = Image.new("RGB", (width, 190 + 58 * len(lines)), "#101521")
+    image = Image.new("RGB", (width, 190 + line_height * len(lines) + (60 if footer else 0)), background)
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((20, 20, width - 20, image.height - 20), radius=24, fill="#182131")
+    draw.rounded_rectangle((20, 20, width - 20, image.height - 20), radius=24, fill=panel)
     draw.rectangle((width - 32, 44, width - 24, image.height - 44), fill=color)
-    draw_arabic_text(draw, (width-margin, 50), name, font=heading, anchor="ra", fill="#FFFFFF")
+    if draw.textlength(name, font=heading) > width - 2 * margin:
+        heading = _font(34, bold=True)
+    draw_arabic_text(draw, (width-margin, 50), name, font=heading, anchor="ra", fill=heading_color)
     for i, line in enumerate(lines):
-        draw_arabic_text(draw, (width-margin, 145+58*i), line, font=font, anchor="ra", fill="#F0F3FA")
+        draw_arabic_text(draw, (width-margin, 145+line_height*i), line, font=font, anchor="ra", fill=text_color)
+    if footer:
+        footer_font = _font(22)
+        if draw.textlength(footer, font=footer_font) > width - 2 * margin:
+            raise ValueError("footer_too_wide")
+        draw.line((margin, image.height-100, width-margin, image.height-100), fill=color, width=2)
+        draw_arabic_text(draw, (width-margin, image.height-75), footer, font=footer_font, anchor="ra", fill=text_color)
     out = io.BytesIO()
     image.save(out, "PNG")
     out.seek(0)
@@ -96,7 +118,10 @@ async def send_knowledge(actor, answer, config):
         body = re.sub(r"https?://\S+|<[@#][!&]?\d+>|<t:\d+:[A-Za-z]>", "", answer)
         body = body.replace("**", "").strip()
         try:
-            out = await asyncio.to_thread(render_card, body, name, color)
+            out = await asyncio.to_thread(render_card, body, name, color,
+                                          theme=config.get("local_card_theme", "midnight"),
+                                          size=config.get("local_card_size", "comfortable"),
+                                          footer=config.get("local_card_footer", ""))
         except Exception:
             log.debug("P1 card unavailable; using text", exc_info=True)
         else:
