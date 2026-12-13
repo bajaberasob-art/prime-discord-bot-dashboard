@@ -105,14 +105,14 @@ class ToolsChannelsCog(commands.Cog):
             policy = {}
         values = {"user": getattr(interaction.user, "mention", ""), "guild": interaction.guild.name}
         plan = response_presentation(policy, title, text, values=values, failed=failed,
-                                     ephemeral=ephemeral, fields=fields or (), has_media=bool(image_url or view))
+                                     ephemeral=ephemeral, fields=fields or (), has_media=bool(image_url or view), command_key=name)
         text = plan["description"]
         embed = discord.Embed(title=title, description=_safe(text, 4000), color=color, timestamp=discord.utils.utcnow())
         if image_url:
             embed.set_image(url=str(image_url))
         for field_name, value, inline in fields or []:
             embed.add_field(name=_safe(field_name, 256), value=_safe(value, 1024), inline=inline)
-        payload: dict[str, Any] = {"content": f"**{title}**\n{text}" if plan["compact"] else None}
+        payload: dict[str, Any] = {"content": plan["content"] if plan["compact"] else None}
         if payload["content"] is None:
             payload.pop("content")
             payload["embed"] = embed
