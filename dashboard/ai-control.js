@@ -1138,6 +1138,7 @@
         ]),
         controlToggle("natural_commands.local_general_fallback", "مزود مجاني احتياطي للأسئلة العامة المعتمدة فقط", natural.local_general_fallback === true),
         controlToggle("natural_commands.local_digest", "تقرير إداري يومي خاص لمالك السيرفر", natural.local_digest === true),
+        controlInput("natural_commands.local_aliases", "قاموس P1: كل سطر عبارة=أمر (مثال: هجد=timeout)", natural.local_aliases || "", { multiline: true, maxLength: 2000 }),
         controlToggle("activation.mention", "التفعيل عند منشن PRIME", cfg.activation && cfg.activation.mention),
         controlToggle("activation.reply", "التفعيل عند الرد على PRIME", cfg.activation && cfg.activation.reply),
         controlToggle(
