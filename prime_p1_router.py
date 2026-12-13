@@ -343,6 +343,7 @@ class P1Router:
         return parsed.status == "ready"
 
     async def handle(self, message, prompt, *, addressed, explicit_p1, referenced):
+        started = time.monotonic()
         key = self.key(message)
         pending = self.sessions.get(key)
         reply_id = getattr(referenced, "id", None)
@@ -387,7 +388,7 @@ class P1Router:
             await prime_ai_control.record_request(
                 message.guild.id, None, None, skill="p1_" + (plan.command or "knowledge"),
                 mode="LOCAL", result="recognized" if plan.status == "ready" else plan.status,
-                latency_ms=0, provider="local", model="p1-rules")
+                latency_ms=int((time.monotonic()-started)*1000), provider="local", model="p1-rules")
         except Exception:
             log.debug("P1 route metrics unavailable", exc_info=True)
         if plan.status == "ready":
