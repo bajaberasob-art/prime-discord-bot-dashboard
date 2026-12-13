@@ -363,7 +363,13 @@ class ChatJailCog(commands.Cog):
     async def _restore_jail_roles(self, guild, member, record, reason):
         role_id = int(record.get("jail_role_id") or 0)
         jail_role = guild.get_role(role_id) if role_id else await self._jail_role(guild)
-        if jail_role and jail_role in member.roles:
+        if not role_id:
+            settings = await get_guild_settings(guild.id)
+            old_id = settings.get("settings", {}).get("quarantine_role_id")
+            old_role = guild.get_role(int(old_id)) if old_id else None
+            if old_role and old_role in member.roles:
+                jail_role = old_role
+        if jail_role:
             await member.remove_roles(jail_role, reason=reason)
         roles = [guild.get_role(int(role_id)) for role_id in json.loads(record.get("saved_roles") or "[]")]
         roles = [role for role in roles if role is not None and not role.managed and role != jail_role]
@@ -436,6 +442,69 @@ class ChatJailCog(commands.Cog):
             channel, member, int(record.get("jail_channel_id") or record.get("private_channel_id") or 0),
             "PRIME jail isolation",
         )
+
+    async def _reconcile_member_jail(self, member):
+        key = (member.guild.id, member.id)
+        async with self._jail_locks[key]:
+            record = await get_jailed_user(*key)
+            if record is None:
+                role = await self._jail_role(member.guild)
+                if role and role in member.roles:
+                    await self._apply_jail_roles(
+                        SimpleNamespace(guild=member.guild, user=member.guild.me),
+                        member, "PRIME jail reconciliation", "general",
+                    )
+                return
+            # Older records did not save channel permissions. Preserve their
+            # original role snapshot while migrating the isolation metadata.
+            if not record.get("jail_channel_id"):
+                guild = member.guild
+                channel_id = int(record.get("private_channel_id") or 0)
+                channel = guild.get_channel(channel_id) if channel_id else await self._general_jail_channel(guild, "PRIME jail migration")
+                if channel is None:
+                    logger.warning("Legacy jail channel missing for %s", member.id)
+                    return
+                role = await self._jail_role(guild)
+                settings = await get_guild_settings(guild.id)
+                old_id = settings.get("settings", {}).get("quarantine_role_id")
+                old_role = guild.get_role(int(old_id)) if old_id else None
+                if old_role and old_role in member.roles:
+                    role = old_role
+                await jail_user(
+                    guild.id, member.id, record["jailed_by"], record["saved_roles"],
+                    record["jail_type"], channel_id, "{}", channel.id, role.id if role else 0,
+                )
+                record = await get_jailed_user(*key)
+            if member.guild_permissions.administrator:
+                logger.warning("Jailed member %s has administrator permission; isolation cannot be enforced", member.id)
+                return
+            for channel in self._jail_channels(member.guild):
+                await self._enforce_jail_channel(channel, member, record)
+                # Keep the accumulated snapshot when more than one channel is new.
+                record = await get_jailed_user(*key)
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        for guild in self.bot.guilds:
+            role = await self._jail_role(guild)
+            members = {member.id: member for member in (role.members if role else [])}
+            for record in await list_jailed_users(guild.id):
+                member = guild.get_member(int(record["user_id"]))
+                if member is not None:
+                    members[member.id] = member
+            for member in members.values():
+                try:
+                    await self._reconcile_member_jail(member)
+                except Exception:
+                    logger.exception("Unable to reconcile jailed member %s", member.id)
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member):
+        if await get_jailed_user(member.guild.id, member.id):
+            try:
+                await self._reconcile_member_jail(member)
+            except Exception:
+                logger.exception("Unable to restore jail isolation for returning member %s", member.id)
 
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel):
