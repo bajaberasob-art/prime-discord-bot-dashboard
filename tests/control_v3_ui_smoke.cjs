@@ -54,3 +54,25 @@ assert.equal(api.currentNotices()[0].text, "one");
 for (let i = 0; i < 45; i++) api.recordWorkspaceNotice("message " + i, "info");
 assert.equal(api.currentNotices().length, 40);
 console.log("PASS: tabs, form preservation, notification deduplication and guild isolation");
+
+const liveSource = fragment("  function refreshLiveActionPanels() {", "  function operationsView(view)");
+const mockNodes = {
+  ".overview-stream-card": { replacements: 0, replaceWith() { this.replacements++; } },
+  ".pc3-operations-activity": { replacements: 0, replaceWith() { this.replacements++; } },
+};
+const live = new Function("state", "$", "overviewActivityStream", "operationsActivityList",
+  liveSource + "return refreshLiveActionPanels;")(state, key => mockNodes[key], () => ({}), () => ({}));
+state.activeView = "broadcast";
+live();
+assert.equal(mockNodes[".overview-stream-card"].replacements, 0);
+assert.equal(mockNodes[".pc3-operations-activity"].replacements, 0);
+state.activeView = "overview";
+live();
+assert.equal(mockNodes[".overview-stream-card"].replacements, 1);
+state.activeView = "moderation";
+live();
+assert.equal(mockNodes[".pc3-operations-activity"].replacements, 1);
+assert.ok(source.includes('workspaceSections("clan",'));
+assert.ok(source.includes('workspaceSections("broadcast",'));
+assert.ok(source.includes('pc3SectionSelection.set(String(state.guild?.id || "") + ":broadcast", "editor")'));
+console.log("PASS: read-only live updates, independent clan and broadcast workspaces");
