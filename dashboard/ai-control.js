@@ -82,6 +82,14 @@
       editingKnowledgeId: null,
       knowledgeDeleteConfirmId: null,
       knowledgeDeletingId: null,
+      knowledgeHistoryId: null,
+      knowledgeRevisions: [],
+      knowledgeHistoryBusy: false,
+      knowledgeRestoreConfirm: null,
+      p1CardPreview: "",
+      p1CardPreviewBusy: false,
+      p1NeuralStatus: null,
+      p1NeuralBusy: false,
       selectedPersonaChannel: "",
       selectedOverrideRole: "",
       activeDestination: config.initialDestination || "overview",
@@ -1123,11 +1131,12 @@
       const talkChannel = cfg.talk_channel || {};
       naturalGrid.append(
         controlToggle("natural_commands.enabled", "تفعيل الأوامر الطبيعية", natural.enabled),
+        controlToggle("natural_commands.local_enabled", "محرك P1 المحلي (دون مزود خارجي)", natural.local_enabled !== false),
         controlToggle("activation.mention", "التفعيل عند منشن PRIME", cfg.activation && cfg.activation.mention),
         controlToggle("activation.reply", "التفعيل عند الرد على PRIME", cfg.activation && cfg.activation.reply),
         controlToggle(
           "activation.wake_word",
-          "الاستجابة عند النداء «يا برايم» أو Hey Prime",
+          "الاستجابة عند النداء P1 / p1 / PRIME / برايم",
           !cfg.activation || cfg.activation.wake_word !== false,
         ),
         controlToggle(
@@ -1151,6 +1160,77 @@
         ]),
       );
       naturalSection.content.append(naturalGrid);
+      const p1Identity = controlDisclosure("الشخصية والمظهر", "إعدادات P1 المحلي، مستقلة عن شخصية المزوّد الخارجي.", true);
+      p1Identity.content.append(
+        controlInput("natural_commands.local_name", "اسم P1 في الردود المحلية", natural.local_name || "P1", { maxLength: 24 }),
+        controlSelect("natural_commands.local_tone", "نبرة P1 المحلية", natural.local_tone || "friendly", [
+          { value: "friendly", label: "ودية" }, { value: "formal", label: "رسمية" }, { value: "gaming", label: "مرحة" },
+        ]),
+        controlInput("natural_commands.local_color", "لون بطاقات P1", natural.local_color || "#6366F1", { maxLength: 7 }),
+        controlSelect("natural_commands.local_format", "شكل إجابات المعرفة الخاصة", natural.local_format || "text", [
+          { value: "text", label: "نص" }, { value: "embed", label: "إمبد" }, { value: "image", label: "صورة محلية مع النص" },
+        ])
+      );
+      const p1Automation = controlDisclosure("الإجراءات والتذكيرات", "ميزات اختيارية، مع صلاحيات الأوامر الأصلية وتأكيد الإجراءات الحساسة.", true);
+      p1Automation.content.append(
+        controlToggle("natural_commands.local_general_fallback", "مزود مجاني احتياطي للأسئلة العامة المعتمدة فقط", natural.local_general_fallback === true),
+        controlToggle("natural_commands.local_digest", "تقرير إداري يومي خاص لمالك السيرفر", natural.local_digest === true),
+        controlToggle("natural_commands.local_composite", "السماح بمجموعات القفل والتنظيف والتمهل والفتح", natural.local_composite === true),
+        controlToggle("natural_commands.local_reminders", "تذكيرات شخصية مجدولة بالخاص", natural.local_reminders === true),
+        controlToggle("natural_commands.local_extended_actions", "التحكم الصوتي والتمهل ومنح وسحب الرتب غير الحساسة", natural.local_extended_actions === true),
+        controlToggle("natural_commands.local_preferences", "حفظ طريقة عرض العضو بموافقته لمدة 30 يوماً", natural.local_preferences === true)
+      );
+      const p1Dialect = controlDisclosure("قاموس اللهجات", "تعليم P1 اختصارات محلية جديدة دون تعديل الأوامر الأصلية.", true);
+      p1Dialect.content.append(
+        controlInput("natural_commands.local_aliases", "قاموس P1: كل سطر عبارة=أمر (مثال: هجد=timeout)", natural.local_aliases || "", { multiline: true, maxLength: 2000 })
+      );
+      addControlSection("p1-persona", p1Identity);
+      addControlSection("p1-actions", p1Automation);
+      addControlSection("p1-dialect", p1Dialect);
+      const p1Neural = controlDisclosure("P1 Hybrid Lite", "نموذج محلي اختياري؛ لا يُنزّل أو يُشغّل تلقائياً. يعتمد على ملفات يثبتها مالك الاستضافة.", true);
+      p1Neural.content.append(
+        controlToggle("natural_commands.local_neural", "توليد رد لغوي محلي عند تعذر المحرك الأساسي", natural.local_neural === true),
+        controlToggle("natural_commands.local_fuzzy_knowledge", "بحث موسّع في المصادر الحية حسب تشابه الكلمات", natural.local_fuzzy_knowledge === true),
+        el("p", "prime-ai-help", "طلب واحد، سياق 1024، حد 160 توكن، خيط CPU واحد. لا أدوات تنفيذ للنموذج، ولا إرسال للمزود الخارجي إلا وفق خياره المنفصل."),
+        button(state.p1NeuralBusy ? "جارٍ التحقق..." : "فحص جاهزية النموذج والرام", "p1-neural-status", "prime-ai-button prime-ai-button-secondary", state.p1NeuralBusy)
+      );
+      if (state.p1NeuralStatus) {
+        const n = state.p1NeuralStatus;
+        p1Neural.content.append(el("p", "prime-ai-help",
+          "تفعيل الاستضافة: " + (n.host_enabled ? "نعم" : "لا") +
+          " · الملفات: " + (n.files_present ? "موجودة (البصمة تُفحص قبل التشغيل)" : "غير جاهزة") +
+          " · الهامش: " + (n.memory_known ? n.headroom_mib + " MiB" : "غير معروف") +
+          " · المطلوب: " + n.required_mib + " MiB" +
+          " · الحالة: " + (n.busy ? "مشغول" : n.ready ? "مؤهل للتجربة" : "غير متاح")));
+      }
+      addControlSection("p1-neural", p1Neural);
+      if (config.standalone) {
+        addControlSection("talk", p1Identity);
+        addControlSection("talk", p1Automation);
+        addControlSection("talk", p1Dialect);
+        addControlSection("talk", p1Neural);
+      }
+      const cardDesigner = controlDisclosure("مصمم بطاقات P1", "معاينة حقيقية محلية قبل حفظ الإعدادات.", false);
+      cardDesigner.content.append(
+        controlSelect("natural_commands.local_card_theme", "الثيم", natural.local_card_theme || "midnight", [
+          {value: "midnight", label: "ليلي"}, {value: "paper", label: "فاتح"}, {value: "forest", label: "زمردي"}
+        ]),
+        controlSelect("natural_commands.local_card_size", "حجم الخط", natural.local_card_size || "comfortable", [
+          {value: "compact", label: "صغير"}, {value: "comfortable", label: "متوسط"}, {value: "large", label: "كبير"}
+        ]),
+        controlInput("natural_commands.local_card_footer", "تذييل البطاقة", natural.local_card_footer || "", {maxLength: 60}),
+        button(state.p1CardPreviewBusy ? "جارٍ الرسم..." : "معاينة البطاقة", "preview-p1-card", "prime-ai-button prime-ai-button-secondary", state.p1CardPreviewBusy)
+      );
+      if (state.p1CardPreview) {
+        const preview = el("img");
+        preview.src = "data:image/png;base64," + state.p1CardPreview;
+        preview.alt = "معاينة بطاقة P1";
+        preview.style.maxWidth = "100%";
+        preview.style.borderRadius = "12px";
+        cardDesigner.details.open = true;
+        cardDesigner.content.append(preview);
+      }
+      p1Identity.content.append(cardDesigner.details);
       naturalSection.content.append(el(
         "p",
         "prime-ai-help",
@@ -1975,7 +2055,7 @@
       if (state.sandboxResult) {
         const result = el("div", "prime-ai-test-result");
         result.setAttribute("role", "status");
-        result.append(el("strong", "", "نتيجة المعاينة — لم يُنفّذ أي إجراء"));
+        result.append(el("strong", "", state.sandboxResult.local_engine ? "نتيجة مختبر P1 المحلي — لم يُنفّذ أي إجراء" : "نتيجة المعاينة — لم يُنفّذ أي إجراء"));
         const context = state.sandboxResult.context_preview || {};
         result.append(el(
           "p",
@@ -2014,9 +2094,11 @@
             item.append(el(
               "p",
               "",
-              decision && decision.allowed
-                ? "فحوص الصلاحية: مسموح حالياً — لم يُنفّذ."
-                : `فحوص الصلاحية: مرفوض — ${decision && decision.reason || "تعذر التحقق"}`,
+              decision && decision.partial
+                ? `فحص مبدئي: ${decision.reason}`
+                : decision && decision.allowed
+                  ? "فحوص الصلاحية: مسموح حالياً — لم يُنفّذ."
+                  : `فحوص الصلاحية: مرفوض — ${decision && decision.reason || "تعذر التحقق"}`,
             ));
             list.append(item);
           });
@@ -2027,7 +2109,7 @@
         consolePane.append(result);
       }
       if (!state.sandboxResult && !state.sandboxError) {
-        consolePane.append(el("p", "prime-ai-console-idle", state.sandboxRunning ? "جارٍ إنشاء الخطة..." : "اكتب طلباً لترى الخطوات وفحوص الصلاحية قبل أي تنفيذ."));
+        consolePane.append(el("p", "prime-ai-console-idle", state.sandboxRunning ? "جارٍ إنشاء الخطة..." : "ابدأ بـ P1 لاختبار الفهم المحلي دون مزود خارجي، مثلاً: P1 نظف آخر ٢٠ رسالة."));
       }
       return card;
     }
@@ -2134,6 +2216,17 @@
             { id: "personality", label: "الشخصية", description: "طابع PRIME ولغته وطول ردوده." },
             { id: "personas", label: "استثناءات القنوات والرتب", description: "شخصيات مخصصة لقناة أو رتبة." },
             { id: "responses", label: "تنسيق الردود", description: "الذكر والتنسيق والحذف التلقائي." },
+          ],
+        },
+        {
+          id: "p1",
+          label: "P1 المحلي",
+          destinations: [
+            { id: "p1-neural", label: "المحرك الهجين", description: "النموذج المحلي، البحث الموسع، وفحص هامش الذاكرة." },
+            { id: "p1-persona", label: "الشخصية والتصميم", description: "هوية P1 ومعاينة البطاقات المحلية." },
+            { id: "p1-dialect", label: "تعليم اللهجات", description: "قاموس المفردات المخصصة." },
+            { id: "p1-actions", label: "الإجراءات والجدولة", description: "التحكم بالمجموعات والتنبيهات والتذكيرات." },
+            { id: "p1-teaching", label: "مركز التعليم", description: "المصادر المعتمدة وتاريخ الإصدارات والاستيراد." },
           ],
         },
         {
@@ -2279,6 +2372,10 @@
         case "general":
           content.append(renderSettingsCard());
           break;
+        case "p1-neural":
+        case "p1-persona":
+        case "p1-dialect":
+        case "p1-actions":
         case "context":
         case "permissions":
         case "personality":
@@ -2297,6 +2394,7 @@
         case "memory":
           content.append(renderControlCard("memory"), renderMemoriesCard());
           break;
+        case "p1-teaching":
         case "knowledge":
           content.append(renderKnowledgeCard());
           break;
@@ -2585,6 +2683,145 @@
       if (!state.disposed) await loadKnowledge();
     }
 
+    async function loadKnowledgeHistory(sourceId) {
+      if (state.knowledgeHistoryBusy) return;
+      state.knowledgeHistoryBusy = true;
+      state.knowledgeHistoryId = String(sourceId);
+      state.knowledgeRevisions = [];
+      state.knowledgeRestoreConfirm = null;
+      state.knowledgeSaveError = "";
+      render();
+      try {
+        const response = ensureOk(await request("GET", guildPath + "/knowledge/" + encodeURIComponent(String(sourceId)) + "/revisions"));
+        const data = await responseJson(response);
+        if (!Array.isArray(data.revisions)) throw new Error("invalid_response");
+        if (!state.disposed) state.knowledgeRevisions = data.revisions;
+      } catch (_) {
+        if (!state.disposed) state.knowledgeSaveError = "تعذر تحميل إصدارات المصدر.";
+      } finally {
+        state.knowledgeHistoryBusy = false;
+        if (!state.disposed) render();
+      }
+    }
+
+    async function restoreKnowledgeRevision(sourceId, revisionId) {
+      if (state.knowledgeHistoryBusy || state.knowledgeHistoryId !== String(sourceId)) return;
+      const key = String(sourceId) + ":" + String(revisionId);
+      if (state.knowledgeRestoreConfirm !== key) {
+        state.knowledgeRestoreConfirm = key;
+        render();
+        return;
+      }
+      state.knowledgeHistoryBusy = true;
+      state.knowledgeSaveError = "";
+      render();
+      try {
+        const path = guildPath + "/knowledge/" + encodeURIComponent(String(sourceId)) + "/revisions/" + encodeURIComponent(String(revisionId)) + "/restore";
+        const response = ensureOk(await request("POST", path, {}));
+        const data = await responseJson(response);
+        if (!data.ok) throw new Error("invalid_response");
+        state.editingKnowledgeId = null;
+        state.knowledgeTitle = "";
+        state.knowledgeUrl = "";
+        state.knowledgeContent = "";
+        state.knowledgeEnabled = true;
+        state.knowledgeRestoreConfirm = null;
+        setToast("تم استعادة الإصدار وحفظ الحالة السابقة.", "success");
+      } catch (_) {
+        state.knowledgeSaveError = "تعذر استعادة الإصدار.";
+      } finally {
+        state.knowledgeHistoryBusy = false;
+      }
+      if (!state.disposed) {
+        await loadKnowledge();
+        await loadKnowledgeHistory(sourceId);
+      }
+    }
+
+    async function loadP1NeuralStatus() {
+      if (state.p1NeuralBusy) return;
+      state.p1NeuralBusy = true;
+      render();
+      try {
+        const response = ensureOk(await request("GET", guildPath + "/p1-neural-status"));
+        const data = await responseJson(response);
+        if (typeof data.host_enabled !== "boolean") throw new Error("invalid_response");
+        state.p1NeuralStatus = data;
+      } catch (_) {
+        state.p1NeuralStatus = null;
+        setToast("تعذر فحص حالة النموذج.", "error");
+      } finally {
+        state.p1NeuralBusy = false;
+        if (!state.disposed) render();
+      }
+    }
+
+    async function previewP1Card() {
+      if (state.p1CardPreviewBusy) return;
+      state.p1CardPreviewBusy = true;
+      state.p1CardPreview = "";
+      render();
+      try {
+        const natural = controlConfig().natural_commands || {};
+        const payload = {};
+        ["local_name", "local_color", "local_card_theme", "local_card_size", "local_card_footer"].forEach((key) => {
+          if (natural[key] !== undefined) payload[key] = natural[key];
+        });
+        const response = ensureOk(await request("POST", guildPath + "/p1-card-preview", payload));
+        const data = await responseJson(response);
+        if (!data.ok || typeof data.png_base64 !== "string" || !/^[A-Za-z0-9+/=]+$/.test(data.png_base64)) throw new Error("invalid_response");
+        state.p1CardPreview = data.png_base64;
+      } catch (_) {
+        setToast("تعذر إنشاء المعاينة. تحقق من إعدادات البطاقة والخط.", "error");
+      } finally {
+        state.p1CardPreviewBusy = false;
+        if (!state.disposed) render();
+      }
+    }
+
+    async function exportKnowledge() {
+      try {
+        const response = ensureOk(await request("GET", guildPath + "/knowledge-export"));
+        const data = await responseJson(response);
+        if (data.format !== "prime-knowledge-v1" || !Array.isArray(data.sources)) throw new Error("invalid_response");
+        const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: "application/json"}));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "prime-knowledge.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setToast("تم تجهيز نسخة المعرفة. احفظها في مكان خاص.", "success");
+      } catch (_) {
+        state.knowledgeSaveError = "تعذر تصدير المعرفة.";
+        render();
+      }
+    }
+
+    async function importKnowledge(file) {
+      if (!file || state.knowledgeSaving) return;
+      state.knowledgeSaveError = "";
+      if (file.size > 8 * 1024 * 1024) {
+        state.knowledgeSaveError = "حجم الملف أكبر من 8 ميجابايت.";
+        render();
+        return;
+      }
+      state.knowledgeSaving = true;
+      try {
+        const bundle = JSON.parse(await file.text());
+        if (bundle.format !== "prime-knowledge-v1" || !Array.isArray(bundle.sources)) throw new Error("صيغة الملف غير مدعومة.");
+        if (!window.confirm("استيراد " + bundle.sources.length + " مصدر كمصادر متوقفة؟ راجعها وفعّلها يدوياً.")) return;
+        const response = ensureOk(await request("POST", guildPath + "/knowledge-import", bundle));
+        const data = await responseJson(response);
+        if (!data.ok) throw new Error("تعذر استيراد المصادر.");
+        setToast("تم استيراد " + data.count + " مصدر متوقف.", "success");
+      } catch (_) {
+        state.knowledgeSaveError = "تعذر استيراد الملف. تحقق من الصيغة والحد الأقصى للمصادر.";
+      } finally {
+        state.knowledgeSaving = false;
+        if (!state.disposed) await loadKnowledge();
+      }
+    }
+
     function renderKnowledgeCard() {
       const card = el("section", "prime-ai-card");
       card.setAttribute("aria-labelledby", "prime-ai-knowledge-title");
@@ -2600,6 +2837,19 @@
         state.knowledgeLoading,
       ));
       card.append(heading);
+      const transfer = el("div", "prime-ai-actions");
+      transfer.append(button("تصدير JSON", "export-knowledge", "prime-ai-button prime-ai-button-secondary", state.knowledgeSaving));
+      const picker = el("input");
+      picker.type = "file";
+      picker.accept = ".json,application/json";
+      picker.hidden = true;
+      picker.addEventListener("change", () => importKnowledge(picker.files[0]));
+      const importButton = el("button", "prime-ai-button prime-ai-button-secondary", "استيراد JSON");
+      importButton.type = "button";
+      importButton.disabled = state.knowledgeSaving;
+      importButton.addEventListener("click", () => picker.click());
+      transfer.append(importButton, picker);
+      card.append(transfer);
       card.append(el(
         "p",
         "prime-ai-help",
@@ -2618,7 +2868,7 @@
       title.value = state.knowledgeTitle;
       title.dataset.knowledgeField = "title";
       title.disabled = state.knowledgeSaving;
-      form.append(controlField("عنوان المصدر", title, "اسم واضح يظهر في قائمة المصادر والإجابات."));
+      form.append(controlField("عنوان المصدر / تعليم P1", title, "لتعليم P1 سؤالاً محدداً، اكتب صيغ السؤال مفصولة بعلامة | واربطها برسالة Discord معتمدة."));
       const sourceUrl = el("input", "prime-ai-control-input");
       sourceUrl.type = "url";
       sourceUrl.maxLength = 500;
@@ -2626,7 +2876,7 @@
       sourceUrl.value = state.knowledgeUrl;
       sourceUrl.dataset.knowledgeField = "url";
       sourceUrl.disabled = state.knowledgeSaving;
-      form.append(controlField("رابط المرجع (اختياري)", sourceUrl, "يظهر كرابط استشهاد فقط؛ لن يفتح الخادم الرابط أو يستورد محتواه تلقائياً."));
+      form.append(controlField("رابط المرجع", sourceUrl, "P1 المحلي يستخدم رابط رسالة Discord من هذا السيرفر، ويتحقق من صلاحية العضو ويقرأ النسخة الحالية. الروابط الخارجية لا تُجلب."));
       const body = el("textarea", "prime-ai-textarea");
       body.required = true;
       body.rows = 8;
@@ -2691,6 +2941,24 @@
           const edit = button("تعديل", "edit-knowledge", "prime-ai-button prime-ai-button-secondary", Boolean(state.knowledgeDeletingId));
           edit.dataset.sourceId = String(source.source_id);
           itemActions.append(edit);
+          const history = button("الإصدارات", "knowledge-history", "prime-ai-button prime-ai-button-secondary", state.knowledgeHistoryBusy);
+          history.dataset.sourceId = String(source.source_id);
+          itemActions.append(history);
+          if (String(state.knowledgeHistoryId) === String(source.source_id)) {
+            const historyPane = el("div", "prime-ai-memory-list");
+            historyPane.append(el("p", "prime-ai-help", state.knowledgeHistoryBusy ? "جارٍ تحميل الإصدارات..." : "آخر 10 إصدارات قبل التعديل؛ الحذف يزيلها نهائياً."));
+            state.knowledgeRevisions.forEach((revision) => {
+              const row = el("div", "prime-ai-memory-item");
+              row.append(el("p", "", revision.title + " · " + readableDate(revision.saved_at)));
+              const key = String(source.source_id) + ":" + String(revision.revision_id);
+              const restore = button(state.knowledgeRestoreConfirm === key ? "تأكيد الاستعادة" : "استعادة", "restore-knowledge-revision", "prime-ai-button prime-ai-button-secondary", state.knowledgeHistoryBusy);
+              restore.dataset.sourceId = String(source.source_id);
+              restore.dataset.revisionId = String(revision.revision_id);
+              row.append(restore);
+              historyPane.append(row);
+            });
+            item.append(historyPane);
+          }
           const deleteLabel = String(state.knowledgeDeleteConfirmId) === String(source.source_id) ? "تأكيد الحذف" : "حذف";
           const remove = button(deleteLabel, "delete-knowledge", "prime-ai-button prime-ai-button-danger", Boolean(state.knowledgeDeletingId));
           remove.dataset.sourceId = String(source.source_id);
@@ -3199,7 +3467,12 @@
         }
       } else if (action === "save-settings") saveSettings();
       else if (action === "reload-knowledge") loadKnowledge();
+      else if (action === "export-knowledge") exportKnowledge();
+      else if (action === "preview-p1-card") previewP1Card();
+      else if (action === "p1-neural-status") loadP1NeuralStatus();
       else if (action === "edit-knowledge") loadKnowledgeSource(target.dataset.sourceId);
+      else if (action === "knowledge-history") loadKnowledgeHistory(target.dataset.sourceId);
+      else if (action === "restore-knowledge-revision") restoreKnowledgeRevision(target.dataset.sourceId, target.dataset.revisionId);
       else if (action === "delete-knowledge") deleteKnowledge(target.dataset.sourceId);
       else if (action === "cancel-knowledge-edit") {
         state.editingKnowledgeId = null;

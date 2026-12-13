@@ -646,6 +646,14 @@ class AITools(commands.Cog):
                 try:
                     snapshot = await prime_ai_control.get_control_settings(guild.id)
                     await prime_ai_control.prune_expired_data(guild.id, snapshot["config"])
+                    if snapshot["config"].get("natural_commands", {}).get("local_digest", False):
+                        from prime_p1_digest import send_daily_digest
+                        await send_daily_digest(guild, snapshot["config"])
+                    from prime_p1_preferences import prune
+                    await prune(guild.id, enabled=snapshot["config"].get("natural_commands", {}).get("local_preferences", False))
+                    if snapshot["config"].get("natural_commands", {}).get("local_reminders", False):
+                        from prime_p1_reminders import deliver_due
+                        await deliver_due(guild, snapshot["config"])
                 except Exception:
                     LOGGER.exception("[AI] Retention cleanup failed for guild %s.", guild.id)
             try:
@@ -2643,6 +2651,13 @@ class AITools(commands.Cog):
         wake_called, wake_prompt = prime_ai_runtime.strip_wake_word(
             content_without_mention
         )
+        # P1 and PRIME share the same explicit local-first invocation.
+        from prime_p1_local import strip_p1_wake
+        p1_called, p1_prompt = strip_p1_wake(content_without_mention)
+        explicit_p1 = bool(p1_called and access.get("wake_word", True))
+        if explicit_p1:
+            wake_called = True
+            wake_prompt = p1_prompt
         wake_triggered = bool(access.get("wake_word", True) and wake_called)
         replied_to_bot = False
         message_reference = getattr(message, "reference", None)
@@ -2684,7 +2699,10 @@ class AITools(commands.Cog):
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return
-        if not is_triggered and not pending_action:
+        p1_router = getattr(self, "_p1_router", None)
+        p1_followup = bool(natural_settings.get("local_enabled", True) and p1_router
+                           and p1_router.accepts_followup(message, message.content))
+        if not is_triggered and not pending_action and not p1_followup:
             return
         if (
             settings["allowed_channel_ids"]
@@ -2698,6 +2716,27 @@ class AITools(commands.Cog):
         prompt = (
             wake_prompt if wake_triggered else content_without_mention
         ).strip()
+        if natural_settings.get("local_enabled", True):
+            try:
+                from prime_p1_router import P1Router
+                if not hasattr(self, "_p1_router"):
+                    self._p1_router = P1Router(self.bot)
+                # Do not turn a quoted bot response into a fresh command.
+                if await self._p1_router.handle(
+                    message, prompt, addressed=bool(is_mention or wake_triggered or replied_to_bot),
+                    explicit_p1=explicit_p1, referenced=referenced,
+                    local_settings=natural_settings,
+                ):
+                    return
+                if p1_followup:
+                    return
+            except Exception:
+                LOGGER.exception("[P1] local routing failed; no external retry")
+                return
+        elif explicit_p1:
+            await message.reply("المحرك المحلي P1 متوقف من إعدادات السيرفر.", mention_author=False,
+                                allowed_mentions=discord.AllowedMentions.none())
+            return
         if is_talk_auto and not prompt and not (
             getattr(message, "attachments", None) or getattr(message, "stickers", None)
         ):

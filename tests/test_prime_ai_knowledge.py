@@ -19,6 +19,29 @@ class PrimeAIKnowledgeTests(unittest.IsolatedAsyncioTestCase):
         database.DB_NAME = self.db_name
         self.temp_dir.cleanup()
 
+    async def test_revision_restore_scope_and_deletion(self):
+        source = await knowledge.create_source(101, 501, "قوانين", "النص الأول")
+        sid = source["source_id"]
+        await knowledge.update_source(101, sid, "قوانين جديدة", "النص الثاني")
+        revisions = await knowledge.list_source_revisions(101, sid)
+        self.assertEqual(len(revisions), 1)
+        rid = revisions[0]["revision_id"]
+        self.assertEqual(await knowledge.list_source_revisions(202, sid), [])
+        self.assertIsNone(await knowledge.restore_source_revision(202, sid, rid))
+        restored = await knowledge.restore_source_revision(101, sid, rid)
+        self.assertEqual(restored["content"], "النص الأول")
+        self.assertEqual(len(await knowledge.list_source_revisions(101, sid)), 2)
+        self.assertTrue(await knowledge.delete_source(101, sid))
+        self.assertEqual(await knowledge.list_source_revisions(101, sid), [])
+        self.assertIsNone(await knowledge.restore_source_revision(101, sid, rid))
+
+    async def test_revision_history_is_bounded(self):
+        source = await knowledge.create_source(101, 501, "قوانين", "النسخة صفر")
+        sid = source["source_id"]
+        for i in range(12):
+            await knowledge.update_source(101, sid, "قوانين", f"النسخة {i}")
+        self.assertEqual(len(await knowledge.list_source_revisions(101, sid)), 10)
+
     def test_validate_source_rejects_bad_urls_and_oversized_content(self):
         with self.assertRaises(knowledge.KnowledgeBaseError):
             knowledge.validate_source("Policy", "text", "javascript:alert(1)")

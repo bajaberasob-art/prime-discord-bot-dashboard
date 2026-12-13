@@ -268,6 +268,23 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
     },
     "natural_commands": {
         "enabled": True,
+        "local_enabled": True,
+        "local_name": "P1",
+        "local_tone": "friendly",
+        "local_color": "#6366F1",
+        "local_format": "text",
+        "local_card_theme": "midnight",
+        "local_card_size": "comfortable",
+        "local_card_footer": "",
+        "local_general_fallback": False,
+        "local_neural": False,
+        "local_fuzzy_knowledge": False,
+        "local_digest": False,
+        "local_aliases": "",
+        "local_composite": False,
+        "local_extended_actions": False,
+        "local_reminders": False,
+        "local_preferences": False,
         "clarification_behavior": "ask",
         "unknown_command_behavior": "respond",
     },
@@ -662,10 +679,32 @@ def normalize_control_settings(
     if (
         not isinstance(natural, dict)
         or not isinstance(natural.get("enabled"), bool)
+        or not isinstance(natural.get("local_enabled"), bool)
+        or not isinstance(natural.get("local_general_fallback"), bool)
+        or not isinstance(natural.get("local_neural"), bool)
+        or not isinstance(natural.get("local_fuzzy_knowledge"), bool)
+        or not isinstance(natural.get("local_digest"), bool)
+        or not isinstance(natural.get("local_composite"), bool)
+        or not isinstance(natural.get("local_extended_actions"), bool)
+        or not isinstance(natural.get("local_reminders"), bool)
+        or not isinstance(natural.get("local_preferences"), bool)
+        or not isinstance(natural.get("local_name"), str)
+        or not re.fullmatch(r"[\w \u0600-\u06ff-]{1,24}", natural["local_name"])
+        or natural.get("local_tone") not in {"friendly", "formal", "gaming"}
+        or not isinstance(natural.get("local_color"), str)
+        or not re.fullmatch(r"#[0-9a-fA-F]{6}", natural["local_color"])
+        or natural.get("local_format") not in {"text", "embed", "image"}
+        or natural.get("local_card_theme") not in {"midnight", "paper", "forest"}
+        or natural.get("local_card_size") not in {"compact", "comfortable", "large"}
+        or not isinstance(natural.get("local_card_footer"), str)
+        or len(natural["local_card_footer"]) > 60
+        or any(ord(char) < 32 for char in natural["local_card_footer"])
         or natural.get("clarification_behavior") not in {"ask", "show_matches"}
         or natural.get("unknown_command_behavior") not in {"respond", "ignore"}
     ):
         raise ValueError("invalid_natural_commands")
+    from prime_p1_local import validate_local_aliases
+    validate_local_aliases(natural.get("local_aliases", ""))
     talk_channel = value["talk_channel"]
     if (
         not isinstance(talk_channel, dict)
