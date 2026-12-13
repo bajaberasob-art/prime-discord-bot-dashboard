@@ -707,6 +707,19 @@ async def local_preview(bot, guild, actor, channel, prompt):
     from prime_p1_local import strip_p1_wake
     _, raw = strip_p1_wake(prompt)
     config = (await prime_ai_control.get_control_settings(guild.id))["config"]
+    from prime_p1_services import entry_command, service_intent
+    from prime_p1_preferences import parse_preference
+    from prime_p1_reminders import parse_reminder
+    entry = entry_command(raw)
+    kind = service_intent(raw)
+    preference = parse_preference(raw)
+    reminder = parse_reminder(raw)
+    if entry or kind or preference or reminder:
+        return {"intent": "LOCAL_SERVICE" if entry else "LOCAL_KNOWLEDGE" if kind else "LOCAL_PREFERENCE" if preference else "LOCAL_REMINDER",
+                "local_engine": True, "clarification": "معاينة فقط؛ لن تُقرأ بيانات العضو ولن تُفتح خدمة أو يُحفظ طلب.",
+                "steps": [{"name": "/" + entry, "arguments": {}}] if entry else [],
+                "permission_decisions": [{"allowed": False, "partial": True, "reason": "الصلاحيات النهائية تُفحص عند التنفيذ فقط."}] if entry else [],
+                "context_preview": {"channel": channel.name, "target_candidates": 0}}
     batch = parse_composite(raw, addressed=True)
     if batch is not None:
         result = {"intent": "LOCAL_COMPOSITE", "local_engine": True, "steps": [],
