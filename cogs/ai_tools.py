@@ -646,6 +646,9 @@ class AITools(commands.Cog):
                 try:
                     snapshot = await prime_ai_control.get_control_settings(guild.id)
                     await prime_ai_control.prune_expired_data(guild.id, snapshot["config"])
+                    if snapshot["config"].get("natural_commands", {}).get("local_digest", False):
+                        from prime_p1_digest import send_daily_digest
+                        await send_daily_digest(guild, snapshot["config"])
                 except Exception:
                     LOGGER.exception("[AI] Retention cleanup failed for guild %s.", guild.id)
             try:
