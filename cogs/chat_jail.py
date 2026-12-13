@@ -606,21 +606,21 @@ class ChatJailCog(commands.Cog):
             fields=fields,
         )
 
-    @app_commands.command(name="clear_user", description="حذف آخر رسائل عضو محدد")
+    @app_commands.command(name="clear_user", description="حذف رسائل عضو")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def clear_user(self, interaction: discord.Interaction, member: discord.Member, limit: app_commands.Range[int, 1, 100] = 50):
         deleted = await interaction.channel.purge(limit=int(limit), check=lambda message: message.author.id == member.id)
         return await self._respond(interaction, "clear_user", "🧹 مسح رسائل عضو", f"تم حذف **{len(deleted)}** رسالة من {member.mention}.", categories=("log_message",), color=0xEF4444, fields=[("الحد المبدئي", str(limit), True)])
 
-    @app_commands.command(name="cleanup", description="تنظيف القناة حتى 100 رسالة")
+    @app_commands.command(name="cleanup", description="تنظيف الشات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def cleanup(self, interaction: discord.Interaction, limit: app_commands.Range[int, 1, 100] = 100):
         deleted = await interaction.channel.purge(limit=int(limit))
         return await self._respond(interaction, "cleanup", "🧹 تنظيف القناة", f"تم تطهير **{len(deleted)}** رسالة.", categories=("log_message",), color=0xEF4444)
 
-    @app_commands.command(name="nuke", description="استنساخ القناة مع الحفاظ على إعداداتها")
+    @app_commands.command(name="nuke", description="إعادة إنشاء القناة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def nuke(self, interaction: discord.Interaction, reason: str = "تطهير القناة"):
@@ -637,7 +637,7 @@ class ChatJailCog(commands.Cog):
             return await self._error(interaction, "nuke", "تعذر استنساخ القناة أو حذفها.")
         return await self._channel_response(interaction, "nuke", "💥 نيوك القناة", f"تم استنساخ {new_channel.mention} وحذف النسخة القديمة.", fields=[("السبب", reason, False)])
 
-    @app_commands.command(name="lock", description="قفل القناة الحالية")
+    @app_commands.command(name="lock", description="قفل الشات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def lock(self, interaction: discord.Interaction):
@@ -649,7 +649,7 @@ class ChatJailCog(commands.Cog):
             return await self._error(interaction, "lock", "تعذر قفل القناة.")
         return await self._channel_response(interaction, "lock", "🔒 قفل القناة", f"تم قفل {interaction.channel.mention}.", color=0xEF4444)
 
-    @app_commands.command(name="unlock", description="فتح القناة الحالية")
+    @app_commands.command(name="unlock", description="فتح الشات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def unlock(self, interaction: discord.Interaction):
@@ -661,21 +661,21 @@ class ChatJailCog(commands.Cog):
             return await self._error(interaction, "unlock", "تعذر فتح القناة.")
         return await self._channel_response(interaction, "unlock", "🔓 فتح القناة", f"تم فتح {interaction.channel.mention}.", color=0x22C55E)
 
-    @app_commands.command(name="lockall", description="قفل القنوات النصية غير الإدارية")
+    @app_commands.command(name="lockall", description="قفل الشاتات العامة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def lockall(self, interaction: discord.Interaction):
         success, failed = await self._bulk_channel_permissions(interaction.guild, send_messages=False, reason=f"lockall by {interaction.user}")
         return await self._channel_response(interaction, "lockall", "🔒 قفل الكل", f"تم قفل **{success}** قناة وفشل **{failed}**.", color=0xEF4444)
 
-    @app_commands.command(name="unlockall", description="فتح القنوات النصية المقفلة")
+    @app_commands.command(name="unlockall", description="فتح الشاتات العامة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def unlockall(self, interaction: discord.Interaction):
         success, failed = await self._bulk_channel_permissions(interaction.guild, send_messages=True, reason=f"unlockall by {interaction.user}")
         return await self._channel_response(interaction, "unlockall", "🔓 فتح الكل", f"تم فتح **{success}** قناة وفشل **{failed}**.", color=0x22C55E)
 
-    @app_commands.command(name="hide", description="إخفاء القناة عن الأعضاء")
+    @app_commands.command(name="hide", description="إخفاء القناة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def hide(self, interaction: discord.Interaction):
@@ -685,7 +685,7 @@ class ChatJailCog(commands.Cog):
             return await self._error(interaction, "hide", "تعذر إخفاء القناة.")
         return await self._channel_response(interaction, "hide", "🙈 إخفاء القناة", f"تم إخفاء {interaction.channel.mention}.", color=0xF59E0B)
 
-    @app_commands.command(name="show", description="إظهار القناة للأعضاء")
+    @app_commands.command(name="show", description="إظهار القناة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def show(self, interaction: discord.Interaction):
@@ -695,21 +695,21 @@ class ChatJailCog(commands.Cog):
             return await self._error(interaction, "show", "تعذر إظهار القناة.")
         return await self._channel_response(interaction, "show", "👁️ إظهار القناة", f"تم إظهار {interaction.channel.mention}.", color=0x22C55E)
 
-    @app_commands.command(name="hideall", description="إخفاء القنوات النصية عن الأعضاء")
+    @app_commands.command(name="hideall", description="إخفاء الشاتات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def hideall(self, interaction: discord.Interaction):
         success, failed = await self._bulk_channel_permissions(interaction.guild, view_channel=False, reason=f"hideall by {interaction.user}")
         return await self._channel_response(interaction, "hideall", "🙈 إخفاء الكل", f"تم إخفاء **{success}** قناة وفشل **{failed}**.", color=0xF59E0B)
 
-    @app_commands.command(name="showall", description="إظهار القنوات النصية للأعضاء")
+    @app_commands.command(name="showall", description="إظهار الشاتات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def showall(self, interaction: discord.Interaction):
         success, failed = await self._bulk_channel_permissions(interaction.guild, view_channel=True, reason=f"showall by {interaction.user}")
         return await self._channel_response(interaction, "showall", "👁️ إظهار الكل", f"تم إظهار **{success}** قناة وفشل **{failed}**.", color=0x22C55E)
 
-    @app_commands.command(name="emergency", description="قفل وإخفاء القنوات وتفعيل أعلى تحقق")
+    @app_commands.command(name="emergency", description="تفعيل وضع الطوارئ")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(administrator=True)
     async def emergency(self, interaction: discord.Interaction, reason: str = "وضع الطوارئ"):
@@ -725,31 +725,31 @@ class ChatJailCog(commands.Cog):
             failed += 1
         return await self._channel_response(interaction, "emergency", "🚨 وضع الطوارئ", f"تم تأمين **{success}** قناة، وفشل **{failed}** إجراء.", color=0xDC2626, fields=[("السبب", reason, False)])
 
-    @app_commands.command(name="thread_lock", description="قفل وأرشفة الثريد الحالي")
+    @app_commands.command(name="thread_lock", description="قفل الموضوع")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_threads=True)
     async def thread_lock(self, interaction: discord.Interaction):
         if not isinstance(interaction.channel, discord.Thread):
-            return await self._error(interaction, "thread_lock", "هذا الأمر متاح داخل Thread فقط.")
+            return await self._error(interaction, "thread_lock", "استخدم الأمر داخل موضوع.")
         try:
             await interaction.channel.edit(locked=True, archived=True, reason=f"thread_lock by {interaction.user}")
         except (discord.Forbidden, discord.HTTPException):
             return await self._error(interaction, "thread_lock", "تعذر قفل الثريد.")
         return await self._channel_response(interaction, "thread_lock", "🔒 قفل Thread", "تم قفل وأرشفة الثريد.", color=0xEF4444)
 
-    @app_commands.command(name="thread_unlock", description="فتح وإلغاء أرشفة الثريد الحالي")
+    @app_commands.command(name="thread_unlock", description="فتح الموضوع")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_threads=True)
     async def thread_unlock(self, interaction: discord.Interaction):
         if not isinstance(interaction.channel, discord.Thread):
-            return await self._error(interaction, "thread_unlock", "هذا الأمر متاح داخل Thread فقط.")
+            return await self._error(interaction, "thread_unlock", "استخدم الأمر داخل موضوع.")
         try:
             await interaction.channel.edit(locked=False, archived=False, reason=f"thread_unlock by {interaction.user}")
         except (discord.Forbidden, discord.HTTPException):
             return await self._error(interaction, "thread_unlock", "تعذر فتح الثريد.")
         return await self._channel_response(interaction, "thread_unlock", "🔓 فتح Thread", "تم فتح الثريد.", color=0x22C55E)
 
-    @app_commands.command(name="clean_commands", description="حذف رسائل الأوامر والبوتات")
+    @app_commands.command(name="clean_commands", description="تنظيف رسائل الأوامر")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def clean_commands(self, interaction: discord.Interaction, limit: app_commands.Range[int, 1, 100] = 100):
@@ -760,33 +760,33 @@ class ChatJailCog(commands.Cog):
         )
         return await self._respond(interaction, "clean_commands", "🧹 تنظيف الأوامر", f"تم حذف **{len(deleted)}** رسالة.", categories=("log_message",), color=0xEF4444)
 
-    @app_commands.command(name="clean_bots", description="حذف رسائل حسابات البوتات")
+    @app_commands.command(name="clean_bots", description="حذف رسائل البوتات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def clean_bots(self, interaction: discord.Interaction, limit: app_commands.Range[int, 1, 100] = 100):
         deleted = await interaction.channel.purge(limit=int(limit), check=lambda message: message.author.bot)
         return await self._respond(interaction, "clean_bots", "🤖 حذف رسائل البوتات", f"تم حذف **{len(deleted)}** رسالة بوت.", categories=("log_message",), color=0xEF4444)
 
-    @app_commands.command(name="delete_after", description="حذف كل الرسائل بعد رسالة محددة")
+    @app_commands.command(name="delete_after", description="حذف الرسائل بعد رسالة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def delete_after(self, interaction: discord.Interaction, message: str):
         message_id = self._message_id(message)
         if message_id is None:
-            return await self._error(interaction, "delete_after", "أرسل رابط الرسالة أو Message ID صالحاً.")
+            return await self._error(interaction, "delete_after", "أرسل رابط الرسالة أو معرّفها.")
         try:
             count = await self._purge_relative(interaction.channel, message_id, before=False)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             return await self._error(interaction, "delete_after", "تعذر العثور على الرسالة أو حذف ما بعدها.")
         return await self._respond(interaction, "delete_after", "🗑️ حذف ما بعد الرسالة", f"تم حذف **{count}** رسالة.", categories=("log_message",), color=0xEF4444)
 
-    @app_commands.command(name="delete_before", description="حذف كل الرسائل قبل رسالة محددة")
+    @app_commands.command(name="delete_before", description="حذف الرسائل قبل رسالة")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def delete_before(self, interaction: discord.Interaction, message: str):
         message_id = self._message_id(message)
         if message_id is None:
-            return await self._error(interaction, "delete_before", "أرسل رابط الرسالة أو Message ID صالحاً.")
+            return await self._error(interaction, "delete_before", "أرسل رابط الرسالة أو معرّفها.")
         try:
             count = await self._purge_relative(interaction.channel, message_id, before=True)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
@@ -909,7 +909,7 @@ class ChatJailCog(commands.Cog):
             fields=[("الرتب المحفوظة", str(len(saved)), True)],
         )
 
-    @app_commands.command(name="jail", description="سحب رتب العضو ووضعه في السجن العام")
+    @app_commands.command(name="jail", description="سجن عضو")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(administrator=True)
     async def jail(self, interaction: discord.Interaction, member: discord.Member, reason: str = "سجن عام"):
@@ -924,7 +924,7 @@ class ChatJailCog(commands.Cog):
                 return await self._error(interaction, "jail", "تعذر تطبيق العزل الكامل. تحقق من صلاحيات البوت وترتيب الرتب.")
         return await self._jail_result(interaction, "jail", member, saved, "🔒 سجن عام", f"تم نقل {member.mention} إلى السجن العام.",)
 
-    @app_commands.command(name="solo_jail", description="إنشاء سجن خاص ومعزول لعضو")
+    @app_commands.command(name="solo_jail", description="سجن فردي")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(administrator=True)
     async def solo_jail(self, interaction: discord.Interaction, member: discord.Member, reason: str = "سجن فردي"):
@@ -955,7 +955,7 @@ class ChatJailCog(commands.Cog):
                 await private_channel.send(embed=discord.Embed(title="🔒 سجن فردي", description=f"{member.mention}\\nالسبب: {reason}", color=0x7C3AED), allowed_mentions=discord.AllowedMentions.none())
         return await self._jail_result(interaction, "solo_jail", member, saved, "🔒 سجن فردي", f"تم إنشاء {private_channel.mention} للعضو {member.mention}.")
 
-    @app_commands.command(name="unjail", description="إعادة رتب العضو وحذف سجنه")
+    @app_commands.command(name="unjail", description="فك السجن")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(administrator=True)
     async def unjail(self, interaction: discord.Interaction, member: discord.Member):
