@@ -110,3 +110,21 @@ async def publish_command_groups(
             "Cannot register selected PRIME command groups; unrelated remote commands are untouched"
         )
         return False
+
+async def command_registration_report(bot, *, guild=None) -> dict[str, Any]:
+    """Read-only comparison of local slash roots and their remote schemas."""
+    local = {command.name: command for command in bot.tree.get_commands()
+             if command.to_dict(bot.tree).get("type", 1) == 1}
+    remote = {command.name: command for command in await bot.tree.fetch_commands(guild=guild)
+              if command.to_dict().get("type", 1) == 1}
+    common = local.keys() & remote.keys()
+    changed = sorted(name for name in common
+                     if _signature(local[name].to_dict(bot.tree)) != _signature(remote[name].to_dict()))
+    return {
+        "scope": "guild" if guild is not None else "global",
+        "local_count": len(local), "remote_count": len(remote), "root_limit": 100,
+        "missing": sorted(local.keys() - remote.keys()),
+        "remote_only": sorted(remote.keys() - local.keys()),
+        "changed": changed,
+        "matched": sorted(common - set(changed)),
+    }
