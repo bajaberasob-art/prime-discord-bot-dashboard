@@ -129,3 +129,29 @@ class KnowledgeTests(unittest.IsolatedAsyncioTestCase):
             result = await knowledge_answer(guild, NS(id=int(A)), "وش الألعاب؟")
             self.assertIn("الجديدة", result)
             self.assertNotIn("STALE", result)
+
+
+    async def test_application_status_is_scoped_to_requester(self):
+        actor = NS(id=int(A))
+        rows = [{"user_id": int(A), "form_name": "طلبي", "status": "approved"},
+                {"user_id": 999, "form_name": "SECRET", "status": "pending"}]
+        with patch("community_applications_store.list_community_applications",
+                   new_callable=AsyncMock, return_value=rows) as load:
+            answer = await knowledge_answer(NS(id=G), actor, "وش صار بتقديمي؟")
+            self.assertIn("مقبول", answer)
+            self.assertNotIn("SECRET", answer)
+            self.assertEqual(load.await_args.kwargs["user_id"], int(A))
+            self.assertEqual(load.await_args.args[0], G)
+
+    async def test_taught_exact_question_uses_authorized_live_source(self):
+        source = {"source_id": 1, "title": "متى الاجتماع|وين الاجتماع", "enabled": True,
+                  "source_url": f"https://discord.com/channels/{G}/{C}/{M}"}
+        msg = NS(id=M, channel=NS(id=C), content="موعد الاجتماع اليوم",
+                 jump_url=source["source_url"])
+        actor = NS(id=int(A))
+        guild = NS(id=G, fetch_member=AsyncMock(return_value=actor))
+        with patch("prime_p1_router.prime_ai_knowledge.list_sources", new_callable=AsyncMock,
+                   return_value=[source]), \
+             patch("prime_p1_router._live_message", new_callable=AsyncMock, return_value=msg):
+            answer = await knowledge_answer(guild, actor, "وين الاجتماع؟")
+            self.assertIn("موعد الاجتماع", answer)
