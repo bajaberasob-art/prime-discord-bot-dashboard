@@ -1,7 +1,7 @@
 import unittest
 import io
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 from PIL import Image
@@ -449,31 +449,83 @@ class TempVoiceControlsTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "لمالك الروم"):
             await cog.delete_room(guild, 200, actor_id=44)
 
-    async def test_empty_room_survives_member_departure(self):
+    def empty_cleanup_fixture(self, members=(), waiting_members=None, hub_id=None):
         cog = self.make_cog()
-        guild = SimpleNamespace(id=100)
-        channel = SimpleNamespace(id=200, members=[])
-        room = {
-            "guild_id": guild.id, "channel_id": channel.id, "owner_id": 44,
-            "state": {"pinned": False},
-        }
+        channel = Mock(spec=discord.VoiceChannel)
+        channel.id = 200
+        channel.members = list(members)
+        channel.delete = AsyncMock()
+        channels = {200: channel}
+        state = {"pinned": False}
+        if waiting_members is not None:
+            waiting = Mock(spec=discord.VoiceChannel)
+            waiting.id = 201
+            waiting.members = list(waiting_members)
+            waiting.delete = AsyncMock()
+            channels[201] = waiting
+            state["waiting_channel_id"] = "201"
+        guild = SimpleNamespace(id=100, get_channel=channels.get, unavailable=False)
+        cog.bot = SimpleNamespace(is_ready=lambda: True, get_guild=lambda _id: guild)
+        room = {"guild_id": 100, "channel_id": 200, "owner_id": 44, "state": state}
         cog.ready = True
-        cog.rooms[channel.id] = room
-        cog.config = AsyncMock(return_value={"enabled": False})
+        cog.rooms[200] = room
+        cog.config = AsyncMock(return_value={"enabled": False, "creation_channel_id": hub_id})
         cog.tick = AsyncMock()
-        cog.delete_room = AsyncMock()
-        member = SimpleNamespace(guild=guild, bot=False)
+        return cog, guild, channel, channels
 
+    async def test_empty_room_is_deleted_after_last_departure(self):
+        cog, guild, channel, _ = self.empty_cleanup_fixture()
+        member = SimpleNamespace(guild=guild, bot=False, id=44)
         with patch("cogs.temp_voice.store.delete_room", new_callable=AsyncMock) as delete_record:
             await cog.on_voice_state_update(
                 member, SimpleNamespace(channel=channel), SimpleNamespace(channel=None),
             )
+        channel.delete.assert_awaited_once()
+        delete_record.assert_awaited_once_with(100, 200)
+        self.assertNotIn(200, cog.rooms)
 
-        cog.delete_room.assert_not_awaited()
+    async def test_occupied_room_survives_owner_departure(self):
+        cog, guild, channel, _ = self.empty_cleanup_fixture([SimpleNamespace(bot=False)])
+        member = SimpleNamespace(guild=guild, bot=False, id=44)
+        with patch("cogs.temp_voice.store.delete_room", new_callable=AsyncMock) as delete_record:
+            await cog.on_voice_state_update(
+                member, SimpleNamespace(channel=channel), SimpleNamespace(channel=None),
+            )
+        channel.delete.assert_not_awaited()
         delete_record.assert_not_awaited()
-        self.assertIs(cog.rooms[channel.id], room)
+        self.assertIn(200, cog.rooms)
 
-    async def test_empty_restored_room_is_kept_on_restart(self):
+    async def test_heartbeat_cleans_empty_restored_room(self):
+        cog, guild, channel, _ = self.empty_cleanup_fixture()
+        with patch("cogs.temp_voice.store.delete_room", new_callable=AsyncMock) as delete_record:
+            await cog.heartbeat.coro(cog)
+        channel.delete.assert_awaited_once()
+        delete_record.assert_awaited_once_with(100, 200)
+        self.assertNotIn(200, cog.rooms)
+
+    async def test_waiting_members_and_creation_channel_are_protected(self):
+        for kwargs in ({"waiting_members": [SimpleNamespace(bot=False)]}, {"hub_id": "200"}):
+            cog, guild, channel, channels = self.empty_cleanup_fixture(**kwargs)
+            with patch("cogs.temp_voice.store.delete_room", new_callable=AsyncMock) as delete_record:
+                await cog.cleanup_empty_room(guild, 200)
+            channel.delete.assert_not_awaited()
+            if 201 in channels:
+                channels[201].delete.assert_not_awaited()
+            delete_record.assert_not_awaited()
+            self.assertIn(200, cog.rooms)
+
+    async def test_rejoin_during_cleanup_preserves_room(self):
+        cog, guild, channel, _ = self.empty_cleanup_fixture()
+        async def rejoin(_room):
+            channel.members = [SimpleNamespace(bot=False)]
+        cog.tick.side_effect = rejoin
+        with patch("cogs.temp_voice.store.delete_room", new_callable=AsyncMock) as delete_record:
+            await cog.cleanup_empty_room(guild, 200)
+        channel.delete.assert_not_awaited()
+        delete_record.assert_not_awaited()
+        self.assertIn(200, cog.rooms)
+
+    async def test_restore_registers_room_before_starting_cleanup_heartbeat(self):
         cog = self.make_cog()
         channel = SimpleNamespace(id=200, members=[])
         guild = SimpleNamespace(
