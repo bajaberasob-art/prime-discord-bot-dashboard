@@ -276,6 +276,8 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "local_general_fallback": False,
         "local_digest": False,
         "local_aliases": "",
+        "local_composite": False,
+        "local_reminders": False,
         "clarification_behavior": "ask",
         "unknown_command_behavior": "respond",
     },
@@ -673,6 +675,8 @@ def normalize_control_settings(
         or not isinstance(natural.get("local_enabled"), bool)
         or not isinstance(natural.get("local_general_fallback"), bool)
         or not isinstance(natural.get("local_digest"), bool)
+        or not isinstance(natural.get("local_composite"), bool)
+        or not isinstance(natural.get("local_reminders"), bool)
         or not isinstance(natural.get("local_name"), str)
         or not re.fullmatch(r"[\w \u0600-\u06ff-]{1,24}", natural["local_name"])
         or natural.get("local_tone") not in {"friendly", "formal", "gaming"}
