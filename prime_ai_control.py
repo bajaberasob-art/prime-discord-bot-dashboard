@@ -268,6 +268,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
     },
     "natural_commands": {
         "enabled": True,
+        "local_enabled": True,
         "clarification_behavior": "ask",
         "unknown_command_behavior": "respond",
     },
@@ -662,6 +663,7 @@ def normalize_control_settings(
     if (
         not isinstance(natural, dict)
         or not isinstance(natural.get("enabled"), bool)
+        or not isinstance(natural.get("local_enabled"), bool)
         or natural.get("clarification_behavior") not in {"ask", "show_matches"}
         or natural.get("unknown_command_behavior") not in {"respond", "ignore"}
     ):
