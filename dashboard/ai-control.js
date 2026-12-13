@@ -1976,7 +1976,7 @@
       if (state.sandboxResult) {
         const result = el("div", "prime-ai-test-result");
         result.setAttribute("role", "status");
-        result.append(el("strong", "", "نتيجة المعاينة — لم يُنفّذ أي إجراء"));
+        result.append(el("strong", "", state.sandboxResult.local_engine ? "نتيجة مختبر P1 المحلي — لم يُنفّذ أي إجراء" : "نتيجة المعاينة — لم يُنفّذ أي إجراء"));
         const context = state.sandboxResult.context_preview || {};
         result.append(el(
           "p",
@@ -2015,9 +2015,11 @@
             item.append(el(
               "p",
               "",
-              decision && decision.allowed
-                ? "فحوص الصلاحية: مسموح حالياً — لم يُنفّذ."
-                : `فحوص الصلاحية: مرفوض — ${decision && decision.reason || "تعذر التحقق"}`,
+              decision && decision.partial
+                ? `فحص مبدئي: ${decision.reason}`
+                : decision && decision.allowed
+                  ? "فحوص الصلاحية: مسموح حالياً — لم يُنفّذ."
+                  : `فحوص الصلاحية: مرفوض — ${decision && decision.reason || "تعذر التحقق"}`,
             ));
             list.append(item);
           });
@@ -2028,7 +2030,7 @@
         consolePane.append(result);
       }
       if (!state.sandboxResult && !state.sandboxError) {
-        consolePane.append(el("p", "prime-ai-console-idle", state.sandboxRunning ? "جارٍ إنشاء الخطة..." : "اكتب طلباً لترى الخطوات وفحوص الصلاحية قبل أي تنفيذ."));
+        consolePane.append(el("p", "prime-ai-console-idle", state.sandboxRunning ? "جارٍ إنشاء الخطة..." : "ابدأ بـ P1 لاختبار الفهم المحلي دون مزود خارجي، مثلاً: P1 نظف آخر ٢٠ رسالة."));
       }
       return card;
     }
