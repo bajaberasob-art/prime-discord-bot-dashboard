@@ -1060,7 +1060,7 @@ class AITools(commands.Cog):
         )
         return True
 
-    @memory.command(name="save", description="حفظ حقيقة أو تفضيل في ذاكرة PRIME")
+    @memory.command(name="save", description="حفظ معلومة في الذاكرة")
     @app_commands.choices(
         scope=[
             app_commands.Choice(name="الخادم", value="SERVER"),
@@ -1156,7 +1156,7 @@ class AITools(commands.Cog):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @memory.command(name="list", description="عرض الذكريات المشتركة المحفوظة")
+    @memory.command(name="list", description="عرض الذاكرة المشتركة")
     async def memory_list(self, interaction: discord.Interaction):
         if await self._deny_memory_manager(interaction):
             return
@@ -1182,7 +1182,7 @@ class AITools(commands.Cog):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @memory.command(name="search", description="البحث في ذكريات PRIME المشتركة")
+    @memory.command(name="search", description="البحث في الذاكرة")
     async def memory_search(
         self, interaction: discord.Interaction, query: str
     ):
@@ -1221,7 +1221,7 @@ class AITools(commands.Cog):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @memory.command(name="edit", description="تعديل ذاكرة مشتركة مع حفظ سجل المراجعة")
+    @memory.command(name="edit", description="تعديل الذاكرة مع سجل المراجعة")
     async def memory_edit(
         self,
         interaction: discord.Interaction,
@@ -1282,7 +1282,7 @@ class AITools(commands.Cog):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @memory.command(name="delete", description="حذف ذاكرة مشتركة")
+    @memory.command(name="delete", description="حذف ذاكرة")
     async def memory_delete(
         self,
         interaction: discord.Interaction,
@@ -1299,7 +1299,7 @@ class AITools(commands.Cog):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @memory.command(name="history", description="عرض مصدر ومراجعات ذاكرة")
+    @memory.command(name="history", description="مصدر ومراجعات الذاكرة")
     async def memory_history(
         self,
         interaction: discord.Interaction,
@@ -1397,12 +1397,12 @@ class AITools(commands.Cog):
                 ephemeral=True,
             )
         if guild and not config.get("activation", {}).get("command", True):
-            return await itx.response.send_message("أوامر PRIME AI متوقفة في إعدادات الخادم.", ephemeral=True)
+            return await itx.response.send_message("PRIME AI معطل في السيرفر.", ephemeral=True)
         if selected_mode == "SANDBOX":
             if not config.get("sandbox", {}).get("enabled", True):
-                return await itx.response.send_message("وضع المعاينة متوقف في إعدادات الخادم.", ephemeral=True)
+                return await itx.response.send_message("وضع المعاينة معطل.", ephemeral=True)
         elif guild and not config.get("modes", {}).get(requested_mode.lower(), False):
-            return await itx.response.send_message("هذا النمط متوقف في إعدادات الخادم.", ephemeral=True)
+            return await itx.response.send_message("هذا النمط معطل.", ephemeral=True)
         if guild:
             allowed, reason = prime_ai_runtime.access_allowed(config, itx.user, itx.channel)
             if not allowed:
