@@ -1468,6 +1468,7 @@ class Utilities(commands.Cog):
         arguments: str,
         *,
         resolved_member=None,
+        purge_before=None,
     ) -> bool:
         """Resolve and invoke a registered Slash command from message text."""
         # Keep the complete qualified name.  Reducing ``/chat lock`` to
@@ -1499,6 +1500,8 @@ class Utilities(commands.Cog):
             values["member"] = resolved_member
 
         interaction = ShortcutInteraction(message, command)
+        if requested == "clear" and purge_before is not None:
+            interaction._prime_purge_before = discord.Object(id=int(purge_before))
         for name, value in values.items():
             setattr(interaction.namespace, name, value)
         try:
