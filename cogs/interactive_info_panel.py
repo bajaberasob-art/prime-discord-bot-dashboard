@@ -127,11 +127,11 @@ class InteractiveInfoPanelView(discord.ui.View):
     def _button_callback(self, button_id: str):
         async def callback(interaction: discord.Interaction) -> None:
             if interaction.guild_id != self.guild_id:
-                await interaction.response.send_message("هذه اللوحة غير متاحة في هذا السيرفر.", ephemeral=True)
+                await interaction.response.send_message("اللوحة غير متاحة في السيرفر.", ephemeral=True)
                 return
             config = await store.get_panel(self.guild_id)
             if not config or not config.get("enabled"):
-                await interaction.response.send_message("هذه اللوحة متوقفة حاليًا.", ephemeral=True)
+                await interaction.response.send_message("اللوحة متوقفة.", ephemeral=True)
                 return
             button = next((x for x in config.get("buttons", []) if x.get("id") == button_id), None)
             if button is None:
