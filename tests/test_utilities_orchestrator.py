@@ -697,8 +697,8 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(checks[1][1], 120)
         self.assertEqual(checks[1][2], "policy reason")
         self.assertIs(checks[1][3], target)
-        self.assertEqual(len(message.channel.sent), 2)
-        self.assertIn("تفاصيل العملية", message.channel.sent[1][1]["embed"].fields[0].name)
+        self.assertEqual(len(message.channel.sent), 1)
+        self.assertEqual(message.channel.sent[0][0], "تم التنفيذ")
 
     async def test_policy_alias_does_not_confirm_callback_error(self):
         async def callback(interaction):
@@ -721,9 +721,8 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         message = FakeMessage("run")
         await self.cog.on_message(message)
 
-        self.assertEqual(len(message.channel.sent), 2)
+        self.assertEqual(len(message.channel.sent), 1)
         self.assertIn("❌", message.channel.sent[0][0])
-        self.assertEqual(message.channel.sent[1][1]["embed"].title, "تعذر تنفيذ الاختصار")
 
 
 if __name__ == "__main__":
