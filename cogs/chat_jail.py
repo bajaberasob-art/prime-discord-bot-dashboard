@@ -373,7 +373,7 @@ class ChatJailCog(commands.Cog):
             await member.add_roles(*roles, reason=reason)
 
     async def _apply_jail_roles(
-        self, interaction, member, reason, jail_type, private_channel_id=0,
+        self, interaction, member, reason, jail_type, private_channel_id=0, private_channel=None,
     ):
         guild = interaction.guild
         bot_member = guild.me
@@ -391,7 +391,7 @@ class ChatJailCog(commands.Cog):
             jail_role = await guild.create_role(name="Jailed", reason=reason)
         if jail_role >= bot_member.top_role or jail_role.managed or jail_role.permissions.administrator:
             return None
-        jail_channel = guild.get_channel(private_channel_id) if private_channel_id else await self._general_jail_channel(guild, reason)
+        jail_channel = (private_channel or guild.get_channel(private_channel_id)) if private_channel_id else await self._general_jail_channel(guild, reason)
         if jail_channel is None:
             raise RuntimeError("jail channel unavailable")
         saved = [role_id for role_id in self._saved_roles(member) if role_id != jail_role.id]
@@ -831,7 +831,7 @@ class ChatJailCog(commands.Cog):
                     },
                     reason=reason,
                 )
-                saved = await self._apply_jail_roles(interaction, member, reason, "solo", private_channel.id)
+                saved = await self._apply_jail_roles(interaction, member, reason, "solo", private_channel.id, private_channel)
                 if saved is None:
                     raise RuntimeError("member cannot be jailed")
             except Exception:
