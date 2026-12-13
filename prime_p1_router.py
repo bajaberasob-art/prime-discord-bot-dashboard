@@ -21,10 +21,15 @@ MAX_PENDING = 1024
 _PERMISSIONS = {"timeout": "moderate_members", "untimeout": "moderate_members",
                 "clear": "manage_messages", "lockdown": "manage_channels",
                 "warn": "kick_members", "kick": "kick_members", "ban": "ban_members",
-                "jail": "manage_roles", "unjail": "manage_roles"}
-_MEMBER_COMMANDS = {"timeout", "untimeout", "warn", "kick", "ban", "jail", "unjail"}
+                "jail": "manage_roles", "unjail": "manage_roles", "slowmode": "manage_channels",
+                "vmute": "mute_members", "vunmute": "mute_members", "vkick": "move_members",
+                "deafen": "deafen_members", "undeafen": "deafen_members"}
+_VOICE_COMMANDS = {"vmute", "vunmute", "vkick", "deafen", "undeafen"}
+_MEMBER_COMMANDS = {"timeout", "untimeout", "warn", "kick", "ban", "jail", "unjail"} | _VOICE_COMMANDS
 _SANCTION_LABELS = {"warn": "تحذير", "kick": "طرد", "ban": "حظر دون حذف رسائل سابقة",
-                    "jail": "سجن عام", "unjail": "فك السجن واسترجاع الرتب"}
+                    "jail": "سجن عام", "unjail": "فك السجن واسترجاع الرتب",
+                    "vmute": "كتم الميكروفون", "vunmute": "فك كتم الميكروفون", "vkick": "فصل صوتي",
+                    "deafen": "منع السماع", "undeafen": "استعادة السماع"}
 _LINK = re.compile(r"https://(?:www\.)?discord(?:app)?\.com/channels/(\d{15,22})/(\d{15,22})(?:/(\d{15,22}))?/?")
 _TOPICS = {
     "application_status": ("حالة طلبي", "حالة تقديمي", "وش صار بتقديمي", "وش صار بطلبي", "طلبي للتقديم"),
@@ -310,6 +315,10 @@ class P1Router:
             raise PermissionError("هذا الإجراء متاح في القنوات النصية العادية فقط.")
         if not config.get("safety", {}).get("enabled", False):
             raise PermissionError("محرك الإجراءات متوقف.")
+        if not config.get("safety", {}).get("prompt_injection_protection", True) or not config.get("safety", {}).get("mass_action_protection", True):
+            raise PermissionError("ضوابط الحماية المطلوبة غير مفعلة.")
+        if plan.command in _VOICE_COMMANDS | {"slowmode"} and not config.get("natural_commands", {}).get("local_extended_actions", False):
+            raise PermissionError("الإجراءات الإضافية متوقفة.")
         if config.get("safety", {}).get("dry_run", False):
             raise PermissionError("وضع المعاينة مفعّل؛ لم ينفّذ أي إجراء.")
         permission = _PERMISSIONS[plan.command]
@@ -335,6 +344,19 @@ class P1Router:
             elif plan.command in {"kick", "ban"}:
                 step = {"tool": plan.command + "_member", "arguments": {"user_id": str(target.id)}}
                 await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
+            elif plan.command in _VOICE_COMMANDS:
+                voice = getattr(target, "voice", None)
+                cached_voice = getattr(guild.get_member(target.id), "voice", None)
+                voice = voice or cached_voice
+                if not voice or not voice.channel:
+                    raise PermissionError("العضو ليس متصلاً بقناة صوتية.")
+                voice_channel = await guild.fetch_channel(voice.channel.id)
+                if getattr(getattr(voice_channel, "guild", None), "id", None) != guild.id:
+                    raise PermissionError("القناة الصوتية غير متاحة.")
+                for member in (actor, me):
+                    perms = voice_channel.permissions_for(member)
+                    if not perms.view_channel or not getattr(perms, permission, False):
+                        raise PermissionError("صلاحيات القناة الصوتية لا تسمح بالإجراء.")
             elif plan.command in {"jail", "unjail"}:
                 if not actor.guild_permissions.administrator or not me.guild_permissions.manage_channels:
                     raise PermissionError("السجن يتطلب إدارة السيرفر وصلاحيات العزل للبوت.")
@@ -544,6 +566,8 @@ class P1Router:
                     label = f"{_SANCTION_LABELS[plan.command]} <@{parts[0]}>"
                     if reason:
                         label += " — السبب: " + discord.utils.escape_markdown(reason)
+                elif plan.command == "slowmode":
+                    label = f"ضبط التمهل إلى {plan.arguments} ثانية"
                 else:
                     label = {"clear": f"حذف آخر {plan.arguments} رسالة وقت التأكيد",
                              "timeout": f"كتم العضو <@{plan.arguments.split()[0]}> لمدة {plan.arguments.split()[-1]} دقيقة",
