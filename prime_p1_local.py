@@ -96,6 +96,23 @@ def parse_local_intent(prompt: str, *, addressed: bool, reply_id: str | None = N
         if not 1 <= minutes <= 40320:
             return LocalIntent('blocked', 'timeout', question='مدة الكتم من دقيقة إلى 28 يوماً.')
         return LocalIntent('ready', 'timeout', f'{target} {minutes}')
+    match = re.fullmatch(rf'(?:تمهل|سلو مود|slowmode)\s+(?P<count>{_NUMBER})\s*(?P<unit>ثانية|ثواني|دقيقة|دقائق|دقايق|s|m)', text)
+    if match:
+        seconds = _number(match['count']) * (60 if match['unit'] in {'دقيقة', 'دقائق', 'دقايق', 'm'} else 1)
+        if not 0 <= seconds <= 21600:
+            return LocalIntent('blocked', question='التمهل من صفر إلى 21600 ثانية.')
+        return LocalIntent('ready', 'slowmode', str(seconds), confirm=True)
+    if text in {'الغ التمهل', 'الغي التمهل', 'فك التمهل'}:
+        return LocalIntent('ready', 'slowmode', '0', confirm=True)
+    voice_verbs = {'اكتم مايك': 'vmute', 'كتم مايك': 'vmute',
+                   'فك كتم المايك': 'vunmute', 'فك كتم مايك': 'vunmute',
+                   'افصل صوتيا': 'vkick', 'افصل من الصوت': 'vkick',
+                   'امنع السماع': 'deafen', 'استعد السماع': 'undeafen'}
+    voice = "|".join(sorted(map(re.escape, voice_verbs), key=len, reverse=True))
+    match = re.fullmatch(rf'(?P<verb>{voice})(?:\s+(?P<target>{_TARGET}))?', text)
+    if match:
+        target, question = _target(match['target'], reply_id)
+        return LocalIntent('ready', voice_verbs[match['verb']], target, confirm=True) if target else LocalIntent('clarify', question=question)
     # Explicit, single-member sanctions. Never infer a target, ban deletion
     # period, or warning reason. The existing Slash callbacks own execution.
     verbs = {"حذر": "warn", "انذر": "warn", "تحذير": "warn",
@@ -131,6 +148,8 @@ _ALIAS_CANONICAL = {
     "timeout": "تايم", "untimeout": "عيش", "clear": "نظف",
     "lock": "قفل الشات", "unlock": "افتح الشات", "warn": "حذر",
     "kick": "اطرد", "ban": "احظر", "jail": "اسجن", "unjail": "فك السجن",
+    "vmute": "اكتم مايك", "vunmute": "فك كتم المايك", "vkick": "افصل صوتيا",
+    "deafen": "امنع السماع", "undeafen": "استعد السماع", "slowmode": "تمهل",
 }
 _ALIAS_FORBIDDEN = {"لا", "مو", "مش", "ليس", "بدون", "كيف", "هل", "ليش",
                     "لماذا", "لو", "اذا", "مثلا", "الغاء", "الغي", "cancel", "p1", "prime"}
@@ -219,7 +238,7 @@ def parse_named_intent(prompt: str, members, *, reply_id=None, aliases="") -> Lo
                 revised = " ".join(words[:i] + [f"<@{member_id}>"] + words[j:]) + sep + reason
                 # Test grammar without reply first, then explicitly compare reply.
                 plan = parse_taught_intent(revised, addressed=True, aliases=aliases)
-                if plan.command in {"timeout", "untimeout", "warn", "kick", "ban", "jail", "unjail"} and plan.status in {"ready", "clarify"}:
+                if plan.command in {"timeout", "untimeout", "warn", "kick", "ban", "jail", "unjail", "vmute", "vunmute", "vkick", "deafen", "undeafen"} and plan.status in {"ready", "clarify"}:
                     found[(member_id, plan.command, plan.arguments)] = plan
     if len(found) > 1:
         return LocalIntent("clarify", question="الاسم غير فريد؛ حدد العضو بمنشن.")
