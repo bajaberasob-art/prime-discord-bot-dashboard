@@ -634,6 +634,8 @@ class P1Router:
                     if interpreted:
                         if interpreted.plan is not None:
                             plan = interpreted.plan
+                        elif interpreted.text or interpreted.query:
+                            plan = LocalIntent("unmatched")
                         semantic_text = interpreted.text
                         semantic_query = interpreted.query
             except Exception:
