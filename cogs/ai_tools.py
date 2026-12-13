@@ -2643,6 +2643,13 @@ class AITools(commands.Cog):
         wake_called, wake_prompt = prime_ai_runtime.strip_wake_word(
             content_without_mention
         )
+        # P1 is a deliberately explicit local-first invocation. Keep legacy PRIME
+        # wake-word and configured shortcuts unchanged.
+        p1_match = re.match(r"^\s*(?:يا\s+)?p1(?=$|[\s,،:;.!؟?])", content_without_mention, re.I)
+        explicit_p1 = bool(p1_match and access.get("wake_word", True))
+        if explicit_p1:
+            wake_called = True
+            wake_prompt = content_without_mention[p1_match.end():].lstrip(" ,،:;")
         wake_triggered = bool(access.get("wake_word", True) and wake_called)
         replied_to_bot = False
         message_reference = getattr(message, "reference", None)
@@ -2698,6 +2705,24 @@ class AITools(commands.Cog):
         prompt = (
             wake_prompt if wake_triggered else content_without_mention
         ).strip()
+        if natural_settings.get("local_enabled", True):
+            try:
+                from prime_p1_router import P1Router
+                if not hasattr(self, "_p1_router"):
+                    self._p1_router = P1Router(self.bot)
+                # Do not turn a quoted bot response into a fresh command.
+                if await self._p1_router.handle(
+                    message, prompt, addressed=bool(is_mention or wake_triggered or replied_to_bot),
+                    explicit_p1=explicit_p1, referenced=referenced,
+                ):
+                    return
+            except Exception:
+                LOGGER.exception("[P1] local routing failed; no external retry")
+                return
+        elif explicit_p1:
+            await message.reply("المحرك المحلي P1 متوقف من إعدادات السيرفر.", mention_author=False,
+                                allowed_mentions=discord.AllowedMentions.none())
+            return
         if is_talk_auto and not prompt and not (
             getattr(message, "attachments", None) or getattr(message, "stickers", None)
         ):
