@@ -72,9 +72,7 @@ def response_presentation(policy, title, description, *, values=None, failed=Fal
     lines = [rendered]
     if action_default:
         lines.extend(f"{name}: {value}" for name, value, _ in fields)
-    content = "\\n".join(lines)
-    if action_default and not content.startswith(("✅", "🔒", "🔓", "🔇", "🔊", "⚠️", "❌")):
-        content = "✓ " + content
+    content = "\n".join(lines)
     compact = not has_media and len(content) <= 2000 and (
         action_default or (style == "compact" and not fields)
     )
