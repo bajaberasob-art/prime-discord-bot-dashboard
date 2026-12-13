@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import discord
+from command_response_service import CommandOutcome, response_presentation, set_command_outcome, safe_response_mentions
 from discord import app_commands
 from discord.ext import commands, tasks
 
@@ -93,23 +94,29 @@ class ToolsChannelsCog(commands.Cog):
         *, category: str = "log_member", color: int = 0x5865F2,
         fields: list[tuple[str, str, bool]] | None = None, ephemeral: bool = False,
         view: discord.ui.View | None = None, image_url: str | None = None,
+        failed: bool = False,
     ):
-        policy = await self._policy(interaction.guild.id, name)
-        values = {"user": getattr(interaction.user, "mention", ""), "guild": interaction.guild.name}
+        original_text = text
+        set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
         try:
-            text = str(policy.get("response_template") or "").format_map({**values, "text": text}) if policy.get("response_template") else text
-        except (KeyError, ValueError, IndexError):
-            pass
+            policy = await self._policy(interaction.guild.id, name)
+        except Exception:
+            logger.exception("Unable to load response policy for %s", name)
+            policy = {}
+        values = {"user": getattr(interaction.user, "mention", ""), "guild": interaction.guild.name}
+        plan = response_presentation(policy, title, text, values=values, failed=failed,
+                                     ephemeral=ephemeral, fields=fields or (), has_media=bool(image_url or view))
+        text = plan["description"]
         embed = discord.Embed(title=title, description=_safe(text, 4000), color=color, timestamp=discord.utils.utcnow())
         if image_url:
             embed.set_image(url=str(image_url))
         for field_name, value, inline in fields or []:
             embed.add_field(name=_safe(field_name, 256), value=_safe(value, 1024), inline=inline)
-        payload: dict[str, Any] = {"content": f"**{title}**\n{text}" if policy.get("response_style") == "compact" else None}
+        payload: dict[str, Any] = {"content": f"**{title}**\n{text}" if plan["compact"] else None}
         if payload["content"] is None:
             payload.pop("content")
             payload["embed"] = embed
-        payload["ephemeral"] = ephemeral or policy.get("response_style") == "silent"
+        payload["ephemeral"] = plan["ephemeral"]
         message = None
         try:
             # discord.py rejects an explicitly supplied `view=None`. Only
@@ -132,7 +139,7 @@ class ToolsChannelsCog(commands.Cog):
                     message = await interaction.original_response()
         except (discord.Forbidden, discord.HTTPException, discord.NotFound, discord.InteractionResponded):
             logger.warning("Could not respond to /%s", name, exc_info=True)
-        delay = int(policy.get("auto_delete_seconds") or 0)
+        delay = plan["auto_delete_seconds"]
         if message is not None and delay > 0 and not payload.get("ephemeral"):
             async def remove() -> None:
                 await asyncio.sleep(delay)
@@ -156,18 +163,18 @@ class ToolsChannelsCog(commands.Cog):
                     interaction.guild,
                     category,
                     title,
-                    text,
+                    original_text,
                     author=interaction.user,
                     fields=audit_fields,
                     color=color,
                     event_type="command_action",
                 )
-            except (discord.Forbidden, discord.HTTPException):
-                logger.debug("Audit route unavailable for %s", name, exc_info=True)
+            except Exception:
+                logger.exception("Audit route unavailable for %s", name)
         return message
 
     async def _error(self, interaction: discord.Interaction, name: str, text: str):
-        return await self._reply(interaction, name, "تعذر تنفيذ الأمر", text, category="log_violations", color=0xEF4444, ephemeral=True)
+        return await self._reply(interaction, name, "تعذر تنفيذ الأمر", text, category="log_violations", color=0xEF4444, ephemeral=True, failed=True)
 
     @tasks.loop(seconds=30)
     async def reminder_watcher(self):
