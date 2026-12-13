@@ -71,6 +71,25 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(self.message.reply.await_args.kwargs.get("view"))
             execute.assert_not_awaited()
 
+    async def test_addressed_help_without_wake_uses_local_path(self):
+        self.message.guild.fetch_member = AsyncMock(return_value=NS(send=AsyncMock()))
+        with patch("prime_p1_router.prime_ai_service.allow_request", return_value=0), \
+             patch("prime_p1_router.knowledge_answer", new_callable=AsyncMock, return_value="استخدم /timeout") as lookup:
+            self.assertTrue(await self.router.handle(self.message, "كيف اعطي تايم", addressed=True, explicit_p1=False, referenced=None))
+            lookup.assert_awaited_once()
+            self.message.guild.fetch_member.return_value.send.assert_awaited_once()
+
+    async def test_neural_reply_stays_local_when_model_unavailable(self):
+        self.message.guild.fetch_member = AsyncMock(return_value=NS(send=AsyncMock()))
+        with patch("prime_p1_router.prime_ai_service.allow_request", return_value=0), \
+             patch("prime_p1_router.knowledge_answer", new_callable=AsyncMock, return_value=None), \
+             patch("prime_p1_router.prime_ai_control.get_control_settings", new_callable=AsyncMock, return_value={"config": {"natural_commands": {"local_neural": True}}}), \
+             patch("prime_p1_neural.answer", new_callable=AsyncMock, return_value=None) as neural, \
+             patch("prime_p1_presentation.isolated_general_answer", new_callable=AsyncMock) as fallback:
+            self.assertTrue(await self.router.handle(self.message, "باقي", addressed=True, explicit_p1=False, referenced=None, local_settings={"local_neural": True}))
+            neural.assert_awaited_once()
+            fallback.assert_not_awaited()
+
     async def test_duplicate_claim(self):
         self.utilities._claim_message_dispatch.return_value = False
         with patch.object(self.router, "execute", new_callable=AsyncMock) as execute:
