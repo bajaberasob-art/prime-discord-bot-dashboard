@@ -425,7 +425,14 @@ class P1Router:
             else:
                 plan = parse_taught_intent(prompt, addressed=True, reply_id=member_id, aliases=aliases)
         batch = parse_composite(prompt, addressed=explicit_p1)
-        if batch is not None:
+        reminder = None
+        if explicit_p1:
+            from prime_p1_reminders import parse_reminder
+            reminder = parse_reminder(prompt)
+        if reminder is not None:
+            batch = None
+            plan = LocalIntent("reminder")
+        elif batch is not None:
             plan = LocalIntent("composite")
         if is_followup and plan.status == "unmatched":
             self.sessions.pop(key)
@@ -434,7 +441,7 @@ class P1Router:
             re.search(r"^(?:وين|اين|كيف|متى|وش|ايش|ما|هل|كم|ماهي|ما هي)(?:\s|$)", normalize(prompt))
             or prompt.rstrip().endswith(("؟", "?"))
         )
-        if local_question and plan.status not in {"ready", "composite"} and not is_followup:
+        if local_question and plan.status not in {"ready", "composite", "reminder"} and not is_followup:
             plan = LocalIntent("unmatched")
         if plan.status == "unmatched" and not explicit_p1 and not local_question:
             return False
@@ -449,6 +456,11 @@ class P1Router:
             return True
         if getattr(message, "attachments", None) or getattr(message, "stickers", None):
             await self.reply(message, "أرسل الطلب النصي دون مرفقات.")
+            return True
+        if reminder is not None:
+            self.sessions.pop(key)
+            from prime_p1_reminders import handle_reminder
+            await handle_reminder(self, message, reminder, local_settings or {})
             return True
         if batch is not None:
             self.sessions.pop(key)
