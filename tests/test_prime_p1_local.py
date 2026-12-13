@@ -40,5 +40,27 @@ class TestP1Local(unittest.TestCase):
                 self.assertNotEqual(parse(text, addressed=True).status, 'ready')
 
 
+    def test_single_member_sanctions(self):
+        for phrase, command, args in (
+            (f'حذر <@{A}> بسبب السب', 'warn', A + ' السب'),
+            (f'اطرد <@{A}>', 'kick', A),
+            (f'باند <@{A}>', 'ban', A + ' 0'),
+            (f'اسجن <@{A}>', 'jail', A),
+            (f'فك السجن <@{A}>', 'unjail', A),
+        ):
+            with self.subTest(phrase=phrase):
+                result = parse(phrase, addressed=True)
+                self.assertEqual((result.status, result.command, result.arguments, result.confirm),
+                                 ('ready', command, args, True))
+
+    def test_sanctions_require_one_target_and_warning_reason(self):
+        for phrase in (f'حذر <@{A}>', f'اطرد <@{A}> <@{B}>',
+                       f'لا تحظر <@{A}>', f'اسجن <@{A}> وافتح الشات',
+                       f'فك السجن <@{A}> بسبب اختبار'):
+            with self.subTest(phrase=phrase):
+                self.assertNotEqual(parse(phrase, addressed=True).status, 'ready')
+        self.assertEqual(parse(f'اسجن <@{A}>', addressed=True, reply_id=B).status, 'clarify')
+
+
 if __name__ == '__main__':
     unittest.main()
