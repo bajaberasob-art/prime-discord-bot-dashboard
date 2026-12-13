@@ -221,7 +221,7 @@ async def _json_request(session, method, url, **kwargs):
         return json.loads(raw)
 
 
-async def _infer(paths, prompt):
+async def _infer(paths, prompt, *, routing=False):
     binary, model, _, _ = paths
     port, key = _port(), secrets.token_urlsafe(32)
     # Do not inherit provider tokens, Discord tokens or other service credentials.
@@ -252,13 +252,18 @@ async def _infer(paths, prompt):
                 return None
             model_id = result["data"][0]["id"]
             # No tools, no member records, no stored conversation, no source text.
+            system = "أنت مساعد P1. أجب بالعربية باختصار. لا تستطيع تنفيذ إجراءات أو قراءة بيانات السيرفر. لا تدّع أنك نفذت أمراً. إذا طلب المستخدم إجراءً أو بيانات خاصة فاطلب توضيحاً أو وجهه للأوامر المحلية. لا تخترع معلومات عن السيرفر. هذا رد لغوي فقط."
+            if routing:
+                from prime_p1_semantic import SYSTEM
+                system = SYSTEM
             result = await _json_request(session, "POST", base + "/v1/chat/completions", json={
                 "model": model_id,
                 "messages": [
-                    {"role": "system", "content": "أنت مساعد P1. أجب بالعربية باختصار. لا تستطيع تنفيذ إجراءات أو قراءة بيانات السيرفر. لا تدّع أنك نفذت أمراً. إذا طلب المستخدم إجراءً أو بيانات خاصة فاطلب توضيحاً أو وجهه للأوامر المحلية. لا تخترع معلومات عن السيرفر. هذا رد لغوي فقط."},
+                    {"role": "system", "content": system},
                     {"role": "user", "content": prompt},
                 ],
-                "temperature": 0.2, "max_tokens": 160, "stream": False,
+                "temperature": 0.0 if routing else 0.2, "max_tokens": 160, "stream": False,
+                **({"response_format": {"type": "json_object"}} if routing else {}),
                 "chat_template_kwargs": {"enable_thinking": False},
             })
             return clean_answer(result)
@@ -268,7 +273,7 @@ async def _infer(paths, prompt):
         await _stop(process)
 
 
-async def answer(prompt, config):
+async def answer(prompt, config, *, routing=False):
     """One nonqueued request globally; no automatic download or persistent model."""
     global _retry_after
     natural = config.get("natural_commands", {})
@@ -287,7 +292,8 @@ async def answer(prompt, config):
             free = _headroom()
             if free is None or free < START_HEADROOM:
                 return None
-            result = await asyncio.wait_for(_infer(paths, prompt), TIMEOUT)
+            request = _infer(paths, prompt, routing=True) if routing else _infer(paths, prompt)
+            result = await asyncio.wait_for(request, TIMEOUT)
             if not result:
                 _retry_after = time.monotonic() + 60
             return result
