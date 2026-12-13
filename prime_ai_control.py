@@ -273,6 +273,9 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "local_tone": "friendly",
         "local_color": "#6366F1",
         "local_format": "text",
+        "local_card_theme": "midnight",
+        "local_card_size": "comfortable",
+        "local_card_footer": "",
         "local_general_fallback": False,
         "local_digest": False,
         "local_aliases": "",
@@ -683,6 +686,11 @@ def normalize_control_settings(
         or not isinstance(natural.get("local_color"), str)
         or not re.fullmatch(r"#[0-9a-fA-F]{6}", natural["local_color"])
         or natural.get("local_format") not in {"text", "embed", "image"}
+        or natural.get("local_card_theme") not in {"midnight", "paper", "forest"}
+        or natural.get("local_card_size") not in {"compact", "comfortable", "large"}
+        or not isinstance(natural.get("local_card_footer"), str)
+        or len(natural["local_card_footer"]) > 60
+        or any(ord(char) < 32 for char in natural["local_card_footer"])
         or natural.get("clarification_behavior") not in {"ask", "show_matches"}
         or natural.get("unknown_command_behavior") not in {"respond", "ignore"}
     ):
