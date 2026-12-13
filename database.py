@@ -11468,6 +11468,15 @@ async def get_ticket_dropdown_config(guild_id: int) -> Optional[Dict[str, Any]]:
     return dict(row) if row else None
 
 
+async def get_published_ticket_dropdown_configs() -> list[dict[str, Any]]:
+    """Read published panels without relying on Discord's gateway cache."""
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            "SELECT * FROM ticket_dropdown_configs WHERE channel_id > 0 AND message_id > 0"
+        ) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
+
 async def save_ticket_dropdown_config(
     guild_id: int,
     channel_id: int | None,
