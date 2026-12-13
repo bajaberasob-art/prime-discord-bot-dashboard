@@ -10,6 +10,7 @@ import re
 from typing import Any, Iterable
 
 import discord
+from command_response_service import CommandOutcome, response_presentation, set_command_outcome, safe_response_mentions
 from discord import app_commands
 from discord.ext import commands, tasks
 
@@ -114,15 +115,19 @@ class AdminAdvancedCog(commands.Cog):
         values: dict[str, Any] | None = None,
         ephemeral: bool = False,
         log_description: str | None = None,
+        failed: bool = False,
     ) -> Any:
-        policy = await self._policy(interaction.guild.id, command_name)
-        style = str(policy.get("response_style") or "default").lower()
-        rendered = self._render(
-            str(policy.get("response_template") or ""),
-            values or {},
-            description,
-        )
+        set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
+        try:
+            policy = await self._policy(interaction.guild.id, command_name)
+        except Exception:
+            logger.exception("Unable to load response policy for %s", command_name)
+            policy = {}
         field_values = list(fields)
+        context = {"actor": getattr(interaction.user, "mention", ""), "guild": getattr(interaction.guild, "name", ""), **(values or {})}
+        plan = response_presentation(policy, title, description, values=context, failed=failed,
+                                     ephemeral=ephemeral, fields=field_values)
+        rendered = plan["description"]
         embed = discord.Embed(
             title=title,
             description=rendered,
@@ -131,13 +136,13 @@ class AdminAdvancedCog(commands.Cog):
         )
         for name, value, inline in field_values:
             embed.add_field(name=str(name)[:256], value=str(value)[:1024], inline=inline)
-        if style == "compact":
+        if plan["compact"]:
             payload: dict[str, Any] = {"content": f"**{title}**\n{rendered}"}
         else:
             payload = {"embed": embed}
-        if style == "silent":
-            ephemeral = True
+        ephemeral = plan["ephemeral"]
         payload["ephemeral"] = ephemeral
+        payload["allowed_mentions"] = safe_response_mentions()
         message = None
         try:
             if interaction.response.is_done():
@@ -148,7 +153,7 @@ class AdminAdvancedCog(commands.Cog):
                     message = await interaction.original_response()
         except (discord.NotFound, discord.HTTPException, discord.InteractionResponded):
             logger.debug("Unable to send admin response", exc_info=True)
-        delay = int(policy.get("auto_delete_seconds") or 0)
+        delay = plan["auto_delete_seconds"]
         if message is not None and delay > 0 and not ephemeral:
             task = asyncio.create_task(self._delete_later(message, delay))
             self._delete_tasks.add(task)
@@ -160,13 +165,13 @@ class AdminAdvancedCog(commands.Cog):
                     interaction.guild,
                     category,
                     title,
-                    log_description or rendered,
+                    log_description or description,
                     author=interaction.user,
                     fields=field_values,
                     color=color,
                     event_type="command_action",
                 )
-            except (discord.Forbidden, discord.HTTPException):
+            except Exception:
                 logger.debug("Unable to write %s audit", category, exc_info=True)
         return message
 
@@ -186,6 +191,7 @@ class AdminAdvancedCog(commands.Cog):
             category=category,
             color=0xEF4444,
             ephemeral=True,
+            failed=True,
         )
 
     @staticmethod
