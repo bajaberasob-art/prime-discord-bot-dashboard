@@ -180,3 +180,52 @@ def parse_taught_intent(prompt: str, *, addressed: bool, reply_id=None, aliases=
             return parse_local_intent((_ALIAS_CANONICAL[command] + " " + suffix).strip(),
                                       addressed=True, reply_id=reply_id)
     return plan
+
+
+
+def parse_named_intent(prompt: str, members, *, reply_id=None, aliases="") -> LocalIntent:
+    """Exact names only, and only when a substitution fits the command grammar.
+
+    Caller supplies a complete, current guild member cache. No fuzzy guesses,
+    no replacement in reasons, and no replacement of an explicit ID.
+    """
+    baseline = parse_taught_intent(prompt, addressed=True, reply_id=reply_id, aliases=aliases)
+    if baseline.status == "ready" or len(prompt) > 300 or "\n" in prompt or "\r" in prompt:
+        return baseline
+    if prompt.rstrip().endswith(("?", "؟")) or re.search(_TARGET, prompt):
+        return baseline
+    value = normalize(prompt)
+    if any(c in value for c in ('"', "'", '«', '»', chr(96))):
+        return baseline
+    # The reason is not a target. Keep it unchanged in each substitution.
+    prefix, sep, reason = re.split(r"(\s+(?:بسبب|السبب)\s+)", value, maxsplit=1) if re.search(r"\s+(?:بسبب|السبب)\s+", value) else (value, "", "")
+    words = prefix.split()
+    if len(words) > 12:
+        return baseline
+    candidates = {}
+    spans = {" ".join(words[i:j]) for i in range(len(words)) for j in range(i+1, min(len(words), i+4)+1)}
+    for member in members:
+        if not re.fullmatch(_ID, str(member.id)):
+            continue
+        for name in (getattr(member, "name", ""), getattr(member, "display_name", "")):
+            key = normalize(name)
+            if key in spans and len(key) >= 2:
+                candidates.setdefault(key, set()).add(str(member.id))
+    found = {}
+    for i in range(len(words)):
+        for j in range(i+1, min(len(words), i+4)+1):
+            key = " ".join(words[i:j])
+            for member_id in candidates.get(key, ()):
+                revised = " ".join(words[:i] + [f"<@{member_id}>"] + words[j:]) + sep + reason
+                # Test grammar without reply first, then explicitly compare reply.
+                plan = parse_taught_intent(revised, addressed=True, aliases=aliases)
+                if plan.command in {"timeout", "untimeout", "warn", "kick", "ban", "jail", "unjail"} and plan.status in {"ready", "clarify"}:
+                    found[(member_id, plan.command, plan.arguments)] = plan
+    if len(found) > 1:
+        return LocalIntent("clarify", question="الاسم غير فريد؛ حدد العضو بمنشن.")
+    if found:
+        (member_id, _, _), plan = next(iter(found.items()))
+        if reply_id and str(reply_id) != member_id:
+            return LocalIntent("clarify", question="الاسم والرد يشيران إلى عضوين مختلفين؛ من تقصد؟")
+        return plan
+    return baseline
