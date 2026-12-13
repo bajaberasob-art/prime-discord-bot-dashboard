@@ -700,6 +700,66 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(message.channel.sent), 1)
         self.assertEqual(message.channel.sent[0][0], "تم التنفيذ")
 
+    async def test_exact_command_and_group_leaf_win_over_legacy_synonym(self):
+        callback = AsyncMock()
+        mute = SimpleNamespace(name="mute", qualified_name="mute", callback=callback)
+        timeout = SimpleNamespace(name="timeout", qualified_name="timeout", callback=callback)
+        jail = SimpleNamespace(name="jail", qualified_name="jail jail", callback=callback)
+        group = SimpleNamespace(name="jail", qualified_name="jail", commands=[jail])
+        self.bot.tree.walk_commands = lambda: [group, jail, timeout, mute]
+        self.bot.tree.get_command = lambda name: {"mute": mute, "timeout": timeout, "jail": group}.get(name)
+        self.assertIs(self.cog._registered_command("mute"), mute)
+        self.assertIs(self.cog._registered_command("jail"), jail)
+        self.assertIs(self.cog._registered_command("jail jail"), jail)
+
+    async def test_bulk_arguments_preserve_all_members_and_duration(self):
+        command = SimpleNamespace(parameters=[
+            SimpleNamespace(name="members", type=3, required=True),
+            SimpleNamespace(name="duration", type=3, required=True),
+            SimpleNamespace(name="reason", type=3, required=False),
+        ])
+        values, error = await self.cog._parse_alias_arguments(
+            FakeMessage(""), command, "<@123> <@456> 10m إزعاج متكرر", "massmute")
+        self.assertIsNone(error)
+        self.assertEqual(values, {"members": "<@123> <@456>", "duration": "10m", "reason": "إزعاج متكرر"})
+
+    async def test_shortcut_rejects_out_of_range_and_invalid_choice(self):
+        command = SimpleNamespace(parameters=[
+            SimpleNamespace(name="count", type=4, required=True, min_value=1, max_value=7),
+            SimpleNamespace(name="level", type=3, required=True, choices=[SimpleNamespace(value="easy")]),
+        ])
+        _, error = await self.cog._parse_alias_arguments(FakeMessage(""), command, "8 easy", "practice")
+        self.assertIsNotNone(error)
+        _, error = await self.cog._parse_alias_arguments(FakeMessage(""), command, "3 invalid", "practice")
+        self.assertIsNotNone(error)
+        values, error = await self.cog._parse_alias_arguments(FakeMessage(""), command, "3 easy", "practice")
+        self.assertIsNone(error)
+        self.assertEqual(values, {"count": 3, "level": "easy"})
+
+    async def test_ban_optional_days_can_be_skipped_when_reason_is_text(self):
+        message = FakeMessage("")
+        target = SimpleNamespace(id=42)
+        message.guild.get_member = lambda ident: target if ident == 42 else None
+        command = SimpleNamespace(parameters=[
+            SimpleNamespace(name="member", type=6, required=True),
+            SimpleNamespace(name="delete_days", type=4, required=False, min_value=0, max_value=7),
+            SimpleNamespace(name="reason", type=3, required=False),
+        ])
+        values, error = await self.cog._parse_alias_arguments(message, command, "42 إزعاج متكرر", "ban")
+        self.assertIsNone(error)
+        self.assertEqual(values, {"member": target, "reason": "إزعاج متكرر"})
+
+    def test_shortcut_uses_channel_permissions_instead_of_guild_permissions(self):
+        message = FakeMessage("")
+        effective = SimpleNamespace(manage_messages=False)
+        message.channel.permissions_for = lambda member: effective
+        self.assertIs(ShortcutInteraction(message).permissions, effective)
+
+    def test_numeric_arguments_preserve_snowflake_precision(self):
+        self.assertEqual(self.cog._parse_numeric("123456789012345678", "warning_id", "integer"), 123456789012345678)
+        self.assertIsNone(self.cog._parse_numeric("10m", "delete_days", "integer"))
+        self.assertEqual(self.cog._parse_numeric("٢h", "minutes", "integer"), 120)
+
     async def test_policy_alias_does_not_confirm_callback_error(self):
         async def callback(interaction):
             await interaction.response.send_message("❌ تعذر تنفيذ العملية")
