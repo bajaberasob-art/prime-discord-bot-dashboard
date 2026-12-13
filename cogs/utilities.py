@@ -14,6 +14,7 @@ from typing import Any
 import discord
 import runtime_diagnostics
 import regex as safe_regex
+from command_response_service import CommandOutcome
 from discord import app_commands
 from discord.ext import commands
 
@@ -349,6 +350,8 @@ class ShortcutInteraction:
             )
         self._shortcut_adapter = True
         self.response_error = False
+        self.command_outcome = None
+        self._private_reply = False
         self._last_message = None
         self.response_messages: list[tuple[Any, dict[str, Any]]] = []
         self.response = ShortcutInteractionResponse(self)
@@ -357,6 +360,7 @@ class ShortcutInteraction:
     async def _deliver(self, content=None, **kwargs):
         """A text shortcut cannot send an ephemeral Discord interaction reply."""
         private = bool(kwargs.pop("ephemeral", False))
+        self._private_reply = private
         kwargs.pop("wait", None)
         kwargs.setdefault("allowed_mentions", discord.AllowedMentions.none())
         if private:
@@ -364,7 +368,8 @@ class ShortcutInteraction:
                 self._last_message = await self.user.send(content, **kwargs)
             except (discord.Forbidden, discord.HTTPException):
                 # Never expose the private content to the public channel.
-                self._last_message = await self.channel.send(
+                self._last_message = None
+                await self.channel.send(
                     "تعذر إرسال الرد الخاص. فعّل الرسائل الخاصة أو استخدم أمر السلاش.",
                     delete_after=7, allowed_mentions=discord.AllowedMentions.none(),
                 )
@@ -377,8 +382,11 @@ class ShortcutInteraction:
 
     async def edit_original_response(self, **kwargs):
         if self._last_message is None:
-            return await self._deliver(**kwargs)
+            return await self._deliver(ephemeral=self._private_reply, **kwargs)
         return await self._last_message.edit(**kwargs)
+
+    def set_command_outcome(self, outcome: CommandOutcome):
+        self.command_outcome = outcome
 
     def _record_response(self, content: Any, kwargs: dict[str, Any]) -> None:
         self.response_messages.append((content, dict(kwargs)))
@@ -1495,6 +1503,8 @@ class Utilities(commands.Cog):
                 await callback(interaction, **values)
             # The callback owns its user-facing response. Do not send a
             # second failure or success receipt after it has already replied.
+            if interaction.command_outcome is not None:
+                return interaction.command_outcome == CommandOutcome.SUCCESS
             return not interaction.response_error
         except discord.Forbidden:
             LOGGER.exception("[COMMAND_ALIAS] Discord رفض تنفيذ /%s", requested)
