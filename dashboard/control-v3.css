@@ -330,3 +330,30 @@
   .pc3-shell .pc3-workspace-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .pc3-shell .pc3-workspace-actions button { min-height:44px; }
 }
+
+
+/* Service center and management workspaces: use the active theme rather than fixed dark colors. */
+.pc3-shell #main :is(.prime-app-intro,.prime-control-heading,.prime-reputation-head) {
+ padding:clamp(16px,2.5vw,28px); border:1px solid var(--pc3-line); border-inline-start:3px solid var(--pc3-accent);
+ border-radius:var(--pc3-radius); background:linear-gradient(120deg,var(--pc3-wash),var(--pc3-surface));
+}
+.pc3-shell #main :is(.prime-app-panel,.prime-app-card,.prime-app-metric,.prime-control-card,.prime-control-list,.prime-control-staff,.prime-control-templates,.prime-reputation-form) {
+ background:var(--pc3-surface);border-color:var(--pc3-line);border-radius:var(--pc3-radius);min-width:0;
+}
+.pc3-shell #main :is(.prime-app-metrics,.prime-control-grid) { grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:12px; }
+.pc3-shell #main :is(.prime-app-metric,.prime-control-card) {border-block-start:2px solid var(--pc3-accent);}
+.pc3-shell #main :is(.prime-app-panel-head,.prime-app-card-head) {flex-wrap:wrap;gap:10px;}
+.pc3-shell #main .prime-app-panel-head {padding-block-end:12px;border-block-end:1px solid var(--pc3-line);}
+.pc3-shell #main :is(.prime-app-actions,.prime-app-toolbar,.prime-control-staff-row,.prime-control-template-row) {flex-wrap:wrap;min-width:0;}
+.pc3-shell #main :is(.prime-app-answer,.prime-control-row,.prime-control-staff-row,.prime-control-template-row) {overflow-wrap:anywhere;line-height:1.65;}
+.pc3-shell #main :is(.prime-app-empty,.prime-control-empty,.prime-control-loading) {padding:16px;border:1px dashed var(--pc3-line);border-radius:12px;}
+.pc3-shell #main :is(.prime-app-button,.prime-control-refresh,.prime-reputation-refresh):focus-visible {outline:2px solid var(--pc3-accent);outline-offset:2px;}
+.pc3-shell #main .prime-app-page-nav {border-color:var(--pc3-line);background:var(--pc3-surface);}
+.pc3-shell #main .prime-app-page-nav .prime-app-button[aria-pressed="true"] {background:var(--pc3-wash);color:var(--pc3-ink);border-color:var(--pc3-accent);}
+.pc3-shell #main .prime-app-editor-section > summary {background:var(--pc3-wash);}
+.pc3-detail-dialog .pc3-compare-row > div {display:grid;gap:4px;padding-block:7px;border-block-start:1px solid var(--line,#293140);}
+@media(max-width:720px){
+ .pc3-shell #main :is(.prime-app-workspace,.prime-control-activity,.prime-reputation) {grid-template-columns:minmax(0,1fr);}
+ .pc3-shell #main :is(.prime-app-button,.prime-control-refresh,.prime-reputation-refresh) {min-height:44px;}
+}
+@media(prefers-reduced-motion:reduce){.pc3-shell #main .prime-app-button{transition:none;transform:none;}}
