@@ -248,7 +248,7 @@ class AdminAdvancedCog(commands.Cog):
             fields=[("🎭 الرتبة", f"{role.mention} (`{role.id}`)", True), *list(fields)],
         )
 
-    @app_commands.command(name="setnick", description="تغيير لقب عضو")
+    @app_commands.command(name="setnick", description="تعديل اسم عضو")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_nicknames=True)
     async def setnick(
@@ -381,7 +381,7 @@ class AdminAdvancedCog(commands.Cog):
             return await self._error(interaction, "take_role", "تعذر سحب الرتبة.", category="log_roles")
         return await self._role_result(interaction, "take_role", "↩️ سحب رتبة", f"تم سحب {role.mention} من {member.mention}.", role, color=0xF59E0B, fields=self._member_fields(member))
 
-    @app_commands.command(name="strip_roles", description="سلب رتب عضو القابلة للإزالة")
+    @app_commands.command(name="strip_roles", description="سحب رتب عضو")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def strip_roles(self, interaction: discord.Interaction, member: discord.Member):
@@ -417,7 +417,7 @@ class AdminAdvancedCog(commands.Cog):
             return await self._error(interaction, "role_color", "تعذر تغيير لون الرتبة.", category="log_roles")
         return await self._role_result(interaction, "role_color", "🎨 لون الرتبة", f"تم تغيير لون {role.mention} إلى `#{value.upper()}`.", role)
 
-    @app_commands.command(name="dossier", description="عرض ملف العضو الإداري")
+    @app_commands.command(name="dossier", description="ملف العضو الإداري")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(kick_members=True)
     async def dossier(self, interaction: discord.Interaction, member: discord.Member):
@@ -461,7 +461,7 @@ class AdminAdvancedCog(commands.Cog):
             fields=[("👤 العضو", member.mention, True), ("التحذيرات", str(len(warning_lines)), True), ("الملاحظات", str(len(notes)), True)],
         )
 
-    @app_commands.command(name="note", description="إضافة ملاحظة إدارية سرية")
+    @app_commands.command(name="note", description="إضافة ملاحظة سرية")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def note(self, interaction: discord.Interaction, member: discord.Member, text: str):
@@ -476,7 +476,7 @@ class AdminAdvancedCog(commands.Cog):
             fields=self._member_fields(member),
         )
 
-    @app_commands.command(name="notes", description="عرض الملاحظات السرية لعضو")
+    @app_commands.command(name="notes", description="عرض الملاحظات السرية")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def notes(self, interaction: discord.Interaction, member: discord.Member):
@@ -564,7 +564,7 @@ class AdminAdvancedCog(commands.Cog):
                 await asyncio.sleep(0.35)
         return success, failed
 
-    @app_commands.command(name="roleall", description="منح رتبة لجميع الأعضاء القابلين للإدارة")
+    @app_commands.command(name="roleall", description="منح رتبة للجميع")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def roleall(self, interaction: discord.Interaction, role: discord.Role):
@@ -572,7 +572,7 @@ class AdminAdvancedCog(commands.Cog):
         success, failed = await self._bulk_role_change(interaction, "roleall", role, add=True, members=interaction.guild.members)
         return await self._role_result(interaction, "roleall", "🎭 رتبة للكل", f"تم منح الرتبة لـ **{success}** عضواً وفشل **{failed}**.", role)
 
-    @app_commands.command(name="removeroleall", description="سحب رتبة من جميع الأعضاء")
+    @app_commands.command(name="removeroleall", description="سحب رتبة من الجميع")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def removeroleall(self, interaction: discord.Interaction, role: discord.Role):
@@ -580,7 +580,7 @@ class AdminAdvancedCog(commands.Cog):
         success, failed = await self._bulk_role_change(interaction, "removeroleall", role, add=False, members=interaction.guild.members)
         return await self._role_result(interaction, "removeroleall", "↩️ سحب رتبة الكل", f"تم سحب الرتبة من **{success}** عضواً وفشل **{failed}**.", role, color=0xF59E0B)
 
-    @app_commands.command(name="massrole", description="تطبيق رتبة على مجموعة أعضاء")
+    @app_commands.command(name="massrole", description="تعديل رتب مجموعة")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     @app_commands.choices(
@@ -660,7 +660,7 @@ class AdminAdvancedCog(commands.Cog):
             return await self._error(interaction, "role_icon", "تعذر تغيير أيقونة الرتبة؛ قد لا تكون الميزة متاحة لهذا السيرفر.", category="log_roles")
         return await self._role_result(interaction, "role_icon", "🖼️ أيقونة الرتبة", f"تم تحديث أيقونة {role.mention}.", role)
 
-    @app_commands.command(name="sync_perms", description="مزامنة صلاحيات القناة مع الفئة")
+    @app_commands.command(name="sync_perms", description="مزامنة صلاحيات القناة")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def sync_perms(self, interaction: discord.Interaction):
@@ -714,7 +714,7 @@ class AdminAdvancedCog(commands.Cog):
         )
         return await self._respond(interaction, "member_stats", "📊 إحصائيات الأعضاء", description, category="log_member", color=0x3B82F6)
 
-    @app_commands.command(name="reset_nicks", description="إعادة الأسماء الأصلية للأعضاء")
+    @app_commands.command(name="reset_nicks", description="استعادة الأسماء الأصلية")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_nicknames=True)
     async def reset_nicks(self, interaction: discord.Interaction):
@@ -732,7 +732,7 @@ class AdminAdvancedCog(commands.Cog):
                 await asyncio.sleep(0.35)
         return await self._respond(interaction, "reset_nicks", "♻️ إعادة ضبط الأسماء", f"تمت إعادة **{success}** أسماء وفشل **{failed}**.", category="log_member", color=0x22C55E)
 
-    @app_commands.command(name="announce", description="إرسال إعلان رسمي")
+    @app_commands.command(name="announce", description="نشر إعلان")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def announce(
