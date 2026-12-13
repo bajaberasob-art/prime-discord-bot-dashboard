@@ -469,11 +469,15 @@ class P1Router:
         )
         from prime_p1_services import service_intent, entry_command
         entry = entry_command(prompt) if explicit_p1 else None
-        if entry:
+        from prime_p1_preferences import parse_preference
+        preference = parse_preference(prompt) if explicit_p1 else None
+        if preference:
+            plan = LocalIntent("preference")
+        elif entry:
             plan = LocalIntent("entry")
         elif service_intent(prompt) and explicit_p1:
             plan = LocalIntent("unmatched")
-        if local_question and plan.status not in {"ready", "composite", "reminder", "entry"} and not is_followup:
+        if local_question and plan.status not in {"ready", "composite", "reminder", "entry", "preference"} and not is_followup:
             plan = LocalIntent("unmatched")
         if plan.status == "unmatched" and not explicit_p1 and not local_question:
             return False
@@ -491,6 +495,11 @@ class P1Router:
             return True
         if getattr(message, "attachments", None) or getattr(message, "stickers", None):
             await self.reply(message, "أرسل الطلب النصي دون مرفقات.")
+            return True
+        if preference:
+            self.sessions.pop(key)
+            from prime_p1_preferences import handle
+            await handle(self, message, preference, local_settings or {})
             return True
         if entry:
             self.sessions.pop(key)
@@ -606,6 +615,11 @@ class P1Router:
             if answer:
                 try:
                     # Always private: other members may not have source access.
+                    if natural.get("local_preferences", False):
+                        from prime_p1_preferences import get
+                        style = await get(message.guild.id, actor.id)
+                        if style:
+                            natural = {**natural, "local_format": style}
                     await send_knowledge(actor, answer, natural)
                 except discord.HTTPException:
                     await self.reply(message, "ما قدرت أرسل الإجابة بشكل خاص. فعّل الرسائل الخاصة وحاول مجدداً.")
