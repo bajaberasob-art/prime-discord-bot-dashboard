@@ -11,6 +11,23 @@ from typing import Any
 import discord
 
 
+# Only short action receipts use the compact factory default. Data views,
+# game boards, forms, images and interactive responses retain their layouts.
+COMPACT_ACTIONS = frozenset("""
+kick ban unban tempban softban massban masskick massmute unbanall clearbans
+mute unmute vmute vunmute vkick deafen undeafen vban vunban vmove moveall
+disconnectall vlock vunlock timeout untimeout clear_user cleanup nuke lock
+unlock lockall unlockall hide show hideall showall emergency thread_lock
+thread_unlock clean_commands clean_bots delete_after delete_before block_write
+unblock_write hide_member show_member open_chat_member remove_chat_member jail
+solo_jail unjail setnick summon delwarn clearwarns give_role take_role strip_roles
+role_color note delnote reset_points roleall removeroleall massrole temprole
+role_icon sync_perms reset_nicks announce steal_emoji steal_sticker remind
+create_channel delete_channel rename_channel move_channel set_topic clone_channel
+create_voice delete_voice rename_voice move_voice undo_action
+""".split())
+
+
 class CommandOutcome(str, Enum):
     SUCCESS = "success"
     FAILURE = "failure"
@@ -38,22 +55,35 @@ def render_command_template(template: str, values: dict[str, Any], fallback: str
 
 
 def response_presentation(policy, title, description, *, values=None, failed=False,
-                          ephemeral=False, fields=(), has_media=False):
+                          ephemeral=False, fields=(), has_media=False, command_key=None):
     """Return a safe presentation plan; never let a success template hide an error."""
     if failed:
-        return {"title": title, "description": description, "compact": False,
+        return {"title": title, "description": description, "compact": not fields and not has_media and len(description) <= 1995,
+                "content": ("⚠️ " + description)[:2000],
                 "ephemeral": True, "auto_delete_seconds": 0}
     data = {"text": description, "title": title, **(values or {})}
     rendered = render_command_template(str(policy.get("response_template") or ""), data, description)
     style = str(policy.get("response_style") or "default").lower()
     # Data-rich replies need their fields/media even when compact mode is selected.
-    compact = style == "compact" and not fields and not has_media
+    leaf = str(command_key or "").strip().lower().split(" ")[-1]
+    action_default = style == "default" and leaf in COMPACT_ACTIONS
+    # For factory action receipts, keep the reason and other details in text.
+    # Explicit compact mode for data views still preserves rich fields.
+    lines = [rendered]
+    if action_default:
+        lines.extend(f"{name}: {value}" for name, value, _ in fields)
+    content = "\\n".join(lines)
+    if action_default and not content.startswith(("✅", "🔒", "🔓", "🔇", "🔊", "⚠️", "❌")):
+        content = "✓ " + content
+    compact = not has_media and len(content) <= 2000 and (
+        action_default or (style == "compact" and not fields)
+    )
     private = bool(ephemeral or style == "silent")
     try:
         delay = min(300, max(0, int(policy.get("auto_delete_seconds") or 0)))
     except (ValueError, TypeError):
         delay = 0
-    return {"title": title, "description": rendered, "compact": compact,
+    return {"title": title, "description": rendered, "compact": compact, "content": content,
             "ephemeral": private, "auto_delete_seconds": 0 if private else delay}
 
 
