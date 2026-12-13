@@ -504,7 +504,7 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
             message.reply.assert_not_awaited()
             channel.send.assert_not_awaited()
 
-    async def test_wake_word_triggers_bilingual_chat_without_a_mention(self):
+    async def test_wake_word_routes_bilingual_chat_to_p1_without_a_mention(self):
         bot_id = 100000000000000042
         guild = SimpleNamespace(
             id=100000000000000001,
@@ -568,13 +568,15 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
                 "cogs.ai_tools.prime_ai_service.generate_response",
                 new=AsyncMock(return_value="مستواك 3"),
             ) as generate,
+            patch("prime_p1_router.P1Router.handle", new=AsyncMock(return_value=True)) as local,
         ):
             await cog.on_message(message)
 
-        generate.assert_awaited_once()
-        self.assertEqual(generate.await_args.args[4], "كم مستواي؟")
-        self.assertEqual(generate.await_args.kwargs["conversation"], [])
-        message.reply.assert_awaited_once()
+        local.assert_awaited_once()
+        self.assertEqual(local.await_args.args[1], "كم مستواي؟")
+        self.assertTrue(local.await_args.kwargs["explicit_p1"])
+        self.assertTrue(local.await_args.kwargs["addressed"])
+        generate.assert_not_awaited()
 
     async def test_unaddressed_messages_stay_silent_even_with_stale_automatic_flag(self):
         bot_id = 100000000000000042
