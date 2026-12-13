@@ -96,3 +96,76 @@
   .pc3-shell .pc3-chevron, .pc3-shell .pc3-tool-button, .pc3-shell .pc3-quick-card, .pc3-shell .workspace-nav .nav-item { transition: none !important; }
   .pc3-shell .pc3-quick-card:hover { transform: none; }
 }
+
+/* Phase 2: restrained common surface system and focused workspaces. */
+.pc3-shell { --pc3-card-padding: clamp(14px, 2vw, 22px); --pc3-section-gap: 16px; }
+.pc3-shell #main > section { min-width: 0; }
+.pc3-shell #main .card { border-radius: var(--pc3-radius); min-width: 0; }
+.pc3-shell #main .card-head { gap: 10px; align-items: center; }
+.pc3-shell #main .card-head h2 { font-size: clamp(15px, 1.3vw, 18px); line-height: 1.55; overflow-wrap: anywhere; }
+.pc3-shell #main .card-head small { color: var(--pc3-muted); font-size: 11px; }
+.pc3-shell #main :is(.section-intro,.studio-hero) { border-radius: var(--pc3-radius); min-width: 0; }
+.pc3-shell #main .section-intro :is(h1,h2), .pc3-shell #main .studio-hero h2 { font-size: clamp(21px,2.5vw,30px); letter-spacing: normal; line-height: 1.45; }
+.pc3-shell #main .section-intro p, .pc3-shell #main .studio-hero p { max-width: 72ch; line-height: 1.8; }
+.pc3-shell .pc3-section-workspace, .pc3-shell .pc3-section-panels { display: grid; gap: var(--pc3-section-gap); min-width: 0; }
+.pc3-shell .pc3-section-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; border: 1px solid var(--pc3-line); background: var(--pc3-surface); border-radius: var(--pc3-radius); }
+.pc3-shell .pc3-section-tab { position: relative; flex: 1 1 auto; border: 1px solid transparent; border-radius: 9px; min-height: 44px; padding: 9px 14px; font: inherit; font-size: 13px; font-weight: 650; color: var(--pc3-muted); background: transparent; cursor: pointer; }
+.pc3-shell .pc3-section-tab:hover, .pc3-shell .pc3-section-tab.active { background: var(--pc3-wash); color: var(--pc3-ink); border-color: var(--pc3-line); }
+.pc3-shell .pc3-section-tab.pc3-has-errors::after { content: "!"; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-inline-start: 6px; color: var(--red, #d34b5e); border: 1px solid currentColor; border-radius: 50%; font-size: 11px; }
+.pc3-shell .pc3-section-panel { min-width: 0; }
+.pc3-shell .pc3-section-panel[hidden], .pc3-shell .analytics-route-card[hidden] { display: none !important; }
+.pc3-shell .pc3-filter-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; margin-block: 14px; background: var(--pc3-surface); border: 1px solid var(--pc3-line); border-radius: var(--pc3-radius); }
+.pc3-shell .pc3-log-search { flex: 2 1 200px; min-width: 0; }
+.pc3-shell .pc3-log-filter { flex: 1 1 140px; min-width: 0; }
+.pc3-shell .pc3-filter-count { color: var(--pc3-muted); font-size: 12px; }
+.pc3-shell .pc3-filter-toolbar :is(input,select) { min-height: 42px; border-radius: 9px; }
+.pc3-shell.pc3-compact { --pc3-card-padding: 12px; --pc3-section-gap: 9px; }
+.pc3-shell.pc3-compact .pc3-workspace-toolbar { margin-block-end: 8px; padding-block: 6px; }
+.pc3-shell.pc3-compact .workspace-nav .nav-item { min-height: 40px; padding-block: 5px; }
+.pc3-shell.pc3-compact .workspace-nav .nav-copy small { display: none; }
+.pc3-shell.pc3-compact .pc3-quick-card { min-height: 58px; padding: 9px; }
+.pc3-shell.pc3-compact .pc3-quick-access { margin-block: 10px; }
+.pc3-shell.pc3-compact #main .card-head { padding-block: 9px; }
+.pc3-shell.pc3-compact .pc3-section-tabs { padding: 4px; }
+.pc3-shell.pc3-compact .pc3-section-tab { min-height: 38px; padding-block: 5px; }
+/* Native dialogs provide a real modal focus boundary. They are attached to
+   body, not the application root, so inherit theme variables directly. */
+.pc3-notice-dialog, .pc3-palette-dialog.command-palette-back {
+  box-sizing: border-box; position: fixed; inset: 0; margin: auto;
+  width: min(92vw, 540px); max-width: calc(100vw - 24px);
+  height: auto; max-height: min(86dvh, 700px);
+  border: 1px solid var(--line, #293140); border-radius: 16px;
+  color: var(--text, #ecf0f8); background: var(--surface, #111722);
+  padding: 16px; overflow: auto; overscroll-behavior: contain;
+  box-shadow: 0 18px 65px rgba(0,0,0,.35);
+}
+.pc3-notice-dialog:not([open]), .pc3-palette-dialog:not([open]) { display: none !important; }
+.pc3-notice-dialog::backdrop, .pc3-palette-dialog::backdrop { background: rgba(0,0,0,.65); }
+.pc3-palette-dialog.command-palette-back[open] { display: block; }
+.pc3-palette-dialog .command-palette { width: 100%; max-width: 100%; margin: 0; background: transparent; border: 0; padding: 0; box-shadow: none; }
+.pc3-palette-dialog .command-palette-input { width: 100%; margin-block: 10px; min-height: 46px; }
+.pc3-palette-dialog .command-palette-list { max-height: 52dvh; overflow-y: auto; }
+.pc3-palette-dialog .command-palette-item { min-height: 48px; text-align: start; }
+.pc3-notice-head, .pc3-palette-dialog .command-palette-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pc3-notice-head h2 { font-size: 18px; margin: 0; }
+.pc3-notice-hint, .pc3-notice-empty, .pc3-search-empty { font-size: 12px; color: var(--muted, #8f9bb0); line-height: 1.7; }
+.pc3-notice-list { display: grid; gap: 7px; padding-block: 10px; }
+.pc3-notice-item { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--line, #293140); border-radius: 10px; min-width: 0; }
+.pc3-notice-item > div { min-width: 0; }
+.pc3-notice-item strong, .pc3-notice-item small { display: block; line-height: 1.6; overflow-wrap: anywhere; }
+.pc3-notice-item strong { font-size: 13px; font-weight: 650; }
+.pc3-notice-item small { color: var(--muted, #8f9bb0); font-size: 11px; }
+.pc3-notice-dot { flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--blue, #7289ed); margin-top: 7px; }
+.pc3-notice-item[data-tone="success"] .pc3-notice-dot { background: var(--green, #35b88b); }
+.pc3-notice-item[data-tone="error"] .pc3-notice-dot { background: var(--red, #d34b5e); }
+.pc3-notice-item[data-tone="warn"] .pc3-notice-dot { background: var(--amber, #dfad55); }
+.pc3-notice-dialog .pc3-tool-button, .pc3-palette-dialog .pc3-tool-button { min-height: 40px; padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line, #293140); color: var(--text, #ecf0f8); background: var(--surface, #111722); cursor: pointer; }
+@media (max-width: 720px) {
+  .pc3-shell .pc3-workspace-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .pc3-shell .pc3-workspace-actions button { min-width: 0; white-space: normal; }
+  .pc3-shell .pc3-section-tab { flex: 1 1 calc(50% - 6px); }
+  .pc3-shell .pc3-filter-toolbar :is(input,select) { flex: 1 1 100%; }
+  .pc3-notice-dialog, .pc3-palette-dialog.command-palette-back { padding: 12px; max-height: 80dvh; }
+  /* Keep touch targets even in compact mode. */
+  .pc3-shell.pc3-compact .pc3-section-tab, .pc3-shell.pc3-compact .workspace-nav .nav-item { min-height: 44px; }
+}
