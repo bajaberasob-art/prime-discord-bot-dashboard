@@ -6332,14 +6332,34 @@ async def get_guild_settings(guild_id: int) -> Dict[str, Any]:
     return {**snapshot, "settings": dict(snapshot["settings"])}
 
 
+async def _ensure_dashboard_history(db):
+    await db.execute("""CREATE TABLE IF NOT EXISTS dashboard_settings_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id INTEGER NOT NULL,
+        actor_id INTEGER NOT NULL, revision INTEGER NOT NULL, created_at TEXT NOT NULL,
+        before_json TEXT NOT NULL, after_json TEXT NOT NULL
+    )""")
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_dashboard_history_guild ON dashboard_settings_history(guild_id, id DESC)")
+
+
+async def list_dashboard_settings_history(guild_id: int):
+    async with connect(aiosqlite.Row) as db:
+        await _ensure_dashboard_history(db)
+        await db.commit()
+        async with db.execute("SELECT * FROM dashboard_settings_history WHERE guild_id = ? ORDER BY id DESC LIMIT 100", (int(guild_id),)) as cur:
+            rows = await cur.fetchall()
+    return [{"id": r["id"], "actor_id": str(r["actor_id"]), "revision": r["revision"], "created_at": r["created_at"],
+             "before": json.loads(r["before_json"]), "after": json.loads(r["after_json"])} for r in rows]
+
+
 async def update_guild_settings(
-    guild_id: int, expected_revision: Optional[int] = None, **kwargs: Any
+    guild_id: int, expected_revision: Optional[int] = None, *, audit_actor: Optional[int] = None, **kwargs: Any
 ) -> Dict[str, Any]:
     """تحديث الحقول المُمرّرة فقط ذرياً مع رفع updated_at والإصدار؛ يرفع SettingsConflict عند التعارض."""
     guild_id = int(guild_id)
     changes = {key: validate_setting(key, value) for key, value in kwargs.items()}
     if not changes:
         return await get_guild_settings(guild_id)
+    audit_keys = tuple(changes)
     # مزامنة الأعمدة القديمة مع الجديدة للحفاظ على التوافق
     for new_col, legacy in LEGACY_ALIASES.items():
         if new_col in changes:
@@ -6382,6 +6402,11 @@ async def update_guild_settings(
         async with lock:
             async with connect(aiosqlite.Row) as db:
                 try:
+                    if audit_actor is not None:
+                        await db.execute("BEGIN IMMEDIATE")
+                        await _ensure_dashboard_history(db)
+                        async with db.execute("SELECT * FROM guild_settings WHERE guild_id = ?", (guild_id,)) as cur:
+                            before = _row_to_settings(guild_id, await cur.fetchone())
                     cur = await db.execute(sql, params)
                     changed = cur.rowcount
                     await cur.close()
@@ -6396,6 +6421,16 @@ async def update_guild_settings(
                         "SELECT * FROM guild_settings WHERE guild_id = ?", (guild_id,)
                     ) as cur:
                         row = await cur.fetchone()
+                    if audit_actor is not None:
+                        after = _row_to_settings(guild_id, row)
+                        old = {k: before["settings"][k] for k in audit_keys if before["settings"][k] != after["settings"][k]}
+                        new = {k: after["settings"][k] for k in old}
+                        if old:
+                            await db.execute(
+                                "INSERT INTO dashboard_settings_history (guild_id, actor_id, revision, created_at, before_json, after_json) VALUES (?, ?, ?, ?, ?, ?)",
+                                (guild_id, int(audit_actor), after["revision"], now, json.dumps(old, ensure_ascii=False), json.dumps(new, ensure_ascii=False)),
+                            )
+                            await db.execute("DELETE FROM dashboard_settings_history WHERE guild_id = ? AND id NOT IN (SELECT id FROM dashboard_settings_history WHERE guild_id = ? ORDER BY id DESC LIMIT 100)", (guild_id, guild_id))
                     await db.commit()
                 except BaseException:
                     # فشل أو إلغاء: لا ننشر بيانات غير ملتزمة
