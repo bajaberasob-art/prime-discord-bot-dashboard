@@ -169,3 +169,9 @@
   /* Keep touch targets even in compact mode. */
   .pc3-shell.pc3-compact .pc3-section-tab, .pc3-shell.pc3-compact .workspace-nav .nav-item { min-height: 44px; }
 }
+
+@media (min-width: 721px) {
+  .pc3-shell .workspace-nav { min-height: 0; max-height: calc(100dvh - 116px); overflow: hidden; }
+  .pc3-shell .workspace-nav .nav-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .pc3-shell .workspace-nav-foot { flex: 0 0 auto; }
+}
