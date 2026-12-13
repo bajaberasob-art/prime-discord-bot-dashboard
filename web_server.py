@@ -47,6 +47,7 @@ from database import (
     get_role_multipliers,
     get_scrims,
     get_guild_settings,
+    list_dashboard_settings_history,
     get_command_policies,
     get_self_role_panels,
     delete_shortcut,
@@ -1024,7 +1025,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v76";
+    return """const CACHE = "prime-dashboard-shell-v85";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
@@ -1048,7 +1049,8 @@ const STATIC = [
   "./static/ai-control.js?v=prime-ai-free-provider-1",
   "./static/ai-magic-island.js?v=prime-ai-usage-1",
   "./static/arcade-workspace.css?v=eclipse-1",
-  "./static/app.js?v=prime-command-center-2",
+  "./static/control-v3.css?v=control-v3-7",
+  "./static/app.js?v=control-v3-8",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -5593,6 +5595,7 @@ async def api_post_onboarding(req):
         snapshot = await update_guild_settings(
             guild.id,
             expected_revision=revision,
+            audit_actor=int(session["id"]),
             **clean,
         ) if clean else await get_guild_settings(guild.id)
     except SettingsConflict as conflict:
@@ -6842,12 +6845,51 @@ async def api_post_settings(req):
     if not clean:
         return web.json_response({"ok": True, **public_settings(await get_guild_settings(guild.id))})
     try:
-        snapshot = await update_guild_settings(guild.id, expected_revision=body["revision"], **clean)
+        snapshot = await update_guild_settings(guild.id, expected_revision=body["revision"], audit_actor=int(session["id"]), **clean)
     except SettingsConflict as conflict:
         return json_error(409, "conflict", **public_settings(conflict.current))
     result = public_settings(snapshot)
     broadcast(guild.id, {"type": "settings", "by": str(session["id"]), **result})
     logger.info("Settings updated for guild %s by user %s: %s", guild.id, session["id"], sorted(clean))
+    return web.json_response({"ok": True, **result})
+
+
+@routes.get('/api/guild/{guild_id}/settings/history')
+async def api_dashboard_settings_history(req):
+    _, guild = await authorize(req)
+    rows = await list_dashboard_settings_history(guild.id)
+    for row in rows:
+        for name in ("before", "after"):
+            row[name] = {k: str(v) if SETTINGS_SCHEMA.get(k, (None, None, None))[2] == "id" and v is not None else v for k, v in row[name].items() if k in SETTINGS_SCHEMA}
+    return web.json_response({"history": rows}, headers={"Cache-Control": "no-store, private"})
+
+
+@routes.post('/api/guild/{guild_id}/settings/history/undo')
+async def api_dashboard_settings_undo(req):
+    session, guild = await authorize(req, write=True)
+    try:
+        body = await read_json_body(req)
+    except (ValueError, UnicodeDecodeError):
+        return json_error(400, "invalid_json")
+    if not isinstance(body, dict) or type(body.get("id")) is not int or type(body.get("revision")) is not int:
+        return json_error(400, "validation")
+    rows = await list_dashboard_settings_history(guild.id)
+    current = await get_guild_settings(guild.id)
+    # Only revert the latest change, and never overwrite newer edits.
+    if not rows or rows[0]["id"] != body["id"] or rows[0]["revision"] != current["revision"] or body["revision"] != current["revision"]:
+        return json_error(409, "conflict", **public_settings(current))
+    row = rows[0]
+    if any(current["settings"].get(k) != v for k, v in row["after"].items()):
+        return json_error(409, "conflict", **public_settings(current))
+    clean, errors = await validate_changes(guild, row["before"])
+    if errors:
+        return json_error(400, "validation", fields=errors)
+    try:
+        snapshot = await update_guild_settings(guild.id, expected_revision=body["revision"], audit_actor=int(session["id"]), **clean)
+    except SettingsConflict as conflict:
+        return json_error(409, "conflict", **public_settings(conflict.current))
+    result = public_settings(snapshot)
+    broadcast(guild.id, {"type": "settings", "by": str(session["id"]), **result})
     return web.json_response({"ok": True, **result})
 
 
@@ -7066,6 +7108,7 @@ async def static_asset(req):
         "app.css": "text/css",
         "ai-control.css": "text/css",
         "visual-refresh.css": "text/css",
+        "control-v3.css": "text/css",
         "leveling-card-assets.css": "text/css",
         "ai-control.js": "application/javascript",
         "ai-magic-island.js": "application/javascript",

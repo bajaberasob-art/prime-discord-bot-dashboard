@@ -8,6 +8,7 @@ from cogs.community import (
     TicketControlView,
     TicketPanelView,
     normalize_ticket_categories,
+    restore_ticket_panel_views,
 )
 
 
@@ -70,6 +71,37 @@ class CommunityTicketTests(unittest.IsolatedAsyncioTestCase):
                 "ticket:delete",
             },
         )
+
+    async def test_published_ticket_views_restore_before_discord_cache_is_ready(self):
+        await database.save_ticket_panel(
+            700, 300, 801, [{"key": "support", "label": "Support"}],
+            mode="dropdown",
+        )
+        await database.save_ticket_panel(
+            700, 301, 802, [{"key": "billing", "label": "Billing"}],
+            mode="buttons",
+        )
+        await database.save_ticket_dropdown_config(
+            700, 302, 803, "Support", "Help", "#5865F2", "",
+        )
+        await database.replace_ticket_dropdown_categories(
+            700, [{"label": "General support"}],
+        )
+        # setup_hook runs before guild/channel cache population.
+        bot = FakeBot()
+        bot.get_channel = lambda _id: None
+        bot.guilds = []
+        await restore_ticket_panel_views(bot)
+        registered = {}
+        for view, kwargs in bot.views:
+            self.assertTrue(view.is_persistent())
+            registered.setdefault(kwargs["message_id"], set()).update(
+                item.custom_id for item in view.children
+            )
+        self.assertIn("ticket:select:700", registered[801])
+        self.assertIn("ticket:category:billing", registered[802])
+        from cogs.community import PersistentDropdownTicketView
+        self.assertIn(PersistentDropdownTicketView.CUSTOM_ID, registered[803])
 
     async def test_custom_guild_emoji_token_survives_normalization(self):
         token = "<:support_badge:400000000000000001>"

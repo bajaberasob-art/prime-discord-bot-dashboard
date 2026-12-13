@@ -1,0 +1,380 @@
+/* PRIME CONTROL 3.0 — shared, theme-aware dashboard shell.
+   Scope to the authenticated workspace; public store and leaderboard stay independent. */
+.pc3-shell {
+  --pc3-radius: 14px;
+  --pc3-line: var(--line, rgba(130,145,170,.22));
+  --pc3-surface: var(--surface, #111722);
+  --pc3-muted: var(--muted, #8f9bb0);
+  --pc3-ink: var(--text, #ecf0f8);
+  --pc3-accent: var(--blue, #7289ed);
+  --pc3-wash: color-mix(in srgb, var(--pc3-accent) 9%, var(--pc3-surface));
+}
+.pc3-shell .pc3-nav-group { min-width: 0; margin: 0; border: 0; }
+.pc3-shell .pc3-nav-group summary {
+  list-style: none; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 11px 10px 8px; cursor: pointer; border-radius: 9px;
+  color: var(--pc3-muted); font-weight: 750; font-size: 12px;
+  line-height: 1.55; text-align: start;
+}
+.pc3-shell .pc3-nav-group summary::-webkit-details-marker { display: none; }
+.pc3-shell .pc3-nav-group summary:hover { color: var(--pc3-ink); background: var(--pc3-wash); }
+.pc3-shell .pc3-chevron { transition: transform 180ms ease; font-size: 15px; }
+.pc3-shell .pc3-nav-group[open] .pc3-chevron { transform: rotate(180deg); }
+.pc3-shell .pc3-nav-group-items, .pc3-shell .pc3-favorites-list { display: grid; gap: 3px; min-width: 0; }
+.pc3-shell .pc3-favorites { padding: 2px 0 10px; border-bottom: 1px solid var(--pc3-line); margin-bottom: 4px; }
+.pc3-shell .pc3-favorites h3 { margin: 0; padding: 8px 10px; font-size: 12px; font-weight: 750; color: var(--pc3-muted); }
+.pc3-shell .pc3-favorites-empty { display: block; padding: 6px 10px; font-size: 11px; color: var(--pc3-muted); }
+.pc3-shell .workspace-nav .nav-item, .pc3-shell .mobile-more-menu .nav-item {
+  min-width: 0; width: 100%; min-height: 48px; border-radius: 10px;
+  padding: 8px 10px; text-align: start; transition: background 160ms ease, border-color 160ms ease;
+}
+.pc3-shell .workspace-nav .nav-item .nav-copy, .pc3-shell .mobile-more-menu .nav-item .nav-copy { min-width: 0; }
+.pc3-shell .workspace-nav .nav-item .nav-copy b, .pc3-shell .mobile-more-menu .nav-item .nav-copy b { font-size: 13px; line-height: 1.5; white-space: normal; }
+.pc3-shell .workspace-nav .nav-item .nav-copy small, .pc3-shell .mobile-more-menu .nav-item .nav-copy small { font-size: 10px; color: var(--pc3-muted); line-height: 1.4; }
+.pc3-shell .workspace-nav .nav-item.active, .pc3-shell .mobile-more-menu .nav-item.active {
+  color: var(--pc3-ink); background: var(--pc3-wash); border-color: color-mix(in srgb, var(--pc3-accent) 30%, var(--pc3-line)); box-shadow: inset -3px 0 0 var(--pc3-accent);
+}
+.pc3-shell .pc3-workspace-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin-block: 0 14px; padding: 10px 13px; min-width: 0;
+  background: var(--pc3-surface); border: 1px solid var(--pc3-line); border-radius: var(--pc3-radius);
+}
+.pc3-shell .pc3-breadcrumb, .pc3-shell .pc3-workspace-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
+.pc3-shell .pc3-breadcrumb { font-size: 12px; color: var(--pc3-muted); line-height: 1.6; }
+.pc3-shell .pc3-breadcrumb strong { color: var(--pc3-ink); font-weight: 700; }
+.pc3-shell .pc3-breadcrumb button { background: transparent; border: 0; color: var(--pc3-muted); padding: 0; cursor: pointer; font: inherit; }
+.pc3-shell .pc3-breadcrumb button:hover { color: var(--pc3-accent); }
+.pc3-shell .pc3-tool-button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 36px;
+  padding: 7px 12px; border: 1px solid var(--pc3-line); border-radius: 9px;
+  color: var(--pc3-ink); background: var(--pc3-surface); cursor: pointer; font-size: 12px;
+  font-weight: 650; white-space: nowrap; transition: background 160ms ease, border-color 160ms ease;
+}
+.pc3-shell .pc3-tool-button:hover, .pc3-shell .pc3-tool-button[aria-pressed="true"] { background: var(--pc3-wash); border-color: var(--pc3-accent); }
+.pc3-shell .pc3-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.pc3-shell .pc3-section-heading h2 { margin: 0; font-size: 17px; color: var(--pc3-ink); }
+.pc3-shell .pc3-section-heading p { margin: 3px 0 0; font-size: 12px; color: var(--pc3-muted); }
+.pc3-shell .pc3-quick-access { min-width: 0; margin-block: 16px; }
+.pc3-shell .pc3-quick-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 190px),1fr)); gap: 10px; }
+.pc3-shell .pc3-quick-card {
+  display: flex; align-items: center; gap: 12px; min-height: 72px; min-width: 0;
+  padding: 12px; border: 1px solid var(--pc3-line); border-radius: var(--pc3-radius);
+  background: var(--pc3-surface); color: var(--pc3-ink); text-align: start; cursor: pointer;
+  transition: background 160ms ease,border-color 160ms ease,transform 160ms ease;
+}
+.pc3-shell .pc3-quick-card .nav-icon { flex: 0 0 38px; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; color: var(--pc3-accent); background: var(--pc3-wash); }
+.pc3-shell .pc3-quick-card strong, .pc3-shell .pc3-quick-card small { display: block; line-height: 1.55; overflow-wrap: anywhere; }
+.pc3-shell .pc3-quick-card strong { font-size: 13px; }
+.pc3-shell .pc3-quick-card small { font-size: 11px; color: var(--pc3-muted); }
+.pc3-shell .pc3-quick-arrow { margin-inline-start: auto; color: var(--pc3-muted); }
+.pc3-shell .pc3-quick-card:hover { background: var(--pc3-wash); border-color: var(--pc3-accent); transform: translateY(-2px); }
+.pc3-shell .pc3-command-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 16px 12px; }
+.pc3-shell .pc3-command-tabs .command-tab { flex: 1 1 auto; min-height: 44px; border-radius: 10px; }
+.pc3-shell .pc3-command-panel { display: grid; gap: 14px; min-width: 0; }
+.pc3-shell .pc3-command-panel[hidden], .pc3-shell .mobile-more-menu[hidden] { display: none !important; }
+.pc3-shell .pc3-command-panel > * { min-width: 0; }
+.pc3-shell .mobile-more-menu:not([hidden]) { display: block; max-height: min(65dvh, 560px); overflow-y: auto; overscroll-behavior: contain; }
+.pc3-shell .pc3-workspace-toolbar button:focus-visible, .pc3-shell .pc3-nav-group summary:focus-visible, .pc3-shell .pc3-quick-card:focus-visible {
+  outline: 2px solid var(--pc3-accent); outline-offset: 3px;
+}
+/* Calm, consistent surfaces; never override a component's semantic state or preview. */
+.pc3-shell .workspace-nav, .pc3-shell .pc3-workspace-toolbar { box-shadow: none; }
+.pc3-shell .workspace-nav .nav-list { gap: 4px; }
+.pc3-shell .workspace-nav .workspace-nav-head { flex: 0 0 auto; }
+@media (max-width: 720px) {
+  .pc3-shell .pc3-workspace-toolbar { align-items: flex-start; flex-direction: column; padding: 10px; margin-block-end: 10px; }
+  .pc3-shell .pc3-workspace-actions { width: 100%; }
+  .pc3-shell .pc3-workspace-actions button { flex: 1; min-height: 44px; }
+  .pc3-shell .pc3-quick-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .pc3-shell .pc3-quick-card { padding: 10px; gap: 8px; min-height: 76px; }
+  .pc3-shell .pc3-quick-card .nav-icon { width: 32px; height: 32px; flex-basis: 32px; }
+  .pc3-shell .pc3-quick-arrow { display: none; }
+  .pc3-shell .pc3-command-tabs .command-tab { flex: 1 1 calc(50% - 6px); }
+}
+@media (max-width: 360px) { .pc3-shell .pc3-quick-grid { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) {
+  .pc3-shell .pc3-chevron, .pc3-shell .pc3-tool-button, .pc3-shell .pc3-quick-card, .pc3-shell .workspace-nav .nav-item { transition: none !important; }
+  .pc3-shell .pc3-quick-card:hover { transform: none; }
+}
+
+/* Phase 2: restrained common surface system and focused workspaces. */
+.pc3-shell { --pc3-card-padding: clamp(14px, 2vw, 22px); --pc3-section-gap: 16px; }
+.pc3-shell #main > section { min-width: 0; }
+.pc3-shell #main .card { border-radius: var(--pc3-radius); min-width: 0; }
+.pc3-shell #main .card-head { gap: 10px; align-items: center; }
+.pc3-shell #main .card-head h2 { font-size: clamp(15px, 1.3vw, 18px); line-height: 1.55; overflow-wrap: anywhere; }
+.pc3-shell #main .card-head small { color: var(--pc3-muted); font-size: 11px; }
+.pc3-shell #main :is(.section-intro,.studio-hero) { border-radius: var(--pc3-radius); min-width: 0; }
+.pc3-shell #main .section-intro :is(h1,h2), .pc3-shell #main .studio-hero h2 { font-size: clamp(21px,2.5vw,30px); letter-spacing: normal; line-height: 1.45; }
+.pc3-shell #main .section-intro p, .pc3-shell #main .studio-hero p { max-width: 72ch; line-height: 1.8; }
+.pc3-shell .pc3-section-workspace, .pc3-shell .pc3-section-panels { display: grid; gap: var(--pc3-section-gap); min-width: 0; }
+.pc3-shell .pc3-section-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; border: 1px solid var(--pc3-line); background: var(--pc3-surface); border-radius: var(--pc3-radius); }
+.pc3-shell .pc3-section-tab { position: relative; flex: 1 1 auto; border: 1px solid transparent; border-radius: 9px; min-height: 44px; padding: 9px 14px; font: inherit; font-size: 13px; font-weight: 650; color: var(--pc3-muted); background: transparent; cursor: pointer; }
+.pc3-shell .pc3-section-tab:hover, .pc3-shell .pc3-section-tab.active { background: var(--pc3-wash); color: var(--pc3-ink); border-color: var(--pc3-line); }
+.pc3-shell .pc3-section-tab.pc3-has-errors::after { content: "!"; display: inline-grid; place-items: center; width: 16px; height: 16px; margin-inline-start: 6px; color: var(--red, #d34b5e); border: 1px solid currentColor; border-radius: 50%; font-size: 11px; }
+.pc3-shell .pc3-section-panel { min-width: 0; }
+.pc3-shell .pc3-section-panel[hidden], .pc3-shell .analytics-route-card[hidden] { display: none !important; }
+.pc3-shell .pc3-filter-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; margin-block: 14px; background: var(--pc3-surface); border: 1px solid var(--pc3-line); border-radius: var(--pc3-radius); }
+.pc3-shell .pc3-log-search { flex: 2 1 200px; min-width: 0; }
+.pc3-shell .pc3-log-filter { flex: 1 1 140px; min-width: 0; }
+.pc3-shell .pc3-filter-count { color: var(--pc3-muted); font-size: 12px; }
+.pc3-shell .pc3-filter-toolbar :is(input,select) { min-height: 42px; border-radius: 9px; }
+.pc3-shell.pc3-compact { --pc3-card-padding: 12px; --pc3-section-gap: 9px; }
+.pc3-shell.pc3-compact .pc3-workspace-toolbar { margin-block-end: 8px; padding-block: 6px; }
+.pc3-shell.pc3-compact .workspace-nav .nav-item { min-height: 40px; padding-block: 5px; }
+.pc3-shell.pc3-compact .workspace-nav .nav-copy small { display: none; }
+.pc3-shell.pc3-compact .pc3-quick-card { min-height: 58px; padding: 9px; }
+.pc3-shell.pc3-compact .pc3-quick-access { margin-block: 10px; }
+.pc3-shell.pc3-compact #main .card-head { padding-block: 9px; }
+.pc3-shell.pc3-compact .pc3-section-tabs { padding: 4px; }
+.pc3-shell.pc3-compact .pc3-section-tab { min-height: 38px; padding-block: 5px; }
+/* Native dialogs provide a real modal focus boundary. They are attached to
+   body, not the application root, so inherit theme variables directly. */
+.pc3-notice-dialog, .pc3-palette-dialog.command-palette-back {
+  box-sizing: border-box; position: fixed; inset: 0; margin: auto;
+  width: min(92vw, 540px); max-width: calc(100vw - 24px);
+  height: auto; max-height: min(86dvh, 700px);
+  border: 1px solid var(--line, #293140); border-radius: 16px;
+  color: var(--text, #ecf0f8); background: var(--surface, #111722);
+  padding: 16px; overflow: auto; overscroll-behavior: contain;
+  box-shadow: 0 18px 65px rgba(0,0,0,.35);
+}
+.pc3-notice-dialog:not([open]), .pc3-palette-dialog:not([open]) { display: none !important; }
+.pc3-notice-dialog::backdrop, .pc3-palette-dialog::backdrop { background: rgba(0,0,0,.65); }
+.pc3-palette-dialog.command-palette-back[open] { display: block; }
+.pc3-palette-dialog .command-palette { width: 100%; max-width: 100%; margin: 0; background: transparent; border: 0; padding: 0; box-shadow: none; }
+.pc3-palette-dialog .command-palette-input { width: 100%; margin-block: 10px; min-height: 46px; }
+.pc3-palette-dialog .command-palette-list { max-height: 52dvh; overflow-y: auto; }
+.pc3-palette-dialog .command-palette-item { min-height: 48px; text-align: start; }
+.pc3-notice-head, .pc3-palette-dialog .command-palette-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pc3-notice-head h2 { font-size: 18px; margin: 0; }
+.pc3-notice-hint, .pc3-notice-empty, .pc3-search-empty { font-size: 12px; color: var(--muted, #8f9bb0); line-height: 1.7; }
+.pc3-notice-list { display: grid; gap: 7px; padding-block: 10px; }
+.pc3-notice-item { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--line, #293140); border-radius: 10px; min-width: 0; }
+.pc3-notice-item > div { min-width: 0; }
+.pc3-notice-item strong, .pc3-notice-item small { display: block; line-height: 1.6; overflow-wrap: anywhere; }
+.pc3-notice-item strong { font-size: 13px; font-weight: 650; }
+.pc3-notice-item small { color: var(--muted, #8f9bb0); font-size: 11px; }
+.pc3-notice-dot { flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--blue, #7289ed); margin-top: 7px; }
+.pc3-notice-item[data-tone="success"] .pc3-notice-dot { background: var(--green, #35b88b); }
+.pc3-notice-item[data-tone="error"] .pc3-notice-dot { background: var(--red, #d34b5e); }
+.pc3-notice-item[data-tone="warn"] .pc3-notice-dot { background: var(--amber, #dfad55); }
+.pc3-notice-dialog .pc3-tool-button, .pc3-palette-dialog .pc3-tool-button { min-height: 40px; padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line, #293140); color: var(--text, #ecf0f8); background: var(--surface, #111722); cursor: pointer; }
+@media (max-width: 720px) {
+  .pc3-shell .pc3-workspace-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .pc3-shell .pc3-workspace-actions button { min-width: 0; white-space: normal; }
+  .pc3-shell .pc3-section-tab { flex: 1 1 calc(50% - 6px); }
+  .pc3-shell .pc3-filter-toolbar :is(input,select) { flex: 1 1 100%; }
+  .pc3-notice-dialog, .pc3-palette-dialog.command-palette-back { padding: 12px; max-height: 80dvh; }
+  /* Keep touch targets even in compact mode. */
+  .pc3-shell.pc3-compact .pc3-section-tab, .pc3-shell.pc3-compact .workspace-nav .nav-item { min-height: 44px; }
+}
+
+@media (min-width: 721px) {
+  .pc3-shell .workspace-nav { min-height: 0; max-height: calc(100dvh - 116px); overflow: hidden; }
+  .pc3-shell .workspace-nav .nav-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .pc3-shell .workspace-nav-foot { flex: 0 0 auto; }
+}
+
+/* Phase 3 — shared service rhythm, without affecting card editors or game artwork. */
+.pc3-shell .pc3-summary-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin-block: 14px; }
+.pc3-shell .pc3-summary-card { display: grid; gap: 7px; min-width: 0; padding: var(--pc3-card-padding); background: var(--pc3-surface); border: 1px solid var(--pc3-line); border-radius: var(--pc3-radius); }
+.pc3-shell .pc3-summary-card small, .pc3-shell .pc3-summary-card span { color: var(--pc3-muted); font-size: 12px; line-height: 1.55; }
+.pc3-shell .pc3-summary-card strong { font-size: clamp(20px,3vw,30px); color: var(--pc3-ink); font-variant-numeric: tabular-nums; }
+.pc3-shell :is(.operations-view,.clan-ops-view,.broadcast-view,.economy-view,.settings-view) { display: grid; gap: var(--pc3-section-gap); min-width: 0; }
+.pc3-shell :is(.operations-view,.clan-ops-view,.broadcast-view,.economy-view,.settings-view) > .section-intro { margin-block: 0; }
+.pc3-shell :is(.clan-ops-view,.broadcast-view,.economy-view,.settings-view) .pc3-section-panel > .card { margin-block: 0; }
+.pc3-shell .pc3-operations-activity { display: grid; gap: 6px; }
+.pc3-shell .pc3-operations-activity .activity-row { min-width: 0; padding: 12px 10px; border-bottom: 1px solid var(--pc3-line); }
+.pc3-shell .pc3-operations-activity .activity-row:last-child { border-bottom: 0; }
+.pc3-shell .pc3-operations-activity .activity-row :is(strong,small) { overflow-wrap: anywhere; line-height: 1.6; }
+.pc3-shell #view-broadcast .broadcast-studio-grid { min-width: 0; align-items: start; gap: var(--pc3-section-gap); }
+.pc3-shell #view-broadcast .broadcast-studio-grid > * { min-width: 0; }
+.pc3-shell #view-broadcast .broadcast-history-row { border-radius: 10px; min-width: 0; gap: 12px; }
+.pc3-shell #view-broadcast .broadcast-history-row > div { min-width: 0; overflow-wrap: anywhere; }
+.pc3-shell #view-clan .clan-roster-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); gap: 10px; }
+.pc3-shell #view-clan .clan-lineup { border-radius: var(--pc3-radius); min-width: 0; }
+.pc3-shell #view-clan .clan-roster-player :is(span,small) { min-width: 0; overflow-wrap: anywhere; }
+/* Coherent outer geometry across existing specialized service workspaces. */
+.pc3-shell #main :is(.ticket-next-card,.arcade-panel,.theme-editor-panel,.overview-pro-card,.analytics-route-card,.overview-panel) { border-radius: var(--pc3-radius); min-width: 0; }
+.pc3-shell #main :is(.ticket-next-tabs,.command-tabs,.arcade-nav,.onboarding-tabs) { gap: 6px; }
+.pc3-shell #main :is(.ticket-next-hero,.arcade-hero,.overview-command-center) { border-radius: calc(var(--pc3-radius) + 4px); }
+.pc3-shell #main :is(.ticket-collection-row,.arcade-game-card,.analytics-event-details) { min-width: 0; border-radius: 11px; }
+.pc3-shell #main .theme-settings-layout > * { min-width: 0; }
+.pc3-shell #view-gaming.prime-arcade-workspace { --arc-accent: color-mix(in srgb,var(--pc3-accent) 82%,#a796f4); --arc-cyan: var(--pc3-accent); }
+.pc3-shell #view-gaming .arcade-hero { background: linear-gradient(125deg,var(--arc-panel),var(--surface)); }
+.pc3-shell #view-gaming .arcade-hero::before { opacity: .35; }
+.pc3-shell #view-gaming .arcade-emblem { box-shadow: none; }
+@media (min-width: 721px) and (max-width: 1180px) {
+  .pc3-shell #view-gaming .arcade-layout { grid-template-columns: minmax(0,1fr); }
+  .pc3-shell #view-gaming .arcade-nav { position: static; display: grid; grid-template-columns: repeat(auto-fit,minmax(136px,1fr)); }
+}
+@media (max-width: 720px) {
+  .pc3-shell .pc3-summary-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .pc3-shell #view-broadcast .broadcast-studio-grid { grid-template-columns: minmax(0,1fr); }
+  .pc3-shell #view-broadcast .broadcast-history-row { flex-wrap: wrap; }
+  .pc3-shell #view-broadcast .broadcast-history-row button { min-height: 44px; }
+}
+@media (max-width: 360px) { .pc3-shell .pc3-summary-grid { grid-template-columns: minmax(0,1fr); } }
+
+
+/* Phase 4 — service-specific visual hierarchy. Existing controls and previews remain intact. */
+.pc3-shell #main :is(.section-intro,.studio-hero,.ticket-next-hero,.arcade-hero) {
+  border-inline-start: 3px solid var(--pc3-service-accent,var(--pc3-accent));
+  padding: clamp(16px,2.5vw,28px);
+  overflow-wrap: anywhere;
+}
+.pc3-shell #main :is(.ticket-nextgen,.tickets-view) { --pc3-service-accent: color-mix(in srgb,var(--pc3-accent) 65%,#38b9ad); }
+.pc3-shell #main .prime-arcade-workspace { --pc3-service-accent: color-mix(in srgb,var(--pc3-accent) 65%,#a796f4); }
+.pc3-shell #main :is(.economy-view,.clan-ops-view) { --pc3-service-accent: color-mix(in srgb,var(--pc3-accent) 65%,#c4aa64); }
+.pc3-shell #main :is(.broadcast-view,.onboarding-view,.prime-applications-view) { --pc3-service-accent: color-mix(in srgb,var(--pc3-accent) 65%,#6ab4dd); }
+.pc3-shell #main :is(.overview-pro-view,.analytics-view) { --pc3-service-accent: var(--pc3-accent); }
+.pc3-shell #main :is(.ticket-card-heading,.arcade-panel-head,.overview-pro-card-head,.theme-section-heading) {
+  gap: 10px; padding-block-end: 12px;
+  border-block-end: 1px solid var(--pc3-line);
+  margin-block-end: 14px; min-width: 0;
+}
+.pc3-shell #main :is(.ticket-card-heading,.arcade-panel-head,.overview-pro-card-head,.theme-section-heading) :is(h2,h3) {
+  font-size: clamp(15px,1.4vw,19px); line-height: 1.55; overflow-wrap: anywhere;
+}
+.pc3-shell #main :is(.arcade-panel-head,.theme-section-heading) p { line-height: 1.75; }
+.pc3-shell #main :is(.ticket-next-card,.arcade-panel,.overview-pro-card,.theme-editor-panel,.analytics-route-card) {
+  border-color: var(--pc3-line); min-inline-size: 0;
+}
+.pc3-shell #main :is(.ticket-next-metrics,.overview-pro-kpis) {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); gap: 12px;
+}
+.pc3-shell #main :is(.ticket-next-metrics,.overview-pro-kpis,.ticket-bento-grid,.overview-pro-grid) > * { min-width: 0; }
+.pc3-shell #main :is(.ticket-next-empty,.pc3-search-empty) {
+  padding: 20px 14px; border: 1px dashed var(--pc3-line); border-radius: 12px;
+  text-align: center; line-height: 1.8; overflow-wrap: anywhere;
+}
+.pc3-shell #main :is(.ticket-collection-row,.broadcast-history-row,.clan-roster-player) {
+  transition: border-color 160ms ease;
+}
+.pc3-shell #main :is(.ticket-collection-row,.broadcast-history-row,.clan-roster-player):focus-within {
+  border-color: var(--pc3-service-accent,var(--pc3-accent));
+}
+.pc3-shell #main :is(.ticket-next-tabs,.arcade-nav,.pc3-section-tabs,.pc3-command-tabs) button:focus-visible {
+  outline: 2px solid var(--pc3-accent); outline-offset: 2px;
+}
+.pc3-shell #main .theme-settings-main { display: grid; gap: var(--pc3-section-gap); min-width: 0; }
+.pc3-shell #main .theme-save-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pc3-shell #main .theme-save-actions button { flex: 1 1 auto; min-height: 44px; }
+.pc3-shell #main .security-view .tactical-card { border-radius: var(--pc3-radius); min-width: 0; }
+.pc3-shell #main .security-view .lockdown-card { border-radius: var(--pc3-radius); overflow-wrap: anywhere; }
+.pc3-shell #main .security-view .lockdown-trigger { min-height: 44px; white-space: normal; }
+@media (max-width: 720px) {
+  .pc3-shell #main :is(.ticket-bento-grid,.overview-pro-grid,.theme-settings-layout) { grid-template-columns: minmax(0,1fr); }
+  .pc3-shell #main :is(.ticket-next-metrics,.overview-pro-kpis) { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .pc3-shell #main :is(.ticket-card-heading,.theme-section-heading) { flex-wrap: wrap; }
+  .pc3-shell #main :is(.ticket-next-tabs,.arcade-nav) button { min-height: 44px; white-space: normal; }
+}
+@media (max-width: 360px) {
+  .pc3-shell #main :is(.ticket-next-metrics,.overview-pro-kpis) { grid-template-columns: minmax(0,1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc3-shell #main :is(.ticket-collection-row,.broadcast-history-row,.clan-roster-player) { transition: none; }
+}
+
+
+/* Phase 4b — detailed service interiors. Do not style artwork or Discord previews. */
+.pc3-shell #main :is(.arcade-metrics,.as-metrics,.prime-ai-stat-grid) { gap: 12px; }
+.pc3-shell #main .arcade-metrics { grid-template-columns: repeat(auto-fit,minmax(min(100%,145px),1fr)); }
+.pc3-shell #main :is(.arcade-metric,.pc3-summary-card) { border-block-start: 2px solid var(--pc3-service-accent,var(--pc3-accent)); }
+.pc3-shell #main .arcade-metric strong { font-variant-numeric: tabular-nums; line-height: 1.3; }
+.pc3-shell #main :is(.arcade-page-head,.arcade-toolbar,.broadcast-actions,.ticket-section-title-row) { flex-wrap: wrap; gap: 10px; min-width: 0; }
+.pc3-shell #main :is(.arcade-catalog-grid,.arcade-reward-grid,.theme-preset-grid) { grid-template-columns: repeat(auto-fit,minmax(min(100%,210px),1fr)); gap: 12px; }
+.pc3-shell #main :is(.arcade-game-card,.arcade-quick,.arcade-command,.theme-preset,.theme-color-control) { min-width: 0; }
+.pc3-shell #main :is(.arcade-quick,.theme-preset) { transition: border-color 160ms ease,background-color 160ms ease; }
+.pc3-shell #main :is(.arcade-quick,.theme-preset):hover { border-color: var(--pc3-service-accent,var(--pc3-accent)); }
+.pc3-shell #main :is(.arcade-quick,.theme-preset,.theme-button-option):focus-visible { outline: 2px solid var(--pc3-accent); outline-offset: 2px; }
+.pc3-shell #main :is(.arcade-command,.arcade-rank-row,.broadcast-history-row) :is(strong,small,code) { overflow-wrap: anywhere; }
+.pc3-shell #main :is(.arcade-empty,.prime-ai-empty,.as-empty) { border-radius: 12px; border: 1px dashed var(--pc3-line); padding: 16px; line-height: 1.75; }
+.pc3-shell #main :is(.prime-ai-card,.prime-ai-control-panel,.prime-ai-skill-card,.as-card,.tv-card,.iip-card,.welcome-editor-panel) { border-radius: var(--pc3-radius); min-width: 0; }
+.pc3-shell #main :is(.tv-header,.iip-header,.welcome-editor-header,.theme-settings-heading) { gap: 12px; flex-wrap: wrap; min-width: 0; }
+.pc3-shell #main :is(.iip-card-head,.welcome-editor-panel-title) { overflow-wrap: anywhere; }
+.pc3-shell #main :is(.prime-ai-tabs,.welcome-editor-toolbar) { gap: 8px; flex-wrap: wrap; }
+.pc3-shell #main :is(.prime-ai-tabs,.welcome-editor-toolbar) button:focus-visible { outline: 2px solid var(--pc3-accent); outline-offset: 2px; }
+.pc3-shell #main .broadcast-preview-slot { min-width: 0; }
+.pc3-shell #main .broadcast-preview-label { font-size: 11px; letter-spacing: .08em; }
+.pc3-shell #main .broadcast-history-list { display: grid; gap: 8px; }
+.pc3-shell #main .theme-preset-copy { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .pc3-shell #main :is(.arcade-two-col,.arcade-form-grid,.prime-ai-control-grid,.prime-ai-runtime-grid,.broadcast-form-grid,.theme-color-grid) { grid-template-columns: minmax(0,1fr); }
+  .pc3-shell #main :is(.arcade-page-head,.broadcast-actions) button { min-height: 44px; }
+  .pc3-shell #main :is(.prime-ai-tabs,.welcome-editor-toolbar) button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pc3-shell #main :is(.arcade-quick,.theme-preset) { transition: none; }
+}
+
+
+/* Personal workspace and review dialogs */
+.pc3-shell.pc3-focus .workspace-layout { grid-template-columns: minmax(0,1fr); }
+.pc3-shell.pc3-focus .workspace-nav { display: none; }
+.pc3-shell.pc3-focus .workspace-layout > #main { width: 100%; max-width: none; }
+.pc3-shell .overview-pro-view > [hidden] { display: none !important; }
+.pc3-shell .pc3-workspace-actions { flex-wrap: wrap; }
+.pc3-detail-dialog { width: min(94vw,680px); }
+.pc3-layout-list { display: grid; gap: 8px; margin-block: 14px; }
+.pc3-layout-row { display: flex; gap: 8px; align-items: center; padding: 9px; border: 1px solid var(--line,#293140); border-radius: 10px; }
+.pc3-layout-row label { flex: 1; display: flex; gap: 10px; align-items: center; min-width: 0; }
+.pc3-layout-row button { min-height: 44px; }
+.pc3-compare-row { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line,#293140); border-radius: 10px; overflow-wrap: anywhere; }
+.pc3-compare-row small { color: var(--muted,#8f9bb0); }
+.pc3-compare-row span { color: var(--text,#ecf0f8); }
+.pc3-shell .loading { min-height: 160px; display: grid; align-content: center; gap: 12px; }
+.pc3-shell .loading .skeleton { min-height: 48px; border-radius: 12px; }
+@media (max-width:720px) {
+  .pc3-shell .pc3-workspace-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .pc3-shell .pc3-workspace-actions button { min-height:44px; }
+}
+
+
+/* Service center and management workspaces: use the active theme rather than fixed dark colors. */
+.pc3-shell #main :is(.prime-app-intro,.prime-control-heading,.prime-reputation-head) {
+ padding:clamp(16px,2.5vw,28px); border:1px solid var(--pc3-line); border-inline-start:3px solid var(--pc3-accent);
+ border-radius:var(--pc3-radius); background:linear-gradient(120deg,var(--pc3-wash),var(--pc3-surface));
+}
+.pc3-shell #main :is(.prime-app-panel,.prime-app-card,.prime-app-metric,.prime-control-card,.prime-control-list,.prime-control-staff,.prime-control-templates,.prime-reputation-form) {
+ background:var(--pc3-surface);border-color:var(--pc3-line);border-radius:var(--pc3-radius);min-width:0;
+}
+.pc3-shell #main :is(.prime-app-metrics,.prime-control-grid) { grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:12px; }
+.pc3-shell #main :is(.prime-app-metric,.prime-control-card) {border-block-start:2px solid var(--pc3-accent);}
+.pc3-shell #main :is(.prime-app-panel-head,.prime-app-card-head) {flex-wrap:wrap;gap:10px;}
+.pc3-shell #main .prime-app-panel-head {padding-block-end:12px;border-block-end:1px solid var(--pc3-line);}
+.pc3-shell #main :is(.prime-app-actions,.prime-app-toolbar,.prime-control-staff-row,.prime-control-template-row) {flex-wrap:wrap;min-width:0;}
+.pc3-shell #main :is(.prime-app-answer,.prime-control-row,.prime-control-staff-row,.prime-control-template-row) {overflow-wrap:anywhere;line-height:1.65;}
+.pc3-shell #main :is(.prime-app-empty,.prime-control-empty,.prime-control-loading) {padding:16px;border:1px dashed var(--pc3-line);border-radius:12px;}
+.pc3-shell #main :is(.prime-app-button,.prime-control-refresh,.prime-reputation-refresh):focus-visible {outline:2px solid var(--pc3-accent);outline-offset:2px;}
+.pc3-shell #main .prime-app-page-nav {border-color:var(--pc3-line);background:var(--pc3-surface);}
+.pc3-shell #main .prime-app-page-nav .prime-app-button[aria-pressed="true"] {background:var(--pc3-wash);color:var(--pc3-ink);border-color:var(--pc3-accent);}
+.pc3-shell #main .prime-app-editor-section > summary {background:var(--pc3-wash);}
+.pc3-detail-dialog .pc3-compare-row > div {display:grid;gap:4px;padding-block:7px;border-block-start:1px solid var(--line,#293140);}
+@media(max-width:720px){
+ .pc3-shell #main :is(.prime-app-workspace,.prime-control-activity,.prime-reputation) {grid-template-columns:minmax(0,1fr);}
+ .pc3-shell #main :is(.prime-app-button,.prime-control-refresh,.prime-reputation-refresh) {min-height:44px;}
+}
+@media(prefers-reduced-motion:reduce){.pc3-shell #main .prime-app-button{transition:none;transform:none;}}
+
+
+/* Personal brand and native side panels */
+.pc3-shell .brand {min-width:0;}
+.pc3-shell .brand strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:clamp(100px,22vw,270px);}
+.pc3-shell .pc3-brand-logo {inline-size:36px;block-size:36px;object-fit:contain;border-radius:9px;}
+.pc3-brand-preview {inline-size:96px;block-size:96px;object-fit:contain;border:1px solid var(--line,#293140);border-radius:16px;justify-self:center;}
+.pc3-brand-logo[hidden],.pc3-brand-preview[hidden] {display:none!important;}
+.pc3-side-dialog {inset:0 auto 0 0;margin:0;max-width:100vw;width:min(540px,100vw);height:100dvh;max-height:100dvh;border-radius:0 16px 16px 0;box-sizing:border-box;padding:20px;overscroll-behavior:contain;}
+.pc3-side-dialog .pc3-notice-head {position:sticky;inset-block-start:-20px;background:var(--surface,#111722);z-index:1;padding-block:12px;border-block-end:1px solid var(--line,#293140);}
+.pc3-side-dialog[open] {animation:pc3-side-enter 180ms ease-out;}
+@keyframes pc3-side-enter {from{transform:translateX(-24px);opacity:.6}to{transform:none;opacity:1}}
+.pc3-side-dialog input:not([type=checkbox]) {box-sizing:border-box;max-width:100%;min-height:44px;}
+.command-detail-drawer {background:var(--surface,#111722);color:var(--text,#ecf0f8);border-color:var(--line,#293140);}
+.command-detail-drawer .drawer-head {position:sticky;top:0;background:var(--surface,#111722);z-index:2;padding-block:10px;}
+.command-detail-drawer .modal-actions {position:sticky;bottom:0;background:var(--surface,#111722);padding-block:12px;z-index:2;}
+.command-detail-drawer .command-detail-tabs {background:var(--surface,#111722);border-color:var(--line,#293140);}
+.command-detail-drawer .command-detail-tab {color:var(--muted,#8f9bb0);min-height:44px;}
+.command-detail-drawer .command-detail-tab.active {color:var(--text,#ecf0f8);border-color:var(--blue,#7289ed);background:color-mix(in srgb,var(--blue,#7289ed) 12%,var(--surface,#111722));}
+@media(max-width:720px){.pc3-side-dialog{width:100vw;border-radius:0;padding:14px;}.pc3-side-dialog .pc3-notice-head{inset-block-start:-14px;}}
+@media(prefers-reduced-motion:reduce){.pc3-side-dialog[open]{animation:none;}}

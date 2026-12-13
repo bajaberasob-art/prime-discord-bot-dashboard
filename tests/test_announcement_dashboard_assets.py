@@ -51,7 +51,8 @@ class AnnouncementAssets(unittest.IsolatedAsyncioTestCase):
 
     def test_navigation_teardown_and_legible_action_colors(self):
         source = (ROOT / "dashboard/app.js").read_text()
-        self.assertIn('navButton("announcements")', source)
+        self.assertRegex(source, r'views:\s*\[[^\]]*"announcements"[^\]]*\]')
+        self.assertIn("...groupedNavigation(primary)", source)
         self.assertIn("window.PrimeAnnouncements.mount(host", source)
         self.assertIn("state.announcementCleanup();", source)
         self.assertIn("window.PrimeInteractiveInfoPanel?.mount", source)

@@ -489,6 +489,7 @@
   })();
   // API and feedback
   function toast(message, type = "error", life = 4000) {
+    recordWorkspaceNotice(message, type);
     const old = $(".toast");
     if (old) old.remove();
     const t = el("div", {
@@ -782,7 +783,8 @@
       el(
         "div",
         { class: "brand" },
-        el("strong", { text: "PRIME | TEAM" }),
+        pc3BrandImage(),
+        el("strong", { "data-pc3-brand-name":"", text: pc3ReadBrand().name || "PRIME | TEAM" }),
         el("i", { text: "تطوير abood2026" }),
       ),
       el("div", { class: "head-grow" }),
@@ -883,23 +885,324 @@
     backup: { label: "النسخ الاحتياطي", icon: "⤓", hint: "Guild Backup & Restore" },
     system: { label: "النظام", icon: "⌁", hint: "Runtime" },
   };
+  // PRIME CONTROL 3.0: stable routes organized by task, not implementation.
+  const workspaceGroups = [
+    { id: "home", label: "الرئيسية", views: ["overview"] },
+    { id: "management", label: "الإدارة والحماية", views: ["controlCenter", "moderation", "security", "reputation"] },
+    { id: "automation", label: "الأوامر والتفاعل", views: ["commands", "interactiveInfo", "broadcast", "announcements"] },
+    { id: "community", label: "الخدمات والمجتمع", views: ["tickets", "applications", "onboarding", "tempVoice", "community"] },
+    { id: "play", label: "الترفيه والاقتصاد", views: ["gaming", "clan", "economy", "subscriptions"] },
+    { id: "identity", label: "الهوية والتصميم", views: ["leveling", "appearance"] },
+    { id: "ai", label: "PRIME AI", views: ["ai", "talk"] },
+    { id: "system", label: "النظام والإعدادات", views: ["analytics", "settings", "backup", "system"] },
+  ];
+  const favoriteKey = () => "prime-control-v3-favorites:" + (state.session?.id || state.session?.user_id || state.session?.username || "local");
+  function favoriteViews() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(favoriteKey()) || "[]");
+      return Array.isArray(saved) ? [...new Set(saved.filter(view => Object.hasOwn(viewLabels, view)))].slice(0, 8) : [];
+    } catch { return []; }
+  }
+  function toggleFavorite(view) {
+    if (!Object.hasOwn(viewLabels, view)) return;
+    const current = favoriteViews();
+    if (!current.includes(view) && current.length >= 8) {
+      toast("يمكن تثبيت ثمانية أقسام كحد أقصى.", "warn");
+      return;
+    }
+    try {
+      localStorage.setItem(favoriteKey(), JSON.stringify(current.includes(view) ? current.filter(item => item !== view) : [...current, view]));
+    } catch {
+      toast("تعذر حفظ المفضلة في هذا المتصفح.", "warn");
+      return;
+    }
+    refreshFavoriteViews();
+    const quickAccess = document.querySelector(".pc3-quick-access");
+    if (quickAccess) quickAccess.replaceWith(overviewQuickAccess());
+  }
+  function refreshFavoriteViews() {
+    const favorites = favoriteViews();
+    document.querySelectorAll(".pc3-favorites-list").forEach(host => {
+      host.replaceChildren(...(favorites.length ? favorites.map(navButton) : [el("small", { class: "pc3-favorites-empty", text: "ثبّت أقسامك من أعلى الصفحة." })]));
+    });
+    document.querySelectorAll("[data-pc3-favorite]").forEach(button => {
+      const pinned = favorites.includes(button.dataset.pc3Favorite);
+      button.setAttribute("aria-pressed", String(pinned));
+      button.textContent = pinned ? "★ مثبت" : "☆ تثبيت";
+    });
+  }
+  function groupedNavigation(excluded = []) {
+    return workspaceGroups.map(group => {
+      const views = group.views.filter(view => !excluded.includes(view));
+      const store = group.id === "identity" ? profileStoreAdminLink() : null;
+      if (!views.length && !store) return null;
+      return el("details", { class: "pc3-nav-group", "data-pc3-group": group.id, open: views.includes(state.activeView) || group.id === "home" },
+        el("summary", {}, el("span", { text: group.label }), el("span", { class: "pc3-chevron", text: "⌄", "aria-hidden": "true" })),
+        el("div", { class: "pc3-nav-group-items" }, ...views.map(navButton), store),
+      );
+    }).filter(Boolean);
+  }
+  function favoriteNavigation() {
+    const favorites = favoriteViews();
+    return el("section", { class: "pc3-favorites" },
+      el("h3", { text: "المفضلة" }),
+      el("div", { class: "pc3-favorites-list" }, ...(favorites.length ? favorites.map(navButton) : [el("small", { class: "pc3-favorites-empty", text: "ثبّت أقسامك من أعلى الصفحة." })])),
+    );
+  }
+  // Personal presentation controls never write guild settings.
+  const presentationKey = () => "prime-control-v3-density:" + (state.session?.id || state.session?.user_id || state.session?.username || "local");
+  function workspaceDensity() {
+    try { return localStorage.getItem(presentationKey()) === "compact" ? "compact" : "comfortable"; }
+    catch { return "comfortable"; }
+  }
+  function syncWorkspaceDensity() {
+    const compact = workspaceDensity() === "compact";
+    app.classList.toggle("pc3-compact", compact);
+    document.querySelectorAll("[data-pc3-density]").forEach(button => {
+      button.textContent = compact ? "عرض مريح" : "عرض مدمج";
+      button.setAttribute("aria-pressed", String(compact));
+    });
+  }
+  function toggleWorkspaceDensity() {
+    try { localStorage.setItem(presentationKey(), workspaceDensity() === "compact" ? "comfortable" : "compact"); }
+    catch { toast("تعذر حفظ تفضيل العرض.", "warn"); return; }
+    syncWorkspaceDensity();
+  }
+  // Notifications are the actual feedback from this browser session, not
+  // fabricated server events or a persistent server-wide audit log.
+  const workspaceNotices = new Map();
+  function currentNotices() {
+    return workspaceNotices.get(String(state.guild?.id || "")) || [];
+  }
+  function recordWorkspaceNotice(message, type) {
+    if (!state.guild?.id) return;
+    const key = String(state.guild.id);
+    const entries = currentNotices();
+    const text = String(message ?? "").replace(/^✅\s*/, "").slice(0, 350);
+    if (!text) return;
+    const previous = entries[0];
+    if (previous?.text === text && previous?.type === type && Date.now() - previous.at < 1500) return;
+    workspaceNotices.set(key, [{ text, type, at: Date.now(), unread: true }, ...entries].slice(0, 40));
+    syncWorkspaceNotices();
+  }
+  function syncWorkspaceNotices() {
+    const count = currentNotices().filter(item => item.unread).length;
+    document.querySelectorAll("[data-pc3-notices]").forEach(button => {
+      button.textContent = count ? `الإشعارات (${count})` : "الإشعارات";
+    });
+  }
+  function openWorkspaceNotices() {
+    $(".command-palette-back")?.close();
+    $(".pc3-notice-dialog")?.close();
+    const dialog = el("dialog", { class: "pc3-notice-dialog", "aria-label": "إشعارات الجلسة" });
+    const list = el("div", { class: "pc3-notice-list" });
+    const show = () => {
+      const entries = currentNotices();
+      list.replaceChildren(...(entries.length ? entries.map(item =>
+        el("article", { class: "pc3-notice-item", "data-tone": ["success", "warn", "error", "info"].includes(item.type) ? item.type : "info" },
+          el("span", { class: "pc3-notice-dot", "aria-hidden": "true" }),
+          el("div", {}, el("strong", { text: item.text }), el("small", { text: new Date(item.at).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" }) })),
+        )
+      ) : [el("p", { class: "pc3-notice-empty", text: "لا توجد إشعارات في هذه الجلسة." })]));
+      entries.forEach(item => { item.unread = false; });
+      syncWorkspaceNotices();
+    };
+    dialog.append(
+      el("header", { class: "pc3-notice-head" }, el("h2", { text: "إشعارات الجلسة" }), el("button", { type: "button", class: "pc3-tool-button", text: "إغلاق", onClick: () => dialog.close() })),
+      el("p", { class: "pc3-notice-hint", text: "آخر نتائج العمليات والتنبيهات في هذا المتصفح، للسيرفر الحالي فقط." }),
+      list,
+      el("footer", {}, el("button", { type: "button", class: "pc3-tool-button", text: "مسح الإشعارات", onClick: () => { workspaceNotices.delete(String(state.guild?.id || "")); show(); } })),
+    );
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    show();
+    dialog.showModal();
+  }
+  // Personal presentation only; no server settings or credentials in storage.
+  const pc3LayoutDefaults = ["summary","quick","kpis","primary","secondary","insights","channels"];
+  const pc3LayoutKey = () => "prime-control-layout:" + (state.session?.id || state.session?.user_id || state.session?.username || "local") + ":" + (state.guild?.id || "");
+  function pc3Layout() {
+    let value;
+    try { value = JSON.parse(localStorage.getItem(pc3LayoutKey()) || "{}"); } catch {}
+    const order = Array.isArray(value?.order) ? [...new Set(value.order.filter(k => pc3LayoutDefaults.includes(k)))] : [];
+    return {order: [...order,...pc3LayoutDefaults.filter(k => !order.includes(k))], hidden: Array.isArray(value?.hidden) ? value.hidden.filter(k => pc3LayoutDefaults.includes(k)) : []};
+  }
+  // Personal brand is local to this browser/account/guild; never fetch arbitrary image URLs.
+  const pc3BrandKey = () => pc3LayoutKey()+":brand";
+  function pc3ReadBrand() {
+    try {
+      const value=JSON.parse(localStorage.getItem(pc3BrandKey())||"{}");
+      return {name:typeof value?.name==="string"?value.name.slice(0,40):"",logo:typeof value?.logo==="string"&&value.logo.length<180000&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value.logo)?value.logo:""};
+    } catch { return {name:"",logo:""}; }
+  }
+  function pc3SyncBrand() {
+    const brand=pc3ReadBrand();
+    document.querySelectorAll("[data-pc3-brand-name]").forEach(n=>n.textContent=brand.name||"PRIME | TEAM");
+    document.querySelectorAll("[data-pc3-brand-logo]").forEach(n=>{n.hidden=!brand.logo;if(brand.logo)n.src=brand.logo;else n.removeAttribute("src");});
+  }
+  function pc3BrandImage() {
+    const logo=pc3ReadBrand().logo;
+    return el("img",{class:"pc3-brand-logo","data-pc3-brand-logo":"",alt:"",hidden:!logo,src:logo||null});
+  }
+  function pc3EditBrand() {
+    const brand=pc3ReadBrand(), key=pc3BrandKey();
+    let logo=brand.logo, pending=false;
+    const name=el("input",{type:"text",maxlength:"40",value:brand.name,placeholder:"PRIME | TEAM","aria-label":"اسم اللوحة"});
+    const image=el("img",{class:"pc3-brand-preview",alt:"معاينة الشعار",hidden:!logo,src:logo||null});
+    const status=el("p",{role:"status",class:"hint",text:"PNG أو JPEG أو WebP، بحد أقصى 2 ميغابايت. يحفظ على هذا المتصفح فقط."});
+    const file=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp","aria-label":"رفع شعار"});
+    const apply=el("button",{class:"pc3-tool-button",type:"button",text:"حفظ الهوية",onClick:()=>{
+      if(pending||key!==pc3BrandKey())return;
+      try{localStorage.setItem(key,JSON.stringify({name:name.value.trim().slice(0,40),logo}));}
+      catch{status.textContent="تعذر حفظ الهوية في المتصفح.";return;}
+      pc3SyncBrand(); image.closest("dialog")?.close();toast("تم حفظ الهوية الشخصية","success");
+    }});
+    file.addEventListener("change",async()=>{
+      const selected=file.files?.[0];if(!selected||pending)return;
+      if(!["image/png","image/jpeg","image/webp"].includes(selected.type)||selected.size>2*1024*1024){status.textContent="اختر صورة مدعومة لا تتجاوز 2 ميغابايت.";return;}
+      pending=true;apply.disabled=true;file.disabled=true;let url;
+      try{
+        url=URL.createObjectURL(selected);
+        const img=new Image();img.src=url;await img.decode();
+        if(!img.naturalWidth||!img.naturalHeight||img.naturalWidth*img.naturalHeight>16000000)throw Error("size");
+        const canvas=document.createElement("canvas");canvas.width=128;canvas.height=128;
+        const factor=Math.min(128/img.naturalWidth,128/img.naturalHeight),w=img.naturalWidth*factor,h=img.naturalHeight*factor;
+        canvas.getContext("2d").drawImage(img,(128-w)/2,(128-h)/2,w,h);
+        const nextLogo=canvas.toDataURL("image/png");if(nextLogo.length>=180000)throw Error("size");logo=nextLogo;
+        image.src=logo;image.hidden=false;status.textContent="الشعار جاهز للحفظ.";
+      }catch{status.textContent="تعذر قراءة الصورة. جرّب صورة أصغر.";}
+      finally{if(url)URL.revokeObjectURL(url);pending=false;apply.disabled=false;file.disabled=false;}
+    });
+    pc3Dialog("تخصيص هوية الداشبورد",el("div",{class:"pc3-layout-list"},image,
+      el("label",{},el("span",{text:"اسم اللوحة"}),name),file,status,
+      el("div",{class:"pc3-layout-row"},el("button",{class:"pc3-tool-button",type:"button",text:"استعادة الافتراضي",onClick:()=>{if(pending)return;logo="";name.value="";image.hidden=true;image.removeAttribute("src");}}),apply)));
+  }
+  function pc3Dialog(title, content) {
+    const dialog = el("dialog", {class:"pc3-notice-dialog pc3-detail-dialog pc3-side-dialog", "aria-label":title},
+      el("header",{class:"pc3-notice-head"},el("h2",{text:title}),el("button",{type:"button",class:"pc3-tool-button",text:"إغلاق",onClick:()=>dialog.close()})),content);
+    dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+    document.body.append(dialog); dialog.showModal();
+  }
+  function pc3CustomizeOverview() {
+    let layout = pc3Layout();
+    const labels = {summary:"ملخص التحليلات",quick:"الوصول السريع",kpis:"المؤشرات",primary:"الصحة والنشاط",secondary:"آخر العمليات",insights:"تحليل القنوات",channels:"القنوات"};
+    const host = el("div",{class:"pc3-layout-list"});
+    function draw() {
+      host.replaceChildren(...layout.order.map((key,i)=>el("div",{class:"pc3-layout-row"},
+        el("label",{},el("input",{type:"checkbox",checked:!layout.hidden.includes(key),onChange:e=>{layout.hidden=layout.hidden.filter(k=>k!==key);if(!e.target.checked)layout.hidden.push(key);}}),labels[key]),
+        ...[-1,1].map(step=>el("button",{type:"button",class:"pc3-tool-button",disabled:i+step<0||i+step>=layout.order.length,text:step<0?"↑":"↓","aria-label":labels[key]+(step<0?" إلى الأعلى":" إلى الأسفل"),onClick:()=>{[layout.order[i],layout.order[i+step]]=[layout.order[i+step],layout.order[i]];draw();}})))));
+    }
+    draw();
+    pc3Dialog("تخصيص مركز القيادة",el("div",{},host,el("div",{class:"pc3-layout-row"},
+      el("button",{type:"button",class:"pc3-tool-button",text:"استعادة الترتيب",onClick:()=>{layout={order:[...pc3LayoutDefaults],hidden:[]};draw();}}),
+      el("button",{type:"button",class:"pc3-tool-button",text:"تطبيق",onClick:()=>{try{localStorage.setItem(pc3LayoutKey(),JSON.stringify(layout));}catch{toast("تعذر حفظ ترتيب العرض","warn");return;}$(".pc3-detail-dialog")?.close();if(state.activeView==="overview")renderPage();}}))));
+  }
+  function pc3ArrangeOverview() {
+    const section = $(".overview-pro-view");
+    if (!section) return;
+    const layout = pc3Layout();
+    const selectors = [".analytics-summary-strip",".pc3-quick-access",".overview-pro-kpis",".overview-grid-primary",".overview-grid-secondary",".analytics-grid-bottom"];
+    // Use direct children only and keep chart nodes intact.
+    const nodes = new Map();
+    selectors.forEach((selector,i)=>{const node=section.querySelector(":scope > "+selector);if(node)nodes.set(pc3LayoutDefaults[i],node);});
+    const last=section.querySelector(":scope > .overview-channels-card");
+    if(last && ![...nodes.values()].includes(last) && !last.matches(".overview-command-center,.overview-brand-lockup"))nodes.set("channels",last);
+    layout.order.forEach(key=>{const node=nodes.get(key);if(node){node.hidden=layout.hidden.includes(key);section.append(node);}});
+  }
+  function pc3CompareDraft() {
+    const pending={...changes(),...onboardingChanges()};
+    const format=value=>typeof value==="object"?JSON.stringify(value):String(value??"—");
+    pc3Dialog("مراجعة التعديلات قبل الحفظ",el("div",{class:"pc3-layout-list"},
+      ...Object.keys(pending).map(key=>el("article",{class:"pc3-compare-row"},el("strong",{text:key}),el("small",{text:"قبل: "+format(state.baseline[key])}),el("span",{text:"بعد: "+format(pending[key])}))),
+      !Object.keys(pending).length?el("p",{text:"لا توجد تعديلات معلّقة في الإعدادات العامة والترحيب."}):null));
+  }
+  async function pc3OpenHistory() {
+    const guildId=state.guild?.id;
+    if(!guildId)return;
+    const host=el("div",{class:"pc3-layout-list",role:"status",text:"جارٍ تحميل سجل التعديلات…"});
+    pc3Dialog("سجل تعديلات الإعدادات",host);
+    try {
+      const response=await api("api/guild/"+guildId+"/settings/history");
+      if(!response.ok)throw Error("history");
+      const data=await readJson(response,{});
+      if(state.guild?.id!==guildId||!host.isConnected)return;
+      const rows=Array.isArray(data.history)?data.history:[];
+      const format=v=>typeof v==="object"?JSON.stringify(v):String(v??"—");
+      host.replaceChildren(...rows.map((row,i)=>{
+        const canUndo=i===0&&row.revision===state.revision;
+        const button=el("button",{type:"button",class:"pc3-tool-button",disabled:!canUndo,text:"استعادة القيم السابقة",onClick:async()=>{
+          if(state.guild?.id!==guildId||dirty()||onboardingDirty()||state.saving){toast("احفظ تعديلاتك أو ألغها أولاً","warn");return;}
+          if(!window.confirm("استعادة قيم آخر تعديل؟ سيُسجّل التراجع كتعديل جديد."))return;
+          button.disabled=true;
+          try {
+            const result=await writeApi("api/guild/"+guildId+"/settings/history/undo",{id:row.id,revision:row.revision});
+            const payload=await readJson(result,{});
+            if(!result.ok||!payload.ok){toast("تعذر التراجع؛ قد تكون الإعدادات تغيرت أو لم تعد صالحة","warn");return;}
+            if(state.guild?.id!==guildId)return;
+            if(payload.revision>=state.revision)adopt(payload,true);
+            host.closest("dialog")?.close();renderPage();toast("تمت استعادة القيم السابقة","success");
+          }catch{toast("تعذر الاتصال","warn");}finally{button.disabled=false;}
+        }});
+        return el("article",{class:"pc3-compare-row"},el("strong",{text:"إصدار "+row.revision}),el("small",{text:"المشرف: "+row.actor_id+" · "+row.created_at}),
+          ...Object.keys(row.before||{}).map(key=>el("div",{},el("b",{text:key}),el("small",{text:"قبل: "+format(row.before[key])}),el("span",{text:"بعد: "+format(row.after[key])}))),
+          canUndo?button:null);
+      }),!rows.length?el("p",{text:"لا توجد تغييرات مسجلة بعد."}):null);
+    }catch{if(host.isConnected)host.textContent="تعذر تحميل السجل. حاول مجدداً.";}
+  }
+  function pc3ToggleFocus() {
+    const active=app.classList.toggle("pc3-focus");
+    if(active)closeNavigationOverlays();
+    $(".pc3-focus-toggle")?.setAttribute("aria-pressed",String(active));
+  }
+  function workspaceToolbar(view) {
+    const group = workspaceGroups.find(item => item.views.includes(view));
+    return el("div", { class: "pc3-workspace-toolbar" },
+      el("div", { class: "pc3-breadcrumb" },
+        el("button", { type: "button", text: "مركز القيادة", onClick: () => navigateView("overview") }),
+        el("span", { text: "/", "aria-hidden": "true" }),
+        el("span", { text: group?.label || "الأقسام" }),
+        el("span", { text: "/", "aria-hidden": "true" }),
+        el("strong", { text: viewLabels[view]?.label || view }),
+      ),
+      el("div", { class: "pc3-workspace-actions" },
+        el("button", { class: "pc3-tool-button", type: "button", "data-pc3-favorite": view, "aria-pressed": String(favoriteViews().includes(view)), text: favoriteViews().includes(view) ? "★ مثبت" : "☆ تثبيت", onClick: () => toggleFavorite(view) }),
+        el("button", { class: "pc3-tool-button", type: "button", text: "بحث الأقسام", onClick: openCommandPalette, title:"Ctrl+K" }),
+        el("button",{class:"pc3-tool-button pc3-focus-toggle",type:"button",text:"تركيز","aria-pressed":String(app.classList.contains("pc3-focus")),onClick:pc3ToggleFocus}),
+        el("button",{class:"pc3-tool-button",type:"button",text:"مراجعة التعديلات",onClick:pc3CompareDraft}),
+        el("button",{class:"pc3-tool-button",type:"button",text:"سجل التعديلات",onClick:pc3OpenHistory}),
+        el("button",{class:"pc3-tool-button",type:"button",text:"هوية اللوحة",onClick:pc3EditBrand}),
+        el("button",{class:"pc3-tool-button",type:"button",text:"المساعد الذكي",onClick:()=>navigateView("talk")}),
+        el("button", { class: "pc3-tool-button", type: "button", "data-pc3-density": "", "aria-pressed": String(workspaceDensity() === "compact"), text: workspaceDensity() === "compact" ? "عرض مريح" : "عرض مدمج", onClick: toggleWorkspaceDensity }),
+        el("button", { class: "pc3-tool-button", type: "button", "data-pc3-notices": "", text: currentNotices().some(item => item.unread) ? `الإشعارات (${currentNotices().filter(item => item.unread).length})` : "الإشعارات", onClick: openWorkspaceNotices }),
+      ),
+    );
+  }
   function closeMobileMoreMenus() {
     document.querySelectorAll(".mobile-more-menu").forEach((menu) => {
       menu.hidden = true;
       menu.parentElement?.querySelector('[aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
     });
   }
+  const isMobileWorkspace = () => window.matchMedia("(max-width: 720px)").matches;
+  function syncWorkspaceNavAccessibility() {
+    const nav = $(".workspace-nav");
+    if (!nav) return;
+    const hidden = isMobileWorkspace() && !state.drawerOpen;
+    nav.setAttribute("aria-hidden", String(hidden));
+    nav.inert = hidden;
+  }
   function closeNavigationOverlays() {
     state.drawerOpen = false;
     closeMobileMoreMenus();
     document.querySelectorAll(".workspace-nav").forEach((nav) => {
       nav.classList.remove("drawer-open");
-      nav.setAttribute("aria-hidden", "true");
+      nav.setAttribute("aria-hidden", String(isMobileWorkspace()));
     });
     document.querySelectorAll(".drawer-scrim").forEach((scrim) => {
       scrim.classList.remove("show");
     });
     document.body.classList.remove("drawer-visible");
+    syncWorkspaceNavAccessibility();
     document.querySelectorAll(".menu-toggle").forEach((button) => {
       button.setAttribute("aria-expanded", "false");
     });
@@ -916,6 +1219,12 @@
       item.classList.toggle("active", item.dataset.navView === view);
       item.setAttribute("aria-current", item.dataset.navView === view ? "page" : "false");
     });
+    document.querySelectorAll("[data-pc3-more]").forEach(button => {
+      button.classList.toggle("active", !["overview", "tickets", "commands"].includes(view));
+    });
+    document.querySelectorAll(".pc3-nav-group").forEach(group => {
+      if (group.querySelector(`[data-nav-view="${view}"]`)) group.open = true;
+    });
     renderPage();
     window.scrollTo({ top: 0, behavior: "auto" });
   }
@@ -926,52 +1235,80 @@
     $(".drawer-scrim")?.classList.toggle("show", state.drawerOpen);
     document.body.classList.toggle("drawer-visible", state.drawerOpen);
     $(".menu-toggle")?.setAttribute("aria-expanded", String(state.drawerOpen));
-    $(".workspace-nav")?.setAttribute("aria-hidden", String(!state.drawerOpen));
+    syncWorkspaceNavAccessibility();
     navigator.vibrate?.(12);
   }
   function openCommandPalette() {
-    $(".command-palette-back")?.remove();
-    const back = el("div", { class: "command-palette-back", role: "dialog", "aria-modal": "true" });
+    if (!state.guild || !app.classList.contains("pc3-shell")) return;
+    $(".pc3-notice-dialog")?.close();
+    $(".command-palette-back")?.close();
+    const back = el("dialog", { class: "command-palette-back pc3-palette-dialog", "aria-label": "بحث وتنقل" });
     const input = el("input", {
-      class: "command-palette-input",
-      type: "search",
-      placeholder: "ابحث في أقسام مركز القيادة…",
-      "aria-label": "بحث الأقسام",
+      class: "command-palette-input", type: "search",
+      placeholder: "ابحث عن قسم أو أمر أو إعداد…", "aria-label": "بحث الأقسام والأوامر",
     });
-    const list = el("div", { class: "command-palette-list" });
+    const list = el("div", { class: "command-palette-list", "aria-label": "نتائج البحث" });
+    const shortcuts = [
+      ["commands", "الاختصارات والردود", "alias prefix اختصار ردود تلقائية سلاش", "responders"],
+      ["commands", "صلاحيات الأوامر وتسجيل السلاش", "رتب permissions slash سياسة مزامنة", "policy"],
+      ["controlCenter", "إدارة الأعضاء والسجن", "عقوبة سجن حظر طرد كتم", null],
+      ["onboarding", "الترحيب والوداع", "welcome ترحيب صورة عضو جديد", null],
+      ["leveling", "البروفايل والمستويات", "rank profile xp لفل بطاقة", null],
+      ["analytics", "قنوات السجل", "logs سجلات audit", null],
+      ["settings", "إعدادات الحماية", "spam captcha حماية سبام", null],
+    ];
+    const normalize = value => String(value ?? "").normalize("NFKC").toLocaleLowerCase().replace(/[\u064b-\u065f\u0670]/g, "").trim();
     const renderMatches = () => {
-      const query = input.value.trim().toLocaleLowerCase();
-      list.replaceChildren(
-        ...Object.entries(viewLabels)
-          .filter(([, meta]) => !query || `${meta.label} ${meta.hint}`.toLocaleLowerCase().includes(query))
-          .map(([view, meta]) => el(
-            "button",
-            {
-              class: "command-palette-item",
-              type: "button",
-              onClick: () => {
-                back.remove();
-                navigateView(view);
-              },
-            },
-            el("span", { class: "nav-icon", text: meta.icon }),
-            el("span", {}, el("strong", { text: meta.label }), el("small", { text: meta.hint })),
-          )),
-      );
+      const query = normalize(input.value);
+      const groups = Object.entries(viewLabels).map(([view, meta]) => ({
+        view, label: meta.label, hint: meta.hint,
+        keywords: workspaceGroups.find(group => group.views.includes(view))?.label || "",
+      }));
+      const special = shortcuts.map(([view, label, keywords, tab]) => ({ view, label, keywords, tab, hint: viewLabels[view].label }));
+      const commands = query ? (state.commandStudio?.commands || []).filter(command => command.command_name).map(command => ({
+        view: "commands", label: "/" + command.command_name,
+        keywords: [command.cog, ...(command.aliases || []), ...(command.custom_aliases || [])].join(" "),
+        hint: "قائمة الأوامر", tab: "commands", search: command.command_name,
+      })) : [];
+      const entries = (query ? [...groups, ...special, ...commands] : groups).filter(item =>
+        !query || normalize([item.label, item.hint, item.keywords].join(" ")).includes(query)
+      ).slice(0, 35);
+      list.replaceChildren(...(entries.length ? entries.map(item => el("button", {
+        class: "command-palette-item", type: "button",
+        onClick: () => {
+          if (item.tab) state.commandTab = item.tab;
+          if (item.search) {
+            state.commandSearch = item.search;
+            state.commandCogFilter = state.commandStatusFilter = state.commandRoleFilter = "all";
+          }
+          back.close();
+          navigateView(item.view);
+        },
+      }, navGlyph(item.view, viewLabels[item.view].icon),
+      el("span", {}, el("strong", { text: item.label }), el("small", { text: item.hint }))))
+      : [el("p", { class: "pc3-search-empty", text: "لا توجد نتائج مطابقة." })]));
     };
     input.addEventListener("input", renderMatches);
-    back.append(
-      el(
-        "div",
-        { class: "command-palette", onClick: (event) => event.stopPropagation() },
-        el("div", { class: "command-palette-head" }, el("strong", { text: "التنقل السريع" }), el("kbd", { text: "ESC" })),
-        input,
-        list,
-      ),
-    );
-    back.addEventListener("click", () => back.remove());
+    back.append(el("div", { class: "command-palette" },
+      el("div", { class: "command-palette-head" }, el("strong", { text: "البحث السريع" }),
+        el("button", { type: "button", class: "pc3-tool-button", text: "إغلاق", onClick: () => back.close() })),
+      input, list,
+    ));
+    back.addEventListener("keydown", event => {
+      const buttons = [...list.querySelectorAll("button")];
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const current = buttons.indexOf(document.activeElement);
+        const next = event.key === "ArrowDown" ? Math.min(current + 1, buttons.length - 1) : Math.max(current - 1, 0);
+        buttons[next]?.focus();
+      } else if (event.key === "Enter" && document.activeElement === input && buttons.length) {
+        event.preventDefault(); buttons[0].click();
+      }
+    });
+    back.addEventListener("close", () => back.remove(), { once: true });
     document.body.append(back);
     renderMatches();
+    back.showModal();
     input.focus();
   }
   const navPaths = {
@@ -1064,7 +1401,7 @@
       {
         class: `workspace-nav ${state.drawerOpen ? "drawer-open" : ""}`,
         "aria-label": "التنقل الرئيسي",
-        "aria-hidden": String(!state.drawerOpen),
+        "aria-hidden": String(isMobileWorkspace() && !state.drawerOpen),
       },
       el(
         "div",
@@ -1076,14 +1413,14 @@
       el(
         "nav",
         { class: "nav-list" },
-        ...Object.keys(viewLabels).map((view) => navButton(view)),
-        profileStoreAdminLink(),
+        favoriteNavigation(),
+        ...groupedNavigation(),
       ),
       el(
         "div",
         { class: "workspace-nav-foot" },
         el("span", { class: "nav-status-dot" }),
-        el("span", { text: state.online ? "الخدمات تعمل بشكل طبيعي" : "الاتصال يحتاج مراجعة" }),
+        el("span", { "data-pc3-connection": "", text: state.online ? "الاتصال متاح" : "الاتصال يحتاج مراجعة" }),
       ),
     );
   }
@@ -1092,35 +1429,14 @@
     const moreMenu = el(
       "div",
       { class: "mobile-more-menu", hidden: true },
-      navButton("onboarding"),
-      navButton("gaming"),
-      navButton("subscriptions"),
-      navButton("clan"),
-      navButton("broadcast"),
-      navButton("announcements"),
-      navButton("interactiveInfo"),
-      navButton("tempVoice"),
-      navButton("security"),
-      navButton("moderation"),
-      navButton("analytics"),
-      navButton("controlCenter"),
-      navButton("reputation"),
-      navButton("leveling"),
-      navButton("economy"),
-      navButton("community"),
-      navButton("applications"),
-      navButton("ai"),
-      navButton("talk"),
-      navButton("appearance"),
-      navButton("settings"),
-      navButton("backup"),
-      navButton("system"),
-      profileStoreAdminLink(),
+      favoriteNavigation(),
+      ...groupedNavigation(primary),
     );
     const moreButton = el(
       "button",
       {
-         class: `nav-item ${["onboarding", "gaming", "subscriptions", "clan", "security", "moderation", "analytics", "controlCenter", "reputation", "leveling", "economy", "community", "applications", "ai", "talk", "appearance", "settings", "backup", "system", "tempVoice", "interactiveInfo"].includes(state.activeView) ? "active" : ""}`,
+         class: `nav-item ${!primary.includes(state.activeView) ? "active" : ""}`,
+        "data-pc3-more": "",
         type: "button",
         "aria-expanded": "false",
         onClick: () => {
@@ -1140,6 +1456,9 @@
     );
   }
   function updatePing(kind = "online", latency = null) {
+    document.querySelectorAll("[data-pc3-connection]").forEach(node => {
+      node.textContent = kind === "online" ? "الاتصال متاح" : kind === "wait" ? "إعادة الاتصال…" : "الاتصال غير متاح";
+    });
     const p = $("#ping");
     if (!p) return;
     p.replaceChildren(
@@ -1177,6 +1496,9 @@
       }),
       mobileNav(),
     );
+    app.classList.add("pc3-shell");
+    syncWorkspaceDensity();
+    syncWorkspaceNavAccessibility();
     updatePing(state.online ? "online" : "offline");
   }
   // Form components
@@ -5055,22 +5377,30 @@
     };
     prefixInput.oninput = renderPrefixExamples;
     renderPrefixExamples();
-    const commandTabs = el("nav", { class: "command-tabs", "aria-label": "أقسام مركز الأوامر" });
-    [
+    const commandTabs = el("nav", { class: "command-tabs pc3-command-tabs", "aria-label": "أقسام مركز الأوامر" });
+    const tabSpecs = [
       ["commands", "الأوامر", "command-panel"],
-      ["policy", "مصفوفة السياسات", "policy-panel"],
+      ["policy", "الصلاحيات والتسجيل", "policy-panel"],
       ["responders", "الردود التلقائية", "auto-responder-panel"],
-      ["audit", "النشاط والتدقيق", "command-audit-panel"],
-    ].forEach(([key, label, target]) => commandTabs.append(el("button", {
+      ["audit", "سجل النشاط", "command-audit-panel"],
+    ];
+    if (!tabSpecs.some(([key]) => key === state.commandTab)) state.commandTab = "commands";
+    const selectCommandTab = (key) => {
+      state.commandTab = key;
+      commandTabs.querySelectorAll("[data-command-tab]").forEach(item => {
+        const active = item.dataset.commandTab === key;
+        item.classList.toggle("active", active);
+        item.setAttribute("aria-pressed", String(active));
+        item.setAttribute("aria-selected", String(active));
+      });
+      const root = commandTabs.closest("#view-commands");
+      root?.querySelectorAll("[data-command-panel]").forEach(panel => { panel.hidden = panel.dataset.commandPanel !== key; });
+    };
+    tabSpecs.forEach(([key, label, target]) => commandTabs.append(el("button", {
       class: `command-tab ${state.commandTab === key ? "active" : ""}`,
-      type: "button",
-      "aria-selected": String(state.commandTab === key),
-      text: label,
-      onClick: () => {
-        state.commandTab = key;
-        document.getElementById(target)?.scrollIntoView({ behavior: "smooth", block: "start" });
-        commandTabs.querySelectorAll(".command-tab").forEach((item) => item.classList.toggle("active", item.textContent === label));
-      },
+      type: "button", "data-command-tab": key, "aria-controls": target,
+      "aria-pressed": String(state.commandTab === key), "aria-selected": String(state.commandTab === key),
+      text: label, onClick: () => selectCommandTab(key),
     })));
     const commandMetrics = el("div", { class: "command-metrics" },
       el("article", { class: "command-metric accent-blue" }, el("small", { text: "إجمالي الأوامر" }), el("strong", { text: String(studio.commands.length) }), el("span", { text: "مسجلة في البوت" })),
@@ -5474,27 +5804,28 @@
     auditPanel.id = "command-audit-panel";
     const autoCard = card("Visual Auto-Responder Studio", form);
     autoCard.id = "auto-responder-panel";
+    const panel = (key, ...children) => el("div", {
+      class: "pc3-command-panel", "data-command-panel": key, hidden: state.commandTab !== key,
+    }, ...children);
     return el("section", { id: "view-commands", class: "commands-view" },
       el("div", { class: "studio-hero commands-hero" },
         el("div", { class: "eyebrow", text: `${state.guild.name} / COMMANDS` }),
-        el("h2", { text: "استوديو الأوامر والاختصارات" }),
-        el("p", { text: "اضبط الوصول، بدّل prefix فورياً، وابنِ ردوداً تلقائية بواجهة AMOLED سريعة وواضحة." }),
+        el("h2", { text: "مركز الأوامر" }),
+        el("p", { text: "تحكم بالأوامر والاختصارات والصلاحيات والردود من مساحات منفصلة." }),
       ),
       commandMetrics,
-      commandPanel,
-      prefixForm,
-      prefixExamples,
       commandTabs,
-      policyPanel,
-      autoCard,
-      el("section", { class: "active-trigger-section" },
-        el("div", { class: "section-heading" },
-          el("div", {}, el("div", { class: "eyebrow", text: "LIVE REGISTRY" }), el("h3", { text: "قواعد الرد التلقائي" })),
-          el("span", { class: "live-dot", text: `${state.autoResponses.filter((rule) => rule.enabled !== false).length} مفعّل · ${state.autoResponses.filter((rule) => rule.enabled === false).length} معطّل` }),
+      panel("commands", prefixForm, prefixExamples, commandPanel),
+      panel("policy", policyPanel),
+      panel("responders", autoCard,
+        el("section", { class: "active-trigger-section" },
+          el("div", { class: "section-heading" },
+            el("div", {}, el("div", { class: "eyebrow", text: "LIVE REGISTRY" }), el("h3", { text: "قواعد الرد التلقائي" })),
+            el("span", { class: "live-dot", text: `${state.autoResponses.filter((rule) => rule.enabled !== false).length} مفعّل · ${state.autoResponses.filter((rule) => rule.enabled === false).length} معطّل` }),
+          ), cards,
         ),
-        cards,
       ),
-      auditPanel,
+      panel("audit", auditPanel),
     );
   }
   function overviewMetric(label, value, hint, tone, view) {
@@ -5715,25 +6046,37 @@
       }
     });
   }
+  function operationsActivityList() {
+    const actions = (state.actions || []).slice(0, 8);
+    return el("div", { class: "overview-activity pc3-operations-activity" }, ...(actions.length ?
+      actions.map(action => el("div", { class: "activity-row" },
+        el("span", { class: "activity-dot" }),
+        el("div", {}, el("strong", { text: action.action || action.action_type || "إجراء" }), el("small", { text: action.reason || "تم تسجيل الإجراء" })),
+      )) : [el("div", { class: "empty-row", text: "لا توجد إجراءات مسجلة لهذا السيرفر" })]));
+  }
+  function refreshLiveActionPanels() {
+    // Only read-only regions are replaced. Live events must never remount
+    // an editor, discard its input, or close a service workspace.
+    const stream = $(".overview-stream-card");
+    if (state.activeView === "overview" && stream) stream.replaceWith(overviewActivityStream());
+    const activity = $(".pc3-operations-activity");
+    if (["moderation", "community", "system"].includes(state.activeView) && activity) activity.replaceWith(operationsActivityList());
+  }
   function operationsView(view) {
     const counts = state.stats?.counts || {};
     const labels = {
-      moderation: ["المراقبة", "أحدث الإنذارات وإجراءات الإدارة", counts.infractions || 0, "infractions"],
+      moderation: ["المراقبة", "أحدث الإنذارات وإجراءات الإدارة", counts.infractions ?? "—", "controlCenter"],
       economy: ["الاقتصاد", "الحسابات المسجلة في الخزينة", counts.economy_accounts || 0, "economy"],
-      community: ["المجتمع", "التذاكر المفتوحة والأرشيف", counts.tickets_active || 0, "tickets"],
+      community: ["المجتمع", "التذاكر المفتوحة والأرشيف", counts.tickets_active ?? "—", "tickets"],
       ai: ["الذكاء الاصطناعي", "أدوات الذكاء متاحة من أوامر Discord", counts.commands_enabled || 0, "commands"],
       system: ["النظام", "حالة الاتصالات والقياسات الحية", state.online ? "ONLINE" : "OFFLINE", "overview"],
     };
     const [title, description, value, target] = labels[view];
-    const actions = (state.actions || []).slice(0, 8);
-    const actionList = actions.length
-      ? actions.map((action) => el(
-          "div",
-          { class: "activity-row" },
-          el("span", { class: "activity-dot" }),
-          el("div", {}, el("strong", { text: action.action || "إجراء" }), el("small", { text: action.reason || "تم تسجيل الإجراء" })),
-        ))
-      : [el("div", { class: "empty-row", text: "لا توجد إجراءات مسجلة لهذا السيرفر" })];
+    const links = {
+      moderation: [["controlCenter", "إدارة الأعضاء والعقوبات"], ["security", "الحماية والاستثناءات"], ["commands", "صلاحيات الأوامر"]],
+      community: [["tickets", "مركز التذاكر"], ["applications", "طلبات الخدمات"], ["onboarding", "الترحيب والأدوار"], ["tempVoice", "الرومات المؤقتة"]],
+      system: [["analytics", "مسارات السجلات"], ["backup", "النسخ والاستعادة"], ["settings", "إعدادات النظام"]],
+    }[view] || [];
     return el(
       "section",
       { class: "operations-view" },
@@ -5742,15 +6085,19 @@
         "div",
         { class: "overview-metrics" },
         overviewMetric("القيمة الحالية", value, "من الحالة الحية", "blue", target),
-        overviewMetric("التذاكر المفتوحة", counts.tickets_active || 0, "Help Desk", "purple", "tickets"),
-        overviewMetric("الحوادث والمخالفات", counts.infractions || 0, "سجل الإجراءات", "red", "security"),
-        overviewMetric("الأتمتة النشطة", counts.auto_responses || 0, "ردود تلقائية", "green", "commands"),
+        overviewMetric("التذاكر المفتوحة", counts.tickets_active ?? "—", "Help Desk", "purple", "tickets"),
+        overviewMetric("الحوادث والمخالفات", counts.infractions ?? "—", "سجل الإجراءات", "red", "security"),
+        overviewMetric("الأتمتة النشطة", counts.auto_responses ?? "—", "ردود تلقائية", "green", "commands"),
+      ),
+      el("section", { class: "pc3-quick-access" },
+        el("header", { class: "pc3-section-heading" }, el("div", {}, el("h2", { text: "إدارة مباشرة" }), el("p", { text: "اختر المهمة التي تريد تنفيذها." }))),
+        el("div", { class: "pc3-quick-grid" }, ...links.map(([target, title]) => el("button", { type: "button", class: "pc3-quick-card", onClick: () => navigateView(target) }, navGlyph(target, viewLabels[target].icon), el("strong", { text: title }), el("span", { class: "pc3-quick-arrow", text: "‹", "aria-hidden": "true" })))),
       ),
       el(
         "section",
         { class: "overview-panel" },
         el("div", { class: "panel-heading" }, el("div", { class: "eyebrow", text: "ACTION STREAM" }), el("h2", { text: "آخر الإجراءات" })),
-        el("div", { class: "overview-activity" }, ...actionList),
+        operationsActivityList(),
       ),
     );
   }
@@ -6384,6 +6731,23 @@
       ),
     );
   }
+  function overviewQuickAccess() {
+    const pinned = favoriteViews();
+    const views = pinned.length ? pinned : ["commands", "tickets", "applications", "gaming", "security", "ai"];
+    return el("section", { class: "pc3-quick-access" },
+      el("header", { class: "pc3-section-heading" },
+        el("div", {}, el("h2", { text: pinned.length ? "أقسامك المثبتة" : "وصول سريع" }), el("p", { text: "انتقل مباشرة إلى المساحة التي تحتاجها." })),
+        el("button", { type: "button", class: "pc3-tool-button", text: "كل الأقسام", onClick: openCommandPalette }),
+      ),
+      el("div", { class: "pc3-quick-grid" }, ...views.map(view =>
+        el("button", { type: "button", class: "pc3-quick-card", onClick: () => navigateView(view) },
+          navGlyph(view, viewLabels[view].icon),
+          el("span", {}, el("strong", { text: viewLabels[view].label }), el("small", { text: viewLabels[view].hint })),
+          el("span", { class: "pc3-quick-arrow", text: "‹", "aria-hidden": "true" }),
+        ),
+      )),
+    );
+  }
   function enhancedOverviewView() {
     const counts = state.stats?.counts || {};
     const members = Number(state.guild?.members ?? counts.members ?? 0);
@@ -6416,10 +6780,11 @@
         ),
         el("div", { class: "overview-command-actions" },
           el("button", { type: "button", text: "تحديث الآن", onClick: () => refreshDashboardStats(state.guild.id, true) }),
-          el("button", { type: "button", text: "تصدير PDF", onClick: () => toast("التصدير سيستخدم بيانات القياسات الحالية", "success", 1800) }),
+          el("button", { type: "button", text: "تخصيص العرض", onClick: pc3CustomizeOverview }),
         ),
       ),
       overviewAnalyticsSummaryStrip(),
+      overviewQuickAccess(),
       el("div", { class: "overview-pro-kpis" },
         overviewCounterCard("أعضاء السيرفر", members, "من Discord", "pink", "♟", "community"),
         overviewCounterCard("حسابات الاقتصاد", counts.economy_accounts ?? "—", "من قاعدة البيانات", "cyan", "◉", "economy"),
@@ -6440,6 +6805,42 @@
       ),
       overviewChannelsPanel(),
     );
+  }
+  // Keep live forms mounted when switching sections. This avoids losing
+  // unsaved input values and preserves existing API and validation handlers.
+  const pc3SectionSelection = new Map();
+  function workspaceSummary(label, value, detail = "") {
+    return el("article", { class: "pc3-summary-card" },
+      el("small", { text: label }),
+      el("strong", { text: value == null ? "—" : String(value) }),
+      detail ? el("span", { text: detail }) : null,
+    );
+  }
+  function workspaceSections(namespace, sections) {
+    const key = String(state.guild?.id || "") + ":" + namespace;
+    let active = pc3SectionSelection.get(key) || sections[0][0];
+    if (!sections.some(section => section[0] === active)) active = sections[0][0];
+    const tabs = el("nav", { class: "pc3-section-tabs", "aria-label": "أقسام الصفحة" });
+    const host = el("div", { class: "pc3-section-panels" });
+    const select = selected => {
+      pc3SectionSelection.set(key, selected);
+      tabs.querySelectorAll("[data-pc3-section-tab]").forEach(button => {
+        const current = button.dataset.pc3SectionTab === selected;
+        button.setAttribute("aria-pressed", String(current));
+        button.classList.toggle("active", current);
+      });
+      host.querySelectorAll(":scope > [data-pc3-section-panel]").forEach(panel => {
+        panel.hidden = panel.dataset.pc3SectionPanel !== selected;
+      });
+    };
+    sections.forEach(([id, title, content]) => {
+      const panelId = "pc3-" + namespace + "-" + id;
+      tabs.append(el("button", { type: "button", class: "pc3-section-tab", "data-pc3-section-tab": id,
+        "aria-controls": panelId, text: title, onClick: () => select(id) }));
+      host.append(el("section", { class: "pc3-section-panel", id: panelId, "data-pc3-section-panel": id }, content));
+    });
+    select(active);
+    return el("div", { class: "pc3-section-workspace" }, tabs, host);
   }
   function settingsView() {
     const general = el("div", { class: "fields" });
@@ -6572,10 +6973,11 @@
       "section",
       { class: "settings-view" },
       el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / SETTINGS` }), el("h1", { text: "الإعدادات" }), el("p", { text: "الإعدادات المتقدمة للبوت والحماية والاقتصاد." })),
-      card("عام", general),
-      card("الحماية", protect),
-      card("الاقتصاد", econ),
-      card(
+      workspaceSections("settings", [
+      ["general", "عام", card("الإعدادات العامة", general)],
+      ["security", "الحماية والرتب", card("الحماية", protect)],
+      ["economy", "الاقتصاد", card("الاقتصاد", econ)],
+      ["backup", "النسخ الاحتياطي", card(
         "النسخ الاحتياطي والاستعادة",
         el("p", { class: "hint", text: "نزّل نسخة كاملة من بيانات PRIME لهذا السيرفر أو استعد ملفاً سابقاً." }),
         el("button", {
@@ -6584,7 +6986,8 @@
           text: "فتح النسخ الاحتياطي",
           onClick: () => navigateView("backup"),
         }),
-      ),
+      )],
+      ]),
       el("footer", { class: "footer", text: "الإعدادات تُحفظ في قاعدة بيانات البوت وتُطبّق على الميزات المرتبطة بها" }),
     );
   }
@@ -7593,10 +7996,17 @@
     roleSelect.classList.add("clan-application-role");
     return el("section", { id: "view-clan", class: "clan-ops-view" },
       el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / CLAN OPS` }), el("h1", { text: "الكلان والتنافس" }), el("p", { text: "راجع طلبات الانضمام، أدر التشكيلات، وسجل تاريخ السكريمات من مركز واحد." })),
-      card("طلبات الانضمام", el("div", { class: "clan-panel" }, el("label", { class: "clan-role-picker" }, el("span", { text: "رتبة القبول" }), roleSelect), applications)),
-      card("منشئ التشكيلات", rosterForm, rosterList),
-      card("نشر التشكيلة", publishForm),
-      card("سجل السكريمات", scrimForm, scrims),
+      el("div", { class: "pc3-summary-grid" },
+        workspaceSummary("طلبات الانضمام", state.clanOps.applications.length),
+        workspaceSummary("لاعبو التشكيلات", state.clanOps.roster.length),
+        workspaceSummary("نتائج السكريمات", state.clanOps.scrims.length),
+      ),
+      workspaceSections("clan", [
+        ["applications", "طلبات الانضمام", card("طلبات الانضمام", el("div", { class: "clan-panel" }, el("label", { class: "clan-role-picker" }, el("span", { text: "رتبة القبول" }), roleSelect), applications))],
+        ["roster", "التشكيلات", card("منشئ التشكيلات", rosterForm, rosterList)],
+        ["publish", "النشر", card("نشر التشكيلة", publishForm)],
+        ["scrims", "النتائج", card("سجل السكريمات", scrimForm, scrims)],
+      ]),
     );
   }
   function broadcastPreview(draft) {
@@ -7687,8 +8097,10 @@
     drafts.unshift({ ...state.broadcast.draft, saved_at: new Date().toISOString() });
     localStorage.setItem(key, JSON.stringify(drafts.slice(0, 10)));
     toast("تم حفظ المسودة على هذا الجهاز", "success", 2200);
+    if (state.activeView === "broadcast") renderPage();
   }
   function loadBroadcastDraft(draft) {
+    pc3SectionSelection.set(String(state.guild?.id || "") + ":broadcast", "editor");
     state.broadcast.draft = { ...state.broadcast.draft, ...draft };
     renderPage();
   }
@@ -7787,11 +8199,13 @@
         el("h1", { text: "صانع الرسائل والإعلانات" }),
         el("p", { text: "أنشئ رسالة عادية أو Embed غني، شاهد المعاينة مباشرة، ثم انشرها إلى قناة Discord بصلاحيات آمنة." }),
       ),
-      el("div", { class: "broadcast-studio-grid" },
-        card("إعداد الإعلان", form),
-        el("section", { class: "card broadcast-preview-card" }, preview),
-      ),
-      card("سجل الإعلانات السابقة والمسودات", history),
+      workspaceSections("broadcast", [
+        ["editor", "إنشاء ومعاينة", el("div", { class: "broadcast-studio-grid" },
+          card("إعداد الإعلان", form),
+          el("section", { class: "card broadcast-preview-card" }, preview),
+        )],
+        ["history", "السجل والمسودات", card("سجل الإعلانات السابقة والمسودات", history)],
+      ]),
     );
   }
   let subscriptionMagicHost = null;
@@ -8963,11 +9377,13 @@
       : [el("div", { class: "empty-row", text: "لا توجد حسابات اقتصادية بعد" })];
     return el("section", { id: "view-economy", class: "economy-view" },
       el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / ECONOMY CONTROL` }), el("h1", { text: "الاقتصاد والمتصدرون" }), el("p", { text: "مكافآت يومية، مضاعفات للرتب، ولوحة متصدرين حية لا تختفي عند التحديث." })),
-      card("إعدادات الاقتصاد واللوحة الحية", form),
-      el("section", { class: "overview-panel economy-leaderboard-panel" },
+      workspaceSections("economy", [
+      ["accounts", "حسابات الأعضاء", el("section", { class: "overview-panel economy-leaderboard-panel" },
         el("div", { class: "panel-heading" }, el("div", { class: "eyebrow", text: "LIVE BALANCE MANAGER" }), el("h2", { text: "أغنى الأعضاء" }), el("small", { text: "اضغط على أي صف لفتح التعديل السريع" })),
         el("div", { class: "economy-user-list" }, rows),
-      ),
+      )],
+      ["settings", "الإعدادات والمكافآت", card("إعدادات الاقتصاد واللوحة الحية", form)],
+      ]),
     );
   }
   async function refreshEconomy() {
@@ -9104,11 +9520,37 @@
             onClick: () => {
               enabledInput.checked = false;
               setting.enabled = false;
+              enabledInput.dispatchEvent(new Event("change", { bubbles: true }));
             },
           }),
         ),
       );
     });
+    const grid = el("div", { class: "analytics-route-grid" }, ...cards);
+    const search = el("input", { type: "search", class: "pc3-log-search", placeholder: "ابحث عن سجل…", "aria-label": "بحث تصنيفات السجلات" });
+    const filter = el("select", { class: "pc3-log-filter", "aria-label": "تصفية السجلات" },
+      el("option", { value: "all", text: "كل السجلات" }),
+      el("option", { value: "enabled", text: "المفعلة" }),
+      el("option", { value: "disabled", text: "المتوقفة" }),
+    );
+    const result = el("small", { class: "pc3-filter-count", role: "status" });
+    const applyFilter = () => {
+      const query = search.value.trim().toLocaleLowerCase();
+      let shown = 0;
+      cards.forEach((node, index) => {
+        const key = categories[index][0];
+        const enabled = Boolean(state.logRouting.settings[key]?.enabled);
+        const visible = (!query || node.textContent.toLocaleLowerCase().includes(query)) &&
+          (filter.value === "all" || enabled === (filter.value === "enabled"));
+        node.hidden = !visible;
+        if (visible) shown++;
+      });
+      result.textContent = `${shown} من ${cards.length} سجل`;
+    };
+    search.addEventListener("input", applyFilter);
+    filter.addEventListener("change", applyFilter);
+    grid.addEventListener("change", applyFilter);
+    applyFilter();
     return el("section", { id: "view-analytics", class: "analytics-view" },
       el("div", { class: "studio-hero analytics-hero" },
         el("div", { class: "eyebrow", text: `${state.guild.name} / ANALYTICS CONTROL` }),
@@ -9140,7 +9582,8 @@
           },
         }),
       ),
-       el("div", { class: "analytics-route-grid" }, ...cards),
+      el("div", { class: "pc3-filter-toolbar" }, search, filter, result),
+      grid,
     );
   }
   // ===== Leveling view (Phase 7): frontend-only, guild-scoped local drafts =====
@@ -11528,6 +11971,7 @@
       }
     }
     document.body.classList.toggle("leveling-route", view === "leveling");
+    if (viewLabels[view]) main.append(workspaceToolbar(view));
     if (view === "overview") main.append(enhancedOverviewView());
     else if (view === "controlCenter") {
       const host = el("section", { id: "view-control-center" });
@@ -11642,6 +12086,7 @@
     else main.append(settingsView());
     renderDock();
     renderDynamic();
+    if(view==="overview")pc3ArrangeOverview();
     drawDashboardCharts();
     motion.page(main, entering);
   }
@@ -11649,6 +12094,11 @@
     Object.keys(state.fields).forEach((k) => {
       const x = $(`#err-${k}`);
       if (x) x.textContent = state.fields[k];
+    });
+    document.querySelectorAll(".pc3-section-panel").forEach(panel => {
+      const invalid = [...panel.querySelectorAll(".field-error")].some(node => node.textContent.trim());
+      const tab = document.querySelector(`[aria-controls="${panel.id}"]`);
+      tab?.classList.toggle("pc3-has-errors", invalid);
     });
     const d = $(".dock");
     if (d) {
@@ -12063,7 +12513,8 @@
       if (results[2].status === "fulfilled" && results[2].value?.summary) {
         state.analytics = results[2].value;
       }
-      if (redraw && state.activeView !== "settings") renderPage();
+      if (redraw && state.activeView === "overview") renderPage();
+      else if (redraw) refreshLiveActionPanels();
     } catch (error) {
       if (error.message !== "unauth") updatePing("wait");
     }
@@ -12400,7 +12851,8 @@
   }
   function chooseGuild(id) {
     if (id === state.guild.id) return;
-    if (dirty()) {
+    $(".pc3-notice-dialog")?.close();
+    if (dirty() || onboardingDirty()) {
       const back = el("div", {
           class: "modal-back",
           role: "dialog",
@@ -12418,8 +12870,8 @@
           class: "save",
           text: "حفظ",
           onClick: async () => {
-            await save();
-            if (!dirty()) {
+            await saveAll();
+            if (!dirty() && !onboardingDirty()) {
               back.remove();
               loadGuild(id);
             }
@@ -12459,7 +12911,7 @@
       if (state.guild?.id !== id) return;
       const payload = JSON.parse(e.data);
       state.actions = [{ ...payload, timestamp: new Date().toISOString() }, ...(state.actions || [])].slice(0, 100);
-      if (state.activeView !== "settings") renderPage();
+      refreshLiveActionPanels();
     });
     state.source.onerror = () => {
       updatePing("wait");
@@ -12486,11 +12938,14 @@
       if (b) b.disabled = true;
     }
   }
+  let pc3HealthPending = false;
   async function health() {
+    if (pc3HealthPending || document.hidden) return;
     if (!navigator.onLine) {
       setOffline(true);
       return;
     }
+    pc3HealthPending = true;
     try {
       const r = await api("api/health");
       if (!r.ok) throw Error();
@@ -12499,11 +12954,11 @@
       $(".net-banner")?.remove();
       const b = $(".dock .primary");
       if (b) b.disabled = false;
-      await refreshDashboardStats(state.guild?.id, false);
+      if (["overview","analytics","moderation","community","system"].includes(state.activeView)) await refreshDashboardStats(state.guild?.id, false);
     } catch (e) {
       state.failures++;
       if (state.failures >= 2) setOffline(true);
-    }
+    } finally { pc3HealthPending = false; }
   }
   async function start() {
     try {
@@ -12829,13 +13284,18 @@
   }
   addEventListener("keydown", (e) => {
     if (publicLeaderboardPath) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && state.guild && app.classList.contains("pc3-shell") && (dirty() || onboardingDirty()) && !document.querySelector("dialog[open]")) {
+      e.preventDefault(); saveAll(); return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       openCommandPalette();
       return;
     }
     if (e.key === "Escape") {
-      $(".command-palette-back")?.remove();
+      const palette = $(".command-palette-back");
+      if (palette?.open) { palette.close(); return; }
+      if ($(".pc3-notice-dialog")?.open) return;
       toggleDrawer(false);
     }
     if (e.key !== "Escape") return;
@@ -12856,11 +13316,16 @@
     });
   });
   if (!publicLeaderboardPath) {
+    window.matchMedia("(max-width: 720px)").addEventListener("change", () => {
+      if (!isMobileWorkspace()) closeNavigationOverlays();
+      syncWorkspaceNavAccessibility();
+    });
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden)health();});
     addEventListener("online", health);
     addEventListener("offline", () => setOffline(true));
     addEventListener("beforeunload", (e) => {
       closeSSE();
-      if (dirty()) {
+      if (dirty() || onboardingDirty() || state.themeDirty) {
         e.preventDefault();
         e.returnValue = "";
       }
