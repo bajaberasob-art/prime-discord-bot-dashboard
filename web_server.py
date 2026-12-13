@@ -6102,6 +6102,41 @@ async def api_delete_prime_ai_knowledge_source(req):
     return web.json_response({"ok": True})
 
 
+@routes.get('/api/guild/{guild_id}/ai/knowledge/{source_id}/revisions')
+async def api_list_p1_knowledge_revisions(req):
+    _, guild = await authorize(req, write=True)
+    raw_id = str(req.match_info.get("source_id", ""))
+    if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 18:
+        return json_error(404, "not_found")
+    try:
+        revisions = await prime_ai_knowledge.list_source_revisions(guild.id, int(raw_id))
+    except Exception:
+        logger.exception("P1 revision lookup failed")
+        return json_error(503, "ai_storage_unavailable")
+    return web.json_response({"revisions": revisions})
+
+
+@routes.post('/api/guild/{guild_id}/ai/knowledge/{source_id}/revisions/{revision_id}/restore')
+async def api_restore_p1_knowledge_revision(req):
+    session, guild = await authorize(req, write=True)
+    ids = [str(req.match_info.get(key, "")) for key in ("source_id", "revision_id")]
+    if any(not value.isascii() or not value.isdigit() or len(value) > 18 for value in ids):
+        return json_error(404, "not_found")
+    try:
+        source = await prime_ai_knowledge.restore_source_revision(guild.id, *map(int, ids))
+    except Exception:
+        logger.exception("P1 revision restore failed")
+        return json_error(503, "ai_storage_unavailable")
+    if source is None:
+        return json_error(404, "not_found")
+    try:
+        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة P1",
+                                            "استعادة إصدار", f"source_id={ids[0]} · revision_id={ids[1]}")
+    except Exception:
+        logger.exception("P1 revision audit failed")
+    return web.json_response({"ok": True, "source": source})
+
+
 @routes.post('/api/guild/{guild_id}/ai/skills/{skill_key}')
 async def api_save_prime_ai_skill(req):
     session, guild = await authorize(req, write=True)
