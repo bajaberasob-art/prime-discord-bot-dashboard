@@ -298,6 +298,44 @@ class ConfirmView(discord.ui.View):
                 pass
 
 
+def denial_message(error, command):
+    """Explain only known policy reasons, never expose raw Discord exceptions."""
+    if isinstance(error, prime_ai_runtime.AccessDenied):
+        code = str(error)
+        reasons = {
+            "action_engine_disabled": "محرك الإجراءات متوقف من إعدادات الذكاء الاصطناعي.",
+            "action_disabled": "هذا الإجراء غير مفعّل في الداشبورد > الذكاء الاصطناعي > الإجراءات.",
+            "required_safety_protection": "ضوابط الحماية المطلوبة غير مفعلة.",
+            "global_access_denied": "سياسة الوصول لا تسمح بالطلب.",
+            "management_role_denied": "رتبتك لا تسمح بهذا الإجراء وفق سياسة الإدارة.",
+            "management_policy_unavailable": "تعذر التحقق من سياسة الإدارة.",
+            "action_role_denied": "رتبتك غير مسموحة لهذا الإجراء في إعدادات P1.",
+            "minimum_role_denied": "رتبتك أقل من الحد المطلوب لهذا الإجراء.",
+            "minimum_role_not_found": "الرتبة المحددة في سياسة الإجراء لم تعد موجودة.",
+            "target_channel_blocked": "القناة محظورة في إعدادات الوصول.",
+            "target_channel_not_allowed": "القناة ليست ضمن القنوات المسموحة.",
+            "action_channel_denied": "الإجراء غير مسموح في هذه القناة.",
+            "member_hierarchy_denied": "ترتيب الرتب يمنع الإجراء.",
+            "role_hierarchy_denied": "ترتيب الرتبة يمنع الإجراء.",
+            "server_owner_protected": "مالك السيرفر محمي من الإجراء.",
+            "bot_member_unavailable": "تعذر التحقق من حساب البوت.",
+        }
+        permissions = {"manage_channels": "إدارة القنوات", "manage_roles": "إدارة الرتب",
+                       "moderate_members": "إسكات الأعضاء", "manage_messages": "إدارة الرسائل",
+                       "kick_members": "طرد الأعضاء", "ban_members": "حظر الأعضاء"}
+        for prefix, who in (("requester_missing_", "أنت لا تملك"), ("bot_missing_", "البوت لا يملك")):
+            if code.startswith(prefix):
+                name = permissions.get(code[len(prefix):])
+                if name:
+                    return who + " صلاحية " + name + "."
+        return reasons.get(code, "سياسة الإدارة أو صلاحيات السيرفر لا تسمح بهذا الإجراء.")
+    if isinstance(error, prime_ai_runtime.InvalidToolPlan):
+        return "تعذر التحقق من الهدف أو صيغة الإجراء؛ حدد الهدف بوضوح."
+    if isinstance(error, PermissionError):
+        return str(error) or "سياسة السيرفر تمنع الإجراء."
+    return "تعذر التحقق من الصلاحيات أو الهدف عبر Discord."
+
+
 class P1Router:
     def __init__(self, bot):
         self.bot = bot
@@ -337,19 +375,29 @@ class P1Router:
             raise PermissionError("وضع المعاينة مفعّل؛ لم ينفّذ أي إجراء.")
         permission = _PERMISSIONS[plan.command]
         me = await guild.fetch_member(self.bot.user.id)
-        for member in (actor, me):
+        for member, who in ((actor, "أنت"), (me, "البوت")):
             if not getattr(channel.permissions_for(member), permission, False):
-                raise PermissionError(f"صلاحية {permission} غير متاحة.")
+                label = {"manage_channels": "إدارة القنوات", "manage_roles": "إدارة الرتب",
+                         "moderate_members": "إسكات الأعضاء", "manage_messages": "إدارة الرسائل",
+                         "kick_members": "طرد الأعضاء", "ban_members": "حظر الأعضاء",
+                         "mute_members": "كتم الصوت", "move_members": "نقل الأعضاء",
+                         "deafen_members": "منع السماع"}.get(permission, permission)
+                raise PermissionError(f"{who} لا يملك صلاحية {label} في هذه القناة.")
         if plan.command == "clear" and not channel.permissions_for(me).read_message_history:
             raise PermissionError("البوت لا يملك صلاحية قراءة سجل الرسائل.")
         target = None
         resolved_role = None
         if plan.command in _MEMBER_COMMANDS:
             target = await guild.fetch_member(int(plan.arguments.split()[0]))
-            if (target.id in {actor.id, me.id, guild.owner_id} or target.bot
-                    or (actor.id != guild.owner_id and target.top_role >= actor.top_role)
-                    or target.top_role >= me.top_role or target.guild_permissions.administrator):
-                raise PermissionError("ترتيب الرتب أو نوع الحساب يمنع الإجراء.")
+            if target.bot:
+                raise PermissionError("لا يمكن تطبيق هذا الإجراء الذكي على حساب بوت.")
+            if target.id in {actor.id, guild.owner_id}:
+                raise PermissionError("لا يمكن تطبيق الإجراء على نفسك أو مالك السيرفر.")
+            if target.guild_permissions.administrator:
+                raise PermissionError("الحساب المستهدف يملك صلاحية Administrator؛ لا يسمح P1 بمعاقبته.")
+            if ((actor.id != guild.owner_id and target.top_role >= actor.top_role)
+                    or target.top_role >= me.top_role):
+                raise PermissionError("الرتبة المستهدفة مساوية أو أعلى من رتبتك أو رتبة البوت.")
             if plan.command in {"timeout", "untimeout"}:
                 minutes = int(plan.arguments.split()[1]) if plan.command == "timeout" else 1
                 if minutes > 10080:
@@ -417,7 +465,7 @@ class P1Router:
         try:
             utilities, fresh, target = await self._authorize(message, plan)
         except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan) as error:
-            await self.reply(message, "لم يُنفّذ الإجراء: " + (str(error) if isinstance(error, PermissionError) else "تعذر التحقق من الصلاحيات أو الهدف."))
+            await self.reply(message, "لم يُنفّذ الإجراء: " + denial_message(error, plan.command))
             return False
         except Exception:
             log.exception("P1 authorization failed")
@@ -484,6 +532,11 @@ class P1Router:
                                        or self.accepts_followup(message, prompt)))
         if not addressed and not is_followup:
             return False
+        # Local conversational mode also handles direct mentions and replies,
+        # but never ambient chat. Existing external mode remains opt-in separately.
+        local_conversation = bool(addressed and (local_settings or {}).get("local_neural", False)
+                                  and not getattr(message, "attachments", None)
+                                  and not getattr(message, "stickers", None))
         if not prompt.strip():
             if not explicit_p1:
                 return False
@@ -540,11 +593,12 @@ class P1Router:
             plan = LocalIntent("preference")
         elif entry or game_name:
             plan = LocalIntent("entry")
-        elif service_intent(prompt) and explicit_p1 and not repeat:
+        elif service_intent(prompt) and addressed and not repeat:
             plan = LocalIntent("unmatched")
+            local_question = True
         if local_question and plan.status not in {"ready", "composite", "reminder", "entry", "preference"} and not is_followup:
             plan = LocalIntent("unmatched")
-        if plan.status == "unmatched" and not explicit_p1 and not local_question:
+        if plan.status == "unmatched" and not explicit_p1 and not local_question and not local_conversation:
             return False
         utilities = self.bot.get_cog("Utilities")
         if utilities is None:
@@ -645,8 +699,8 @@ class P1Router:
             self.sessions.pop(key)
             try:
                 await self._authorize(message, plan)
-            except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan):
-                await self.reply(message, "لا تسمح الصلاحيات أو سياسة السيرفر بهذا الإجراء.")
+            except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan) as error:
+                await self.reply(message, "لم يُنفّذ الإجراء: " + denial_message(error, plan.command))
                 return True
             except Exception:
                 log.exception("P1 preflight failed")
@@ -699,7 +753,7 @@ class P1Router:
             except Exception:
                 config = {}
             natural = config.get("natural_commands", {})
-            if actor is not None and not answer and explicit_p1 and prompt.strip() and natural.get("local_neural", False):
+            if actor is not None and not answer and (explicit_p1 or local_conversation) and prompt.strip() and natural.get("local_neural", False):
                 try:
                     from prime_p1_neural import answer as neural_answer
                     generated = await neural_answer(prompt, config)
