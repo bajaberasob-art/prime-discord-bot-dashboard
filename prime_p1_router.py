@@ -164,14 +164,19 @@ async def knowledge_answer(guild, actor, prompt):
     # Existing dashboard sources are approved by a manager, but the legacy
     # schema has no per-user ACL. Only trust live Discord message links with
     # same-guild permission checks, never copied text or external URLs.
-    if not topic:
-        return None
     candidates = []
     live_messages = {}
     # Filter permissions BEFORE ranking, and rank only live, authorized text.
     # Bound remote fetches per question; administrators can narrow sources by title.
     sources = await prime_ai_knowledge.list_sources(guild.id)
-    for item in sources[:12]:
+    # Managers can teach exact questions using the existing source title field.
+    # Exact aliases (separated by |) take precedence, never execute commands.
+    exact = [item for item in sources if any(normalize(alias) == normalize(prompt)
+             for alias in str(item.get("title", "")).split("|") if alias.strip())]
+    if not topic and not exact:
+        return None
+    selected = exact if exact else sources
+    for item in selected[:12]:
         if not item.get("enabled"):
             continue
         match = _LINK.fullmatch(str(item.get("source_url") or ""))
@@ -183,7 +188,14 @@ async def knowledge_answer(guild, actor, prompt):
         candidates.append({"source_id": item["source_id"], "title": item["title"],
                            "source_url": message.jump_url, "content": message.content, "enabled": True})
         live_messages[item["source_id"]] = message
-    ranked = prime_ai_knowledge.rank_sources(_TOPIC_SEARCH[topic], candidates, limit=4)
+    if exact:
+        # More than one active, authorized source for an exact question is
+        # ambiguous. Do not silently choose one conflicting answer.
+        if len(candidates) > 1:
+            return "وجدت أكثر من مصدر معتمد لهذا السؤال؛ يلزم أن تراجع الإدارة التعارض."
+        ranked = candidates
+    else:
+        ranked = prime_ai_knowledge.rank_sources(_TOPIC_SEARCH[topic], candidates, limit=4)
     for item in ranked:
         message = live_messages[item["source_id"]]
         # Recheck the source permissions and current content immediately before delivery.
