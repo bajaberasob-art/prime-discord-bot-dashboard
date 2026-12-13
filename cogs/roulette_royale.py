@@ -195,7 +195,7 @@ class RoyaleTurnView(discord.ui.View):
             await interaction.response.send_message("انتهى هذا الدور.", ephemeral=True)
             return False
         if int(interaction.user.id) != self.target_id:
-            await interaction.response.send_message("هذه الخيارات مخصصة للاعب المستهدف فقط.", ephemeral=True)
+            await interaction.response.send_message("الخيارات للاعب المستهدف فقط.", ephemeral=True)
             return False
         if self.game.current_target != self.target_id:
             await interaction.response.send_message("انتهى دورك بالفعل.", ephemeral=True)
@@ -208,7 +208,7 @@ class RoyaleTurnView(discord.ui.View):
                 return
             player = self.game.players[self.target_id]
             if skill in player.used_skills:
-                await interaction.response.send_message("استخدمت هذه المهارة مسبقًا في هذه اللعبة.", ephemeral=True)
+                await interaction.response.send_message("استخدمت هذه المهارة بالفعل.", ephemeral=True)
                 return
             if skill == "shield":
                 if not self._claim_decision():
