@@ -1123,6 +1123,7 @@
       const talkChannel = cfg.talk_channel || {};
       naturalGrid.append(
         controlToggle("natural_commands.enabled", "تفعيل الأوامر الطبيعية", natural.enabled),
+        controlToggle("natural_commands.local_enabled", "محرك P1 المحلي (دون مزود خارجي)", natural.local_enabled !== false),
         controlToggle("activation.mention", "التفعيل عند منشن PRIME", cfg.activation && cfg.activation.mention),
         controlToggle("activation.reply", "التفعيل عند الرد على PRIME", cfg.activation && cfg.activation.reply),
         controlToggle(
