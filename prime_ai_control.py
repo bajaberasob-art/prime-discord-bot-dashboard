@@ -285,6 +285,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "local_fuzzy_knowledge": False,
         "local_digest": False,
         "local_aliases": "",
+        "local_read_aliases": "",
         "local_composite": False,
         "local_extended_actions": False,
         "local_reminders": False,
@@ -690,6 +691,7 @@ def normalize_control_settings(
         or not isinstance(natural.get("local_public_chat"), bool)
         or not isinstance(natural.get("local_warm"), bool)
         or not isinstance(natural.get("local_feedback"), bool)
+        or not isinstance(natural.get("local_read_aliases"), str)
         or not isinstance(natural.get("local_fuzzy_knowledge"), bool)
         or not isinstance(natural.get("local_digest"), bool)
         or not isinstance(natural.get("local_composite"), bool)
@@ -713,6 +715,8 @@ def normalize_control_settings(
         raise ValueError("invalid_natural_commands")
     from prime_p1_local import validate_local_aliases
     validate_local_aliases(natural.get("local_aliases", ""))
+    from prime_p1_registry import validate_read_aliases
+    validate_read_aliases(natural.get("local_read_aliases", ""))
     talk_channel = value["talk_channel"]
     if (
         not isinstance(talk_channel, dict)
