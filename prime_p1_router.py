@@ -629,7 +629,7 @@ class P1Router:
         from prime_p1_conversation import feedback, observe, safe_text
         natural_input = local_settings or {}
         if not natural_input.get("local_chat_context", False):
-            self.chat_context.clear(key)
+            self.chat_context.clear_guild(message.guild.id)
         if addressed and normalize(prompt) in {"انس المحادثة", "امسح سياق المحادثة", "ابدا محادثة جديدة"}:
             self.chat_context.clear(key)
             self.sessions.pop(key)
@@ -657,9 +657,12 @@ class P1Router:
         history = self.chat_context.get(key) if natural_input.get("local_chat_context", False) else ()
         # A short reply to a previous chat answer may use chat-only context.
         # It cannot acquire action privileges from earlier utterances.
-        contextual_chat = bool(history and addressed and not explicit_p1 and not is_followup
+        chat_reply = (referenced is not None and getattr(getattr(referenced, "author", None), "id", None)
+                      == getattr(getattr(self.bot, "user", None), "id", None))
+        chat_followup = normalize(prompt) in {"كمل", "طيب كمل", "وضح اكثر", "اشرح اكثر", "وبعدين", "تابع", "اختصر", "اعطني مثال"}
+        contextual_chat = bool(history and addressed and not is_followup
                                and plan.status == "unmatched" and not service_intent(prompt)
-                               and referenced is not None and getattr(getattr(referenced, "author", None), "id", None) == getattr(getattr(self.bot, "user", None), "id", None))
+                               and (chat_reply or (explicit_p1 and chat_followup)))
         if (local_conversation and not semantic_query and not contextual_chat and not is_followup and not repeat and not preference
                 and not entry and not game_name and not batch and reminder is None
                 and prompt.strip() and not service_intent(prompt)
