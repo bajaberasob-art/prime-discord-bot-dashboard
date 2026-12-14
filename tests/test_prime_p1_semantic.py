@@ -34,7 +34,8 @@ class SemanticTests(unittest.TestCase):
                               (f"ريحنا من <@{A}>", B)):
             with self.subTest(prompt=prompt):
                 self.assertNotEqual(decode(proposal("timeout", 15), prompt, reply_id=reply).plan.status, "ready")
-        plan = decode(proposal("timeout", 15), "ريحه شوي", reply_id=A).plan
+        self.assertEqual(decode(proposal("timeout", 15), "ريحه شوي", reply_id=A).plan.status, "clarify")
+        plan = decode(proposal("timeout", 15), "ريحه ربع ساعة", reply_id=A).plan
         self.assertEqual(plan.arguments, A + " 15")
         self.assertIsNone(decode(json.dumps({"kind":"action", "name":"timeout", "value":15, "user_id":A}), "ريحه شوي"))
 
@@ -51,7 +52,7 @@ class SemanticTests(unittest.TestCase):
                     '{"kind":"action","name":"lock","name":"unlock","value":null}',
                     '{"kind":"action","name":"lock","value":null} trailing'):
             self.assertIsNone(decode(raw, "نفذ الامر"))
-        self.assertEqual(decode(proposal("clear", 101), "امسح كمية").plan.status, "blocked")
+        self.assertEqual(decode(proposal("clear", 101), "امسح 101 رسالة").plan.status, "blocked")
         self.assertEqual(decode(proposal("timeout"), f"هجد <@{A}>").plan.status, "clarify")
 
     def test_information_is_retrieved_not_generated(self):
@@ -63,3 +64,18 @@ class SemanticTests(unittest.TestCase):
         chat = decode('{"kind":"chat","text":"هلا والله"}', "هلا")
         self.assertEqual(chat.text, "هلا والله")
         self.assertIsNone(chat.plan)
+
+
+    def test_model_cannot_invent_or_change_amount(self):
+        self.assertEqual(decode(proposal("clear", 50), "شيل عشرين رسالة").plan.status, "clarify")
+        self.assertEqual(decode(proposal("clear", 20), "شيل شوي").plan.status, "clarify")
+        self.assertEqual(decode(proposal("timeout", 60), f"ريح <@{A}> ربع ساعة").plan.status, "clarify")
+        self.assertEqual(decode(proposal("timeout", 10), f"ريح <@{A}> 10 أو 20 دقيقة").plan.status, "clarify")
+
+    def test_bounded_composite_steps(self):
+        raw = json.dumps({"kind":"batch", "steps":[{"name":"lock","value":None},{"name":"clear","value":20}]})
+        result = decode(raw, "خل الروم للقراءة بس وبعدها شيل عشرين رسالة")
+        self.assertEqual([p.command for p in result.batch], ["lockdown", "clear"])
+        self.assertTrue(all(p.confirm for p in result.batch))
+        self.assertEqual(decode(raw, "خل الروم للقراءة بس وبعدها شيل عشر رسالة").plan.status, "clarify")
+        self.assertEqual(decode(raw, "لا تقفل الروم وبعدها شيل عشرين رسالة").plan.status, "clarify")
