@@ -98,6 +98,25 @@ class NeuralTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 self.assertEqual(await first, "جواب")
 
+    async def test_warm_process_cleanup_and_memory_threshold(self):
+        from types import SimpleNamespace
+        proc = SimpleNamespace(returncode=None)
+        paths = ("binary", "model", "hash", "stamp")
+        async def forever():
+            await asyncio.Event().wait()
+        watcher = asyncio.create_task(forever())
+        idle = asyncio.create_task(forever())
+        with patch.object(neural, "_warm", (proc, watcher, 1234, "key", paths, idle)), \
+             patch.object(neural, "_headroom", return_value=neural._WARM_HEADROOM), \
+             patch.object(neural, "_stop", new_callable=AsyncMock) as stop:
+            self.assertTrue(neural._warm_available(paths))
+            self.assertTrue(neural._can_start(paths))
+            self.assertFalse(neural._can_start(("different",)))
+            await neural._discard_warm()
+            stop.assert_awaited_once_with(proc)
+            self.assertIsNone(neural._warm)
+        await asyncio.gather(idle, return_exceptions=True)
+
     def test_only_content_no_tool_calls_or_thoughts(self):
         def payload(message):
             return {"choices": [{"message": message}]}
