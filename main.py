@@ -300,6 +300,7 @@ class EnterpriseBot(commands.Bot):
             "cogs.announcement_reactions",
             "cogs.interactive_info_panel",
             "cogs.ai_tools",
+            "community_os",
         ]
 
         loaded_modules: list[str] = []
@@ -311,6 +312,9 @@ class EnterpriseBot(commands.Bot):
             except commands.ExtensionAlreadyLoaded:
                 logger.debug("الوحدة محملة مسبقاً: %s", module)
             except Exception as error:
+                if module in {"community_os", "prime_operations_automation", "cogs.announcement_reactions"}:
+                    logger.exception("Optional extension unavailable: %s", module)
+                    continue
                 await self._cleanup_failed_setup(loaded_modules)
                 raise RuntimeError(f"فشل تحميل الوحدة {module}; أوقف الإقلاع.") from error
 

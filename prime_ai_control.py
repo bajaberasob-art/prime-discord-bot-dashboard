@@ -706,7 +706,7 @@ def normalize_control_settings(
         or not isinstance(natural.get("local_preferences"), bool)
         or not isinstance(natural.get("local_name"), str)
         or not re.fullmatch(r"[\w \u0600-\u06ff-]{1,24}", natural["local_name"])
-        or natural.get("local_tone") not in {"friendly", "formal", "gaming"}
+        or natural.get("local_tone") not in {"friendly", "formal", "gaming", "saudi", "hadrami", "witty", "director"}
         or not isinstance(natural.get("local_color"), str)
         or not re.fullmatch(r"#[0-9a-fA-F]{6}", natural["local_color"])
         or natural.get("local_format") not in {"text", "embed", "image"}

@@ -1167,6 +1167,8 @@
       p1Identity.content.append(
         controlInput("natural_commands.local_name", "اسم P1 في الردود المحلية", natural.local_name || "P1", { maxLength: 24 }),
         controlSelect("natural_commands.local_tone", "نبرة P1 المحلية", natural.local_tone || "friendly", [
+          { value: "saudi", label: "سعودية" }, { value: "hadrami", label: "حضرمية" },
+          { value: "director", label: "مدير محترف" }, { value: "witty", label: "خفيفة الظل" },
           { value: "friendly", label: "ودية" }, { value: "formal", label: "رسمية" }, { value: "gaming", label: "مرحة" },
         ]),
         controlInput("natural_commands.local_color", "لون بطاقات P1", natural.local_color || "#6366F1", { maxLength: 7 }),

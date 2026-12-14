@@ -22,6 +22,17 @@ async def assign_service_request(guild,application):
     for member in members.values():
         if await may_review_application(guild,application,member):
             candidates.append(member.id)
+    if candidates:
+        from community_os.store import transaction
+        import time
+        async with transaction(guild.id) as store:
+            if await store.rows("SELECT name FROM sqlite_master WHERE name='prime_community_state'"):
+                cfg = await store.get("config", 0, {})
+                if cfg.get("enabled"):
+                    shifts = await store.items("shift", 1000)
+                    available = [uid for uid in candidates if shifts.get(str(uid), {}).get("leave", 0) <= time.time()]
+                    active = [uid for uid in available if shifts.get(str(uid), {}).get("active")]
+                    candidates = active or available
     reviewer=await auto_assign_service_request(guild.id,application["id"],candidates)
     if reviewer:
         from application_event_embeds import publish_service_event

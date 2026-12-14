@@ -390,7 +390,9 @@ async def answer(prompt, config, *, routing=False, history=()):
             if not _can_start(paths):
                 await _discard_warm()
                 return None
-            tone = {"friendly": "Use warm casual Arabic.", "formal": "Use formal concise Arabic.", "gaming": "Use playful concise Arabic."}.get(natural.get("local_tone"), "")
+            tone = {"saudi":"Use natural casual Saudi Arabic.", "hadrami":"Use concise Yemeni Hadrami Arabic.",
+                    "witty":"Use gentle witty Arabic without insults.", "director":"Use concise professional managerial Arabic.",
+                    "friendly": "Use warm casual Arabic.", "formal": "Use formal concise Arabic.", "gaming": "Use playful concise Arabic."}.get(natural.get("local_tone"), "")
             name = str(natural.get("local_name", "P1"))
             extra = ("Assistant name: " + name + ". " + tone) if re.fullmatch(r"[\w \u0600-\u06ff-]{1,24}", name) else tone
             options = {}

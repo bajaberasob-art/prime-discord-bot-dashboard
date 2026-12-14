@@ -487,6 +487,9 @@ class SanctionsVoiceCog(commands.Cog):
         ids = await self._bulk_ids(interaction, members)
         if not ids:
             return await self._error(interaction, "massban", "أرسل منشنات أو معرفات أعضاء.")
+        from community_os.approval import approve_bulk, WAIT
+        if not await approve_bulk(interaction, "massban", ids[:25], reason):
+            return await self._error(interaction, "massban", WAIT)
         success = failed = 0
         for user_id in ids[:25]:
             try:
@@ -504,6 +507,9 @@ class SanctionsVoiceCog(commands.Cog):
         ids = await self._bulk_ids(interaction, members)
         if not ids:
             return await self._error(interaction, "masskick", "أرسل منشنات أو معرفات أعضاء.")
+        from community_os.approval import approve_bulk, WAIT
+        if not await approve_bulk(interaction, "masskick", ids[:25], reason):
+            return await self._error(interaction, "masskick", WAIT)
         success = failed = 0
         for user_id in ids[:25]:
             member = interaction.guild.get_member(user_id)
@@ -527,6 +533,9 @@ class SanctionsVoiceCog(commands.Cog):
         ids = await self._bulk_ids(interaction, members)
         if not ids:
             return await self._error(interaction, "massmute", "أرسل منشنات أو معرفات أعضاء.")
+        from community_os.approval import approve_bulk, WAIT
+        if not await approve_bulk(interaction, "massmute", ids[:25], reason, duration):
+            return await self._error(interaction, "massmute", WAIT)
         success = failed = 0
         until = discord.utils.utcnow() + delta
         for user_id in ids[:25]:

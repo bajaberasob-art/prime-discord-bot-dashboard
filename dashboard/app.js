@@ -859,6 +859,7 @@
   }
   const viewLabels = {
     overview: { label: "نظرة عامة", icon: "⌂", hint: "مركز القيادة" },
+    studio: { label: "استوديو برايم", icon: "✧", hint: "PRIME Studio" },
     controlCenter: { label: "مركز الإدارة", icon: "▦", hint: "PRIME Control Center" },
     reputation: { label: "سمعة الأعضاء", icon: "✧", hint: "Member Reputation" },
     tickets: { label: "التذاكر", icon: "▣", hint: "Help Desk" },
@@ -888,7 +889,7 @@
   // PRIME CONTROL 3.0: stable routes organized by task, not implementation.
   const workspaceGroups = [
     { id: "home", label: "الرئيسية", views: ["overview"] },
-    { id: "management", label: "الإدارة والحماية", views: ["controlCenter", "moderation", "security", "reputation"] },
+    { id: "management", label: "الإدارة والحماية", views: ["controlCenter", "studio", "moderation", "security", "reputation"] },
     { id: "automation", label: "الأوامر والتفاعل", views: ["commands", "interactiveInfo", "broadcast", "announcements"] },
     { id: "community", label: "الخدمات والمجتمع", views: ["tickets", "applications", "onboarding", "tempVoice", "community"] },
     { id: "play", label: "الترفيه والاقتصاد", views: ["gaming", "clan", "economy", "subscriptions"] },
@@ -12076,6 +12077,12 @@
     document.body.classList.toggle("leveling-route", view === "leveling");
     if (viewLabels[view]) main.append(workspaceToolbar(view));
     if (view === "overview") main.append(enhancedOverviewView());
+    else if (view === "studio") {
+      const host = el("section", { class: "prime-os", dir: "rtl" });
+      main.append(host);
+      if (state.guild && window.PrimeStudio) window.PrimeStudio(host, { guildId: String(state.guild.id), api, writeApi, readJson, toast, navigate: navigateView, views: viewLabels });
+      else host.textContent = "اختر سيرفرًا ثم أعد تحميل الاستوديو.";
+    }
     else if (view === "controlCenter") {
       const host = el("section", { id: "view-control-center" });
       main.append(host);

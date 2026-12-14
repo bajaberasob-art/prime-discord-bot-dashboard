@@ -1,0 +1,189 @@
+.prime-os {
+  --os-mint: #71e0c3;
+  --os-edge: #ffffff1f;
+  color: #eff4ff;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 4px 0 110px;
+  line-height: 1.7;
+}
+.prime-os
+  :is(
+    .os-head,
+    .os-card,
+    .os-row,
+    .os-grid,
+    .os-content,
+    .os-widget,
+    .os-line
+  ) {
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.prime-os .os-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  background:
+    radial-gradient(ellipse at 0% 0%, #235551, transparent 70%), #121c2c;
+  border: 1px solid var(--os-edge);
+  padding: 24px;
+  border-radius: 20px;
+}
+.prime-os .os-head strong {
+  font-size: clamp(20px, 3vw, 28px);
+}
+.prime-os .os-head span {
+  color: var(--os-mint);
+}
+.prime-os .os-row,
+.prime-os .os-content {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.prime-os .os-content {
+  flex-direction: column;
+  gap: 16px;
+}
+.prime-os .os-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr));
+  align-items: end;
+}
+.prime-os .os-wide,
+.prime-os .os-line {
+  grid-column: 1/-1;
+}
+.prime-os .os-msg:empty {
+  display: none;
+}
+.prime-os .os-msg,
+.prime-os .os-line,
+.prime-os .os-widget,
+.prime-os .os-preview {
+  white-space: pre-wrap;
+  background: #19263b;
+  border-radius: 12px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+.prime-os .os-msg,
+.prime-os .os-preview {
+  border-inline-start: 3px solid var(--os-mint);
+}
+.prime-os .os-widget {
+  display: grid;
+  gap: 8px;
+  cursor: grab;
+  align-self: stretch;
+}
+.prime-os .os-card {
+  background: #101927;
+  border: 1px solid var(--os-edge);
+  border-radius: 18px;
+  padding: clamp(12px, 2vw, 24px);
+}
+.prime-os .os-card h3 {
+  margin: 0 0 12px;
+  color: #f5fbff;
+  font-size: 18px;
+}
+.prime-os .os-card p {
+  margin: 0 0 16px;
+  color: #b6c5dc;
+  font-size: 14px;
+}
+.prime-os .os-field {
+  display: grid;
+  gap: 6px;
+  color: #c4d3ed;
+  font-size: 14px;
+  min-width: 0;
+}
+.prime-os .os-field:has([type="checkbox"]) {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #182438;
+  padding: 12px;
+  border-radius: 12px;
+}
+.prime-os button,
+.prime-os :is(input, select, textarea) {
+  box-sizing: border-box;
+  min-height: 44px;
+  min-width: 0;
+  border-radius: 12px;
+  border: 1px solid var(--os-edge);
+  background: #0b1320;
+  color: #f8faff;
+  font: inherit;
+  padding: 9px 12px;
+  max-width: 100%;
+}
+.prime-os :is(input, select, textarea) {
+  width: 100%;
+}
+.prime-os input[type="checkbox"] {
+  width: 22px;
+  min-height: 22px;
+  accent-color: var(--os-mint);
+  flex-shrink: 0;
+}
+.prime-os textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+.prime-os button {
+  cursor: pointer;
+  background: #1c293c;
+  font-size: 14px;
+}
+.prime-os button.os-active {
+  background: var(--os-mint);
+  color: #0b2822;
+  font-weight: 750;
+}
+.prime-os button:hover,
+.prime-os :focus-visible {
+  outline: 2px solid var(--os-mint);
+  outline-offset: 2px;
+}
+.prime-os footer.os-row {
+  position: sticky;
+  bottom: calc(
+    var(--pc3-mobile-nav-height, 0px) + var(--pc3-save-dock-height, 0px) +
+      env(safe-area-inset-bottom) + 12px
+  );
+  z-index: 4;
+  border-radius: 16px;
+  background: #101827f5;
+  border: 1px solid var(--os-edge);
+  padding: 10px;
+}
+.prime-os footer.os-row button {
+  flex: 1;
+}
+@media (max-width: 520px) {
+  .prime-os nav.os-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .prime-os .os-head {
+    padding: 16px;
+  }
+  .prime-os button {
+    padding: 8px;
+  }
+  .prime-os .os-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

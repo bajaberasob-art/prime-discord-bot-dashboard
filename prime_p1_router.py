@@ -542,6 +542,15 @@ class P1Router:
                                        or self.accepts_followup(message, prompt)))
         if not addressed and not is_followup:
             return False
+        extra_aliases = ""
+        if explicit_p1 and addressed and not is_followup:
+            community = getattr(self.bot, "get_cog", lambda name: None)("CommunityOS")
+            if community is not None and hasattr(community, "prompt"):
+                response = await community.prompt(message, prompt.strip())
+                if response is True:
+                    return True
+                if isinstance(response, str):
+                    extra_aliases = response
         # Local conversational mode also handles direct mentions and replies,
         # but never ambient chat. Existing external mode remains opt-in separately.
         local_conversation = bool(addressed and (local_settings or {}).get("local_neural", False)
@@ -556,6 +565,15 @@ class P1Router:
             replied = getattr(referenced, "author", None)
             member_id = str(replied.id) if replied and not replied.bot and getattr(replied, "guild", None) == message.guild else None
             aliases = (local_settings or {}).get("local_aliases", "") if explicit_p1 else ""
+            if extra_aliases:
+                from prime_p1_local import validate_local_aliases
+                merged = (aliases + "\n" + extra_aliases).strip()
+                try:
+                    validate_local_aliases(merged)
+                except ValueError:
+                    pass  # Original P1 settings take precedence on conflict.
+                else:
+                    aliases = merged
             members = getattr(message.guild, "members", ())
             if explicit_p1 and getattr(message.guild, "chunked", False) and len(members) <= 5000:
                 plan = parse_named_intent(prompt, members, reply_id=member_id, aliases=aliases)
