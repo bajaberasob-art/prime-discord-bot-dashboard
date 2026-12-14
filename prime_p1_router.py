@@ -678,7 +678,7 @@ class P1Router:
         contextual_chat = bool(history and addressed and not is_followup
                                and plan.status == "unmatched" and not service_intent(prompt)
                                and (chat_reply or (explicit_p1 and chat_followup)))
-        if (local_conversation and not semantic_query and not contextual_chat and not is_followup and not repeat and not preference
+        if (local_conversation and not semantic_query and not local_question and not contextual_chat and not is_followup and not repeat and not preference
                 and not entry and not game_name and not batch and reminder is None
                 and prompt.strip() and not service_intent(prompt)
                 and (plan.status == "unmatched" or (plan.status == "clarify" and not plan.command)
@@ -694,6 +694,9 @@ class P1Router:
                         tone = await get_tone(message.guild.id, message.author.id)
                         if tone:
                             current_config = {**current_config, "natural_commands": {**current_config["natural_commands"], "local_tone": tone}}
+                    if callable(getattr(utilities, "_registered_command", None)):
+                        from prime_p1_studio import discover, available_capabilities
+                        current_config = {**current_config, "_p1_available": available_capabilities(discover(self.bot))}
                     interpreted = await interpret(prompt, current_config, reply_id=member_id)
                     outcome = ("action" if interpreted and (interpreted.batch or (interpreted.plan and interpreted.plan.status == "ready"))
                                else "clarify" if interpreted and interpreted.plan
