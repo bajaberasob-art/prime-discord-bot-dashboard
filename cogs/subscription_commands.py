@@ -522,21 +522,9 @@ class SubscriptionCommands(commands.Cog):
                 content = subscription_service.DEFAULT_NOTIFICATION_TEMPLATES[
                     notification["event_type"]
                 ].format_map(values)
-            dm_enabled = bool(payload.get("dm_enabled", True))
             channel_enabled = bool(payload.get("channel_enabled", False))
-            destinations = int(dm_enabled) + int(channel_enabled)
-            if destinations == 0:
-                raise ValueError("notification has no enabled delivery destination")
-            if dm_enabled:
-                try:
-                    await user.send(
-                        content[:1900],
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    )
-                    delivery_results.append(True)
-                except Exception as exc:
-                    errors.append(f"DM {type(exc).__name__}: {exc}"[:400])
-                    delivery_results.append(False)
+            if not channel_enabled:
+                raise ValueError("server notification channel required; DM disabled")
             if channel_enabled:
                 try:
                     channel_id = int(payload.get("channel_id") or 0)
