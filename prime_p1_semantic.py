@@ -11,27 +11,7 @@ from prime_p1_local import LocalIntent, normalize, parse_local_intent
 
 # Finite capabilities, unlimited natural-language phrasings. No dynamic command
 # names, tool arguments, SQL, Python, shell commands or arbitrary callbacks.
-_MEMBER = {"timeout": "تايم", "untimeout": "عيش", "warn": "حذر",
-           "kick": "اطرد", "ban": "احظر", "jail": "اسجن", "unjail": "فك السجن",
-           "vmute": "اكتم مايك", "vunmute": "فك كتم المايك", "vkick": "افصل صوتيا",
-           "deafen": "امنع السماع", "undeafen": "استعد السماع"}
-_CHANNEL = {"lock": "قفل الشات", "unlock": "افتح الشات", "clear": "نظف", "slowmode": "تمهل"}
-_ROLE = {"give_role", "take_role"}
-_READ = {
-    "my_level": "مستواي", "my_roles": "رتبي", "my_tickets": "تذاكري",
-    "my_wallet": "رصيدي", "my_application": "حالة طلبي", "games": "الالعاب المتاحة",
-    "rules": "القوانين", "events": "الفعاليات", "applications": "التقديم",
-    "support": "الدعم", "store": "وين المتجر", "members": "عدد الاعضاء",
-    "server": "اسم السيرفر", "permissions": "وش صلاحياتك", "help": "وش تقدر تسوي",
-    "timeout_help": "كيف اعطي تايم", "clear_help": "كيف انظف الشات",
-    "lock_help": "كيف اقفل الشات",
-}
-_ACTIONS = frozenset(_MEMBER) | frozenset(_CHANNEL) | _ROLE
-_ENTRY = {"arcade": "افتح قائمة الالعاب", "profile": "اعرض بروفايلي",
-          "rank": "اعرض بطاقة مستواي", "apply": "افتح مركز الخدمات",
-          "shop": "افتح متجر الالعاب", "party": "افتح العاب الروم",
-          "practice": "افتح التدريب", "history": "سجل مبارياتي",
-          "world": "افتح المواجهات العالمية"}
+from prime_p1_registry import _MEMBER, _CHANNEL, _ROLE, _READ, _ACTIONS, _ENTRY
 
 SYSTEM = (
     "Interpret the Arabic or English user's meaning, including dialects and typos. "
