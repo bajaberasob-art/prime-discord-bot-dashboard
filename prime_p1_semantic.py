@@ -65,6 +65,39 @@ def _action_allowed(prompt):
     return True
 
 
+def numeric_evidence(prompt, name):
+    """Accept only one explicit, independently parsed amount; never infer defaults."""
+    from prime_p1_local import _NUMBERS
+    text = normalize(re.sub(r"<[@#][^>]*>", " ", prompt))
+    if re.search(r"\d\s*[.,٫]\s*\d|-\s*\d", text):
+        return set()
+    if name == "clear":
+        values = [int(x) for x in re.findall(r"(?<!\w)\d{1,6}(?!\w)", text)]
+        values += [_NUMBERS[x] for x in text.split() if x in _NUMBERS]
+        return set(values) if len(values) == 1 else set()
+    units = {"دقيقة": 60, "دقايق": 60, "دقائق": 60, "دقيقه": 60, "m": 60,
+             "min": 60, "د": 60, "ساعة": 3600, "ساعه": 3600, "ساعات": 3600,
+             "h": 3600, "يوم": 86400, "ايام": 86400, "d": 86400,
+             "ثانية": 1, "ثانيه": 1, "ثواني": 1, "s": 1}
+    pattern = r"(?<!\w)(\d{1,6}|" + "|".join(sorted(_NUMBERS, key=len, reverse=True)) + r")\s*(" + "|".join(sorted(units, key=len, reverse=True)) + r")(?!\w)"
+    matches = []
+    for number, unit in re.findall(pattern, text):
+        amount = (int(number) if number.isdigit() else _NUMBERS[number]) * units[unit]
+        matches.append(amount)
+    for phrase, amount in ((r"ربع\s+ساع[ةه]", 900), (r"نص[ف]?\s+ساع[ةه]", 1800),
+                           (r"(?<!\w)دقيقتين(?!\w)", 120), (r"(?<!\w)ساعتين(?!\w)", 7200)):
+        matches.extend([amount] * len(re.findall(phrase, text)))
+    if not matches:
+        if re.search(r"(?<!\w)دقيق[ةه](?!\w)", text):
+            matches = [60]
+    if len(matches) != 1:
+        return set()
+    seconds = matches[0]
+    if name == "timeout":
+        return {seconds // 60} if seconds % 60 == 0 else set()
+    return {seconds}
+
+
 def decode(raw, prompt, *, reply_id=None):
     """Validate an untrusted interpretation against actual message evidence."""
     if not isinstance(raw, str) or len(raw) > 1200:
@@ -103,6 +136,8 @@ def decode(raw, prompt, *, reply_id=None):
     value = item["value"]
     if value is not None and (type(value) is not int or not 0 <= value <= 40320):
         return None
+    if name in {"clear", "timeout", "slowmode"} and value is not None and value not in numeric_evidence(prompt, name):
+        return _clarify("لم أتأكد من العدد أو المدة في رسالتك؛ اكتبها بالأرقام بوضوح.")
     members = set(re.findall(r"<@!?(\d{15,22})>", normalize(prompt)))
     roles = set(re.findall(r"<@&(\d{15,22})>", normalize(prompt)))
     # Bare IDs are not guessed as members by the model-assisted path.
