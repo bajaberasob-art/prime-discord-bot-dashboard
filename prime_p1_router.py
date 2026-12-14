@@ -819,9 +819,10 @@ class P1Router:
             except Exception:
                 config = {}
             natural = config.get("natural_commands", {})
+            generated_text = None
             if actor is not None and not answer and semantic_text and natural.get("local_neural", False):
+                generated_text = semantic_text
                 answer = "رد لغوي محلي (تجريبي؛ لم يُنفّذ أي إجراء):\n" + semantic_text
-            generated_text = semantic_text if semantic_text and answer else None
             if actor is not None and not answer and not semantic_attempted and (explicit_p1 or local_conversation) and prompt.strip() and natural.get("local_neural", False):
                 try:
                     from prime_p1_neural import answer as neural_answer
