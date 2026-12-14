@@ -5396,6 +5396,9 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
             )
 
             interaction.guild_id = None
+            await cog.confirm_action(interaction, operation["operation_id"])
+            self.assertEqual((await prime_ai_control.get_operation(operation["operation_id"]))["status"], "PENDING")
+            interaction.guild_id = guild.id
             async with database.connect() as db:
                 await db.execute(
                     "UPDATE prime_ai_operations SET expires_at=? WHERE operation_id=?",
@@ -5410,7 +5413,7 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
             ],
             "EXPIRED",
         )
-        self.assertEqual(send.await_count, 2)
+        self.assertEqual(send.await_count, 3)
         self.assertIn("انتهت صلاحية التأكيد", send.await_args.args[1])
         execute.assert_not_awaited()
 

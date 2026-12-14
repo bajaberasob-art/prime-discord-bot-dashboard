@@ -432,6 +432,30 @@ body .dock.pc3-save-dock:not(.show):not(.prime-saved) {
   }
 }
 
+/* Center the save dock using physical insets, independent of RTL and
+   the previous mobile transform during viewport changes. */
+@media (min-width: 721px) {
+  body .dock.pc3-save-dock {
+    left: 12px;
+    right: 12px;
+    width: auto;
+    min-width: 0;
+    max-width: 650px;
+    margin-inline: auto;
+    box-sizing: border-box;
+    bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    transform: translateY(140%);
+  }
+  body .dock.pc3-save-dock.show { transform: none; }
+  body .dock.pc3-save-dock.prime-saved:not(.show) {
+    width: min(230px, calc(100vw - 24px));
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body .dock.pc3-save-dock { transition: none !important; }
+}
+
 /* PRIME CONTROL 3.1 — compact, theme-aware navigation and responsive rhythm. */
 .pc3-shell { --pc31-space: clamp(10px, 1.5vw, 18px); }
 .pc3-shell .workspace-nav {background:var(--pc3-surface);border-color:var(--pc3-line);padding:12px;min-height:0;overflow:hidden;gap:0;backdrop-filter:none;}
