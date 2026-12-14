@@ -104,17 +104,26 @@ async def service_answer(guild, actor, kind, visible_channel):
                 "الإجراءات الحساسة تحتاج الصلاحيات والتأكيد؛ الميزات الاختيارية تعتمد على إعدادات السيرفر.")
     if kind == "channels":
         visible = []
-        for channel in list(getattr(guild, "text_channels", ()))[:250]:
-            if len(visible) >= 15:
-                break
+        candidates = [channel for channel in getattr(guild, "text_channels", ())
+                      if channel.permissions_for(actor).view_channel
+                      and channel.permissions_for(actor).read_message_history][:15]
+        for channel in candidates:
             fresh = await visible_channel(guild, actor, channel.id)
             if fresh:
                 visible.append(fresh.mention)
         return "**القنوات النصية المتاحة لك**\n" + ("\n".join(visible) or "لا توجد قنوات متاحة.") + "\nالقائمة محدودة بـ15 قناة."
     if kind == "voice":
-        channels = getattr(guild, "voice_channels", ())
-        visible = [channel for channel in channels if channel.permissions_for(actor).view_channel][:15]
-        return "**القنوات الصوتية المتاحة لك**\n" + ("\n".join(channel.mention for channel in visible) or "لا توجد قنوات متاحة.")
+        channels = [channel for channel in getattr(guild, "voice_channels", ())
+                    if channel.permissions_for(actor).view_channel][:15]
+        visible = []
+        for channel in channels:
+            try:
+                fresh = await guild.fetch_channel(channel.id)
+            except discord.HTTPException:
+                continue
+            if isinstance(fresh, discord.VoiceChannel) and fresh.guild.id == guild.id and fresh.permissions_for(actor).view_channel:
+                visible.append(fresh.mention)
+        return "**القنوات الصوتية المتاحة لك**\n" + ("\n".join(visible) or "لا توجد قنوات متاحة.")
     if kind == "permissions":
         me = getattr(guild, "me", None)
         if me is None:
