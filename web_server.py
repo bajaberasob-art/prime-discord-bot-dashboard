@@ -5996,6 +5996,11 @@ async def api_p1_neural_status(req):
         return json_error(429, "rate_limited")
     from prime_p1_neural import status
     state = await asyncio.to_thread(status)
+    from prime_p1_registry import catalog
+    from prime_p1_conversation import snapshot, feedback_rows
+    state["semantic_metrics"] = snapshot(guild.id)
+    state["capabilities"] = catalog()
+    state["feedback"] = feedback_rows(guild.id)
     return web.json_response(state, headers={"Cache-Control": "no-store"})
 
 
