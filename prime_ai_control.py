@@ -278,6 +278,10 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "local_card_footer": "",
         "local_general_fallback": False,
         "local_neural": False,
+        "local_chat_context": False,
+        "local_public_chat": False,
+        "local_warm": False,
+        "local_feedback": False,
         "local_fuzzy_knowledge": False,
         "local_digest": False,
         "local_aliases": "",
@@ -682,6 +686,10 @@ def normalize_control_settings(
         or not isinstance(natural.get("local_enabled"), bool)
         or not isinstance(natural.get("local_general_fallback"), bool)
         or not isinstance(natural.get("local_neural"), bool)
+        or not isinstance(natural.get("local_chat_context"), bool)
+        or not isinstance(natural.get("local_public_chat"), bool)
+        or not isinstance(natural.get("local_warm"), bool)
+        or not isinstance(natural.get("local_feedback"), bool)
         or not isinstance(natural.get("local_fuzzy_knowledge"), bool)
         or not isinstance(natural.get("local_digest"), bool)
         or not isinstance(natural.get("local_composite"), bool)
