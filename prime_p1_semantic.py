@@ -25,7 +25,9 @@ SYSTEM = (
     'To open a native service menu: {"kind":"entry","name":"arcade"}. '
     "Allowed entry names: " + ",".join(_ENTRY) + ". "
     'For general chat or a general question: {"kind":"chat","text":"brief Arabic answer"}. '
-    'If unclear, multiple actions, negated, hypothetical or quoted: {"kind":"clarify"}. '
+    'For two explicitly separated channel steps: {"kind":"batch","steps":[{"name":"lock","value":null},{"name":"clear","value":20}]}. '
+    "Only lock then clear or slowmode, or clear/slowmode then unlock. "
+    'If unclear, other multiple actions, negated, hypothetical or quoted: {"kind":"clarify"}. '
     "Questions about how to perform actions are help, not action requests. "
     "Do not invent server facts. Output exactly one object, no Markdown."
 )
@@ -36,6 +38,7 @@ class Interpretation:
     query: str | None = None
     text: str | None = None
     entry: str | None = None
+    batch: tuple | None = None
 
 
 def _unique_keys(pairs):
@@ -116,6 +119,23 @@ def decode(raw, prompt, *, reply_id=None):
         if isinstance(text, str) and text.strip():
             return Interpretation(text=text.strip()[:900])
         return None
+    if kind == "batch" and set(item) == {"kind", "steps"}:
+        steps = item["steps"]
+        clauses = re.split(r"\s+(?:ثم|وبعدها|وبعدين|بعدها)\s+", prompt)
+        if not isinstance(steps, list) or len(steps) != 2 or len(clauses) != 2:
+            return _clarify("حدد خطوتين واضحتين ومقدار كل خطوة.")
+        if any(not isinstance(step, dict) or set(step) != {"name", "value"} or not isinstance(step.get("name"), str) for step in steps):
+            return None
+        names = tuple(step["name"] for step in steps)
+        if names not in {("lock", "clear"), ("lock", "slowmode"), ("clear", "unlock"), ("slowmode", "unlock")}:
+            return _clarify("المجموعات المدعومة تخص القناة الحالية فقط.")
+        plans = []
+        for clause, step in zip(clauses, steps):
+            result = decode(json.dumps({"kind": "action", **step}), clause)
+            if not result or not result.plan or result.plan.status != "ready":
+                return _clarify("تعذر التحقق من إحدى الخطوات؛ حددها بوضوح.")
+            plans.append(result.plan)
+        return Interpretation(batch=tuple(plans))
     name = item.get("name")
     if not isinstance(name, str):
         return None
