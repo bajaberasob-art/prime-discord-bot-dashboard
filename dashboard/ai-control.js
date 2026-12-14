@@ -2845,7 +2845,8 @@
         render();
         return;
       }
-      setControlValue("natural_commands.local_read_aliases", updated);
+      if (!state.controlDraft) { setToast("حمّل إعدادات التحكم أولاً.", "error"); render(); return; }
+      updateDraft("natural_commands.local_read_aliases", updated);
       state.activeDestination = "p1-neural";
       setToast("أضيف التصحيح للمسودة. راجعه ثم احفظ الإعدادات.");
       render();
