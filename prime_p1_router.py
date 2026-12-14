@@ -628,6 +628,21 @@ class P1Router:
             return True
         from prime_p1_conversation import feedback, observe, safe_text
         natural_input = local_settings or {}
+        if natural_input.get("local_guardian", False):
+            from prime_p1_studio import guardian_check, observe_guard
+            reason = guardian_check(prompt)
+            if reason:
+                alert = observe_guard(message.guild.id, reason)
+                if alert:
+                    log.warning("P1 Guardian: repeated suspicious requests in guild %s; review Studio", message.guild.id)
+                    try:
+                        owner = await message.guild.fetch_member(message.guild.owner_id)
+                        await owner.send("P1 Guardian: تكررت طلبات غير آمنة خلال عشر دقائق. راجع لوحة المراقبة. لم تُفرض عقوبة تلقائية.",
+                                         allowed_mentions=discord.AllowedMentions.none())
+                    except Exception:
+                        log.debug("P1 guardian notification unavailable")
+                await self.reply(message, "الطلب يحتاج صياغة واضحة دون تجاوز الحماية أو استهداف جماعي.")
+                return True
         if not natural_input.get("local_chat_context", False):
             self.chat_context.clear_guild(message.guild.id)
         if addressed and normalize(prompt) in {"انس المحادثة", "امسح سياق المحادثة", "ابدا محادثة جديدة"}:
@@ -674,8 +689,13 @@ class P1Router:
                     from prime_p1_semantic import interpret
                     semantic_attempted = True
                     interpret_started = time.monotonic()
+                    if current_config.get("natural_commands", {}).get("local_preferences", False):
+                        from prime_p1_preferences import get_tone
+                        tone = await get_tone(message.guild.id, message.author.id)
+                        if tone:
+                            current_config = {**current_config, "natural_commands": {**current_config["natural_commands"], "local_tone": tone}}
                     interpreted = await interpret(prompt, current_config, reply_id=member_id)
-                    outcome = ("action" if interpreted and interpreted.plan and interpreted.plan.status == "ready"
+                    outcome = ("action" if interpreted and (interpreted.batch or (interpreted.plan and interpreted.plan.status == "ready"))
                                else "clarify" if interpreted and interpreted.plan
                                else "entry" if interpreted and interpreted.entry
                                else "read" if interpreted and interpreted.query
@@ -844,13 +864,20 @@ class P1Router:
             if actor is not None and not answer and not semantic_attempted and (explicit_p1 or local_conversation) and prompt.strip() and natural.get("local_neural", False):
                 try:
                     from prime_p1_neural import answer as neural_answer
-                    generated = await neural_answer(prompt, config, history=history if contextual_chat else ()) if contextual_chat else await neural_answer(prompt, config)
+                    personal_config = config
+                    if natural.get("local_preferences", False):
+                        from prime_p1_preferences import get_tone
+                        tone = await get_tone(message.guild.id, actor.id)
+                        if tone:
+                            personal_config = {**config, "natural_commands": {**natural, "local_tone": tone}}
+                    generated = await neural_answer(prompt, personal_config, history=history if contextual_chat else ()) if contextual_chat else await neural_answer(prompt, personal_config)
                     if generated:
                         generated_text = generated
                         answer = "رد لغوي محلي (تجريبي؛ لم يُنفّذ أي إجراء):\n" + generated
                 except Exception:
                     log.warning("P1 neural path unavailable", exc_info=False)
-            if actor is not None and not answer and explicit_p1 and prompt.strip() and not semantic_attempted:
+            if actor is not None and not answer and explicit_p1 and prompt.strip() and (not semantic_attempted or natural.get("local_smart_fallback", False)):
+                # The isolated fallback independently checks a fixed public-question allowlist.
                 try:
                     answer = await isolated_general_answer(self.bot, message.guild.id, prompt, config)
                 except Exception:
