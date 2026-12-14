@@ -127,6 +127,20 @@ class PreferencesTests(unittest.IsolatedAsyncioTestCase):
         database.DB_NAME = self.old_name
         self.directory.cleanup()
 
+    async def test_personal_tone_consent_scope_and_retention(self):
+        from prime_p1_preferences import save_tone, get_tone
+        self.assertEqual(parse_preference("تذكر أني أفضل أسلوب رسمي"), ("tone", "formal"))
+        await save_tone(1, 2, "formal", now=1000)
+        self.assertEqual(await get_tone(1, 2, now=1001), "formal")
+        self.assertIsNone(await get_tone(2, 2, now=1001))
+        self.assertIsNone(await get_tone(1, 3, now=1001))
+        self.assertIsNone(await get_tone(1, 2, now=1000 + RETENTION))
+        await delete(1, 2)
+        self.assertIsNone(await get_tone(1, 2, now=1001))
+        await save_tone(1, 2, "friendly", now=1000)
+        await prune(1, enabled=False, now=1001)
+        self.assertIsNone(await get_tone(1, 2, now=1001))
+
     async def test_preference_consent_scope_expiration_and_delete(self):
         self.assertEqual(parse_preference("تذكر أني أفضل صورة"), ("set", "image"))
         self.assertEqual(parse_preference("انس تفضيلاتي"), ("delete", None))
