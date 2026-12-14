@@ -12,7 +12,7 @@ _READ = {
     "support": "الدعم", "store": "وين المتجر", "members": "عدد الاعضاء",
     "server": "اسم السيرفر", "permissions": "وش صلاحياتك", "help": "وش تقدر تسوي",
     "timeout_help": "كيف اعطي تايم", "clear_help": "كيف انظف الشات",
-    "lock_help": "كيف اقفل الشات", "channels": "قنوات السيرفر", "voice": "القنوات الصوتية",
+    "lock_help": "كيف اقفل الشات", "channels": "قنوات السيرفر", "voice": "القنوات الصوتية", "access_graph": "خريطة صلاحياتي",
 }
 _ACTIONS = frozenset(_MEMBER) | frozenset(_CHANNEL) | _ROLE
 _ENTRY = {"arcade": "افتح قائمة الالعاب", "profile": "اعرض بروفايلي",
