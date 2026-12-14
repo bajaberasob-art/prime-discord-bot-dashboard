@@ -210,7 +210,13 @@ class RankCommands(commands.Cog):
             guild = self.guild_for(interaction)
             retry = self.take_cooldown(guild.id, interaction.user.id, "rank", 8)
             if retry:
-                raise RankUnavailable(f"يرجى الانتظار {retry} ثانية قبل إعادة استخدام أمر الرانك.")
+                # A cooldown receipt contains no protected rank data. Text
+                # shortcuts can safely display it in the originating channel.
+                await send_interaction_message(
+                    interaction, f"يرجى الانتظار {retry} ثانية قبل إعادة استخدام أمر الرانك.",
+                    ephemeral=not isinstance(interaction, ShortcutInteraction),
+                )
+                return
             await self.defer(interaction)
             settings = await self.settings_for(interaction, "rank")
             target = await self.target_member(guild, member or interaction.user)
