@@ -342,6 +342,8 @@ class P1Router:
         self.sessions = SessionStore()
         self.read_context = SessionStore()
         self.action_context = SessionStore()
+        from prime_p1_conversation import ChatContext
+        self.chat_context = ChatContext()
 
     @staticmethod
     def key(message):
@@ -537,6 +539,7 @@ class P1Router:
         local_conversation = bool(addressed and (local_settings or {}).get("local_neural", False)
                                   and not getattr(message, "attachments", None)
                                   and not getattr(message, "stickers", None))
+        member_id = None
         if not prompt.strip():
             if not explicit_p1:
                 return False
@@ -615,13 +618,38 @@ class P1Router:
         if getattr(message, "attachments", None) or getattr(message, "stickers", None):
             await self.reply(message, "أرسل الطلب النصي دون مرفقات.")
             return True
+        from prime_p1_conversation import feedback, observe, safe_text
+        natural_input = local_settings or {}
+        if not natural_input.get("local_chat_context", False):
+            self.chat_context.clear(key)
+        if addressed and normalize(prompt) in {"انس المحادثة", "امسح سياق المحادثة", "ابدا محادثة جديدة"}:
+            self.chat_context.clear(key)
+            self.sessions.pop(key)
+            self.read_context.pop(key)
+            self.action_context.pop(key)
+            await self.reply(message, "مسحت سياق المحادثة المؤقت.")
+            return True
+        if explicit_p1 and prompt.startswith("تصحيح:"):
+            if not natural_input.get("local_feedback", False):
+                await self.reply(message, "مركز تصحيح الفهم غير مفعّل.")
+            elif feedback(message.guild.id, prompt.split(":", 1)[1].strip(), "clarify"):
+                await self.reply(message, "حفظت العبارة التي اخترت مشاركتها للمراجعة الإدارية لمدة يوم واحد؛ لا تُعدّل الصلاحيات تلقائياً.")
+            else:
+                await self.reply(message, "شارك عبارة قصيرة عامة دون أسماء أو منشن أو روابط أو بيانات شخصية.")
+            return True
         # Ask the local language model only when deterministic recognition did
         # not understand the wording. Never reinterpret a blocked action or a
         # pending confirmation, and never call a provider for an action.
         semantic_attempted = False
         semantic_text = None
         semantic_query = None
-        if (local_conversation and not is_followup and not repeat and not preference
+        history = self.chat_context.get(key) if natural_input.get("local_chat_context", False) else ()
+        # A short reply to a previous chat answer may use chat-only context.
+        # It cannot acquire action privileges from earlier utterances.
+        contextual_chat = bool(history and addressed and not explicit_p1 and not is_followup
+                               and plan.status == "unmatched" and not service_intent(prompt)
+                               and referenced is not None and getattr(getattr(referenced, "author", None), "id", None) == getattr(getattr(self.bot, "user", None), "id", None))
+        if (local_conversation and not contextual_chat and not is_followup and not repeat and not preference
                 and not entry and not game_name and batch is None and reminder is None
                 and prompt.strip() and not service_intent(prompt)
                 and (plan.status == "unmatched" or (plan.status == "clarify" and not plan.command))):
@@ -630,7 +658,14 @@ class P1Router:
                 if current_config.get("natural_commands", {}).get("local_neural", False):
                     from prime_p1_semantic import interpret
                     semantic_attempted = True
+                    interpret_started = time.monotonic()
                     interpreted = await interpret(prompt, current_config, reply_id=member_id)
+                    outcome = ("action" if interpreted and interpreted.plan and interpreted.plan.status == "ready"
+                               else "clarify" if interpreted and interpreted.plan
+                               else "entry" if interpreted and interpreted.entry
+                               else "read" if interpreted and interpreted.query
+                               else "chat" if interpreted and interpreted.text else "unavailable")
+                    observe(message.guild.id, outcome, (time.monotonic() - interpret_started) * 1000)
                     if interpreted:
                         if interpreted.plan is not None:
                             plan = interpreted.plan
@@ -786,11 +821,13 @@ class P1Router:
             natural = config.get("natural_commands", {})
             if actor is not None and not answer and semantic_text and natural.get("local_neural", False):
                 answer = "رد لغوي محلي (تجريبي؛ لم يُنفّذ أي إجراء):\n" + semantic_text
+            generated_text = semantic_text if semantic_text and answer else None
             if actor is not None and not answer and not semantic_attempted and (explicit_p1 or local_conversation) and prompt.strip() and natural.get("local_neural", False):
                 try:
                     from prime_p1_neural import answer as neural_answer
-                    generated = await neural_answer(prompt, config)
+                    generated = await neural_answer(prompt, config, history=history if contextual_chat else ()) if contextual_chat else await neural_answer(prompt, config)
                     if generated:
+                        generated_text = generated
                         answer = "رد لغوي محلي (تجريبي؛ لم يُنفّذ أي إجراء):\n" + generated
                 except Exception:
                     log.warning("P1 neural path unavailable", exc_info=False)
@@ -800,8 +837,16 @@ class P1Router:
                 except Exception:
                     log.debug("P1 fallback unavailable", exc_info=True)
             if answer:
+                # Only model-only chat may be public. Verified server knowledge,
+                # preferences and personal data always use the private path.
+                if generated_text and natural.get("local_chat_context", False):
+                    self.chat_context.put(key, prompt, generated_text)
+                if (generated_text and natural.get("local_public_chat", False) and not contextual_chat
+                        and safe_text(prompt) and safe_text(generated_text, 900)):
+                    await self.reply(message, answer)
+                    return True
                 try:
-                    # Always private: other members may not have source access.
+                    # Knowledge remains private: other members may not have source access.
                     if natural.get("local_preferences", False):
                         from prime_p1_preferences import get
                         style = await get(message.guild.id, actor.id)
@@ -811,10 +856,10 @@ class P1Router:
                 except discord.HTTPException:
                     await self.reply(message, "ما قدرت أرسل الإجابة بشكل خاص. فعّل الرسائل الخاصة وحاول مجدداً.")
                 else:
-                    if explicit_p1 and (service_intent(prompt) or topic_for(prompt)):
+                    if addressed and (service_intent(prompt) or topic_for(prompt) or semantic_query):
                         # Retain only the canonical topic (not arbitrary user text).
                         from prime_p1_services import canonical_query
-                        canonical = canonical_query(prompt, topic_for(prompt))
+                        canonical = semantic_query or canonical_query(prompt, topic_for(prompt))
                         if canonical:
                             self.read_context.put(key, LocalIntent("context", arguments=canonical), message.id)
                     await self.reply(message, "أرسلت لك الإجابة بالخاص.")
