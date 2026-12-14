@@ -22,15 +22,32 @@ _ENTRY = {"arcade": "افتح قائمة الالعاب", "profile": "اعرض �
           "world": "افتح المواجهات العالمية"}
 
 
+def entry_catalog():
+    """Derive extra menu capabilities from the existing reviewed native adapters.
+
+    Only entries with an explicit P1 adapter qualify; arbitrary Slash callbacks
+    are never made executable by discovering them.
+    """
+    from prime_p1_services import _ENTRY as native_entries, entry_command
+    result = dict(_ENTRY)
+    seen = {entry_command(phrase) for phrase in result.values()}
+    for phrase, native in native_entries.items():
+        key = native.replace(" ", "_").replace("-", "_")
+        if native not in seen and key not in result:
+            result[key] = phrase
+            seen.add(native)
+    return result
+
+
 def catalog():
     """Single reviewed semantic capability registry, independent of user wording."""
-    return {"actions": sorted(_ACTIONS), "reads": dict(_READ), "entries": dict(_ENTRY)}
+    return {"actions": sorted(_ACTIONS), "reads": dict(_READ), "entries": entry_catalog()}
 
 
 def prompt_catalog():
     return ("Allowed actions: " + ",".join(sorted(_ACTIONS)) + ". "
             "Allowed reads: " + ",".join(_READ) + ". "
-            "Allowed entries: " + ",".join(_ENTRY) + ". ")
+            "Allowed entries: " + ",".join(entry_catalog()) + ". ")
 
 
 def validate_read_aliases(raw):
