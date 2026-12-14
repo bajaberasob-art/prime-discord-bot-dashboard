@@ -524,9 +524,20 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         message.author.send = AsyncMock(return_value=SimpleNamespace(id=901))
         interaction = ShortcutInteraction(message)
         await interaction.response.send_message("private content", ephemeral=True)
-        message.author.send.assert_awaited_once()
-        self.assertEqual(message.author.send.await_args.args[0], "private content")
-        self.assertEqual(message.channel.sent, [])
+        message.author.send.assert_not_awaited()
+        self.assertEqual(len(message.channel.sent), 1)
+        self.assertNotIn("private content", message.channel.sent[0][0])
+        await interaction.edit_original_response(content="still private")
+        self.assertEqual(len(message.channel.sent), 1)
+
+    async def test_timeout_shortcut_receipt_is_public_without_dm(self):
+        message = FakeMessage("timeout")
+        message.author.send = AsyncMock()
+        command = SimpleNamespace(qualified_name="sanctions timeout")
+        interaction = ShortcutInteraction(message, command)
+        await interaction.response.send_message("تم الكتم", ephemeral=True)
+        message.author.send.assert_not_awaited()
+        self.assertEqual(message.channel.sent[0][0], "تم الكتم")
 
     async def test_grouped_command_alias_keeps_the_qualified_slash_target(self):
         executed = []
