@@ -507,8 +507,13 @@ class P1Router:
             return
         completed = 0
         for plan in plans:
-            # Each step rechecks permissions; a failed step stops the chain.
-            if not await self.execute(message, plan):
+            # Recheck the composite toggle and permission before every step.
+            try:
+                current = (await prime_ai_control.get_control_settings(message.guild.id))["config"]
+                allowed = current.get("natural_commands", {}).get("local_composite", False)
+            except Exception:
+                allowed = False
+            if not allowed or not await self.execute(message, plan):
                 await message.channel.send(f"توقفت المجموعة بعد {completed} خطوة مؤكدة. لا يوجد تراجع تلقائي.",
                                            allowed_mentions=discord.AllowedMentions.none())
                 return
@@ -650,9 +655,10 @@ class P1Router:
                                and plan.status == "unmatched" and not service_intent(prompt)
                                and referenced is not None and getattr(getattr(referenced, "author", None), "id", None) == getattr(getattr(self.bot, "user", None), "id", None))
         if (local_conversation and not contextual_chat and not is_followup and not repeat and not preference
-                and not entry and not game_name and batch is None and reminder is None
+                and not entry and not game_name and not batch and reminder is None
                 and prompt.strip() and not service_intent(prompt)
-                and (plan.status == "unmatched" or (plan.status == "clarify" and not plan.command))):
+                and (plan.status == "unmatched" or (plan.status == "clarify" and not plan.command)
+                     or (batch == () and natural_input.get("local_composite", False)))):
             try:
                 current_config = (await prime_ai_control.get_control_settings(message.guild.id))["config"]
                 if current_config.get("natural_commands", {}).get("local_neural", False):
@@ -667,7 +673,10 @@ class P1Router:
                                else "chat" if interpreted and interpreted.text else "unavailable")
                     observe(message.guild.id, outcome, (time.monotonic() - interpret_started) * 1000)
                     if interpreted:
-                        if interpreted.plan is not None:
+                        if interpreted.batch and current_config.get("natural_commands", {}).get("local_composite", False):
+                            batch = interpreted.batch
+                            plan = LocalIntent("composite")
+                        elif interpreted.plan is not None and batch is None:
                             plan = interpreted.plan
                         elif interpreted.entry:
                             entry = interpreted.entry
