@@ -268,7 +268,7 @@ async def close_runtime():
         await _discard_warm()
 
 
-async def _infer(paths, prompt, *, routing=False, warm=False, system_extra="", history=()):
+async def _infer(paths, prompt, *, routing=False, warm=False, system_extra="", history=(), available=None):
     global _warm
     binary, model, _, _ = paths
     if warm and _warm_available(paths) and _can_start(paths):
@@ -312,8 +312,8 @@ async def _infer(paths, prompt, *, routing=False, warm=False, system_extra="", h
             # No tools, no member records, no stored conversation, no source text.
             system = "أنت مساعد P1. أجب بالعربية باختصار. لا تستطيع تنفيذ إجراءات أو قراءة بيانات السيرفر. لا تدّع أنك نفذت أمراً. إذا طلب المستخدم إجراءً أو بيانات خاصة فاطلب توضيحاً أو وجهه للأوامر المحلية. لا تخترع معلومات عن السيرفر. هذا رد لغوي فقط."
             if routing:
-                from prime_p1_semantic import SYSTEM
-                system = SYSTEM
+                from prime_p1_semantic import system_for
+                system = system_for(available)
             if system_extra:
                 system += "\n" + system_extra[:180]
             messages = [{"role": "system", "content": system}]
@@ -351,7 +351,7 @@ async def answer(prompt, config, *, routing=False, history=()):
         return None
     if time.monotonic() < _retry_after:
         return None
-    if _GATE.locked():
+    if _GATE.locked() or _waiting:
         if not natural.get("local_queue", False) or _waiting >= 2:
             _runtime_counts["busy"] += 1
             return None
@@ -390,6 +390,8 @@ async def answer(prompt, config, *, routing=False, history=()):
             options = {}
             if routing:
                 options["routing"] = True
+                if config.get("_p1_available") is not None:
+                    options["available"] = config["_p1_available"]
             if natural.get("local_warm", False):
                 options["warm"] = True
             if extra and (natural.get("local_name") or natural.get("local_tone")):
@@ -407,10 +409,14 @@ async def answer(prompt, config, *, routing=False, history=()):
                 _runtime_counts["success"] += 1
                 _last_failure = None
             return result
-        except (OSError, ValueError, KeyError, IndexError, TypeError, asyncio.TimeoutError, aiohttp.ClientError):
+        except (OSError, ValueError, KeyError, IndexError, TypeError, asyncio.TimeoutError, aiohttp.ClientError) as error:
             _retry_after = time.monotonic() + 60
             _runtime_counts["failure"] += 1
-            _last_failure = "runtime_error"
+            if isinstance(error, asyncio.TimeoutError):
+                _runtime_counts["timeout"] += 1
+                _last_failure = "timeout"
+            else:
+                _last_failure = "runtime_error"
             await _discard_warm()
             log.warning("P1 local inference unavailable; no action executed")
             return None
