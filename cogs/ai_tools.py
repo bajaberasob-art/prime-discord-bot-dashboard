@@ -148,6 +148,7 @@ class PrimeAIActionView(discord.ui.View):
         suffix = self.operation_id[:70]
         self.confirm_button.custom_id = f"prime-ai:confirm:{suffix}"
         self.cancel_button.custom_id = f"prime-ai:cancel:{suffix}"
+        self.details_button.custom_id = f"prime-ai:details:{suffix}"
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         operation = await prime_ai_control.get_operation(self.operation_id)
@@ -165,6 +166,16 @@ class PrimeAIActionView(discord.ui.View):
             )
             return False
         return True
+
+    @discord.ui.button(label="عرض التفاصيل", style=discord.ButtonStyle.primary, row=0)
+    async def details_button(self, interaction: discord.Interaction, _button):
+        operation = await prime_ai_control.get_operation(self.operation_id)
+        if not operation or str(operation["user_id"]) != str(interaction.user.id):
+            return await send_interaction_message(interaction, "هذا الطلب ليس لك.", ephemeral=True)
+        steps = operation.get("steps", [])
+        text = json.dumps(steps, ensure_ascii=False, indent=2, default=str)[:1700]
+        await send_interaction_message(interaction, "تفاصيل الإجراء المطلوب:\n" + text, ephemeral=True,
+                                       allowed_mentions=discord.AllowedMentions.none())
 
     @discord.ui.button(label="تأكيد التنفيذ", style=discord.ButtonStyle.danger, row=0)
     async def confirm_button(self, interaction: discord.Interaction, _button):
@@ -2155,7 +2166,8 @@ class AITools(commands.Cog):
         if str(interaction.user.id) != str(operation["user_id"]):
             return await send_interaction_message(interaction, "هذا التأكيد مخصّص لمنشئ الطلب فقط.", ephemeral=True)
         if (
-            interaction.guild_id is not None
+            interaction.guild_id is None
+            or int(interaction.guild_id) != int(operation["guild_id"])
             or not interaction.message
             or int(getattr(interaction.message, "id", 0))
             != int(operation.get("message_id") or 0)
@@ -2339,12 +2351,12 @@ class AITools(commands.Cog):
                 name="المراجعة",
                 value=(
                     "مراجعة المشرف لا تنفّذ العقوبة. يجب على منشئ الطلب "
-                    "تأكيده من رسائله الخاصة، وستُعاد فحوص الصلاحيات والهدف حينها."
+                    "تأكيده داخل السيرفر، وستُعاد فحوص الصلاحيات والهدف حينها."
                 ),
                 inline=False,
             )
             view = PrimeAIActionView(self, operation["operation_id"])
-            dm_message = await actor.send(embed=summary, view=view)
+            dm_message = await interaction.followup.send(embed=summary, view=view, ephemeral=True, wait=True)
             await prime_ai_control.attach_operation_message(
                 operation["operation_id"], dm_message.id
             )
@@ -2373,14 +2385,14 @@ class AITools(commands.Cog):
                 ),
             )
             return await send_interaction_message(
-                interaction, "أرسلت طلب التأكيد الخاص. لم تُنفّذ أي عقوبة.", ephemeral=True
+                interaction, "أرسلت طلب التأكيد داخل السيرفر. لم تُنفّذ أي عقوبة.", ephemeral=True
             )
         except discord.Forbidden:
             if operation:
                 await prime_ai_control.set_operation_status(
                     operation["operation_id"],
                     "CANCELLED",
-                    error="Reviewer DMs are closed.",
+                    error="Reviewer confirmation could not be delivered.",
                 )
             if claimed_review:
                 await prime_ai_control.update_moderation_action(
@@ -2388,7 +2400,7 @@ class AITools(commands.Cog):
                 )
             return await send_interaction_message(
                 interaction,
-                "تعذر إرسال تأكيد خاص؛ فعّل رسائلك الخاصة ثم أعد المراجعة.",
+                "تعذر عرض التأكيد داخل السيرفر؛ أعد المراجعة.",
                 ephemeral=True,
             )
         except Exception:
