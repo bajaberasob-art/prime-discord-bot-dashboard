@@ -78,8 +78,8 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await self.router.handle(self.message, "كيف اعطي تايم", addressed=True, explicit_p1=False, referenced=None))
             lookup.assert_awaited_once()
             self.message.guild.fetch_member.return_value.send.assert_not_awaited()
-            self.assertIn("عرضها", self.message.reply.await_args.args[0])
-            self.assertIsNotNone(self.message.reply.await_args.kwargs.get("view"))
+            self.assertEqual(self.message.reply.await_args.args[0], "استخدم /timeout")
+            self.assertIsNone(self.message.reply.await_args.kwargs.get("view"))
 
     async def test_neural_reply_stays_local_when_model_unavailable(self):
         self.message.guild.fetch_member = AsyncMock(return_value=NS(send=AsyncMock()))
