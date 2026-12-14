@@ -72,7 +72,7 @@ def numeric_evidence(prompt, name):
     """Accept only one explicit, independently parsed amount; never infer defaults."""
     from prime_p1_local import _NUMBERS
     text = normalize(re.sub(r"<[@#][^>]*>", " ", prompt))
-    if re.search(r"\d\s*[.,٫]\s*\d|-\s*\d", text):
+    if re.search(r"\d\s*[.,٫]\s*\d|-\s*\d|(?:^|\s)(?:او|بين|تقريبا|حوالي)(?:\s|$)", text):
         return set()
     if name == "clear":
         values = [int(x) for x in re.findall(r"(?<!\w)\d{1,6}(?!\w)", text)]
