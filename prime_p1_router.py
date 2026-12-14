@@ -92,10 +92,13 @@ def continuation(plan: LocalIntent, prompt: str) -> LocalIntent:
     value = normalize(prompt)
     if value in {"الغاء", "الغ الطلب", "الغي", "الغي الطلب", "لا", "cancel", "وقف الطلب"}:
         return LocalIntent("blocked", question="ألغيت الطلب.")
+    # Conversational corrections can fill a missing slot, but cannot change
+    # the selected action/target or silently confirm a proposal.
+    slot = re.sub(r"^(?:طيب\s+)?(?:خله|خلها|خليها|خلي|قصدي|اقصد|لا قصدي)\s+", "", value)
     if plan.command == "clear":
-        return parse_local_intent("نظف " + prompt, addressed=True)
+        return parse_local_intent("نظف " + slot, addressed=True)
     if plan.command == "timeout" and plan.arguments:
-        return parse_local_intent("تايم " + plan.arguments + " " + prompt, addressed=True)
+        return parse_local_intent("تايم " + plan.arguments + " " + slot, addressed=True)
     if plan.command in {"timeout", "untimeout"} and re.fullmatch(r"<@!?\d{15,22}>|\d{15,22}", value):
         return parse_local_intent(("تايم " if plan.command == "timeout" else "عيش ") + value, addressed=True)
     return LocalIntent("clarify", question="أعد كتابة الطلب كاملاً وحدد الهدف بوضوح.")
@@ -535,7 +538,7 @@ class P1Router:
         key = self.key(message)
         pending = self.sessions.get(key)
         reply_id = getattr(referenced, "id", None)
-        is_followup = bool(pending and (explicit_p1 or reply_id == pending.prompt_id
+        is_followup = bool(pending and (reply_id == pending.prompt_id
                                        or self.accepts_followup(message, prompt)))
         if not addressed and not is_followup:
             return False
