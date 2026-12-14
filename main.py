@@ -408,6 +408,9 @@ class EnterpriseBot(commands.Bot):
             self.dashboard_runner = None
         if self.session and not self.session.closed:
             await self.session.close()
+        with contextlib.suppress(Exception):
+            from prime_p1_neural import close_runtime
+            await asyncio.wait_for(close_runtime(), timeout=3)
         await prime_ai_persistence.close_durable_store()
         await super().close()
 
