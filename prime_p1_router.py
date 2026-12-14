@@ -889,6 +889,11 @@ class P1Router:
                 except Exception:
                     log.debug("P1 fallback unavailable", exc_info=True)
             if answer:
+                # Static help has no member records or source excerpts. Answer it
+                # directly in the channel rather than requiring a reveal button.
+                if not generated_text and service_intent(prompt) in {"help", "timeout_help", "clear_help", "lock_help", "store", "arcade"}:
+                    await self.reply(message, answer)
+                    return True
                 # Only model-only chat may be public. Verified server knowledge,
                 # preferences and personal data always use the private path.
                 if generated_text and natural.get("local_chat_context", False):
