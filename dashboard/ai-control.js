@@ -3588,6 +3588,11 @@
         render();
       }
     };
+    // Poll only while the dedicated monitoring page is visible.
+    const p1MonitorTimer = typeof setInterval === "function" ? setInterval(() => {
+      if (!state.disposed && state.activeDestination === "p1-monitor" && !state.p1NeuralBusy
+          && !document.hidden) loadP1NeuralStatus();
+    }, 15000) : null;
     const onClick = (event) => {
       const target = event.target.closest && event.target.closest("[data-action]");
       if (!target || !container.contains(target)) return;
@@ -3726,6 +3731,7 @@
 
     return function cleanup() {
       state.disposed = true;
+      if (p1MonitorTimer !== null) clearInterval(p1MonitorTimer);
       disposeIslands();
       container.removeEventListener("input", onInput);
       container.removeEventListener("change", onChange);
