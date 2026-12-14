@@ -14,7 +14,7 @@ from command_policy_service import ensure_command_policy, CommandPolicyDenied
 log = logging.getLogger(__name__)
 NONE = discord.AllowedMentions.none()
 HELP = """اكتب العملية في النافذة، مع القيم مفصولة بمسافة.
-**البداية** · اهتمام شطرنج / نبذة أحب المنافسة / هويتي / لقب المستكشف / انسني
+**البداية** · رحلتي / اهتمام شطرنج / نبذة أحب المنافسة / هويتي / لقب المستكشف / انسني
 **الخصوصية** · نشر أوافق / إخفاء / خصوصية نبذة فريق مستوى إحصاءات لقب (اكتب فقط ما تريد حجبه)
 النشر يعرض رقمك ونبذتك ولقبك وفريقك ومستواك وإحصاءات الشهر للعامة.
 **اللعب** · رفيق xo / نتيجة / منافس / إعادة رقم / شجع رقم لاعب / توقع رقم لاعب / جمهور رقم
@@ -126,6 +126,10 @@ async def service(i, op, arg, cfg):
     async with transaction(gid, True) as s:
         cfg = await s.get("config", 0, DEFAULT)
         require(cfg["enabled"])
+        if op == "رحلتي":
+            from .insights import journey
+
+            return await journey(s, i.guild, i.user)
         if op == "النشرة":
             return await bulletin(s)
         if op == "العالم":
@@ -228,6 +232,10 @@ class Request(discord.ui.Modal, title="PRIME • مركز المجتمع"):
         try:
             cfg = await check(i)
             op, _, arg = self.command.value.strip().partition(" ")
+            if op == "إعادة":
+                from .replay import open_replay
+
+                return await open_replay(i, arg.strip())
             text = await service(i, op, arg.strip(), cfg)
             media = await visual(i, op, text)
         except (ValueError, CommandPolicyDenied) as exc:
@@ -256,7 +264,8 @@ class Panel(discord.ui.View):
         options=[
             discord.SelectOption(label=label, value=value)
             for label, value in [
-                ("ابدأ رحلتك • اختر اهتمامك", "اهتمام "),
+                ("رحلتي وهدية البداية", "رحلتي"),
+                ("اختر اهتمامك", "اهتمام "),
                 ("هويتي وموسمي", "هويتي"),
                 ("ملخص الشهر", "ملخص"),
                 ("البحث عن لاعب", "رفيق xo"),

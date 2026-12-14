@@ -49,6 +49,14 @@ def validate(raw):
         if cfg[k] != "":
             cfg[k] = clean(cfg[k], 180 if k == "question" else 60)
     require(bool(cfg["question"]) == bool(cfg["answer"]), "أدخل اللغز والإجابة معاً")
+    require(
+        len(cfg["question"].split("|")) == len(cfg["answer"].split("|")) <= 6,
+        "طابق عدد الألغاز مع الإجابات حتى ست مراحل",
+    )
+    if cfg["question"]:
+        require(
+            all(x.strip() for k in ("answer", "question") for x in cfg[k].split("|"))
+        )
     from prime_p1_local import validate_local_aliases
 
     validate_local_aliases(cfg["aliases"])

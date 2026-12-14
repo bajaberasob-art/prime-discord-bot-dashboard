@@ -212,7 +212,10 @@ async def play(s, uid, op, arg):
             ident,
         )
         return (
-            "\n".join(f"{m['turn']} · <@{m['actor_id']}> · {m['move']}" for m in moves)
+            "\n".join(
+                f"{m['turn']} · <@{m['actor_id']}> · {m['move'].partition('|')[0]}"
+                for m in moves
+            )
             or "لا يوجد تسجيل لهذه المباراة"
         )
     require(g["status"] == "active" and uid not in players and len(arg.split()) == 2)
@@ -283,11 +286,28 @@ async def member(s, uid, op, arg, cfg):
         return await standings(s)
     if op == "لغز":
         require(cfg["question"], "لا يوجد لغز حالياً")
-        if not arg:
-            return cfg["question"]
-        require(arg.strip().casefold() == cfg["answer"].casefold(), "جرّب إجابة أخرى")
-        await s.put("solved", uid, True)
-        return "فتحت لقب حلّال الألغاز"
+        import hashlib
+
+        questions = cfg["question"].split("|")
+        answers = cfg["answer"].split("|")
+        puzzle = hashlib.sha256(
+            (cfg["question"] + "\n" + cfg["answer"]).encode()
+        ).hexdigest()
+        state = await s.get("puzzle", uid, {})
+        pos = state["step"] if state.get("key") == puzzle else 0
+        if pos == len(questions):
+            return "أكملت هذه السلسلة"
+        if arg:
+            require(
+                arg.strip().casefold() == answers[pos].strip().casefold(),
+                "جرّب إجابة أخرى",
+            )
+            pos += 1
+            await s.put("puzzle", uid, dict(key=puzzle, step=pos))
+            if pos == len(questions):
+                await s.put("solved", uid, True)
+                return "فتحت لقب حلّال الألغاز"
+        return f"{pos+1}/{len(questions)} • {questions[pos].strip()}"
     p = await profile(s, uid)
     if op == "لقب":
         require(arg in p["titles"], "اللقب غير مفتوح")

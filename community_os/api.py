@@ -110,6 +110,19 @@ def register(routes, authorize, read_json_body, json_error):
         data = await read_json_body(req, max_bytes=64000)
         op = data.get("op")
         try:
+            if op == "solutions":
+                from .insights import solutions
+
+                require(actor.guild_permissions.administrator)
+                async with transaction(g.id) as s:
+                    return web.json_response({"result": await solutions(s)})
+            if op == "search":
+                from .insights import search
+
+                async with transaction(g.id) as s:
+                    return web.json_response(
+                        {"result": await search(s, g, actor, data.get("q"))}
+                    )
             if op == "knowledge":
                 import prime_ai_knowledge
 

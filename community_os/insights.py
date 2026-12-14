@@ -140,3 +140,127 @@ async def shift(s, uid, op, arg):
         old.update(active=False, seconds=old.get("seconds", 0) + now - old["start"])
     await s.put("shift", uid, old)
     return f"تم تسجيل {op}"
+
+
+async def search(s, guild, actor, raw):
+    from prime_games.game_catalog import catalog_in
+
+    term = clean(raw, 60).casefold()
+    require(len(term) >= 2, "اكتب حرفين على الأقل")
+    results = []
+
+    def record(view, label):
+        if term in label.casefold():
+            results.append(dict(view=view, label=label))
+
+    for game in await catalog_in(s.db, guild.id):
+        record("gaming", game["name"] + " • " + game["key"])
+    for row in await s.rows(
+        "SELECT command_name FROM command_policies WHERE guild_id=?", guild.id
+    ):
+        record("commands", "/" + row["command_name"])
+    if await s.rows("SELECT name FROM sqlite_master WHERE name='profile_store_items'"):
+        for row in await s.rows(
+            """SELECT name FROM profile_store_items WHERE is_active=1
+            AND deleted_at IS NULL AND instr(lower(name),?)>0 LIMIT 8""",
+            term,
+        ):
+            record("community", "منتج • " + row["name"])
+    if actor.guild_permissions.administrator:
+        for m in guild.members:
+            if len(results) >= 30:
+                break
+            record("controlCenter", f"{m.display_name} • {m.id}")
+        for row in await s.rows(
+            """SELECT id,subject,channel_id FROM tickets WHERE guild_id=?
+            AND instr(lower(subject||' #'||id),?)>0 ORDER BY id DESC LIMIT 15""",
+            s.guild,
+            term,
+        ):
+            ch = guild.get_channel(row["channel_id"])
+            if ch and ch.permissions_for(actor).view_channel:
+                record("tickets", f"{row['subject']} #{row['id']}")
+        for row in await s.rows(
+            """SELECT action,created_at FROM economy_audit_logs WHERE guild_id=?
+            AND instr(lower(action),?)>0 ORDER BY id DESC LIMIT 6""",
+            s.guild,
+            term,
+        ):
+            record("economy", row["action"] + " • " + row["created_at"])
+    return results[:50]
+
+
+async def journey(s, guild, user):
+    from .member import profile
+
+    p = await profile(s, user.id)
+    guide = []
+    panels = await s.rows(
+        "SELECT channel_id,message_id,title FROM self_role_panels WHERE guild_id=? ORDER BY id DESC LIMIT 15",
+        guild.id,
+    )
+    for panel in panels:
+        ch = guild.get_channel(panel["channel_id"])
+        if ch:
+            perms = ch.permissions_for(user)
+            if perms.view_channel and perms.read_message_history:
+                guide.append(
+                    f"[{panel['title']}](https://discord.com/channels/{guild.id}/{ch.id}/{panel['message_id']})"
+                )
+    played = await s.rows(
+        """SELECT 1 FROM prime_game_sessions g,json_each(g.players_json) p
+          WHERE g.guild_id=? AND g.status='finished' AND g.message_id>0 AND p.value=? LIMIT 1""",
+        guild.id,
+        user.id,
+    )
+    steps = [
+        ("اختر اهتماماتك بكتابة اهتمام ثم ما تحبه", p["interest"]),
+        ("خصّص هويتك بكتابة نبذة ثم وصفك", p["bio"]),
+        ("أكمل مباراة عبر /game", played),
+    ]
+    if all(x[1] for x in steps) and not await s.get("welcome", user.id):
+        await s.put("welcome", user.id, True)
+        await s.put(
+            "item",
+            time.time_ns(),
+            dict(owner=str(user.id), price=0, name="وسام البداية"),
+        )
+    return (
+        "\n".join(("✅ " if ok else "◯ ") + title for title, ok in steps)
+        + "\n"
+        + " • ".join(guide[:4])
+        + (
+            "\nوسام البداية في مقتنياتك"
+            if await s.get("welcome", user.id)
+            else "\nعد إلى رحلتي بعد إكمال الخطوات لاستلام الوسام"
+        )
+    )
+
+
+async def solutions(s):
+    """Only repeated topics. Strip common identifiers before human review."""
+    import re
+
+    rows = await s.rows(
+        """SELECT subject, close_reason, category_key FROM tickets
+        WHERE guild_id=? AND status='closed' AND length(close_reason)>=12
+        ORDER BY closed_at DESC LIMIT 200""",
+        s.guild,
+    )
+
+    def scrub(text):
+        return re.sub(
+            r"https?://\S+|<[^>]+>|\S+@\S+|@\S+|[\d+][\d ().-]{5,}|[A-Za-z0-9_-]{20,}",
+            "…",
+            text,
+        ).replace("\n", " ")[:450]
+
+    groups = {}
+    for r in rows:
+        subject = scrub(r["subject"])[:75]
+        key = (r["category_key"], subject.casefold().strip())
+        item = groups.setdefault(
+            key, dict(title=subject, text=scrub(r["close_reason"]), count=0)
+        )
+        item["count"] += 1
+    return [item for item in groups.values() if item["count"] >= 2][:8]

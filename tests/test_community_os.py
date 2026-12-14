@@ -168,6 +168,15 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
             await self.act(4, "إعادة", str(key))
         self.assertEqual(len((await self.act(2, "إعادة", str(key))).splitlines()), 5)
 
+        from community_os.replay import open_replay
+
+        interaction = NS(guild=NS(id=1), user=NS(id=2), followup=NS(send=AsyncMock()))
+        await open_replay(interaction, str(key))
+        result = interaction.followup.send.await_args.kwargs
+        self.assertIn("❌", result["embed"].description)
+        self.assertTrue(result["ephemeral"])
+        self.assertEqual(len(result["view"].rows), 5)
+
     async def test_two_distinct_admins_and_scope(self):
         from community_os.approval import approve_bulk
 
@@ -293,3 +302,20 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
         async with transaction(1) as s:
             self.assertEqual(await s.get("hidden", 3), ["bio"])
             self.assertTrue(await s.items("cup"))
+
+    async def test_staged_mission_and_search(self):
+        from community_os.insights import search, journey
+
+        self.cfg = validate(
+            {**self.cfg, "question": "لون السماء|لون الثلج", "answer": "أزرق|أبيض"}
+        )
+        self.assertIn("السماء", await self.act(2, "لغز"))
+        self.assertIn("الثلج", await self.act(2, "لغز", "أزرق"))
+        with self.assertRaises(ValueError):
+            await self.act(2, "لغز", "خطأ")
+        self.assertIn("حلّال", await self.act(2, "لغز", "أبيض"))
+        guild = NS(id=1, members=[])
+        actor = NS(id=2, guild_permissions=NS(administrator=True))
+        async with transaction(1, True) as s:
+            self.assertIn("اهتمام", await journey(s, guild, actor))
+            self.assertTrue(await search(s, guild, actor, "xo"))

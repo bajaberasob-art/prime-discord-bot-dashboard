@@ -36,8 +36,8 @@
     reward: "نقاط لكل درجة عند الاستلام (0–10)",
     project: "اسم المشروع",
     goal: "هدف التمويل",
-    question: "لغز المجتمع",
-    answer: "الإجابة",
+    question: "الألغاز (افصل المراحل بعلامة |)",
+    answer: "الإجابات بنفس الترتيب والفاصل",
     rules: "قواعد الأتمتة",
     responses: "الردود",
     aliases: "مرادفات P1",
@@ -119,6 +119,45 @@
         busy = false;
       }
     };
+    const alertsKey = "prime-alerts-" + guildId;
+    let previousAlerts = "";
+    async function poll() {
+      if (!host.isConnected) return;
+      try {
+        if (
+          localStorage.getItem(alertsKey) === "yes" &&
+          window.Notification?.permission === "granted"
+        ) {
+          const res = await api("api/guild/" + guildId + "/control-center", {
+            cache: "no-store",
+          });
+          if (res.ok) {
+            const info = await readJson(res, {});
+            const summary = (info.alerts || [])
+              .map((a) => a.label + " • " + a.count)
+              .join(" | ");
+            if (
+              summary &&
+              summary !== previousAlerts &&
+              host.isConnected &&
+              localStorage.getItem(alertsKey) === "yes"
+            ) {
+              const registration =
+                await navigator.serviceWorker?.getRegistration();
+              if (registration)
+                await registration.showNotification("PRIME • تنبيهات الإدارة", {
+                  body: summary,
+                  tag: alertsKey,
+                });
+            }
+            previousAlerts = summary;
+          }
+        }
+      } catch {
+      } finally {
+        if (host.isConnected) setTimeout(poll, 120000);
+      }
+    }
     const load = async () => {
       host.textContent = "جارٍ جلب الإعدادات…";
       const response = await api(url, { cache: "no-store" });
@@ -187,6 +226,22 @@
           "بعد النشر اكتب .برايم في السيرفر. تظهر النتائج لصاحب الطلب داخل القناة. الموافقة الثنائية تشمل massban وmasskick وmassmute وroleall وremoveroleall وmassrole عند تشغيل المجتمع.",
         );
         options(base, ["enabled", "dual", "world"]);
+        if (window.Notification && navigator.serviceWorker)
+          base.append(
+            button(
+              localStorage.getItem(alertsKey) === "yes"
+                ? "إيقاف التنبيهات"
+                : "تنبيهات أثناء فتح الاستوديو",
+              async () => {
+                if (localStorage.getItem(alertsKey) === "yes")
+                  localStorage.removeItem(alertsKey);
+                else if ((await Notification.requestPermission()) === "granted")
+                  localStorage.setItem(alertsKey, "yes");
+                else return say("الإشعارات غير مسموحة في المتصفح");
+                render();
+              },
+            ),
+          );
         field(base, cfg, "channel", null, channels());
         field(base, cfg, "staff", null, channels());
         if (data.draft)
@@ -199,11 +254,21 @@
           );
         const search = card(
           "انتقال سريع",
-          "ابحث عن قسم أو إعداد. احفظ مسودتك قبل مغادرة الصفحة.",
+          "ابحث عن الأقسام أو اضغط بحث في السيرفر للألعاب والأوامر المهيأة والأعضاء والتذاكر والسجل المالي والمنتجات. تفتح النتائج القسم المعني. احفظ المسودة قبل المغادرة.",
         );
         const q = field(search, { q: "" }, "q", "بحث"),
           out = el("div", "os-row os-wide");
-        search.append(out);
+        search.append(
+          button("بحث في السيرفر", async () => {
+            const matches = await post("search", { q: q.value });
+            out.replaceChildren();
+            if (!matches.length) line(out, "لا توجد نتائج ظاهرة لك");
+            matches.forEach((m) =>
+              out.append(button(m.label, () => navigate(m.view))),
+            );
+          }),
+          out,
+        );
         q.oninput = () => {
           const query = q.value.trim().toLowerCase();
           out.replaceChildren();
@@ -439,9 +504,32 @@
             "حرّر الحل يدوياً واحذف الأسماء والبيانات الخاصة. ينشر هذا الزر المعرفة مباشرة.",
           ),
           article = { title: "", text: "", approved: false };
-        field(k, article, "title", "العنوان");
-        field(k, article, "text", "الحل", null, "area");
-        field(k, article, "approved", "راجعت النص وأسمح بنشره");
+        const title = field(k, article, "title", "العنوان");
+        const solution = field(k, article, "text", "الحل", null, "area");
+        const approved = field(
+          k,
+          article,
+          "approved",
+          "راجعت النص وأسمح بنشره",
+        );
+        const suggestions = el("div", "os-wide os-row");
+        k.append(
+          button("اقتراح من التذاكر المتكررة", async () => {
+            const items = await post("solutions");
+            suggestions.replaceChildren();
+            if (!items.length)
+              line(suggestions, "لا توجد تذاكر متكررة بسبب إغلاق مفصل");
+            for (const item of items)
+              suggestions.append(
+                button(item.title + " × " + item.count, () => {
+                  title.value = article.title = item.title;
+                  solution.value = article.text = item.text;
+                  approved.checked = article.approved = false;
+                }),
+              );
+          }),
+          suggestions,
+        );
         k.append(
           button("إضافة للمعرفة", async () =>
             say(await post("knowledge", article)),
@@ -662,6 +750,7 @@
     }
     try {
       await load();
+      poll();
     } catch (e) {
       host.textContent = e.message;
     }
