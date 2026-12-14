@@ -27,6 +27,11 @@ MAX_PROMPT_CHARS = 500
 MAX_RESPONSE_BYTES = 64 * 1024
 TIMEOUT = 40
 _GATE = asyncio.Lock()
+_waiting = 0
+_active_since = None
+_runtime_counts = {"success": 0, "failure": 0, "busy": 0, "memory": 0, "timeout": 0}
+_last_failure = None
+_last_ms = 0
 _retry_after = 0.0
 _verified = None
 _warm = None
@@ -166,6 +171,11 @@ def status():
         "headroom_mib": free // MIB if free is not None else None,
         "required_mib": START_HEADROOM // MIB,
         "busy": _GATE.locked(),
+        "waiting": _waiting,
+        "active_seconds": round(time.monotonic() - _active_since, 1) if _active_since is not None else 0,
+        "runtime_counts": dict(_runtime_counts),
+        "last_failure": _last_failure,
+        "last_ms": _last_ms,
         "warm": _warm_available(),
         "cooldown": time.monotonic() < _retry_after,
         "model": "Qwen 0.8B GGUF (operator supplied)",
@@ -334,20 +344,42 @@ async def _infer(paths, prompt, *, routing=False, warm=False, system_extra="", h
 
 
 async def answer(prompt, config, *, routing=False, history=()):
-    """One nonqueued request globally; optional short idle reuse, no downloads."""
-    global _retry_after
+    """One inference at a time; optional bounded wait for two requests."""
+    global _waiting, _active_since, _last_ms, _last_failure, _retry_after
     natural = config.get("natural_commands", {})
     if not natural.get("local_neural", False) or not isinstance(prompt, str) or not 1 <= len(prompt) <= MAX_PROMPT_CHARS:
         return None
-    if _GATE.locked() or time.monotonic() < _retry_after:
+    if time.monotonic() < _retry_after:
         return None
-    async with _GATE:
+    if _GATE.locked():
+        if not natural.get("local_queue", False) or _waiting >= 2:
+            _runtime_counts["busy"] += 1
+            return None
+        _waiting += 1
+        try:
+            await asyncio.wait_for(_GATE.acquire(), 8)
+        except asyncio.TimeoutError:
+            _runtime_counts["busy"] += 1
+            return None
+        finally:
+            _waiting -= 1
+    else:
+        await _GATE.acquire()
+    _active_since = time.monotonic()
+    try:
+        if time.monotonic() < _retry_after:
+            return None
         paths = _paths()
         if paths is None or not _can_start(paths):
             await _discard_warm()
+            _runtime_counts["memory"] += 1
+            _last_failure = "files_or_memory"
             return None
         try:
             if not await asyncio.to_thread(_verify, paths):
+                _last_failure = "checksum"
+                _runtime_counts["failure"] += 1
+                await _discard_warm()
                 return None
             if not _can_start(paths):
                 await _discard_warm()
@@ -368,8 +400,22 @@ async def answer(prompt, config, *, routing=False, history=()):
             result = await asyncio.wait_for(request, TIMEOUT)
             if not result:
                 _retry_after = time.monotonic() + 60
+                _runtime_counts["failure"] += 1
+                _last_failure = "empty_response"
+                await _discard_warm()
+            else:
+                _runtime_counts["success"] += 1
+                _last_failure = None
             return result
         except (OSError, ValueError, KeyError, IndexError, TypeError, asyncio.TimeoutError, aiohttp.ClientError):
             _retry_after = time.monotonic() + 60
+            _runtime_counts["failure"] += 1
+            _last_failure = "runtime_error"
+            await _discard_warm()
             log.warning("P1 local inference unavailable; no action executed")
             return None
+
+    finally:
+        _last_ms = round((time.monotonic() - _active_since) * 1000)
+        _active_since = None
+        _GATE.release()
