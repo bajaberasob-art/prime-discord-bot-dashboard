@@ -117,6 +117,45 @@ class NeuralTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(neural._warm)
         await asyncio.gather(idle, return_exceptions=True)
 
+    async def test_cold_request_releases_warm_child_before_memory_check(self):
+        paths = ("binary", "model", "hash", "stamp")
+        config = {"natural_commands": {"local_neural": True, "local_warm": False}}
+        async def discard():
+            neural._warm = None
+        def free():
+            return neural._WARM_HEADROOM if neural._warm else neural.START_HEADROOM
+        with patch.object(neural, "_GATE", asyncio.Lock()), \
+             patch.object(neural, "_warm", object()), \
+             patch.object(neural, "_retry_after", 0), \
+             patch.object(neural, "_paths", return_value=paths), \
+             patch.object(neural, "_headroom", side_effect=free), \
+             patch.object(neural, "_discard_warm", side_effect=discard) as cleanup, \
+             patch.object(neural, "_verify", return_value=True), \
+             patch.object(neural, "_infer", new_callable=AsyncMock, return_value="جواب") as infer:
+            self.assertEqual(await neural.answer("مرحبا", config), "جواب")
+            cleanup.assert_awaited_once()
+            infer.assert_awaited_once()
+
+    def test_status_reports_matching_warm_model_threshold(self):
+        from types import SimpleNamespace
+        paths = ("binary", "model", "hash", "stamp")
+        proc = SimpleNamespace(returncode=None)
+        with patch.object(neural, "_warm", (proc, None, 1234, "key", paths, None)), \
+             patch.object(neural, "_memory", return_value=(neural.HOST_BUDGET, 0)), \
+             patch.object(neural, "_headroom", return_value=neural._WARM_HEADROOM), \
+             patch.object(neural, "_retry_after", 0), \
+             patch.object(neural, "_paths", return_value=paths):
+            status = neural.status()
+            self.assertTrue(status["warm"])
+            self.assertTrue(status["ready"])
+            self.assertEqual(status["required_mib"], neural._WARM_HEADROOM // neural.MIB)
+        with patch.object(neural, "_warm", (proc, None, 1234, "key", paths, None)), \
+             patch.object(neural, "_paths", return_value=None):
+            status = neural.status()
+            self.assertFalse(status["warm"])
+            self.assertFalse(status["ready"])
+            self.assertEqual(status["required_mib"], neural.START_HEADROOM // neural.MIB)
+
     def test_only_content_no_tool_calls_or_thoughts(self):
         def payload(message):
             return {"choices": [{"message": message}]}
