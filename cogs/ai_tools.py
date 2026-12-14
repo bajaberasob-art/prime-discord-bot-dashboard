@@ -1864,21 +1864,26 @@ class AITools(commands.Cog):
         )
         view = PrimeAIActionView(self, operation["operation_id"])
         try:
-            dm_message = await actor.send(embed=summary, view=view)
+            # The view verifies the requester before accepting an action.
+            # Do not expose the raw request or target details in a shared channel.
+            dm_message = await channel.send(
+                f"<@{actor.id}> — PRIME يحتاج تأكيدك للإجراء المطلوب.",
+                view=view, allowed_mentions=discord.AllowedMentions(users=[actor], roles=False, everyone=False),
+            )
         except discord.HTTPException:
             await prime_ai_control.set_operation_status(
                 operation["operation_id"],
                 "CANCELLED",
-                error="Requester confirmation DM could not be delivered.",
+                error="Requester confirmation could not be delivered in the source channel.",
             )
-            return "تعذر إرسال طلب التأكيد الخاص؛ أُلغي الإجراء ولم يتغير شيء."
+            return "تعذر عرض طلب التأكيد في الشات؛ أُلغي الإجراء ولم يتغير شيء."
         await prime_ai_control.attach_operation_message(
             operation["operation_id"], dm_message.id
         )
         self._register_persistent_view(
             f"operation:{operation['operation_id']}", view, int(dm_message.id)
         )
-        return "هذا الإجراء يحتاج تأكيداً. أرسلت التفاصيل إلى رسائلك الخاصة؛ لم يتغير شيء بعد."
+        return "هذا الإجراء يحتاج تأكيداً. استخدم زر التأكيد في الشات؛ لم يتغير شيء بعد."
 
     async def _execute_operation(
         self,
