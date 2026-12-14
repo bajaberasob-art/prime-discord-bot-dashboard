@@ -6,6 +6,7 @@ the web authorization and shop UI are delivered in later phases.
 """
 from __future__ import annotations
 
+from interaction_runtime import mark_manual_response
 import logging
 import os
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -55,6 +56,12 @@ class ProfileCardView(discord.ui.View):
         super().__init__(timeout=15 * 60)
         self.owner_id = int(owner_id)
         self.guild_id = int(guild_id)
+
+    @discord.ui.button(label="نشاطي هذا الأسبوع",style=discord.ButtonStyle.secondary)
+    @mark_manual_response
+    async def weekly(self,interaction,button):
+        from member_insights import report
+        await report(interaction,self.owner_id,self.guild_id,"profile",7)
 
     @discord.ui.button(
         label="تعديل بطاقة 🎨",

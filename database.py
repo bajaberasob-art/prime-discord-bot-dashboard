@@ -2008,6 +2008,7 @@ async def init_db() -> None:
                 "CREATE INDEX IF NOT EXISTS idx_economy_audit_guild "
                 "ON economy_audit_logs(guild_id, created_at DESC);"
             )
+            await db.execute("CREATE INDEX IF NOT EXISTS economy_member_action ON economy_audit_logs(guild_id,user_id,action,id DESC)")
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS economy_transactions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -6612,6 +6613,9 @@ async def claim_scaled_daily_reward(
             if cur.rowcount != 1:
                 await db.rollback()
                 return None
+            await db.execute("""INSERT INTO economy_audit_logs
+                (guild_id,user_id,actor_id,action,wallet_delta)
+                VALUES(?,?,?,'daily',?)""",(guild_id,user_id,user_id,reward))
             await db.commit()
             return {
                 "reward": int(reward),
@@ -6696,6 +6700,28 @@ async def add_economy_audit(
         await db.commit()
 
 
+async def claim_work_reward(guild_id: int, user_id: int, earned: int) -> int:
+    """Grant one work shift per guild/member per five minutes, including after restarts."""
+    if not 80 <= earned <= 250:
+        raise ValueError("invalid work reward")
+    async with connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("""SELECT 300 - (unixepoch() - unixepoch(created_at))
+            FROM economy_audit_logs WHERE guild_id=? AND user_id=? AND action='work'
+            ORDER BY id DESC LIMIT 1""", (guild_id,user_id)) as cursor:
+            row = await cursor.fetchone()
+        if row and row[0] > 0:
+            await db.rollback()
+            return row[0]
+        await db.execute("INSERT OR IGNORE INTO users(user_id,guild_id) VALUES(?,?)",(user_id,guild_id))
+        await db.execute("UPDATE users SET balance=balance+? WHERE user_id=? AND guild_id=?",
+                         (earned,user_id,guild_id))
+        await db.execute("""INSERT INTO economy_audit_logs(guild_id,user_id,actor_id,action,wallet_delta)
+            VALUES(?,?,?,'work',?)""",(guild_id,user_id,user_id,earned))
+        await db.commit()
+        return 0
+
+
 async def move_balance(
     user_id: int,
     guild_id: int,
@@ -6735,6 +6761,11 @@ async def move_balance(
                 """,
                 (amount, int(user_id), int(guild_id)),
             )
+            await db.execute("""INSERT INTO economy_audit_logs
+                (guild_id,user_id,actor_id,action,wallet_delta)
+                VALUES(?,?,?,?,?)""",(guild_id,user_id,user_id,
+                "deposit" if from_account=="balance" else "withdraw",
+                -amount if from_account=="balance" else amount))
             await db.commit()
             return True
         except Exception:

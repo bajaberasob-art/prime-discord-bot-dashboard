@@ -7,6 +7,9 @@ network work in command callbacks except where Discord explicitly requires it.
 from __future__ import annotations
 
 import asyncio
+import math
+from member_insights import assets_view
+from guild_directory import Directory, page
 import base64
 import binascii
 import contextlib
@@ -225,9 +228,7 @@ class ToolsChannelsCog(commands.Cog):
         url = str(user.display_avatar.url)
         embed = discord.Embed(title=f"🖼️ صورة {user.display_name}", color=0x5865F2)
         embed.set_image(url=url)
-        view = discord.ui.View(timeout=120)
-        view.add_item(discord.ui.Button(label="PNG", style=discord.ButtonStyle.link, url=str(user.display_avatar.with_format("png").url)))
-        view.add_item(discord.ui.Button(label="GIF", style=discord.ButtonStyle.link, url=str(user.display_avatar.with_format("gif").url)))
+        view = assets_view(user.display_avatar)
         return await self._reply(interaction, "avatar", embed.title, "اختر صيغة التحميل من الأزرار.", category="log_member", view=view, image_url=url)
 
     @app_commands.command(name="banner", description="عرض بانر العضو")
@@ -240,20 +241,38 @@ class ToolsChannelsCog(commands.Cog):
             return await self._error(interaction, "banner", "تعذر جلب بيانات البانر.")
         if not user.banner:
             return await self._error(interaction, "banner", "هذا العضو لا يملك بانراً.")
-        return await self._reply(interaction, "banner", "🖼️ بانر العضو", str(user.banner.url), fields=[("الرابط", str(user.banner.url), False)], image_url=str(user.banner.url))
+        return await self._reply(interaction, "banner", "🖼️ بانر العضو", str(user.banner.url), fields=[("الرابط", str(user.banner.url), False)], image_url=str(user.banner.url), view=assets_view(user.banner))
 
     @app_commands.command(name="userinfo", description="معلومات العضو")
     @app_commands.check(tools_policy_check)
     async def userinfo(self, interaction: discord.Interaction, member: discord.Member | None = None):
         user = member or interaction.user
-        roles = ", ".join(r.mention for r in user.roles if not r.is_default()) or "لا توجد"
-        return await self._reply(interaction, "userinfo", f"👤 معلومات {user.display_name}", user.mention, fields=[("المعرف", str(user.id), True), ("الحساب", f"<t:{int(user.created_at.timestamp())}:F>", True), ("انضم", f"<t:{int(user.joined_at.timestamp())}:F>" if user.joined_at else "غير معروف", True), ("الرتب", roles, False)])
+        assigned = [r.mention for r in reversed(user.roles) if not r.is_default()]
+        roles = " · ".join(assigned[:15]) or "لا توجد"
+        if len(assigned)>15:
+            roles += f" وأيضاً {len(assigned)-15} رتبة"
+        return await self._reply(interaction, "userinfo", f"👤 معلومات {user.display_name}", user.mention, fields=[("المعرف", str(user.id), True), ("الحساب", f"<t:{int(user.created_at.timestamp())}:F>", True), ("انضم", f"<t:{int(user.joined_at.timestamp())}:F>" if user.joined_at else "غير معروف", True), (f"الرتب • {len(assigned)}", roles, False)])
 
     @app_commands.command(name="serverinfo", description="معلومات السيرفر")
     @app_commands.check(tools_policy_check)
     async def serverinfo(self, interaction: discord.Interaction):
         guild = interaction.guild
-        return await self._reply(interaction, "serverinfo", f"🏰 {guild.name}", guild.description or "بدون وصف", category="log_server", fields=[("المعرف", str(guild.id), True), ("الأعضاء", str(guild.member_count or len(guild.members)), True), ("القنوات", str(len(guild.channels)), True), ("المالك", f"<@{guild.owner_id}>", True), ("الإنشاء", f"<t:{int(guild.created_at.timestamp())}:F>", False)])
+        total = guild.member_count or len(guild.members)
+        bots = sum(m.bot for m in guild.members)
+        breakdown = f"{total:,} إجمالاً"
+        if guild.chunked:
+            breakdown += f" · {total-bots:,} عضو و{bots:,} بوت"
+        fields = [
+            ("المعرف", str(guild.id), True),
+            ("المالك", f"<@{guild.owner_id}>", True),
+            ("الإنشاء", f"<t:{int(guild.created_at.timestamp())}:D>", True),
+            ("الأعضاء", breakdown, False),
+            ("القنوات", f"{len(guild.channels)} إجمالاً · {len(guild.text_channels)} نصية · {len(guild.voice_channels)} صوتية", False),
+            ("الرتب", str(max(0, len(guild.roles)-1)), True),
+            ("التعزيزات", f"{guild.premium_subscription_count or 0} · المستوى {guild.premium_tier}", True),
+            ("الإيموجيات", str(len(guild.emojis)), True),
+        ]
+        return await self._reply(interaction, "serverinfo", f"🏰 {guild.name}", guild.description or "نظرة عامة على السيرفر", category="log_server", fields=fields)
 
     @app_commands.command(name="roleinfo", description="معلومات الرتبة")
     @app_commands.check(tools_policy_check)
@@ -263,7 +282,12 @@ class ToolsChannelsCog(commands.Cog):
     @app_commands.command(name="ping", description="سرعة استجابة البوت")
     @app_commands.check(tools_policy_check)
     async def ping(self, interaction: discord.Interaction):
-        return await self._reply(interaction, "ping", "سرعة الاستجابة", f"**{round(self.bot.latency * 1000)} ms**", category="log_server")
+        latency = self.bot.latency
+        if not math.isfinite(latency):
+            return await self._reply(interaction,"ping","اتصال برايم","بانتظار أول قياس من ديسكورد.",category="log_server")
+        ms = round(latency*1000)
+        quality = "سريع" if ms < 100 else "متوسط" if ms < 250 else "مرتفع"
+        return await self._reply(interaction,"ping","اتصال برايم",f"**{ms} ms** · {quality}\nزمن اتصال البوت ببوابة ديسكورد.",category="log_server")
 
     @app_commands.command(name="serverheader", description="عرض صور السيرفر")
     @app_commands.check(tools_policy_check)
@@ -275,14 +299,16 @@ class ToolsChannelsCog(commands.Cog):
     @app_commands.command(name="roles", description="قائمة رتب السيرفر")
     @app_commands.check(tools_policy_check)
     async def roles(self, interaction: discord.Interaction):
-        text = "\n".join(f"`{r.position}` {r.mention} • {len(r.members)}" for r in reversed(interaction.guild.roles) if not r.is_default())[:3800] or "لا توجد رتب."
-        return await self._reply(interaction, "roles", "🎭 رتب السيرفر", text, category="log_roles")
+        text, index, last = page(interaction.guild, "roles")
+        view = Directory(interaction.guild.id, interaction.user.id, "roles", index, last)
+        return await self._reply(interaction, "roles", "🎭 رتب السيرفر", text, category="log_roles", view=view)
 
     @app_commands.command(name="emojis", description="قائمة إيموجيات السيرفر")
     @app_commands.check(tools_policy_check)
     async def emojis(self, interaction: discord.Interaction):
-        text = " ".join(str(e) for e in interaction.guild.emojis)[:3900] or "لا توجد إيموجيات."
-        return await self._reply(interaction, "emojis", "😀 إيموجيات السيرفر", text, category="log_server")
+        text, index, last = page(interaction.guild, "emojis")
+        view = Directory(interaction.guild.id, interaction.user.id, "emojis", index, last)
+        return await self._reply(interaction, "emojis", "😀 إيموجيات السيرفر", text, category="log_server", view=view)
 
     @app_commands.command(name="joinposition", description="ترتيب انضمام عضو")
     @app_commands.check(tools_policy_check)

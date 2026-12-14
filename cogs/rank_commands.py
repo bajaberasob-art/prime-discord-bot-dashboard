@@ -291,6 +291,9 @@ class RankCommands(commands.Cog):
                     payload["file"] = attachment
                 if embed:
                     payload["embed"] = embed
+                if target.id == interaction.user.id and not rank_config["imageOnly"]:
+                    from member_insights import PersonalView
+                    payload["view"] = PersonalView(target.id,guild.id,"rank")
                 await send_interaction_message(interaction, **payload)
             finally:
                 if attachment:

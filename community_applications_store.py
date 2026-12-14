@@ -1114,7 +1114,7 @@ async def list_application_messages(guild_id: int, application_id: int, *, user_
             return [dict(row) for row in await cursor.fetchall()]
 
 
-async def add_application_message(guild_id: int, application_id: int, actor_id: int, kind: str, body: str) -> bool:
+async def add_application_message(guild_id: int, application_id: int, actor_id: int, kind: str, body: str, *, prompt_id: int | None = None) -> bool:
     clean = str(body or "").strip()
     if kind not in {"request", "reply"} or not 1 <= len(clean) <= 500:
         raise ApplicationStoreError("اكتب رسالة بين حرف واحد و500 حرف.")
@@ -1126,10 +1126,13 @@ async def add_application_message(guild_id: int, application_id: int, actor_id: 
         if not application or application["status"] != "pending" or (kind == "reply" and int(application["user_id"]) != int(actor_id)):
             await db.rollback()
             return False
-        async with db.execute("SELECT kind FROM community_application_messages WHERE guild_id=? AND application_id=? ORDER BY id DESC LIMIT 20",
+        async with db.execute("SELECT id,kind FROM community_application_messages WHERE guild_id=? AND application_id=? ORDER BY id DESC LIMIT 20",
                               (int(guild_id), int(application_id))) as cursor:
             messages = await cursor.fetchall()
         latest = messages[0]["kind"] if messages else None
+        if prompt_id is not None and (not messages or messages[0]["id"] != prompt_id):
+            await db.rollback()
+            return False
         if len(messages) >= (19 if kind == "request" else 20) or (kind == "request" and latest == "request") or (kind == "reply" and latest != "request"):
             await db.rollback()
             return False

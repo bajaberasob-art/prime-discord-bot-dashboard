@@ -17,6 +17,7 @@ from database import (
     get_guild_settings,
     get_or_create_user,
     claim_scaled_daily_reward,
+    claim_work_reward,
     get_role_multipliers,
     set_leaderboard_embed_target,
     add_giveaway_entry,
@@ -246,6 +247,11 @@ class Economy(commands.Cog):
             value=f"`{user['balance'] + user['bank']:,}`",
             inline=True,
         )
+        if target.id == itx.user.id:
+            from member_insights import PersonalView, reset_hint
+            embed.add_field(name="المكافأة اليومية", value=reset_hint(user.get("last_daily")), inline=False)
+            embed.set_footer(text="اختر فترة لعرض حركات حسابك لك وحدك")
+            return await itx.response.send_message(embed=embed,view=PersonalView(target.id,itx.guild.id,"wallet"))
         await itx.response.send_message(embed=embed)
 
     @app_commands.command(name="daily", description="المكافأة اليومية")
@@ -453,24 +459,19 @@ class Economy(commands.Cog):
 
     @app_commands.command(name="work", description="العمل وكسب المال")
     async def work(self, itx: discord.Interaction):
-        left = self.check_cd(f"work_{itx.user.id}", 300)
+        earned = random.randint(80, 250)
+        left = await claim_work_reward(itx.guild.id,itx.user.id,earned)
         if left:
             return await itx.response.send_message(
                 f"⏳ أنت متعب، يمكنك العمل مجدداً بعد "
                 f"`{left // 60}د {left % 60}ث`.",
                 ephemeral=True,
             )
-        earned = random.randint(80, 250)
-        await update_balance(
-            itx.user.id,
-            itx.guild.id,
-            earned,
-            "balance",
+        next_shift=int(discord.utils.utcnow().timestamp())+300
+        await itx.response.send_message(
+            f"💼 أتممت العمل وحصلت على **{earned:,}** عملة نقدية.\nالوردية التالية <t:{next_shift}:R>"
         )
         await self._leaderboard_changed(itx.guild.id)
-        await itx.response.send_message(
-            f"💼 أتممت عملاً شاقاً وحصلت على **{earned:,}** عملة نقدية."
-        )
 
     @app_commands.command(name="pay", description="تحويل المال")
     async def pay(

@@ -1502,7 +1502,14 @@ class Games(commands.Cog):
         await interaction.response.defer(ephemeral=True,thinking=True)
         rows=await history(interaction.guild_id,interaction.user.id)
         desc="\n".join(f"#{row['id']} · {registry.get(row['game_key']).name} · {'Ranked' if row['rated_at'] else 'Casual'} · {'فوز' if row['winner_id']==interaction.user.id else 'تعادل' if row['result']=='draw' else 'خسارة'}" for row in rows) or "لا توجد مباريات مكتملة."
-        await interaction.followup.send(embed=discord.Embed(title="PRIME | سجل المباريات",description=desc+"\n\nإعادة المباراة: /game replay · المشاهدة: /game watch",color=0x8465EF),ephemeral=True)
+        from member_insights import HistoryView
+        wins = sum(r["winner_id"] == interaction.user.id for r in rows)
+        draws = sum(r["result"] == "draw" for r in rows)
+        summary = f"آخر {len(rows)} مباراة • {wins} فوز · {draws} تعادل · {len(rows)-wins-draws} خسارة" if rows else "ابدأ مباراة لبناء سجلك"
+        card = discord.Embed(title="سجل المنافسات",description=summary+"\n\n"+desc,color=0x8465EF)
+        card.set_footer(text="اختر لاستعراض الحركات • /game replay يفتح مواجهة جديدة")
+        options = {"view":HistoryView(interaction.user.id,interaction.guild_id,rows)} if rows else {}
+        await interaction.followup.send(embed=card,ephemeral=True,**options)
 
     @game.command(name="smart",description="غرفة مع خصوم آليين")
     async def smart(self,interaction:discord.Interaction) -> None:

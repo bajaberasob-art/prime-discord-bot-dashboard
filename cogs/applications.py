@@ -563,15 +563,17 @@ class ApplicationFormsView(discord.ui.View):
         for request in requests:
             name = discord.utils.escape_markdown(request["form_name"])
             embed.add_field(
-                name=f"#{request['id']} · {name[:220]}",
+                name=f"#{request['id']} · {name[:100]}",
                 value=(("ملغى من العضو" if request.get("cancelled_at") else self.STATUS_LABELS[request["status"]])
                        + (" · اعتراض قيد المراجعة" if request.get("appeal_status") == "pending" else "")
                        + (" · مطلوب معلومات إضافية" if request["status"] == "pending" and request.get("latest_message_kind") == "request" else "")
                        + (" · الدفع بانتظار التحقق" if request.get("payment_status") == "awaiting_verification" else " · تم التحقق من الدفع" if request.get("payment_status") == "verified" else " · تم تسجيل الاسترداد" if request.get("payment_status") == "refunded" else "")
-                       + ("\n" + discord.utils.escape_markdown(request["latest_message"])[:350] if request.get("latest_message") else "")),
+                       + ("\n" + discord.utils.escape_markdown(request["latest_message"])[:240] if request.get("latest_message") else "")),
                 inline=False,
             )
-        await interaction.followup.send(embed=embed, content="لمتابعة الرسائل استخدم /services application_history وللرد /services application_reply، ولتقييم الخدمة بعد إغلاق الطلب /services service_rate.", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        from request_navigation import RequestPicker
+        options = {"view": RequestPicker(interaction.user.id, self.guild_id, requests)} if requests else {}
+        await interaction.followup.send(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none(), **options)
 
 
 def build_catalog_panel_embed() -> discord.Embed:
@@ -984,9 +986,12 @@ class Applications(commands.Cog):
     @app_commands.guild_only()
     @mark_manual_response
     async def application_reply(self, interaction: discord.Interaction, application_id: int, message: str) -> None:
+        await self.submit_reply(interaction, application_id, message)
+
+    async def submit_reply(self, interaction, application_id, message, prompt_id=None):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            changed = await add_application_message(interaction.guild_id, application_id, interaction.user.id, "reply", message)
+            changed = await add_application_message(interaction.guild_id, application_id, interaction.user.id, "reply", message, prompt_id=prompt_id)
         except ApplicationStoreError as error:
             return await interaction.edit_original_response(content=str(error))
         if not changed:
@@ -1013,12 +1018,22 @@ class Applications(commands.Cog):
         if not application or int(application["user_id"]) != interaction.user.id:
             return await interaction.edit_original_response(content="الطلب غير موجود.")
         messages = await list_application_messages(interaction.guild_id, application_id, user_id=interaction.user.id)
-        await interaction.edit_original_response(content=f"الرسائل الخاصة بالطلب #{application_id}")
-        for start in range(0, len(messages), 3):
-            content = "\n\n".join(("الإدارة: " if m["kind"] == "request" else "ردك: ") + m["body"] for m in messages[start:start+3])
-            await interaction.followup.send(content, ephemeral=True, allowed_mentions=discord.AllowedMentions.none(), suppress_embeds=True)
-        if not messages:
-            await interaction.followup.send("لا توجد رسائل إضافية.", ephemeral=True)
+        from request_navigation import RequestActions
+        actions = RequestActions(interaction.user.id, interaction.guild_id, application, messages)
+        status = ApplicationFormsView.STATUS_LABELS.get(application["status"], "غير معروف")
+        if application.get("cancelled_at"):
+            status = "ملغى"
+        card = discord.Embed(title=f"طلب #{application_id} · {status}", color=0x72DAC0,
+                             description="آخر الرسائل" if messages else "لا توجد رسائل إضافية.")
+        for msg in messages[-5:]:
+            label = "الإدارة" if msg["kind"] == "request" else "ردك"
+            card.add_field(name=label, value=discord.utils.escape_markdown(msg["body"])[:1024], inline=False)
+        await interaction.edit_original_response(embed=card, view=actions if actions.children else None,
+                                                  allowed_mentions=discord.AllowedMentions.none())
+        for start in range(0, max(0, len(messages)-5), 3):
+            older = messages[:-5][start:start+3]
+            content = "\n\n".join(("الإدارة: " if m["kind"] == "request" else "ردك: ") + m["body"] for m in older)
+            await interaction.followup.send("رسائل سابقة\n" + content, ephemeral=True, allowed_mentions=discord.AllowedMentions.none(), suppress_embeds=True)
 
     @app_commands.command(name="application_panel", description="نشر لوحة الخدمات")
     @app_commands.guild_only()

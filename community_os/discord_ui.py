@@ -271,6 +271,7 @@ class Panel(discord.ui.View):
                 ("البحث عن لاعب", "رفيق xo"),
                 ("فريقي", "فريقي"),
                 ("سوق المقتنيات", "السوق"),
+                ("إدارة مقتنياتي وإهداؤها", "مقتنياتي"),
                 ("متابعة الطلبات", "طلباتي"),
                 ("المواعيد", "مواعيدي"),
                 ("اللغز السري", "لغز"),
@@ -285,8 +286,29 @@ class Panel(discord.ui.View):
         await i.response.defer(ephemeral=True, thinking=True)
         try:
             cfg = await check(i)
+            from .choices import browse, rewards
+
+            if value in ("السوق", "مقتنياتي"):
+                return await browse(i, value == "السوق")
+            if value == "طلباتي":
+                from request_navigation import RequestPicker
+                from community_applications_store import list_community_applications
+
+                rows = await list_community_applications(
+                    i.guild.id, "all", 10, user_id=i.user.id
+                )
+                options = (
+                    {"view": RequestPicker(i.user.id, i.guild.id, rows)} if rows else {}
+                )
+                return await i.followup.send(
+                    "اختر طلبًا لمتابعته" if rows else "لا توجد طلبات",
+                    ephemeral=True,
+                    **options,
+                )
             text = await service(i, value, "", cfg)
             media = await visual(i, value, text)
+            if value == "هويتي":
+                media.update(await rewards(i, cfg))
         except (CommandPolicyDenied, ValueError) as exc:
             media = {}
             text = str(exc)
