@@ -281,6 +281,9 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "local_chat_context": False,
         "local_public_chat": False,
         "local_warm": False,
+        "local_queue": False,
+        "local_guardian": False,
+        "local_smart_fallback": False,
         "local_feedback": False,
         "local_fuzzy_knowledge": False,
         "local_digest": False,
@@ -690,6 +693,9 @@ def normalize_control_settings(
         or not isinstance(natural.get("local_chat_context"), bool)
         or not isinstance(natural.get("local_public_chat"), bool)
         or not isinstance(natural.get("local_warm"), bool)
+        or not isinstance(natural.get("local_queue"), bool)
+        or not isinstance(natural.get("local_guardian"), bool)
+        or not isinstance(natural.get("local_smart_fallback"), bool)
         or not isinstance(natural.get("local_feedback"), bool)
         or not isinstance(natural.get("local_read_aliases"), str)
         or not isinstance(natural.get("local_fuzzy_knowledge"), bool)
