@@ -22,6 +22,8 @@ _QUERIES = {
     "كيف اقفل الشات": "lock_help", "كيف اسكر الشات": "lock_help",
     "كم عدد الاعضاء": "members", "عدد الاعضاء": "members", "كم عضو بالسيرفر": "members",
     "ما اسم السيرفر": "server", "اسم السيرفر": "server",
+    "قنوات السيرفر": "channels", "وش القنوات المتاحة": "channels",
+    "القنوات الصوتية": "voice", "وش الرومات الصوتية": "voice",
 }
 _ENTRY = {"افتح قائمة الالعاب": "arcade", "افتح الالعاب": "arcade",
           "افتح مركز الالعاب": "arcade", "اعرض بروفايلي": "profile",
@@ -100,6 +102,19 @@ async def service_answer(guild, actor, kind, visible_channel):
                 "الإدارة: نظف 20 رسالة، قفل الشات، تايم @عضو 10 دقائق.\n"
                 "التذكير: ذكرني بعد 10 دقائق: نص التذكير.\n"
                 "الإجراءات الحساسة تحتاج الصلاحيات والتأكيد؛ الميزات الاختيارية تعتمد على إعدادات السيرفر.")
+    if kind == "channels":
+        visible = []
+        for channel in list(getattr(guild, "text_channels", ()))[:250]:
+            if len(visible) >= 15:
+                break
+            fresh = await visible_channel(guild, actor, channel.id)
+            if fresh:
+                visible.append(fresh.mention)
+        return "**القنوات النصية المتاحة لك**\n" + ("\n".join(visible) or "لا توجد قنوات متاحة.") + "\nالقائمة محدودة بـ15 قناة."
+    if kind == "voice":
+        channels = getattr(guild, "voice_channels", ())
+        visible = [channel for channel in channels if channel.permissions_for(actor).view_channel][:15]
+        return "**القنوات الصوتية المتاحة لك**\n" + ("\n".join(channel.mention for channel in visible) or "لا توجد قنوات متاحة.")
     if kind == "permissions":
         me = getattr(guild, "me", None)
         if me is None:
@@ -108,7 +123,7 @@ async def service_answer(guild, actor, kind, visible_channel):
         perms = me.guild_permissions
         labels = (("moderate_members", "كتم الأعضاء"), ("manage_messages", "حذف الرسائل"),
                   ("manage_channels", "إدارة القنوات"), ("manage_roles", "إدارة الرتب"),
-                  ("kick_members", "الطرد"), ("ban_members", "الحظر"))
+                  ("kick_members", "طرد الأعضاء"), ("ban_members", "حظر الأعضاء"))
         return ("**صلاحياتي العامة في السيرفر**\n" +
                 "\n".join(f"{'✅' if getattr(perms, key, False) else '❌'} {label}" for key, label in labels) +
                 "\nصلاحيات القناة وسياسة الإدارة وإعدادات P1 وترتيب الرتب تُفحص قبل كل إجراء؛ هذه القائمة ليست إذناً بالتنفيذ.")
