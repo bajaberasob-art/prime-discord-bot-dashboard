@@ -248,11 +248,7 @@ class SanctionsVoiceCog(commands.Cog):
         if bot_member and not member.top_role < bot_member.top_role:
             raise PermissionError("bot_member_hierarchy_denied")
         await member.kick(reason=reason)
-        try:
-            await guild.fetch_member(int(member.id))
-        except discord.NotFound:
-            return
-        raise RuntimeError("discord_kick_not_confirmed")
+        # Successful Discord DELETE confirms acceptance; a rejoin is not failure.
 
     async def execute_ban_command(
         self,
@@ -268,9 +264,7 @@ class SanctionsVoiceCog(commands.Cog):
         if bot_member and not member.top_role < bot_member.top_role:
             raise PermissionError("bot_member_hierarchy_denied")
         await member.ban(delete_message_days=int(delete_days), reason=reason)
-        entry = await guild.fetch_ban(discord.Object(id=int(member.id)))
-        if int(getattr(getattr(entry, "user", None), "id", 0)) != int(member.id):
-            raise RuntimeError("discord_ban_not_confirmed")
+        # Do not turn a successful ban into failure based on a later GET.
 
     @staticmethod
     def _current_voice(interaction: discord.Interaction) -> discord.VoiceChannel | None:
@@ -387,10 +381,7 @@ class SanctionsVoiceCog(commands.Cog):
             return
         try:
             await member.move_to(None, reason="حظر صوتي")
-            try:
-                await member.send("تم منعك من دخول القنوات الصوتية في هذا السيرفر.")
-            except (discord.Forbidden, discord.HTTPException):
-                pass
+            # Voice-ban enforcement is logged inside the server, never by DM.
             analytics = self.bot.get_cog("Analytics")
             if analytics:
                 await analytics._log(
