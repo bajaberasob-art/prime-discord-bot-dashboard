@@ -132,3 +132,18 @@ Test cold/warm latency, memory pressure, Arabic quality, context isolation,
 private knowledge, numeric mismatches, and actual Discord confirmations in
 an isolated guild before enabling broadly. Mock tests do not prove the 0.8B
 model understands every dialect or that production resource limits are safe.
+
+## P1 Intelligence Studio
+
+- Smart Thinking prefers exact native actions, approved reads and existing service adapters; the local model handles remaining natural-language requests. The interpreter uses a compact JSON prompt and a catalog limited to registered, reviewed native callbacks.
+- Auto Discovery derives menus from existing P1 service adapters and checks live command registration. Specific game names must occur in the user's text and resolve uniquely to an enabled configured game. New unrestricted Slash callbacks are never automatically executable.
+- Self Diagnostics reports host activation, installed files, memory headroom, cooldown, and missing registered capabilities. The Studio suggests checks; it does not repair Discord permissions or host files automatically.
+- Knowledge Graph: `P1 خريطة صلاحياتي` privately reports the requester's own roles and up to 15 visible text channels with effective read/write permissions, rechecking each channel. It is a bounded access graph, not a complete database graph of all server services.
+- Personalization: when the existing personal preferences option is enabled, `P1 تذكر اني افضل اسلوب رسمي` (or `ودي`, `مرح`) stores the chosen tone for 30 days. `P1 انس تفضيلاتي` removes tone and display preferences. No inferred personality or private chat history is persisted.
+- Training Lab: six synthetic dialect/ambiguity cases run actual local inference on demand. Expected intents and arguments are checked without executing Discord commands. Passing the mock CI tests does not establish model accuracy.
+- Live Monitor: authenticated shared-runtime counters, current headroom, waiting requests, recent latency, cooldown and guild-scoped interpretation/Guardian information. The monitor refreshes while its page is visible.
+- Guardian (optional): blocks a small conservative set of instruction-override/mass-target phrases; alerts the guild owner after repeated requests within ten minutes. No automatic punishment. This is heuristic detection, not comprehensive prompt-injection protection.
+- Smart Fallback (optional): if local inference is unavailable, only the existing fixed public-question allowlist may reach an explicitly enabled external provider. No raw prompt, user identity, guild records, or moderation request is forwarded.
+- Recovery: one active inference; optional maximum two waiting requests, each with an eight-second wait. Inference retains the existing 40-second timeout, resource checks and failure cooldown. Failed or idle children are cleaned up; later requests may restart the runtime after the cooldown. No bot restart or automatic asset reinstall.
+
+The dashboard includes independent Monitor, Lab and Feedback Review destinations. Feedback approval edits the existing revisioned configuration draft and requires saving; rejection removes the temporary sample. The new queue, Guardian and smart fallback toggles default off. Enable and validate one at a time on the existing 2 GiB Discloud plan. Production model accuracy, actual memory usage and Discord interactions require live validation after CI.
