@@ -28,6 +28,10 @@ create_voice delete_voice rename_voice move_voice undo_action
 """.split())
 
 
+# Sensitive moderation notes and data views must remain protected.
+PUBLIC_RECEIPT_ACTIONS = (COMPACT_ACTIONS - {"note", "delnote"}) | {"clear", "lockdown", "warn"}
+
+
 class CommandOutcome(str, Enum):
     SUCCESS = "success"
     FAILURE = "failure"
@@ -57,10 +61,12 @@ def render_command_template(template: str, values: dict[str, Any], fallback: str
 def response_presentation(policy, title, description, *, values=None, failed=False,
                           ephemeral=False, fields=(), has_media=False, command_key=None):
     """Return a safe presentation plan; never let a success template hide an error."""
+    leaf = str(command_key or "").strip().lower().split(" ")[-1]
+    public_receipt = leaf in PUBLIC_RECEIPT_ACTIONS
     if failed:
         return {"title": title, "description": description, "compact": not fields and not has_media and len(description) <= 1995,
                 "content": ("⚠️ " + description)[:2000],
-                "ephemeral": True, "auto_delete_seconds": 0}
+                "ephemeral": not public_receipt, "auto_delete_seconds": 0}
     data = {"text": description, "title": title, **(values or {})}
     rendered = render_command_template(str(policy.get("response_template") or ""), data, description)
     style = str(policy.get("response_style") or "default").lower()
@@ -76,7 +82,7 @@ def response_presentation(policy, title, description, *, values=None, failed=Fal
     compact = not has_media and len(content) <= 2000 and (
         action_default or (style == "compact" and not fields)
     )
-    private = bool(ephemeral or style == "silent")
+    private = bool(ephemeral or style == "silent") and not public_receipt
     try:
         delay = min(300, max(0, int(policy.get("auto_delete_seconds") or 0)))
     except (ValueError, TypeError):
