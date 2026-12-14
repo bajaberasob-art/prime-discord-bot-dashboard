@@ -11,26 +11,31 @@ from prime_p1_local import LocalIntent, normalize, parse_local_intent
 
 # Finite capabilities, unlimited natural-language phrasings. No dynamic command
 # names, tool arguments, SQL, Python, shell commands or arbitrary callbacks.
-from prime_p1_registry import _MEMBER, _CHANNEL, _ROLE, _READ, _ACTIONS, _ENTRY
+from prime_p1_registry import _MEMBER, _CHANNEL, _ROLE, _READ, _ACTIONS, entry_catalog
 
-SYSTEM = (
-    "Interpret the Arabic or English user's meaning, including dialects and typos. "
-    "Return ONLY one JSON object. Never execute or claim execution. "
-    'For an explicit request: {"kind":"action","name":"timeout","value":10} '
-    "Allowed action names: " + ",".join(sorted(_ACTIONS)) + ". "
-    "value is integer minutes for timeout, seconds for slowmode, count for clear; "
-    "null if unspecified or not needed. Never invent amounts. No target IDs in JSON. "
-    'For a server information question: {"kind":"read","name":"my_level"} '
-    "Allowed read names: " + ",".join(_READ) + ". "
-    'To open a native service menu: {"kind":"entry","name":"arcade"}. '
-    "Allowed entry names: " + ",".join(_ENTRY) + ". "
-    'For general chat or a general question: {"kind":"chat","text":"brief Arabic answer"}. '
-    'For two explicitly separated channel steps: {"kind":"batch","steps":[{"name":"lock","value":null},{"name":"clear","value":20}]}. '
-    "Only lock then clear or slowmode, or clear/slowmode then unlock. "
-    'If unclear, other multiple actions, negated, hypothetical or quoted: {"kind":"clarify"}. '
-    "Questions about how to perform actions are help, not action requests. "
-    "Do not invent server facts. Output exactly one object, no Markdown."
-)
+def system_for(available=None):
+    entries = entry_catalog()
+    actions = sorted(_ACTIONS)
+    if available is not None:
+        actions = [name for name in actions if name in available["actions"]]
+        entries = {name: phrase for name, phrase in entries.items() if name in available["entries"]}
+    # Compact instructions reserve context for Arabic user text and output.
+    return (
+        "P1: Interpret Arabic dialects/English/typos. Output ONE JSON object, no markdown. "
+        'Explicit action: {"kind":"action","name":"timeout","value":10}. '
+        "Actions: " + ",".join(actions) + ". value=timeout minutes, slowmode seconds, clear count; otherwise null. "
+        "Never invent amounts or IDs. "
+        'Read server info: {"kind":"read","name":"my_level"}. Reads: ' + ",".join(_READ) + ". "
+        'Open menu: {"kind":"entry","name":"arcade"}. Menus: ' + ",".join(entries) + ". "
+        'General chat: {"kind":"chat","text":"short Arabic reply"}. '
+        'Two channel steps: {"kind":"batch","steps":[{"name":"lock","value":null},{"name":"clear","value":20}]}. '
+        "Only lock then clear/slowmode or clear/slowmode then unlock. "
+        'Ambiguous/negated/hypothetical/quoted/other multiple actions: {"kind":"clarify"}. '
+        "How-to questions are reads, not actions. Never claim execution or invent server facts."
+    )
+
+
+SYSTEM = system_for()
 
 @dataclass(frozen=True)
 class Interpretation:
@@ -144,11 +149,12 @@ def decode(raw, prompt, *, reply_id=None):
         if re.search(r"<@!?\d{15,22}>|(?<!\d)\d{15,22}(?!\d)", prompt):
             return _clarify("أستطيع عرض بياناتك أنت والمعلومات العامة المسموحة فقط.")
         return Interpretation(query=_READ[name])
-    if kind == "entry" and set(item) == {"kind", "name"} and name in _ENTRY:
+    entries = entry_catalog()
+    if kind == "entry" and set(item) == {"kind", "name"} and name in entries:
         if not _action_allowed(prompt) or re.search(r"<[@#]", prompt):
             return _clarify("حدد الخدمة التي تريد فتحها دون أهداف إضافية.")
         from prime_p1_services import entry_command
-        return Interpretation(entry=entry_command(_ENTRY[name]))
+        return Interpretation(entry=entry_command(entries[name]))
     if kind != "action" or set(item) != {"kind", "name", "value"} or name not in _ACTIONS:
         return None
     if not _action_allowed(prompt):
