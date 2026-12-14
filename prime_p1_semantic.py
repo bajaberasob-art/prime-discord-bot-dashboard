@@ -27,6 +27,7 @@ def system_for(available=None):
         "Never invent amounts or IDs. "
         'Read server info: {"kind":"read","name":"my_level"}. Reads: ' + ",".join(_READ) + ". "
         'Open menu: {"kind":"entry","name":"arcade"}. Menus: ' + ",".join(entries) + ". "
+        'Specific game: {"kind":"game","name":"literal game name from request"}. '
         'General chat: {"kind":"chat","text":"short Arabic reply"}. '
         'Two channel steps: {"kind":"batch","steps":[{"name":"lock","value":null},{"name":"clear","value":20}]}. '
         "Only lock then clear/slowmode or clear/slowmode then unlock. "
@@ -44,6 +45,7 @@ class Interpretation:
     text: str | None = None
     entry: str | None = None
     batch: tuple | None = None
+    game_name: str | None = None
 
 
 def _unique_keys(pairs):
@@ -149,6 +151,13 @@ def decode(raw, prompt, *, reply_id=None):
         if re.search(r"<@!?\d{15,22}>|(?<!\d)\d{15,22}(?!\d)", prompt):
             return _clarify("أستطيع عرض بياناتك أنت والمعلومات العامة المسموحة فقط.")
         return Interpretation(query=_READ[name])
+    if kind == "game" and set(item) == {"kind", "name"}:
+        literal = normalize(name)
+        if (not _action_allowed(prompt) or not 1 <= len(literal) <= 64
+                or re.search(r"<[@#]", prompt)
+                or not re.search(r"(?<!\w)" + re.escape(literal) + r"(?!\w)", normalize(prompt))):
+            return _clarify("حدد اسم اللعبة التي تريد تشغيلها بوضوح.")
+        return Interpretation(game_name=literal)
     entries = entry_catalog()
     if kind == "entry" and set(item) == {"kind", "name"} and name in entries:
         if not _action_allowed(prompt) or re.search(r"<[@#]", prompt):
@@ -224,4 +233,23 @@ def decode(raw, prompt, *, reply_id=None):
 async def interpret(prompt, config, *, reply_id=None):
     from prime_p1_neural import answer
     raw = await answer(prompt, config, routing=True)
-    return decode(raw, prompt, reply_id=reply_id)
+    result = decode(raw, prompt, reply_id=reply_id)
+    # Model hints do not grant a registered command. Reject stale/unavailable
+    # proposals before the router's final live policy checks.
+    available = config.get("_p1_available")
+    if result and available is not None:
+        def supported(plan):
+            if plan.status != "ready":
+                return True
+            name = ("lock" if plan.arguments == "true" else "unlock") if plan.command == "lockdown" else plan.command
+            return name in available["actions"]
+        if result.plan and not supported(result.plan):
+            return _clarify("هذا الإجراء غير متاح حالياً.")
+        if result.batch and not all(supported(plan) for plan in result.batch):
+            return _clarify("إحدى خطوات المجموعة غير متاحة حالياً.")
+        if result.entry:
+            from prime_p1_services import entry_command
+            if not any(key in available["entries"] and entry_command(phrase) == result.entry
+                       for key, phrase in entry_catalog().items()):
+                return _clarify("هذه الخدمة غير متاحة حالياً.")
+    return result
