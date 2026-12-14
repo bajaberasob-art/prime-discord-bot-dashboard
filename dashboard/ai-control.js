@@ -90,6 +90,9 @@
       p1CardPreviewBusy: false,
       p1NeuralStatus: null,
       p1NeuralBusy: false,
+      p1LabBusy: false,
+      p1LabResults: {},
+      p1FeedbackBusy: false,
       selectedPersonaChannel: "",
       selectedOverrideRole: "",
       activeDestination: config.initialDestination || "overview",
@@ -1189,7 +1192,11 @@
       addControlSection("p1-dialect", p1Dialect);
       const p1Neural = controlDisclosure("P1 Intelligence V2", "فهم لغوي محلي، ذاكرة مؤقتة، تعلم بإشراف الإدارة، ومراقبة الأداء.", true);
       p1Neural.content.append(
-        controlToggle("natural_commands.local_neural", "توليد رد لغوي محلي عند تعذر المحرك الأساسي", natural.local_neural === true),
+        controlToggle("natural_commands.local_neural", "فهم وتوليد محلي عند تعذر المحرك الأساسي", natural.local_neural === true),
+        controlToggle("natural_commands.local_queue", "طابور محدود: طلبان ينتظران حتى 8 ثوانٍ", natural.local_queue === true),
+        controlToggle("natural_commands.local_guardian", "Guardian: تنبيه المالك عند تكرار محاولات تجاوز الحماية", natural.local_guardian === true),
+        controlToggle("natural_commands.local_smart_fallback", "احتياطي للأسئلة العامة المعتمدة عند تعذر النموذج (يتطلب تفعيل المزود الاحتياطي)", natural.local_smart_fallback === true),
+        el("p", "prime-ai-help", "P1 تذكر اني افضل اسلوب رسمي / ودي / مرح: تفضيل اختياري لمدة 30 يوماً، عند تفعيل حفظ التفضيلات. P1 خريطة صلاحياتي: عرض خاص للرتب والقنوات المتاحة لك."),
         controlToggle("natural_commands.local_fuzzy_knowledge", "بحث موسّع في المصادر الحية حسب تشابه الكلمات", natural.local_fuzzy_knowledge === true),
         controlToggle("natural_commands.local_chat_context", "ذاكرة محادثة مؤقتة لمدة 3 دقائق (داخل السيرفر والقناة والعضو فقط)", natural.local_chat_context === true),
         controlToggle("natural_commands.local_public_chat", "الرد العام للنص اللغوي فقط؛ المعرفة الشخصية تبقى خاصة", natural.local_public_chat === true),
@@ -2241,6 +2248,9 @@
           label: "P1 المحلي",
           destinations: [
             { id: "p1-neural", label: "المحرك الهجين", description: "النموذج المحلي، البحث الموسع، وفحص هامش الذاكرة." },
+            { id: "p1-monitor", label: "المراقبة والتشخيص", description: "صحة النموذج والطابور والقدرات المكتشفة وGuardian." },
+            { id: "p1-lab", label: "مختبر الذكاء", description: "اختبارات حقيقية للفهم اللغوي دون تنفيذ." },
+            { id: "p1-feedback", label: "مراجعة التصحيحات", description: "اعتماد تصحيح المعرفة أو رفضه." },
             { id: "p1-persona", label: "الشخصية والتصميم", description: "هوية P1 ومعاينة البطاقات المحلية." },
             { id: "p1-dialect", label: "تعليم اللهجات", description: "قاموس المفردات المخصصة." },
             { id: "p1-actions", label: "الإجراءات والجدولة", description: "التحكم بالمجموعات والتنبيهات والتذكيرات." },
@@ -2389,6 +2399,11 @@
           break;
         case "general":
           content.append(renderSettingsCard());
+          break;
+        case "p1-monitor":
+        case "p1-lab":
+        case "p1-feedback":
+          content.append(renderP1StudioCard(active.id));
           break;
         case "p1-neural":
         case "p1-persona":
@@ -2753,6 +2768,116 @@
       if (!state.disposed) {
         await loadKnowledge();
         await loadKnowledgeHistory(sourceId);
+      }
+    }
+
+    function renderP1StudioCard(destination) {
+      const card = el("section", "prime-ai-card");
+      card.append(button(state.p1NeuralBusy ? "جارٍ التحديث..." : "تحديث البيانات", "p1-neural-status", "prime-ai-button prime-ai-button-secondary", state.p1NeuralBusy));
+      const n = state.p1NeuralStatus;
+      if (!n) {
+        card.append(el("p", "prime-ai-help", "اضغط تحديث البيانات لقراءة الحالة من السيرفر."));
+        return card;
+      }
+      if (destination === "p1-monitor") {
+        const stats = n.runtime_counts || {};
+        card.append(
+          el("h3", "", "صحة المحرك"),
+          el("p", "prime-ai-help", "الرام المتاحة: " + (n.headroom_mib == null ? "غير معروفة" : n.headroom_mib + " MiB") + " · الطلبات المنتظرة: " + (n.waiting || 0) + " · آخر زمن: " + (n.last_ms || 0) + " ms · زمن الطلب الحالي: " + (n.active_seconds || 0) + " s"),
+          el("p", "prime-ai-help", "نجاح: " + (stats.success || 0) + " · تعذر: " + (stats.failure || 0) + " · ضغط: " + (stats.busy || 0) + " · ذاكرة/ملفات: " + (stats.memory || 0) + " · انتهاء مهلة: " + (stats.timeout || 0)),
+          el("p", "prime-ai-help", "آخر عطل: " + (n.last_failure || "لا يوجد") + " · المؤشرات تخص المحرك المشترك منذ الإقلاع."),
+          el("h3", "", "تشخيص وإصلاح مقترح")
+        );
+        if (!(n.diagnostics || []).length) card.append(el("p", "prime-ai-help", "لا توجد مشكلة مكتشفة في فحص الجاهزية الحالي."));
+        for (const issue of n.diagnostics || []) card.append(el("p", "prime-ai-help", issue.message + (issue.capabilities ? " — " + issue.capabilities.join("، ") : "")));
+        const g = n.guardian || {};
+        card.append(el("h3", "", "Guardian"), el("p", "prime-ai-help", (g.alert ? "تم رصد نمط متكرر؛ راجع التنبيهات." : "لا يوجد تنبيه متكرر حاليًا.") + " · " + JSON.stringify(g.counts || {})));
+        const d = n.discovery || {};
+        card.append(el("h3", "", "القدرات المسجلة"));
+        for (const item of (d.actions || []).concat(d.entries || [])) card.append(el("p", "prime-ai-help", (item.registered ? "✓ " : "— ") + item.id + (item.native ? " /" + item.native : "")));
+        card.append(el("p", "prime-ai-help", "التسجيل لا يعني السماح بالتنفيذ؛ كل طلب يخضع لصلاحياته."));
+      } else if (destination === "p1-lab") {
+        card.append(el("p", "prime-ai-help", "حالات اصطناعية ثابتة. يشغّل كل زر النموذج المحلي مرة واحدة ولا يستدعي أي أمر Discord. احفظ تفعيل المحرك أولاً."));
+        for (const item of n.lab_cases || []) {
+          const group = el("div", "prime-ai-disclosure-content");
+          group.append(el("strong", "", item.prompt), el("p", "prime-ai-help", "المتوقع: " + item.expected));
+          const run = button(state.p1LabBusy ? "جارٍ الاختبار..." : "اختبر", "p1-lab-run", "prime-ai-button prime-ai-button-secondary", state.p1LabBusy);
+          run.dataset.caseId = item.id;
+          group.append(run);
+          const result = state.p1LabResults[item.id];
+          if (result) group.append(el("p", "prime-ai-help", (result.passed ? "نجح" : "لم ينجح") + " · الفعلي: " + result.actual + " · " + result.elapsed_ms + " ms"));
+          card.append(group);
+        }
+      } else {
+        const choices = Object.keys((n.capabilities || {}).reads || {});
+        card.append(el("p", "prime-ai-help", "اختر تصحيحًا للقراءة فقط. الاعتماد يضيفه لمسودة الإعدادات؛ راجعها واحفظها. الرفض يحذف العينة المؤقتة."));
+        for (const item of n.feedback || []) {
+          const group = el("div", "prime-ai-disclosure-content");
+          group.append(el("strong", "", item.phrase));
+          const select = el("select", "prime-ai-control-input");
+          select.dataset.feedbackRead = "1";
+          for (const id of choices) {
+            const option = el("option", "", id);
+            option.value = id;
+            select.append(option);
+          }
+          const approve = button("إعداد الاعتماد", "p1-feedback-prepare", "prime-ai-button", !choices.length);
+          approve.dataset.phrase = item.phrase;
+          const reject = button("رفض", "p1-feedback-reject", "prime-ai-button prime-ai-button-secondary", state.p1FeedbackBusy);
+          reject.dataset.phrase = item.phrase;
+          group.append(select, approve, reject);
+          card.append(group);
+        }
+        if (!(n.feedback || []).length) card.append(el("p", "prime-ai-help", "لا توجد عينات قيد المراجعة."));
+      }
+      return card;
+    }
+
+    function prepareP1Feedback(target) {
+      const select = target.parentElement.querySelector("[data-feedback-read]");
+      if (!select || !select.value) return;
+      const natural = controlConfig().natural_commands || {};
+      const line = String(target.dataset.phrase || "") + "=" + select.value;
+      const prior = String(natural.local_read_aliases || "");
+      const updated = prior ? prior + "\n" + line : line;
+      if (updated.length > 2000 || prior.split("\n").some(x => x.split("=")[0] === target.dataset.phrase)) {
+        setToast("التصحيح موجود أو تجاوز الحد المسموح.", "error");
+        render();
+        return;
+      }
+      setControlValue("natural_commands.local_read_aliases", updated);
+      state.activeDestination = "p1-neural";
+      setToast("أضيف التصحيح للمسودة. راجعه ثم احفظ الإعدادات.");
+      render();
+    }
+
+    async function runP1Lab(caseId) {
+      if (state.p1LabBusy || !caseId) return;
+      state.p1LabBusy = true;
+      render();
+      try {
+        const response = ensureOk(await request("POST", guildPath + "/p1-lab", {case_id: caseId}));
+        state.p1LabResults[caseId] = await responseJson(response);
+      } catch (_) {
+        setToast("تعذر تشغيل الاختبار المحلي.", "error");
+      } finally {
+        state.p1LabBusy = false;
+        if (!state.disposed) render();
+      }
+    }
+
+    async function dismissP1Feedback(phrase) {
+      if (state.p1FeedbackBusy || !phrase) return;
+      state.p1FeedbackBusy = true;
+      render();
+      try {
+        ensureOk(await request("POST", guildPath + "/p1-feedback-dismiss", {phrase}));
+        if (state.p1NeuralStatus) state.p1NeuralStatus.feedback = (state.p1NeuralStatus.feedback || []).filter(x => x.phrase !== phrase);
+      } catch (_) {
+        setToast("تعذر رفض العينة.", "error");
+      } finally {
+        state.p1FeedbackBusy = false;
+        if (!state.disposed) render();
       }
     }
 
@@ -3488,6 +3613,9 @@
       else if (action === "export-knowledge") exportKnowledge();
       else if (action === "preview-p1-card") previewP1Card();
       else if (action === "p1-neural-status") loadP1NeuralStatus();
+      else if (action === "p1-lab-run") runP1Lab(target.dataset.caseId);
+      else if (action === "p1-feedback-reject") dismissP1Feedback(target.dataset.phrase);
+      else if (action === "p1-feedback-prepare") prepareP1Feedback(target);
       else if (action === "edit-knowledge") loadKnowledgeSource(target.dataset.sourceId);
       else if (action === "knowledge-history") loadKnowledgeHistory(target.dataset.sourceId);
       else if (action === "restore-knowledge-revision") restoreKnowledgeRevision(target.dataset.sourceId, target.dataset.revisionId);
