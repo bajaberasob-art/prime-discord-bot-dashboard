@@ -69,10 +69,14 @@ files through the host's supported upload method. Confirm disk quota first.
 - 1024-token context, 160 new tokens, one CPU thread, one request at a time.
 - 40-second overall inference timeout (including cold start), 60-second
   cooldown after failure. No queued inference.
-- Each request starts an authenticated loopback-only server; terminate the
-  process after the request. No provider credentials in the child's environment.
-- No tool calls, no execution of generated text, no model access to Discord,
-  guild records or conversation history. Neural text is labelled experimental.
+- Each request uses an authenticated loopback-only server. By default the
+  process exits after inference. The optional warm toggle retains it for at
+  most 12 idle seconds, with 512 MiB headroom required for reuse and the
+  existing 320 MiB emergency stop. No provider credentials in the child environment.
+- Model proposals are JSON validated against the reviewed capability registry;
+  numeric evidence, explicit targets, native policy checks and human confirmation
+  govern execution. No model access to Discord or guild records. Optional chat
+  context is separate from action interpretation. Neural text is experimental.
 - Memory checks are preventive, not a guarantee against a sudden OOM. The bot
   also runs image rendering and games; measure under representative load.
 
@@ -98,3 +102,33 @@ Use a separate compute host for a larger model rather than weakening guards.
 This is an integration and test plan, not evidence of a successful inference
 on the production hosting environment. Deployment and real model testing
 must be performed before enabling it for members.
+
+## V2 options and limitations
+
+- Conversation context: opt-in, up to two recent safe-text turns in memory,
+  per guild/channel/user, logical expiry after 3 minutes; only the latest pair
+  is sent to chat generation. Clear with P1 انس المحادثة. No action is inferred
+  from retained chat. Context is not persisted across restarts.
+- Public chat: opt-in for model-only general replies; verified knowledge and
+  contextual replies remain private. No mention notifications.
+- Feedback: opt-in, explicitly submit P1 تصحيح: عبارة. Share only general,
+  non-sensitive examples. The temporary review queue is capped at 20 per guild
+  and expires after one day or a restart. Review in the hybrid status panel;
+  approve read-only corrections as phrase=read_identifier, then save settings.
+  No automatic fine-tuning or approval of administrative actions.
+- Capability registry: supported actions, safe service-menu entries, and
+  current read adapters; newly added supported capabilities belong here. This
+  is not permission to call arbitrary new Slash callbacks.
+- Dynamic channel lists: current member visibility checks, maximum 15 text or
+  voice channels. Other existing read adapters and approved sources retain ACLs.
+- Compound requests: two explicitly separated channel steps, only existing
+  allowed sequences; policy rechecked per step. No automatic rollback.
+- Monitoring: transient per-guild counts and mean interpretation latency.
+  Recognition percentage measures accepted proposals, NOT semantic accuracy.
+- Local model persona follows the configured name and tone. All optional
+  additions start disabled except existing settings; enable individually.
+
+Test cold/warm latency, memory pressure, Arabic quality, context isolation,
+private knowledge, numeric mismatches, and actual Discord confirmations in
+an isolated guild before enabling broadly. Mock tests do not prove the 0.8B
+model understands every dialect or that production resource limits are safe.
