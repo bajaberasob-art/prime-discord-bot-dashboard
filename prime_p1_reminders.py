@@ -115,8 +115,8 @@ async def deliver_due(guild, config):
                 continue
             if not prime_ai_runtime.talk_channel_allows(config, channel.id) or not prime_ai_runtime.access_allowed(config, actor, channel)[0]:
                 continue
-            await actor.send("**تذكير شخصي من P1**\n" + discord.utils.escape_markdown(row["body"]),
-                             allowed_mentions=discord.AllowedMentions.none())
+            await channel.send(f"<@{actor.id}> **تذكير من P1**\n" + discord.utils.escape_markdown(row["body"]),
+                               allowed_mentions=discord.AllowedMentions(users=[actor], roles=False, everyone=False))
         except (discord.HTTPException, AttributeError, TypeError):
             log.info("P1 reminder not delivered; no retry")
 
@@ -135,17 +135,14 @@ async def handle_reminder(router, message, request, local_settings):
         return
     if kind == "list":
         rows = await list_reminders(message.guild.id, message.author.id)
-        answer = "\n".join(f"#{row['id']} — <t:{row['due']}:R> — {discord.utils.escape_markdown(row['body'])}" for row in rows)
-        try:
-            await message.author.send(answer or "لا توجد تذكيرات معلقة.", allowed_mentions=discord.AllowedMentions.none())
-        except discord.HTTPException:
-            await router.reply(message, "فعّل الرسائل الخاصة لعرض تذكيراتك.")
-        else:
-            await router.reply(message, "أرسلت تذكيراتك بالخاص.")
+        # Do not disclose reminders created in another channel.
+        rows = [row for row in rows if int(row["channel_id"]) == int(message.channel.id)]
+        answer = "\n".join(f"#{row['id']} — <t:{row['due']}:R>" for row in rows)
+        await router.reply(message, answer or "لا توجد تذكيرات معلقة في هذا الشات.")
         return
     try:
         rid, due = await create_reminder(message.guild.id, message.author.id, message.channel.id, request[1], request[2])
     except ValueError:
         await router.reply(message, "وصلت إلى حد التذكيرات المسموح.")
         return
-    await router.reply(message, f"حفظت التذكير #{rid} للموعد <t:{due}:R>. يصلك بالخاص خلال دورة الفحص التالية (نحو 5 دقائق)، إذا بقيت الصلاحيات والرسائل الخاصة متاحة.")
+    await router.reply(message, f"حفظت التذكير #{rid} للموعد <t:{due}:R>. يصلك في هذا الشات خلال دورة الفحص التالية (نحو 5 دقائق)، إذا بقيت الصلاحيات متاحة.")
