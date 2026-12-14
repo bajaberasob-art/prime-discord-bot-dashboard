@@ -31,3 +31,33 @@ def prompt_catalog():
     return ("Allowed actions: " + ",".join(sorted(_ACTIONS)) + ". "
             "Allowed reads: " + ",".join(_READ) + ". "
             "Allowed entries: " + ",".join(_ENTRY) + ". ")
+
+
+def validate_read_aliases(raw):
+    from prime_p1_local import normalize, parse_local_intent
+    from prime_p1_conversation import safe_text
+    if not isinstance(raw, str) or len(raw) > 2000:
+        raise ValueError("invalid_p1_read_aliases")
+    aliases = {}
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        if line.count("=") != 1:
+            raise ValueError("invalid_p1_read_aliases")
+        phrase, name = line.split("=", 1)
+        phrase, name = normalize(phrase), name.strip()
+        if (not safe_text(phrase, 120) or name not in _READ or phrase in aliases
+                or parse_local_intent(phrase, addressed=True).status != "unmatched"):
+            raise ValueError("invalid_p1_read_aliases")
+        aliases[phrase] = _READ[name]
+        if len(aliases) > 30:
+            raise ValueError("invalid_p1_read_aliases")
+    return aliases
+
+
+def approved_query(prompt, raw):
+    from prime_p1_local import normalize
+    try:
+        return validate_read_aliases(raw).get(normalize(prompt))
+    except ValueError:
+        return None
