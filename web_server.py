@@ -6001,7 +6001,42 @@ async def api_p1_neural_status(req):
     state["semantic_metrics"] = snapshot(guild.id)
     state["capabilities"] = catalog()
     state["feedback"] = feedback_rows(guild.id)
+    from prime_p1_studio import discover, diagnose, guardian_status, case_list
+    discovery = discover(bot_ref)
+    state["discovery"] = discovery
+    state["diagnostics"] = diagnose(state, discovery)
+    state["guardian"] = guardian_status(guild.id)
+    state["lab_cases"] = case_list()
     return web.json_response(state, headers={"Cache-Control": "no-store"})
+
+
+@routes.post('/api/guild/{guild_id}/ai/p1-lab')
+async def api_p1_lab(req):
+    session, guild = await authorize(req, write=True)
+    if prime_ai_service.allow_request(guild.id, int(session["id"]), action="p1-lab", limit=4, window_seconds=60):
+        return json_error(429, "rate_limited")
+    raw = await read_json_body(req, max_bytes=1024)
+    if not isinstance(raw, dict) or set(raw) != {"case_id"} or not isinstance(raw["case_id"], str):
+        return json_error(400, "invalid_case")
+    from prime_p1_studio import evaluate
+    config = (await prime_ai_control.get_control_settings(guild.id))["config"]
+    try:
+        result = await evaluate(raw["case_id"], config)
+    except ValueError:
+        return json_error(400, "invalid_case")
+    return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+
+@routes.post('/api/guild/{guild_id}/ai/p1-feedback-dismiss')
+async def api_p1_feedback_dismiss(req):
+    session, guild = await authorize(req, write=True)
+    if prime_ai_service.allow_request(guild.id, int(session["id"]), action="p1-feedback-dismiss", limit=10, window_seconds=60):
+        return json_error(429, "rate_limited")
+    raw = await read_json_body(req, max_bytes=2048)
+    if not isinstance(raw, dict) or set(raw) != {"phrase"} or not isinstance(raw["phrase"], str) or len(raw["phrase"]) > 120:
+        return json_error(400, "invalid_feedback")
+    from prime_p1_conversation import remove_feedback
+    return web.json_response({"removed": remove_feedback(guild.id, raw["phrase"])}, headers={"Cache-Control": "no-store"})
 
 
 @routes.post('/api/guild/{guild_id}/ai/p1-card-preview')
