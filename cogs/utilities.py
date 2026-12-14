@@ -15,7 +15,7 @@ from typing import Any
 import discord
 import runtime_diagnostics
 import regex as safe_regex
-from command_response_service import CommandOutcome
+from command_response_service import CommandOutcome, PUBLIC_RECEIPT_ACTIONS
 from cogs.command_meta import MASTER_COMMANDS_REGISTRY
 from discord import app_commands
 from discord.ext import commands
@@ -367,18 +367,25 @@ class ShortcutInteraction:
         self._private_reply = private
         kwargs.pop("wait", None)
         kwargs.setdefault("allowed_mentions", discord.AllowedMentions.none())
-        if private:
-            try:
-                self._last_message = await self.user.send(content, **kwargs)
-            except (discord.Forbidden, discord.HTTPException):
-                # Never expose the private content to the public channel.
-                self._last_message = None
-                await self.channel.send(
-                    "تعذر إرسال الرد الخاص. فعّل الرسائل الخاصة أو استخدم أمر السلاش.",
-                    delete_after=7, allowed_mentions=discord.AllowedMentions.none(),
-                )
-        else:
+        name = str(getattr(self.command, "qualified_name", None) or getattr(self.command, "name", "")).split()[-1:]
+        public_receipt = bool(name and name[0] in PUBLIC_RECEIPT_ACTIONS)
+        if private and not public_receipt:
+            # Prefix messages cannot create ephemeral interaction responses.
+            # Never DM or expose protected data to a public channel.
+            self._last_message = None
+            await self.channel.send(
+                "ℹ️ استخدم أمر السلاش لعرض هذه المعلومات داخل السيرفر دون كشفها للآخرين.",
+                delete_after=7, allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return None
+        self._private_reply = False
+        try:
             self._last_message = await self.channel.send(content, **kwargs)
+        except (discord.Forbidden, discord.HTTPException):
+            if self.command_outcome == CommandOutcome.SUCCESS:
+                LOGGER.exception("Command succeeded but channel receipt could not be delivered")
+                return None
+            raise
         return self._last_message
 
     async def original_response(self):
@@ -386,7 +393,9 @@ class ShortcutInteraction:
 
     async def edit_original_response(self, **kwargs):
         if self._last_message is None:
-            return await self._deliver(ephemeral=self._private_reply, **kwargs)
+            if self._private_reply:
+                return None
+            return await self._deliver(**kwargs)
         return await self._last_message.edit(**kwargs)
 
     def set_command_outcome(self, outcome: CommandOutcome):
