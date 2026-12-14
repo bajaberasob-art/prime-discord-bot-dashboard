@@ -21,6 +21,16 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(service_intent("كم رصيد أحمد"))
         self.assertIsNone(entry_command("افتح مركز الخدمات ثم احظر أحمد"))
 
+    async def test_moderation_help_and_permissions_are_read_only(self):
+        self.assertEqual(service_intent("وش صلاحياتك"), "permissions")
+        self.assertEqual(service_intent("كيف اعطي تايم"), "timeout_help")
+        self.assertEqual(service_intent("كيف انظف الشات"), "clear_help")
+        guild = NS(me=NS(id=1), fetch_member=AsyncMock(return_value=NS(guild_permissions=NS(manage_messages=True))))
+        answer = await service_answer(guild, NS(), "permissions", None)
+        self.assertIn("✅ حذف الرسائل", answer)
+        self.assertIn("❌ حظر الأعضاء", answer)
+        self.assertIn("/timeout", await service_answer(guild, NS(), "timeout_help", None))
+
     def test_voice_and_slowmode_grammar(self):
         for phrase, command, args in (
             (f"اكتم مايك <@{A}>", "vmute", A),
@@ -116,6 +126,20 @@ class PreferencesTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         database.DB_NAME = self.old_name
         self.directory.cleanup()
+
+    async def test_personal_tone_consent_scope_and_retention(self):
+        from prime_p1_preferences import save_tone, get_tone
+        self.assertEqual(parse_preference("تذكر أني أفضل أسلوب رسمي"), ("tone", "formal"))
+        await save_tone(1, 2, "formal", now=1000)
+        self.assertEqual(await get_tone(1, 2, now=1001), "formal")
+        self.assertIsNone(await get_tone(2, 2, now=1001))
+        self.assertIsNone(await get_tone(1, 3, now=1001))
+        self.assertIsNone(await get_tone(1, 2, now=1000 + RETENTION))
+        await delete(1, 2)
+        self.assertIsNone(await get_tone(1, 2, now=1001))
+        await save_tone(1, 2, "friendly", now=1000)
+        await prune(1, enabled=False, now=1001)
+        self.assertIsNone(await get_tone(1, 2, now=1001))
 
     async def test_preference_consent_scope_expiration_and_delete(self):
         self.assertEqual(parse_preference("تذكر أني أفضل صورة"), ("set", "image"))

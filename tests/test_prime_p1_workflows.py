@@ -24,13 +24,27 @@ class CompositeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_batch_stops_after_failure(self):
         router = P1Router(NS())
-        message = NS(channel=NS(send=AsyncMock()), reply=AsyncMock())
+        message = NS(guild=NS(id=1), channel=NS(send=AsyncMock()), reply=AsyncMock())
         plans = parse_composite("قفل الشات ثم نظف 20", addressed=True)
         with patch.object(router, "authorize_batch", new_callable=AsyncMock), \
+             patch("prime_p1_router.prime_ai_control.get_control_settings", new_callable=AsyncMock,
+                   return_value={"config": {"natural_commands": {"local_composite": True}}}), \
              patch.object(router, "execute", new_callable=AsyncMock, return_value=False) as execute:
             await router.execute_batch(message, plans)
             execute.assert_awaited_once_with(message, plans[0])
         self.assertIn("0", message.channel.send.await_args.args[0])
+
+    async def test_batch_stops_when_disabled_between_steps(self):
+        router = P1Router(NS())
+        message = NS(guild=NS(id=1), channel=NS(send=AsyncMock()), reply=AsyncMock())
+        plans = parse_composite("قفل الشات ثم نظف 20", addressed=True)
+        with patch.object(router, "authorize_batch", new_callable=AsyncMock), \
+             patch("prime_p1_router.prime_ai_control.get_control_settings", new_callable=AsyncMock,
+                   side_effect=[{"config": {"natural_commands": {"local_composite": True}}},
+                                {"config": {"natural_commands": {"local_composite": False}}}]), \
+             patch.object(router, "execute", new_callable=AsyncMock, return_value=True) as execute:
+            await router.execute_batch(message, plans)
+            execute.assert_awaited_once_with(message, plans[0])
 
     async def test_batch_preflight_denied(self):
         router = P1Router(NS())

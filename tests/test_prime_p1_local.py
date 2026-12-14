@@ -11,6 +11,16 @@ class TestP1Local(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(parse(text, addressed=True).arguments, f'{A} 10')
 
+    def test_real_discord_dialect_spellings(self):
+        for phrase in ("نظف الشات عشرين رساله", "نظف الروم عشرون رسايل", "امسح المحادثه 20 رساله"):
+            with self.subTest(phrase=phrase):
+                plan = parse(phrase, addressed=True)
+                self.assertEqual((plan.command, plan.arguments, plan.confirm), ("clear", "20", True))
+        self.assertEqual(parse(f"اعطي <@{A}> تايم اوت 1m", addressed=True).arguments, A + " 1")
+        self.assertEqual(parse("سكر الشات", addressed=True).arguments, "true")
+        for phrase in ("لا تنظف الشات عشرين رساله", "كيف اعطي تايم", "نظف الشات عشرين رساله ثم احظر عضو"):
+            self.assertNotEqual(parse(phrase, addressed=True).status, "ready")
+
     def test_missing(self):
         self.assertEqual(parse(f'اعطيني تايم أوت <@{A}>', addressed=True).status, 'clarify')
         self.assertEqual(parse('نظف المحادثة', addressed=True).status, 'clarify')

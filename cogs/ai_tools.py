@@ -2667,7 +2667,12 @@ class AITools(commands.Cog):
         )
         # P1 and PRIME share the same explicit local-first invocation.
         from prime_p1_local import strip_p1_wake
-        p1_called, p1_prompt = strip_p1_wake(content_without_mention)
+        # A leading wake word already identifies the addressee. Preserve
+        # explicit member mentions in its arguments, even if the target is
+        # this bot, so the local authorization layer can reject that target.
+        p1_called, p1_prompt = strip_p1_wake(message.content)
+        if not p1_called:
+            p1_called, p1_prompt = strip_p1_wake(content_without_mention)
         explicit_p1 = bool(p1_called and access.get("wake_word", True))
         if explicit_p1:
             wake_called = True

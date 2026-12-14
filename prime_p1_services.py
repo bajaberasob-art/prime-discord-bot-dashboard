@@ -15,8 +15,16 @@ _QUERIES = {
     "كيف افتح المتجر": "store", "وين المتجر": "store",
     "كيف العب": "arcade", "كيف افتح الالعاب": "arcade",
     "وش تقدر تسوي": "help", "اوامرك": "help", "ساعدني": "help", "مساعدة": "help",
+    "وش صلاحياتك": "permissions", "ايش صلاحياتك": "permissions", "ما هي صلاحياتك": "permissions", "صلاحياتك": "permissions",
+    "كيف اعطي تايم": "timeout_help", "كيف اعطي تايم اوت": "timeout_help",
+    "كيف اعط تايم": "timeout_help", "كيف اسوي تايم اوت": "timeout_help", "كيف اكتم عضو": "timeout_help",
+    "كيف انظف الشات": "clear_help", "كيف احذف الرسائل": "clear_help",
+    "كيف اقفل الشات": "lock_help", "كيف اسكر الشات": "lock_help",
     "كم عدد الاعضاء": "members", "عدد الاعضاء": "members", "كم عضو بالسيرفر": "members",
     "ما اسم السيرفر": "server", "اسم السيرفر": "server",
+    "قنوات السيرفر": "channels", "وش القنوات المتاحة": "channels",
+    "القنوات الصوتية": "voice", "وش الرومات الصوتية": "voice",
+    "خريطة صلاحياتي": "graph", "وش القنوات والرتب المتاحة لي": "graph",
 }
 _ENTRY = {"افتح قائمة الالعاب": "arcade", "افتح الالعاب": "arcade",
           "افتح مركز الالعاب": "arcade", "اعرض بروفايلي": "profile",
@@ -95,6 +103,54 @@ async def service_answer(guild, actor, kind, visible_channel):
                 "الإدارة: نظف 20 رسالة، قفل الشات، تايم @عضو 10 دقائق.\n"
                 "التذكير: ذكرني بعد 10 دقائق: نص التذكير.\n"
                 "الإجراءات الحساسة تحتاج الصلاحيات والتأكيد؛ الميزات الاختيارية تعتمد على إعدادات السيرفر.")
+    if kind == "graph":
+        from prime_p1_studio import knowledge_graph
+        graph = await knowledge_graph(guild, actor)
+        roles = "، ".join(discord.utils.escape_markdown(name) for name in graph["roles"]) or "لا توجد رتب إضافية"
+        lines = [f"<#{row['id']}> — " + ("كتابة وقراءة" if row["send"] and row["read_history"] else "عرض فقط أو صلاحيات محدودة") for row in graph["channels"]]
+        return ("**خريطة وصولك الحالية**\nالرتب: " + roles + "\nالقنوات:\n" + ("\n".join(lines) or "لا توجد قنوات متاحة.") + "\nالنتيجة حسب صلاحياتك الحالية؛ حد 15 قناة.")
+    if kind == "channels":
+        visible = []
+        candidates = [channel for channel in getattr(guild, "text_channels", ())
+                      if channel.permissions_for(actor).view_channel
+                      and channel.permissions_for(actor).read_message_history][:15]
+        for channel in candidates:
+            fresh = await visible_channel(guild, actor, channel.id)
+            if fresh:
+                visible.append(fresh.mention)
+        return "**القنوات النصية المتاحة لك**\n" + ("\n".join(visible) or "لا توجد قنوات متاحة.") + "\nالقائمة محدودة بـ15 قناة."
+    if kind == "voice":
+        channels = [channel for channel in getattr(guild, "voice_channels", ())
+                    if channel.permissions_for(actor).view_channel][:15]
+        visible = []
+        for channel in channels:
+            try:
+                fresh = await guild.fetch_channel(channel.id)
+            except discord.HTTPException:
+                continue
+            if isinstance(fresh, discord.VoiceChannel) and fresh.guild.id == guild.id and fresh.permissions_for(actor).view_channel:
+                visible.append(fresh.mention)
+        return "**القنوات الصوتية المتاحة لك**\n" + ("\n".join(visible) or "لا توجد قنوات متاحة.")
+    if kind == "permissions":
+        me = getattr(guild, "me", None)
+        if me is None:
+            return "لم أتمكن من التحقق من صلاحياتي الآن."
+        me = await guild.fetch_member(me.id)
+        perms = me.guild_permissions
+        labels = (("moderate_members", "كتم الأعضاء"), ("manage_messages", "حذف الرسائل"),
+                  ("manage_channels", "إدارة القنوات"), ("manage_roles", "إدارة الرتب"),
+                  ("kick_members", "طرد الأعضاء"), ("ban_members", "حظر الأعضاء"))
+        return ("**صلاحياتي العامة في السيرفر**\n" +
+                "\n".join(f"{'✅' if getattr(perms, key, False) else '❌'} {label}" for key, label in labels) +
+                "\nصلاحيات القناة وسياسة الإدارة وإعدادات P1 وترتيب الرتب تُفحص قبل كل إجراء؛ هذه القائمة ليست إذناً بالتنفيذ.")
+    if kind == "timeout_help":
+        return ("لإسكات عضو، اكتب: برايم اعطي @العضو تايم اوت 1m\n"
+                "أو استخدم /timeout. حدّد عضواً واحداً والمدة، ثم أكّد الطلب عند ظهور الزر. "
+                "يلزم أن تسمح الصلاحيات وسياسة السيرفر بذلك.")
+    if kind == "clear_help":
+        return "اكتب: P1 نظف الشات عشرين رسالة، ثم أكّد الطلب. الحذف يحتاج صلاحية إدارة الرسائل، والحد 100 رسالة."
+    if kind == "lock_help":
+        return "اكتب: برايم سكر الشات، أو برايم افتح الشات، ثم أكّد الطلب إذا سمحت الصلاحيات وسياسة السيرفر."
     if kind == "members":
         count = getattr(guild, "member_count", None)
         return f"عدد أعضاء السيرفر: {count:,}." if isinstance(count, int) else "عدد الأعضاء غير متاح حالياً."

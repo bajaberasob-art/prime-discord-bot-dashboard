@@ -92,10 +92,13 @@ def continuation(plan: LocalIntent, prompt: str) -> LocalIntent:
     value = normalize(prompt)
     if value in {"الغاء", "الغ الطلب", "الغي", "الغي الطلب", "لا", "cancel", "وقف الطلب"}:
         return LocalIntent("blocked", question="ألغيت الطلب.")
+    # Conversational corrections can fill a missing slot, but cannot change
+    # the selected action/target or silently confirm a proposal.
+    slot = re.sub(r"^(?:طيب\s+)?(?:خله|خلها|خليها|خلي|قصدي|اقصد|لا قصدي)\s+", "", value)
     if plan.command == "clear":
-        return parse_local_intent("نظف " + prompt, addressed=True)
+        return parse_local_intent("نظف " + slot, addressed=True)
     if plan.command == "timeout" and plan.arguments:
-        return parse_local_intent("تايم " + plan.arguments + " " + prompt, addressed=True)
+        return parse_local_intent("تايم " + plan.arguments + " " + slot, addressed=True)
     if plan.command in {"timeout", "untimeout"} and re.fullmatch(r"<@!?\d{15,22}>|\d{15,22}", value):
         return parse_local_intent(("تايم " if plan.command == "timeout" else "عيش ") + value, addressed=True)
     return LocalIntent("clarify", question="أعد كتابة الطلب كاملاً وحدد الهدف بوضوح.")
@@ -298,12 +301,52 @@ class ConfirmView(discord.ui.View):
                 pass
 
 
+def denial_message(error, command):
+    """Explain only known policy reasons, never expose raw Discord exceptions."""
+    if isinstance(error, prime_ai_runtime.AccessDenied):
+        code = str(error)
+        reasons = {
+            "action_engine_disabled": "محرك الإجراءات متوقف من إعدادات الذكاء الاصطناعي.",
+            "action_disabled": "هذا الإجراء غير مفعّل في الداشبورد > الذكاء الاصطناعي > الإجراءات.",
+            "required_safety_protection": "ضوابط الحماية المطلوبة غير مفعلة.",
+            "global_access_denied": "سياسة الوصول لا تسمح بالطلب.",
+            "management_role_denied": "رتبتك لا تسمح بهذا الإجراء وفق سياسة الإدارة.",
+            "management_policy_unavailable": "تعذر التحقق من سياسة الإدارة.",
+            "action_role_denied": "رتبتك غير مسموحة لهذا الإجراء في إعدادات P1.",
+            "minimum_role_denied": "رتبتك أقل من الحد المطلوب لهذا الإجراء.",
+            "minimum_role_not_found": "الرتبة المحددة في سياسة الإجراء لم تعد موجودة.",
+            "target_channel_blocked": "القناة محظورة في إعدادات الوصول.",
+            "target_channel_not_allowed": "القناة ليست ضمن القنوات المسموحة.",
+            "action_channel_denied": "الإجراء غير مسموح في هذه القناة.",
+            "member_hierarchy_denied": "ترتيب الرتب يمنع الإجراء.",
+            "role_hierarchy_denied": "ترتيب الرتبة يمنع الإجراء.",
+            "server_owner_protected": "مالك السيرفر محمي من الإجراء.",
+            "bot_member_unavailable": "تعذر التحقق من حساب البوت.",
+        }
+        permissions = {"manage_channels": "إدارة القنوات", "manage_roles": "إدارة الرتب",
+                       "moderate_members": "إسكات الأعضاء", "manage_messages": "إدارة الرسائل",
+                       "kick_members": "طرد الأعضاء", "ban_members": "حظر الأعضاء"}
+        for prefix, who in (("requester_missing_", "أنت لا تملك"), ("bot_missing_", "البوت لا يملك")):
+            if code.startswith(prefix):
+                name = permissions.get(code[len(prefix):])
+                if name:
+                    return who + " صلاحية " + name + "."
+        return reasons.get(code, "سياسة الإدارة أو صلاحيات السيرفر لا تسمح بهذا الإجراء.")
+    if isinstance(error, prime_ai_runtime.InvalidToolPlan):
+        return "تعذر التحقق من الهدف أو صيغة الإجراء؛ حدد الهدف بوضوح."
+    if isinstance(error, PermissionError):
+        return str(error) or "سياسة السيرفر تمنع الإجراء."
+    return "تعذر التحقق من الصلاحيات أو الهدف عبر Discord."
+
+
 class P1Router:
     def __init__(self, bot):
         self.bot = bot
         self.sessions = SessionStore()
         self.read_context = SessionStore()
         self.action_context = SessionStore()
+        from prime_p1_conversation import ChatContext
+        self.chat_context = ChatContext()
 
     @staticmethod
     def key(message):
@@ -337,19 +380,29 @@ class P1Router:
             raise PermissionError("وضع المعاينة مفعّل؛ لم ينفّذ أي إجراء.")
         permission = _PERMISSIONS[plan.command]
         me = await guild.fetch_member(self.bot.user.id)
-        for member in (actor, me):
+        for member, who in ((actor, "أنت"), (me, "البوت")):
             if not getattr(channel.permissions_for(member), permission, False):
-                raise PermissionError(f"صلاحية {permission} غير متاحة.")
+                label = {"manage_channels": "إدارة القنوات", "manage_roles": "إدارة الرتب",
+                         "moderate_members": "إسكات الأعضاء", "manage_messages": "إدارة الرسائل",
+                         "kick_members": "طرد الأعضاء", "ban_members": "حظر الأعضاء",
+                         "mute_members": "كتم الصوت", "move_members": "نقل الأعضاء",
+                         "deafen_members": "منع السماع"}.get(permission, permission)
+                raise PermissionError(f"{who} لا يملك صلاحية {label} في هذه القناة.")
         if plan.command == "clear" and not channel.permissions_for(me).read_message_history:
             raise PermissionError("البوت لا يملك صلاحية قراءة سجل الرسائل.")
         target = None
         resolved_role = None
         if plan.command in _MEMBER_COMMANDS:
             target = await guild.fetch_member(int(plan.arguments.split()[0]))
-            if (target.id in {actor.id, me.id, guild.owner_id} or target.bot
-                    or (actor.id != guild.owner_id and target.top_role >= actor.top_role)
-                    or target.top_role >= me.top_role or target.guild_permissions.administrator):
-                raise PermissionError("ترتيب الرتب أو نوع الحساب يمنع الإجراء.")
+            if target.bot:
+                raise PermissionError("لا يمكن تطبيق هذا الإجراء الذكي على حساب بوت.")
+            if target.id in {actor.id, guild.owner_id}:
+                raise PermissionError("لا يمكن تطبيق الإجراء على نفسك أو مالك السيرفر.")
+            if target.guild_permissions.administrator:
+                raise PermissionError("الحساب المستهدف يملك صلاحية Administrator؛ لا يسمح P1 بمعاقبته.")
+            if ((actor.id != guild.owner_id and target.top_role >= actor.top_role)
+                    or target.top_role >= me.top_role):
+                raise PermissionError("الرتبة المستهدفة مساوية أو أعلى من رتبتك أو رتبة البوت.")
             if plan.command in {"timeout", "untimeout"}:
                 minutes = int(plan.arguments.split()[1]) if plan.command == "timeout" else 1
                 if minutes > 10080:
@@ -417,7 +470,7 @@ class P1Router:
         try:
             utilities, fresh, target = await self._authorize(message, plan)
         except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan) as error:
-            await self.reply(message, "لم يُنفّذ الإجراء: " + (str(error) if isinstance(error, PermissionError) else "تعذر التحقق من الصلاحيات أو الهدف."))
+            await self.reply(message, "لم يُنفّذ الإجراء: " + denial_message(error, plan.command))
             return False
         except Exception:
             log.exception("P1 authorization failed")
@@ -457,8 +510,13 @@ class P1Router:
             return
         completed = 0
         for plan in plans:
-            # Each step rechecks permissions; a failed step stops the chain.
-            if not await self.execute(message, plan):
+            # Recheck the composite toggle and permission before every step.
+            try:
+                current = (await prime_ai_control.get_control_settings(message.guild.id))["config"]
+                allowed = current.get("natural_commands", {}).get("local_composite", False)
+            except Exception:
+                allowed = False
+            if not allowed or not await self.execute(message, plan):
                 await message.channel.send(f"توقفت المجموعة بعد {completed} خطوة مؤكدة. لا يوجد تراجع تلقائي.",
                                            allowed_mentions=discord.AllowedMentions.none())
                 return
@@ -480,10 +538,16 @@ class P1Router:
         key = self.key(message)
         pending = self.sessions.get(key)
         reply_id = getattr(referenced, "id", None)
-        is_followup = bool(pending and (explicit_p1 or reply_id == pending.prompt_id
+        is_followup = bool(pending and (reply_id == pending.prompt_id
                                        or self.accepts_followup(message, prompt)))
         if not addressed and not is_followup:
             return False
+        # Local conversational mode also handles direct mentions and replies,
+        # but never ambient chat. Existing external mode remains opt-in separately.
+        local_conversation = bool(addressed and (local_settings or {}).get("local_neural", False)
+                                  and not getattr(message, "attachments", None)
+                                  and not getattr(message, "stickers", None))
+        member_id = None
         if not prompt.strip():
             if not explicit_p1:
                 return False
@@ -540,11 +604,12 @@ class P1Router:
             plan = LocalIntent("preference")
         elif entry or game_name:
             plan = LocalIntent("entry")
-        elif service_intent(prompt) and explicit_p1 and not repeat:
+        elif service_intent(prompt) and addressed and not repeat:
             plan = LocalIntent("unmatched")
+            local_question = True
         if local_question and plan.status not in {"ready", "composite", "reminder", "entry", "preference"} and not is_followup:
             plan = LocalIntent("unmatched")
-        if plan.status == "unmatched" and not explicit_p1 and not local_question:
+        if plan.status == "unmatched" and not explicit_p1 and not local_question and not local_conversation:
             return False
         utilities = self.bot.get_cog("Utilities")
         if utilities is None:
@@ -561,6 +626,102 @@ class P1Router:
         if getattr(message, "attachments", None) or getattr(message, "stickers", None):
             await self.reply(message, "أرسل الطلب النصي دون مرفقات.")
             return True
+        from prime_p1_conversation import feedback, observe, safe_text
+        natural_input = local_settings or {}
+        if natural_input.get("local_guardian", False):
+            from prime_p1_studio import guardian_check, observe_guard
+            reason = guardian_check(prompt)
+            if reason:
+                alert = observe_guard(message.guild.id, reason)
+                if alert:
+                    log.warning("P1 Guardian: repeated suspicious requests in guild %s; review Studio", message.guild.id)
+                    try:
+                        owner = await message.guild.fetch_member(message.guild.owner_id)
+                        await owner.send("P1 Guardian: تكررت طلبات غير آمنة خلال عشر دقائق. راجع لوحة المراقبة. لم تُفرض عقوبة تلقائية.",
+                                         allowed_mentions=discord.AllowedMentions.none())
+                    except Exception:
+                        log.debug("P1 guardian notification unavailable")
+                await self.reply(message, "الطلب يحتاج صياغة واضحة دون تجاوز الحماية أو استهداف جماعي.")
+                return True
+        if not natural_input.get("local_chat_context", False):
+            self.chat_context.clear_guild(message.guild.id)
+        if addressed and normalize(prompt) in {"انس المحادثة", "امسح سياق المحادثة", "ابدا محادثة جديدة"}:
+            self.chat_context.clear(key)
+            self.sessions.pop(key)
+            self.read_context.pop(key)
+            self.action_context.pop(key)
+            await self.reply(message, "مسحت سياق المحادثة المؤقت.")
+            return True
+        if explicit_p1 and prompt.startswith("تصحيح:"):
+            if not natural_input.get("local_feedback", False):
+                await self.reply(message, "مركز تصحيح الفهم غير مفعّل.")
+            elif feedback(message.guild.id, prompt.split(":", 1)[1].strip(), "clarify"):
+                await self.reply(message, "حفظت العبارة التي اخترت مشاركتها للمراجعة الإدارية لمدة يوم واحد؛ لا تُعدّل الصلاحيات تلقائياً.")
+            else:
+                await self.reply(message, "شارك عبارة قصيرة عامة دون أسماء أو منشن أو روابط أو بيانات شخصية.")
+            return True
+        # Ask the local language model only when deterministic recognition did
+        # not understand the wording. Never reinterpret a blocked action or a
+        # pending confirmation, and never call a provider for an action.
+        semantic_attempted = False
+        semantic_text = None
+        semantic_query = None
+        if addressed and plan.status == "unmatched" and not is_followup and not service_intent(prompt):
+            from prime_p1_registry import approved_query
+            semantic_query = approved_query(prompt, natural_input.get("local_read_aliases", ""))
+        history = self.chat_context.get(key) if natural_input.get("local_chat_context", False) else ()
+        # A short reply to a previous chat answer may use chat-only context.
+        # It cannot acquire action privileges from earlier utterances.
+        chat_reply = (referenced is not None and getattr(getattr(referenced, "author", None), "id", None)
+                      == getattr(getattr(self.bot, "user", None), "id", None))
+        chat_followup = normalize(prompt) in {"كمل", "طيب كمل", "وضح اكثر", "اشرح اكثر", "وبعدين", "تابع", "اختصر", "اعطني مثال"}
+        contextual_chat = bool(history and addressed and not is_followup
+                               and plan.status == "unmatched" and not service_intent(prompt)
+                               and (chat_reply or (explicit_p1 and chat_followup)))
+        if (local_conversation and not semantic_query and not local_question and not contextual_chat and not is_followup and not repeat and not preference
+                and not entry and not game_name and not batch and reminder is None
+                and prompt.strip() and not service_intent(prompt)
+                and (plan.status == "unmatched" or (plan.status == "clarify" and not plan.command)
+                     or (batch == () and natural_input.get("local_composite", False)))):
+            try:
+                current_config = (await prime_ai_control.get_control_settings(message.guild.id))["config"]
+                if current_config.get("natural_commands", {}).get("local_neural", False):
+                    from prime_p1_semantic import interpret
+                    semantic_attempted = True
+                    interpret_started = time.monotonic()
+                    if current_config.get("natural_commands", {}).get("local_preferences", False):
+                        from prime_p1_preferences import get_tone
+                        tone = await get_tone(message.guild.id, message.author.id)
+                        if tone:
+                            current_config = {**current_config, "natural_commands": {**current_config["natural_commands"], "local_tone": tone}}
+                    if callable(getattr(utilities, "_registered_command", None)):
+                        from prime_p1_studio import discover, available_capabilities
+                        current_config = {**current_config, "_p1_available": available_capabilities(discover(self.bot))}
+                    interpreted = await interpret(prompt, current_config, reply_id=member_id)
+                    outcome = ("action" if interpreted and (interpreted.batch or (interpreted.plan and interpreted.plan.status == "ready"))
+                               else "clarify" if interpreted and interpreted.plan
+                               else "entry" if interpreted and (interpreted.entry or interpreted.game_name)
+                               else "read" if interpreted and interpreted.query
+                               else "chat" if interpreted and interpreted.text else "unavailable")
+                    observe(message.guild.id, outcome, (time.monotonic() - interpret_started) * 1000)
+                    if interpreted:
+                        if interpreted.batch and current_config.get("natural_commands", {}).get("local_composite", False):
+                            batch = interpreted.batch
+                            plan = LocalIntent("composite")
+                        elif interpreted.plan is not None and batch is None:
+                            plan = interpreted.plan
+                        elif interpreted.game_name and batch is None:
+                            game_name = interpreted.game_name
+                            plan = LocalIntent("entry")
+                        elif interpreted.entry and batch is None:
+                            entry = interpreted.entry
+                            plan = LocalIntent("entry")
+                        elif interpreted.text or interpreted.query:
+                            plan = LocalIntent("unmatched")
+                        semantic_text = interpreted.text
+                        semantic_query = interpreted.query
+            except Exception:
+                log.warning("P1 semantic interpretation unavailable", exc_info=False)
         if preference:
             self.sessions.pop(key)
             from prime_p1_preferences import handle
@@ -645,8 +806,8 @@ class P1Router:
             self.sessions.pop(key)
             try:
                 await self._authorize(message, plan)
-            except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan):
-                await self.reply(message, "لا تسمح الصلاحيات أو سياسة السيرفر بهذا الإجراء.")
+            except (PermissionError, discord.HTTPException, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan) as error:
+                await self.reply(message, "لم يُنفّذ الإجراء: " + denial_message(error, plan.command))
                 return True
             except Exception:
                 log.exception("P1 preflight failed")
@@ -667,7 +828,8 @@ class P1Router:
                 elif plan.command == "slowmode":
                     label = f"ضبط التمهل إلى {plan.arguments} ثانية"
                 else:
-                    label = {"clear": f"حذف آخر {plan.arguments} رسالة قبل رسالة الطلب",
+                    label = {"untimeout": f"فك كتم العضو <@{plan.arguments}>",
+                             "clear": f"حذف آخر {plan.arguments} رسالة قبل رسالة الطلب",
                              "timeout": f"كتم العضو <@{plan.arguments.split()[0]}> لمدة {plan.arguments.split()[-1]} دقيقة",
                              "lockdown": "قفل القناة" if plan.arguments == "true" else "فتح القناة"}[plan.command]
                 view = ConfirmView(self, message, plan)
@@ -689,6 +851,8 @@ class P1Router:
                     answer = await knowledge_answer(message.guild, actor, prompt, fuzzy=True)
                 else:
                     answer = await knowledge_answer(message.guild, actor, prompt)
+                if semantic_query and not answer:
+                    answer = await knowledge_answer(message.guild, actor, semantic_query)
             except Exception:
                 log.exception("P1 knowledge lookup failed")
                 answer = None
@@ -699,22 +863,42 @@ class P1Router:
             except Exception:
                 config = {}
             natural = config.get("natural_commands", {})
-            if actor is not None and not answer and explicit_p1 and prompt.strip() and natural.get("local_neural", False):
+            generated_text = None
+            if actor is not None and not answer and semantic_text and natural.get("local_neural", False):
+                generated_text = semantic_text
+                answer = "رد لغوي محلي (تجريبي؛ لم يُنفّذ أي إجراء):\n" + semantic_text
+            if actor is not None and not answer and not semantic_attempted and (explicit_p1 or local_conversation) and prompt.strip() and natural.get("local_neural", False):
                 try:
                     from prime_p1_neural import answer as neural_answer
-                    generated = await neural_answer(prompt, config)
+                    personal_config = config
+                    if natural.get("local_preferences", False):
+                        from prime_p1_preferences import get_tone
+                        tone = await get_tone(message.guild.id, actor.id)
+                        if tone:
+                            personal_config = {**config, "natural_commands": {**natural, "local_tone": tone}}
+                    generated = await neural_answer(prompt, personal_config, history=history if contextual_chat else ()) if contextual_chat else await neural_answer(prompt, personal_config)
                     if generated:
+                        generated_text = generated
                         answer = "رد لغوي محلي (تجريبي؛ لم يُنفّذ أي إجراء):\n" + generated
                 except Exception:
                     log.warning("P1 neural path unavailable", exc_info=False)
-            if actor is not None and not answer and explicit_p1 and prompt.strip():
+            if actor is not None and not answer and explicit_p1 and prompt.strip() and (not semantic_attempted or natural.get("local_smart_fallback", False)):
+                # The isolated fallback independently checks a fixed public-question allowlist.
                 try:
                     answer = await isolated_general_answer(self.bot, message.guild.id, prompt, config)
                 except Exception:
                     log.debug("P1 fallback unavailable", exc_info=True)
             if answer:
+                # Only model-only chat may be public. Verified server knowledge,
+                # preferences and personal data always use the private path.
+                if generated_text and natural.get("local_chat_context", False):
+                    self.chat_context.put(key, prompt, generated_text)
+                if (generated_text and natural.get("local_public_chat", False) and not contextual_chat
+                        and safe_text(prompt) and safe_text(generated_text, 900)):
+                    await self.reply(message, answer)
+                    return True
                 try:
-                    # Always private: other members may not have source access.
+                    # Knowledge remains private: other members may not have source access.
                     if natural.get("local_preferences", False):
                         from prime_p1_preferences import get
                         style = await get(message.guild.id, actor.id)
@@ -724,10 +908,10 @@ class P1Router:
                 except discord.HTTPException:
                     await self.reply(message, "ما قدرت أعرض الإجابة في الشات. حاول مجدداً.")
                 else:
-                    if explicit_p1 and (service_intent(prompt) or topic_for(prompt)):
+                    if addressed and (service_intent(prompt) or topic_for(prompt) or semantic_query):
                         # Retain only the canonical topic (not arbitrary user text).
                         from prime_p1_services import canonical_query
-                        canonical = canonical_query(prompt, topic_for(prompt))
+                        canonical = semantic_query or canonical_query(prompt, topic_for(prompt))
                         if canonical:
                             self.read_context.put(key, LocalIntent("context", arguments=canonical), message.id)
             else:
