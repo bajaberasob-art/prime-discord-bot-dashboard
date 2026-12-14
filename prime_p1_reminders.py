@@ -69,7 +69,7 @@ async def create_reminder(guild_id, user_id, channel_id, minutes, body, now=None
 async def list_reminders(guild_id, user_id):
     async with database.connect(aiosqlite.Row) as db:
         await _schema(db)
-        async with db.execute("SELECT id,due,body FROM prime_p1_reminders WHERE guild_id=? AND user_id=? ORDER BY due LIMIT 5", (int(guild_id), int(user_id))) as cur:
+        async with db.execute("SELECT id,due,body,channel_id FROM prime_p1_reminders WHERE guild_id=? AND user_id=? ORDER BY due LIMIT 5", (int(guild_id), int(user_id))) as cur:
             return [dict(row) for row in await cur.fetchall()]
 
 
