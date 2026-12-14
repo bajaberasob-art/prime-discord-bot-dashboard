@@ -648,13 +648,16 @@ class P1Router:
         semantic_attempted = False
         semantic_text = None
         semantic_query = None
+        if addressed and plan.status == "unmatched" and not is_followup and not service_intent(prompt):
+            from prime_p1_registry import approved_query
+            semantic_query = approved_query(prompt, natural_input.get("local_read_aliases", ""))
         history = self.chat_context.get(key) if natural_input.get("local_chat_context", False) else ()
         # A short reply to a previous chat answer may use chat-only context.
         # It cannot acquire action privileges from earlier utterances.
         contextual_chat = bool(history and addressed and not explicit_p1 and not is_followup
                                and plan.status == "unmatched" and not service_intent(prompt)
                                and referenced is not None and getattr(getattr(referenced, "author", None), "id", None) == getattr(getattr(self.bot, "user", None), "id", None))
-        if (local_conversation and not contextual_chat and not is_followup and not repeat and not preference
+        if (local_conversation and not semantic_query and not contextual_chat and not is_followup and not repeat and not preference
                 and not entry and not game_name and not batch and reminder is None
                 and prompt.strip() and not service_intent(prompt)
                 and (plan.status == "unmatched" or (plan.status == "clarify" and not plan.command)
@@ -816,7 +819,7 @@ class P1Router:
                     answer = await knowledge_answer(message.guild, actor, prompt, fuzzy=True)
                 else:
                     answer = await knowledge_answer(message.guild, actor, prompt)
-                if not answer and semantic_query:
+                if semantic_query and not answer:
                     answer = await knowledge_answer(message.guild, actor, semantic_query)
             except Exception:
                 log.exception("P1 knowledge lookup failed")
