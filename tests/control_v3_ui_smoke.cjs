@@ -115,3 +115,17 @@ measureDock(nav, dock, style);
 assert.equal(sizes.has("--pc3-mobile-nav-height"), false);
 assert.ok(source.includes('pc3ObserveSaveDock(d);'));
 console.log("PASS: responsive save dock dimensions, rotation and text scaling measurements");
+
+const navPrefsSource = fragment("  const pc31DefaultQuick", "  function pc31RecentViews");
+const navValues = {overview:{},tickets:{},commands:{},security:{},gaming:{}};
+const navStorage = new Map();
+const prefs = new Function("viewLabels","localStorage","pc3LayoutKey",navPrefsSource+"return {pc31ReadViews,pc31QuickViews,pc31NavKey};")(navValues,{getItem:k=>navStorage.get(k)},()=>"account:guild");
+assert.deepEqual(prefs.pc31QuickViews(),["overview","tickets","commands"]);
+navStorage.set(prefs.pc31NavKey("quick"),JSON.stringify(["gaming","gaming","invalid","security"]));
+assert.deepEqual(prefs.pc31QuickViews(),["gaming","security","overview"]);
+navStorage.set(prefs.pc31NavKey("quick"),"bad");
+assert.deepEqual(prefs.pc31QuickViews(),["overview","tickets","commands"]);
+assert.ok(source.includes('workspaceSections("security",'));
+assert.ok(source.includes('workspaceSections("appearance",'));
+assert.ok(source.includes('pc3ObserveSaveDock(dock)'));
+console.log("PASS: configurable mobile shortcuts, invalid preferences, focused security and appearance workspaces");
