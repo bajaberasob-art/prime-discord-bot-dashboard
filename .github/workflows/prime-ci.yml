@@ -48,3 +48,18 @@ jobs:
         env:
           CI: "true"
         run: pytest -q
+
+  browser-layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install isolated browser test tools
+        run: |
+          npm install --prefix "$RUNNER_TEMP/prime-ui" --no-save playwright@1.56.1
+          "$RUNNER_TEMP/prime-ui/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Validate dashboard shell in Chromium
+        run: NODE_PATH="$RUNNER_TEMP/prime-ui/node_modules" node tests/control_v31_browser_layout.cjs

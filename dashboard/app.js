@@ -931,13 +931,95 @@
       button.textContent = pinned ? "★ مثبت" : "☆ تثبيت";
     });
   }
+  // PRIME CONTROL 3.1: personal navigation preferences, no guild settings writes.
+  const pc31DefaultQuick = ["overview", "tickets", "commands"];
+  const pc31NavKey = suffix => pc3LayoutKey()+":nav:"+suffix;
+  function pc31ReadViews(raw, limit, fallback = []) {
+    try {
+      const list = JSON.parse(raw || "null");
+      return Array.isArray(list) ? [...new Set(list.filter(v => typeof v === "string" && Object.hasOwn(viewLabels, v)))].slice(0,limit) : [...fallback];
+    } catch { return [...fallback]; }
+  }
+  function pc31QuickViews() {
+    try {
+      const items=pc31ReadViews(localStorage.getItem(pc31NavKey("quick")),3,pc31DefaultQuick);
+      return [...items,...pc31DefaultQuick.filter(v=>!items.includes(v))].slice(0,3);
+    } catch { return [...pc31DefaultQuick]; }
+  }
+  function pc31RecentViews() {
+    try { return pc31ReadViews(sessionStorage.getItem(pc31NavKey("recent")),4); }
+    catch { return []; }
+  }
+  function pc31RememberView(view) {
+    try { sessionStorage.setItem(pc31NavKey("recent"),JSON.stringify([view,...pc31RecentViews().filter(v=>v!==view)].slice(0,4))); } catch {}
+  }
+  function pc31RefreshRecent() {
+    const recent=pc31RecentViews().filter(v=>v!==state.activeView).slice(0,3);
+    document.querySelectorAll(".pc31-recent-list").forEach(host=>{
+      host.replaceChildren(...recent.map(navButton));
+      if(host.parentElement)host.parentElement.hidden=!recent.length;
+    });
+  }
+  function pc31RecentNavigation() {
+    const recent=pc31RecentViews().filter(v=>v!==state.activeView).slice(0,3);
+    return el("section",{class:"pc31-recent",hidden:!recent.length},el("h3",{text:"مؤخراً"}),el("div",{class:"pc31-recent-list"},...recent.map(navButton)));
+  }
+  function pc31RailCollapsed() {
+    try { return localStorage.getItem(pc31NavKey("rail"))==="1"; }catch{return false;}
+  }
+  function pc31SetRail(collapsed) {
+    app.classList.toggle("pc31-rail",collapsed);
+    try{localStorage.setItem(pc31NavKey("rail"),collapsed?"1":"0");}catch{}
+    document.querySelectorAll("[data-pc31-rail]").forEach(b=>{b.setAttribute("aria-pressed",String(collapsed));b.title=collapsed?"توسيع القائمة":"تصغير القائمة";});
+  }
+  function pc31CustomizeNav() {
+    closeNavigationOverlays();
+    let fav=[...favoriteViews()];
+    const quick=pc31QuickViews();
+    const selects=quick.map((v,i)=>{
+      const s=el("select",{"aria-label":"الاختصار "+(i+1)},...Object.entries(viewLabels).map(([key,meta])=>el("option",{value:key,text:meta.label})));
+      s.value=v;return s;
+    });
+    const favHost=el("div",{class:"pc3-layout-list"});
+    const draw=()=>favHost.replaceChildren(...fav.map((v,i)=>el("div",{class:"pc3-layout-row"},el("strong",{text:viewLabels[v].label}),...[-1,1].map(step=>el("button",{class:"pc3-tool-button",type:"button",disabled:i+step<0||i+step>=fav.length,text:step<0?"↑":"↓","aria-label":viewLabels[v].label+(step<0?" لأعلى":" لأسفل"),onClick:()=>{[fav[i],fav[i+step]]=[fav[i+step],fav[i]];draw();}})))));
+    draw();
+    const status=el("p",{class:"hint",role:"status",text:"تفضيلاتك محلية لهذا الحساب والسيرفر."});
+    pc3Dialog("تخصيص التنقل",el("div",{class:"pc3-layout-list"},
+      el("h3",{text:"اختصارات الجوال الثلاثة"}),...selects.map((s,i)=>el("label",{class:"pc31-nav-field"},el("span",{text:"الاختصار "+(i+1)}),s)),
+      el("h3",{text:"ترتيب المفضلة"}),favHost,status,
+      el("div",{class:"pc3-layout-row"},
+        el("button",{class:"pc3-tool-button",type:"button",text:"الاختصارات الافتراضية",onClick:()=>selects.forEach((s,i)=>s.value=pc31DefaultQuick[i])}),
+        el("button",{class:"pc3-tool-button",type:"button",text:"حفظ",onClick:()=>{
+          const next=selects.map(s=>s.value);
+          if(new Set(next).size!==3){status.textContent="اختر ثلاثة أقسام مختلفة.";return;}
+          try{localStorage.setItem(pc31NavKey("quick"),JSON.stringify(next));localStorage.setItem(favoriteKey(),JSON.stringify(fav));}
+          catch{status.textContent="تعذر حفظ التفضيلات.";return;}
+          $(".pc3-detail-dialog")?.close();
+          $(".mobile-nav-wrap")?.replaceWith(mobileNav());
+          const dock=$(".pc3-save-dock");if(dock)pc3ObserveSaveDock(dock);
+          refreshFavoriteViews();pc31RefreshRecent();
+          const access=$(".pc3-quick-access");if(access)access.replaceWith(overviewQuickAccess());
+          toast("تم حفظ ترتيب التنقل","success");
+        }})
+      )));
+  }
+  function pc31NavTools(mobile=false) {
+    return el("div",{class:"pc31-nav-tools"},
+      el("button",{class:"pc3-tool-button pc31-nav-search",type:"button",title:"بحث الأقسام",onClick:()=>{closeNavigationOverlays();openCommandPalette();}},el("span",{text:"⌕","aria-hidden":"true"}),el("span",{class:"pc31-tool-label",text:"بحث الأقسام"})),
+      el("button",{class:"pc3-tool-button pc31-nav-customize",type:"button",title:"تخصيص التنقل",onClick:pc31CustomizeNav},navGlyph("settings","⚙"),el("span",{class:"pc31-tool-label",text:"تخصيص"})),
+      mobile?el("button",{class:"pc3-tool-button",type:"button",text:"إغلاق",onClick:closeMobileMoreMenus}):null);
+  }
   function groupedNavigation(excluded = []) {
     return workspaceGroups.map(group => {
       const views = group.views.filter(view => !excluded.includes(view));
       const store = group.id === "identity" ? profileStoreAdminLink() : null;
       if (!views.length && !store) return null;
       return el("details", { class: "pc3-nav-group", "data-pc3-group": group.id, open: views.includes(state.activeView) || group.id === "home" },
-        el("summary", {}, el("span", { text: group.label }), el("span", { class: "pc3-chevron", text: "⌄", "aria-hidden": "true" })),
+        el("summary", {title:group.label,"aria-label":group.label,onClick:ev=>{
+          if(app.classList.contains("pc31-rail") && ev.currentTarget.closest(".workspace-nav") && !isMobileWorkspace()){
+            ev.preventDefault();pc31SetRail(false);ev.currentTarget.parentElement.open=true;
+          }
+        }}, navGlyph(group.views[0],"•"),el("span", { class:"pc31-group-label",text: group.label }),el("span",{class:"pc31-group-count",text:String(views.length+(store?1:0))}), el("span", { class: "pc3-chevron", text: "⌄", "aria-hidden": "true" })),
         el("div", { class: "pc3-nav-group-items" }, ...views.map(navButton), store),
       );
     }).filter(Boolean);
@@ -1152,7 +1234,8 @@
   function pc3ToggleFocus() {
     const active=app.classList.toggle("pc3-focus");
     if(active)closeNavigationOverlays();
-    $(".pc3-focus-toggle")?.setAttribute("aria-pressed",String(active));
+    syncWorkspaceNavAccessibility();
+    const button=$(".pc3-focus-toggle");if(button){button.setAttribute("aria-pressed",String(active));button.textContent=active?"إنهاء التركيز":"تركيز";}
   }
   function workspaceToolbar(view) {
     const group = workspaceGroups.find(item => item.views.includes(view));
@@ -1167,12 +1250,14 @@
       el("div", { class: "pc3-workspace-actions" },
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-favorite": view, "aria-pressed": String(favoriteViews().includes(view)), text: favoriteViews().includes(view) ? "★ مثبت" : "☆ تثبيت", onClick: () => toggleFavorite(view) }),
         el("button", { class: "pc3-tool-button", type: "button", text: "بحث الأقسام", onClick: openCommandPalette, title:"Ctrl+K" }),
-        el("button",{class:"pc3-tool-button pc3-focus-toggle",type:"button",text:"تركيز","aria-pressed":String(app.classList.contains("pc3-focus")),onClick:pc3ToggleFocus}),
+        el("button",{class:"pc3-tool-button pc3-focus-toggle",type:"button",text:app.classList.contains("pc3-focus")?"إنهاء التركيز":"تركيز","aria-pressed":String(app.classList.contains("pc3-focus")),onClick:pc3ToggleFocus}),
+        el("details",{class:"pc31-action-menu"},el("summary",{class:"pc3-tool-button",text:"أدوات إضافية ▾"}),el("div",{class:"pc31-action-list",onClick:e=>{if(e.target.closest("button"))e.currentTarget.parentElement.open=false;}},
         el("button",{class:"pc3-tool-button",type:"button",text:"مراجعة التعديلات",onClick:pc3CompareDraft}),
         el("button",{class:"pc3-tool-button",type:"button",text:"سجل التعديلات",onClick:pc3OpenHistory}),
         el("button",{class:"pc3-tool-button",type:"button",text:"هوية اللوحة",onClick:pc3EditBrand}),
         el("button",{class:"pc3-tool-button",type:"button",text:"المساعد الذكي",onClick:()=>navigateView("talk")}),
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-density": "", "aria-pressed": String(workspaceDensity() === "compact"), text: workspaceDensity() === "compact" ? "عرض مريح" : "عرض مدمج", onClick: toggleWorkspaceDensity }),
+        el("button",{class:"pc3-tool-button",type:"button",text:"تخصيص التنقل",onClick:pc31CustomizeNav}))),
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-notices": "", text: currentNotices().some(item => item.unread) ? `الإشعارات (${currentNotices().filter(item => item.unread).length})` : "الإشعارات", onClick: openWorkspaceNotices }),
       ),
     );
@@ -1187,7 +1272,7 @@
   function syncWorkspaceNavAccessibility() {
     const nav = $(".workspace-nav");
     if (!nav) return;
-    const hidden = isMobileWorkspace() && !state.drawerOpen;
+    const hidden = isMobileWorkspace() && !state.drawerOpen || app.classList.contains("pc3-focus") && !state.drawerOpen;
     nav.setAttribute("aria-hidden", String(hidden));
     nav.inert = hidden;
   }
@@ -1214,16 +1299,18 @@
     closeNavigationOverlays();
     motion.marker(view);
     state.activeView = view;
+    pc31RememberView(view);
+    pc31RefreshRecent();
     sessionStorage.setItem("dashboard-view", view);
     document.querySelectorAll("[data-nav-view]").forEach((item) => {
       item.classList.toggle("active", item.dataset.navView === view);
       item.setAttribute("aria-current", item.dataset.navView === view ? "page" : "false");
     });
     document.querySelectorAll("[data-pc3-more]").forEach(button => {
-      button.classList.toggle("active", !["overview", "tickets", "commands"].includes(view));
+      button.classList.toggle("active", !pc31QuickViews().includes(view));
     });
     document.querySelectorAll(".pc3-nav-group").forEach(group => {
-      if (group.querySelector(`[data-nav-view="${view}"]`)) group.open = true;
+      group.open = Boolean(group.querySelector(`[data-nav-view="${view}"]`)) || group.dataset.pc3Group === "home";
     });
     renderPage();
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -1368,6 +1455,8 @@
         class: `nav-item sidebar-item nav-link ${state.activeView === view ? "active" : ""}`,
         type: "button",
         "data-nav-view": view,
+        title: meta.label,
+        "aria-label": meta.label,
         "aria-current": state.activeView === view ? "page" : "false",
         onClick: () => navigateView(view),
       },
@@ -1406,14 +1495,14 @@
       el(
         "div",
         { class: "workspace-nav-head" },
-        el("span", { class: "workspace-kicker", text: "PRIME / CONTROL" }),
-        el("strong", { text: "مركز القيادة" }),
-        el("small", { text: "إدارة البوت من مكان واحد" }),
+        el("div",{class:"pc31-nav-brand"},navGlyph("security","P"),el("div",{class:"pc31-brand-copy"},el("strong",{text:"PRIME CONTROL"}),el("small",{text:"مركز القيادة · 3.1"})),el("button",{class:"pc3-tool-button pc31-rail-toggle",type:"button","data-pc31-rail":"","aria-label":"تصغير أو توسيع القائمة",title:"تصغير القائمة","aria-pressed":String(pc31RailCollapsed()),text:"⇔",onClick:()=>pc31SetRail(!app.classList.contains("pc31-rail"))}),el("button",{class:"pc3-tool-button pc31-drawer-close",type:"button","aria-label":"إغلاق القائمة",text:"×",onClick:()=>toggleDrawer(false)})),
+        pc31NavTools(),
       ),
       el(
         "nav",
         { class: "nav-list" },
         favoriteNavigation(),
+        pc31RecentNavigation(),
         ...groupedNavigation(),
       ),
       el(
@@ -1425,11 +1514,13 @@
     );
   }
   function mobileNav() {
-    const primary = ["overview", "tickets", "commands"];
+    const primary = pc31QuickViews();
     const moreMenu = el(
       "div",
       { class: "mobile-more-menu", hidden: true },
+      el("div",{class:"pc31-more-heading"},el("strong",{text:"الأقسام والخدمات"}),pc31NavTools(true)),
       favoriteNavigation(),
+      pc31RecentNavigation(),
       ...groupedNavigation(primary),
     );
     const moreButton = el(
@@ -1497,6 +1588,9 @@
       mobileNav(),
     );
     app.classList.add("pc3-shell");
+    pc31SetRail(pc31RailCollapsed());
+    pc31RememberView(state.activeView);
+    pc31RefreshRecent();
     syncWorkspaceDensity();
     syncWorkspaceNavAccessibility();
     updatePing(state.online ? "online" : "offline");
@@ -2221,8 +2315,11 @@
         el("h2", { text: "مركز الدفاع والأزمات" }),
         el("p", { text: "تحكم مباشر في عزل السيرفر ومراقبة النشاط الإداري عالي الخطورة." }),
       ),
-      el("div", { class: "security-grid" }, lockCard, sliderCard, whitelistCard),
-      incidentsCard(),
+      workspaceSections("security", [
+        ["emergency","الطوارئ",el("div",{class:"security-grid pc31-single-grid"},lockCard)],
+        ["accounts","الحسابات الموثوقة",el("div",{class:"security-grid"},sliderCard,whitelistCard)],
+        ["incidents","سجل الحوادث",incidentsCard()],
+      ]),
     );
     return section;
   }
@@ -6835,7 +6932,7 @@
     };
     sections.forEach(([id, title, content]) => {
       const panelId = "pc3-" + namespace + "-" + id;
-      tabs.append(el("button", { type: "button", class: "pc3-section-tab", "data-pc3-section-tab": id,
+      tabs.append(el("button", { type: "button", class: "pc3-section-tab", title:title, "data-pc3-section-tab": id,
         "aria-controls": panelId, text: title, onClick: () => select(id) }));
       host.append(el("section", { class: "pc3-section-panel", id: panelId, "data-pc3-section-panel": id }, content));
     });
@@ -9313,15 +9410,16 @@
       { class: "fields economy-config-form" },
       el("label", {}, el("span", { text: "قناة لوحة المتصدرين" }), channelSelect),
       el("label", {}, el("span", { text: "المكافأة اليومية الأساسية" }), el("input", { name: "daily_base_amount", type: "number", min: "0", max: "1000000", value: String(config.daily_base_amount ?? 200) })),
-      el("div", { class: "economy-role-multipliers" },
-        el("div", { class: "panel-heading" }, el("h3", { text: "مضاعفات الرتب" }), el("small", { text: "اترك القيمة فارغة لإلغاء المضاعف" })),
+      el("details", { class: "economy-role-multipliers pc31-advanced" },
+        el("summary",{},el("strong",{text:"مضاعفات الرتب"}),el("small",{text:String(roles.length)+" رتبة · إعدادات متقدمة"})),
+        el("p",{class:"hint",text:"اترك القيمة فارغة لإلغاء المضاعف"}),
         ...roles.map((role) => {
           const input = el("input", { type: "number", min: "0.1", max: "10", step: "0.1", value: state.economy.multipliers[String(role.id)] ?? "", "data-role-multiplier": role.id, placeholder: "1.0×" });
           return el("label", { class: "economy-role-row" }, el("span", { text: role.name }), input);
         }),
       ),
       el("label", {}, el("span", { text: "أدوار دعم الاقتصاد" }), supportSelect),
-      el("button", { class: "btn primary", type: "submit", text: "حفظ وتثبيت اللوحة 📌" }),
+      el("div",{class:"pc31-form-actions wide"},el("button", { class: "btn primary", type: "submit", text: "حفظ وتثبيت اللوحة 📌" })),
     );
     form.onsubmit = async (event) => {
       event.preventDefault();
@@ -11897,12 +11995,17 @@
                 el("p", { text: "اختر طريقة عرض الأزرار الأساسية." }))),
             buttonStyles)),
         el("div", { class: "theme-settings-aside" },
-          preview,
+          el("details",{class:"pc31-theme-preview",open:!isMobileWorkspace()},el("summary",{text:"المعاينة المباشرة للمظهر"}),preview),
           el("div", { class: "theme-save-panel" },
             el("div", { class: "theme-save-status", role: "status", "aria-live": "polite" }),
             el("div", { class: "theme-save-actions" },
               el("button", { type: "button", class: "theme-reset", text: "استعادة الافتراضي", onClick: resetDashboardTheme }),
               el("button", { type: "button", class: "theme-save btn primary", text: "حفظ المظهر", disabled: !state.themeDirty, onClick: saveDashboardTheme }))))));
+    const themeMain=page.querySelector(".theme-settings-main");
+    if(themeMain && themeMain.children.length===3){
+      const [presetsPanel,colorsPanel,buttonsPanel]=Array.from(themeMain.children);
+      themeMain.replaceChildren(workspaceSections("appearance",[["presets","الثيمات",presetsPanel],["colors","الألوان",colorsPanel],["buttons","الأزرار",buttonsPanel]]));
+    }
     queueMicrotask(syncThemeEditor);
     return page;
   }
@@ -12100,12 +12203,7 @@
       const tab = document.querySelector(`[aria-controls="${panel.id}"]`);
       tab?.classList.toggle("pc3-has-errors", invalid);
     });
-    const d = $(".dock");
-    if (d) {
-      const pending = dirty() || onboardingDirty();
-      if (pending) d.classList.remove("prime-saved");
-      d.classList.toggle("show", pending);
-    }
+    pc31SyncSaveDock();
     const onboardingSave = $(".onboarding-save");
     if (onboardingSave) onboardingSave.disabled = !onboardingDirty() || state.saving || !state.online;
     document.querySelectorAll(".onboarding-test").forEach((button) => {
@@ -12116,17 +12214,52 @@
     });
     refreshEmbedPreview();
   }
+  function pc31SyncSaveDock() {
+    const d=$(".dock");if(!d)return;
+    const pending=dirty()||onboardingDirty();
+    if(pending)d.classList.remove("prime-saved");
+    d.classList.toggle("show",pending||state.saving);
+    d.setAttribute("aria-busy",String(Boolean(state.saving)));
+    const label=d.querySelector(".dock-text");
+    const button=d.querySelector(".primary"),cancel=d.querySelector(".cancel");
+    if(label)label.textContent=state.saving?"جارٍ حفظ التغييرات…":!state.online?"الاتصال غير متاح — تعديلاتك محفوظة محليًا":"لديك تعديلات غير محفوظة";
+    if(button){button.disabled=state.saving||!state.online||!pending;if(!state.saving)button.textContent="حفظ التغييرات";}
+    if(cancel)cancel.disabled=Boolean(state.saving);
+  }
+  function pc31PendingAfterSave(keys, draft, sent, equal) {
+    return Object.fromEntries(keys.filter(k=>!equal(draft[k],sent[k])).map(k=>[k,draft[k]]));
+  }
   async function saveAll() {
+    if(state.saving||!state.online)return;
     if (dirty()) await save();
-    if (onboardingDirty()) await saveOnboarding();
+    if (onboardingDirty() && !dirty()) await saveOnboarding();
+  }
+  let pc3DockResizeObserver;
+  function pc3MeasureSaveDock(nav, dock, style) {
+    for (const [node, key] of [[nav, "--pc3-mobile-nav-height"], [dock, "--pc3-save-dock-height"]]) {
+      const height = Math.ceil(node?.getBoundingClientRect().height || 0);
+      if (height > 0) style.setProperty(key, height + "px");
+      else style.removeProperty(key);
+    }
+  }
+  function pc3ObserveSaveDock(dock) {
+    pc3DockResizeObserver?.disconnect();
+    const nav = $(".mobile-nav-wrap");
+    const measure = () => pc3MeasureSaveDock(nav, dock, document.body.style);
+    measure();
+    if (typeof ResizeObserver !== "undefined") {
+      pc3DockResizeObserver = new ResizeObserver(measure);
+      if (nav) pc3DockResizeObserver.observe(nav);
+      pc3DockResizeObserver.observe(dock);
+    }
   }
   function renderDock() {
     let d = $(".dock");
     if (d) d.remove();
     d = el(
       "div",
-      { class: "dock" },
-      el("div", { class: "dock-text", text: "⚠️ لديك تعديلات غير محفوظة" }),
+      { class: "dock pc3-save-dock",role:"region","aria-label":"حفظ إعدادات السيرفر" },
+      el("div", { class: "dock-text", role:"status",text: "لديك تعديلات غير محفوظة" }),
       el("button", {
         class: "btn primary",
         type: "button",
@@ -12146,14 +12279,16 @@
     );
     document.body.append(d);
     renderDynamic();
+    pc3ObserveSaveDock(d);
   }
   // Saving and conflict handling
   async function save() {
     if (state.saving || !dirty() || !state.online) return;
     const guildId = state.guild.id,
       snap = changes(),
-      sent = { ...clone(state.baseline), ...snap };
+      sent = { ...clone(state.baseline), ...clone(snap) };
     state.saving = true;
+    pc31SyncSaveDock();
     const b = $(".dock .primary");
     b.disabled = true;
     b.replaceChildren(el("span", { class: "spinner" }));
@@ -12166,11 +12301,7 @@
       const data = await readJson(r, {});
       if (r.status === 200 && data.ok) {
         // تعديلات أُجريت أثناء الحفظ فقط هي التي تبقى غير محفوظة
-        const later = Object.fromEntries(
-          settingsKeys
-            .filter((k) => !sameValue(state.draft[k], sent[k]))
-            .map((k) => [k, state.draft[k]]),
-        );
+        const later = pc31PendingAfterSave(keys,state.draft,sent,sameValue);
         if (data.revision >= state.revision) {
           state.baseline = clone(data.settings);
           state.revision = data.revision;
@@ -12202,18 +12333,16 @@
         toast("تعذر الاتصال بالخادم. احتفظنا بتعديلاتك");
     } finally {
       state.saving = false;
-      if ($(".dock .primary")) {
-        b.disabled = !state.online;
-        b.textContent = "حفظ التغييرات";
-      }
+      pc31SyncSaveDock();
     }
   }
   async function saveOnboarding() {
     if (state.saving || !onboardingDirty() || !state.online) return false;
     const guildId = state.guild.id;
     const snap = onboardingChanges();
-    const sent = { ...clone(state.baseline), ...snap };
+    const sent = { ...clone(state.baseline), ...clone(snap) };
     state.saving = true;
+    pc31SyncSaveDock();
     const button = $(".onboarding-save");
     if (button) {
       button.disabled = true;
@@ -12227,11 +12356,7 @@
       if (guildId !== state.guild.id) return false;
       const data = await readJson(r, {});
       if (r.ok && data.revision != null) {
-        const later = Object.fromEntries(
-          onboardingKeys
-            .filter((key) => state.draft[key] !== sent[key])
-            .map((key) => [key, state.draft[key]]),
-        );
+        const later = pc31PendingAfterSave(keys,state.draft,sent,sameValue);
         state.baseline = { ...state.baseline, ...(data.settings || {}) };
         state.revision = data.revision;
         state.updated = data.updated_at;
@@ -12934,8 +13059,7 @@
         });
         document.body.append(x);
       }
-      const b = $(".dock .primary");
-      if (b) b.disabled = true;
+      pc31SyncSaveDock();
     }
   }
   let pc3HealthPending = false;
@@ -12952,8 +13076,7 @@
       state.failures = 0;
       state.online = true;
       $(".net-banner")?.remove();
-      const b = $(".dock .primary");
-      if (b) b.disabled = false;
+      pc31SyncSaveDock();
       if (["overview","analytics","moderation","community","system"].includes(state.activeView)) await refreshDashboardStats(state.guild?.id, false);
     } catch (e) {
       state.failures++;
