@@ -515,10 +515,8 @@ class Moderation(commands.Cog):
     ) -> datetime.datetime:
         expires_at = discord.utils.utcnow() + datetime.timedelta(minutes=int(minutes))
         await member.timeout(expires_at, reason=reason)
-        refreshed = await guild.fetch_member(int(member.id))
-        applied_until = getattr(refreshed, "communication_disabled_until", None)
-        if applied_until is None or applied_until < expires_at - datetime.timedelta(seconds=10):
-            raise RuntimeError("discord_timeout_not_confirmed")
+        # A successful Discord PATCH is the authoritative acknowledgement.
+        # A subsequent GET can fail or observe stale/concurrently changed state.
         return expires_at
 
     async def _moderation_receipt(self, itx, key, member, text, *, color=0x22C55E, values=None):
@@ -573,15 +571,18 @@ class Moderation(commands.Cog):
                       minutes: int, reason: str = "غير محدد"):
         if not 1 <= minutes <= 40320:
             set_command_outcome(itx, CommandOutcome.FAILURE)
-            return await itx.response.send_message("❌ مدة الكتم يجب أن تكون بين دقيقة و28 يوماً.", ephemeral=True)
+            return await itx.response.send_message("❌ مدة الكتم يجب أن تكون بين دقيقة و28 يوماً.", ephemeral=False)
         if member.top_role >= itx.user.top_role and itx.user.id != itx.guild.owner_id:
             set_command_outcome(itx, CommandOutcome.FAILURE)
-            return await itx.response.send_message("❌ لا تملك صلاحية على هذا العضو.", ephemeral=True)
+            return await itx.response.send_message("❌ لا تملك صلاحية على هذا العضو.", ephemeral=False)
         try:
             expires_at = await self.execute_timeout_command(itx.guild, member, minutes, reason)
-        except (discord.Forbidden, discord.HTTPException, RuntimeError):
+        except discord.Forbidden:
             set_command_outcome(itx, CommandOutcome.FAILURE)
-            return await itx.response.send_message("❌ تعذر تأكيد الكتم؛ تحقق من صلاحية ورتبة البوت.", ephemeral=True)
+            return await itx.response.send_message("❌ رفض Discord الكتم؛ تحقق من صلاحية ورتبة البوت.", ephemeral=False)
+        except discord.HTTPException:
+            set_command_outcome(itx, CommandOutcome.FAILURE)
+            return await itx.response.send_message("⚠️ تعذر إكمال طلب الكتم؛ تحقق من حالة العضو قبل إعادة المحاولة.", ephemeral=False)
         text = f"🔇 تم كتم {member.mention} لمدة {minutes} دقيقة.\nالسبب: {reason}"
         await self._moderation_receipt(itx, "timeout", member, text, color=0xE67E22,
                                        values={"minutes": minutes, "duration": f"{minutes} دقيقة", "reason": reason})
@@ -599,12 +600,12 @@ class Moderation(commands.Cog):
     async def untimeout(self, itx: discord.Interaction, member: discord.Member):
         if member.top_role >= itx.user.top_role and itx.user.id != itx.guild.owner_id:
             set_command_outcome(itx, CommandOutcome.FAILURE)
-            return await itx.response.send_message("❌ لا تملك صلاحية على هذا العضو.", ephemeral=True)
+            return await itx.response.send_message("❌ لا تملك صلاحية على هذا العضو.", ephemeral=False)
         try:
             await member.timeout(None, reason=f"Untimeout by {itx.user.id}")
         except (discord.Forbidden, discord.HTTPException):
             set_command_outcome(itx, CommandOutcome.FAILURE)
-            return await itx.response.send_message("❌ تعذر فك الكتم؛ تحقق من الصلاحيات.", ephemeral=True)
+            return await itx.response.send_message("❌ تعذر فك الكتم؛ تحقق من الصلاحيات.", ephemeral=False)
         text = f"🔊 تم فك الكتم عن {member.mention}."
         await self._moderation_receipt(itx, "untimeout", member, text)
         await self._audit_moderation(itx, member, "فك الكتم", text, color=0x22C55E, event_type="timeout_remove")
@@ -743,7 +744,7 @@ class Moderation(commands.Cog):
                 "❌ العدد بين 1 و 100.",
                 ephemeral=True,
             )
-        await itx.response.defer(ephemeral=True)
+        await itx.response.defer(ephemeral=False)
         message_filter = lambda m: (
             (not member or m.author.id == member.id)
             and (not bots_only or m.author.bot)
@@ -754,17 +755,20 @@ class Moderation(commands.Cog):
             if isinstance(before, discord.Object):
                 options["before"] = before
             deleted = await itx.channel.purge(**options)
-            set_command_outcome(itx, CommandOutcome.SUCCESS)
-            await itx.followup.send(
-                f"🧹 تم مسح **{len(deleted)}** رسالة.",
-                ephemeral=True,
-            )
         except (discord.Forbidden, discord.HTTPException):
             set_command_outcome(itx, CommandOutcome.FAILURE)
-            await itx.followup.send(
-                "❌ تعذر الحذف، تحقق من الصلاحيات.",
-                ephemeral=True,
+            return await itx.followup.send(
+                "⚠️ تعذر إكمال الحذف؛ ربما حُذف بعض الرسائل.",
+                ephemeral=False,
             )
+        set_command_outcome(itx, CommandOutcome.SUCCESS)
+        try:
+            await itx.followup.send(
+                f"🧹 تم مسح **{len(deleted)}** رسالة.",
+                ephemeral=False,
+            )
+        except (discord.Forbidden, discord.HTTPException):
+            logger.exception("Purge completed but receipt delivery failed")
 
     @app_commands.command(name="lockdown", description="قفل أو فتح الشات")
     @app_commands.checks.has_permissions(manage_channels=True)
