@@ -164,22 +164,24 @@ def status():
     memory = _memory()
     paths = _paths()
     free = _headroom()
+    warm = bool(paths and _warm_available(paths))
+    required = _WARM_HEADROOM if warm else START_HEADROOM
     return {
         "host_enabled": os.getenv("P1_NEURAL_ENABLE", "").strip() == "1",
         "files_present": paths is not None,
         "memory_known": memory is not None,
         "headroom_mib": free // MIB if free is not None else None,
-        "required_mib": START_HEADROOM // MIB,
+        "required_mib": required // MIB,
         "busy": _GATE.locked(),
         "waiting": _waiting,
         "active_seconds": round(time.monotonic() - _active_since, 1) if _active_since is not None else 0,
         "runtime_counts": dict(_runtime_counts),
         "last_failure": _last_failure,
         "last_ms": _last_ms,
-        "warm": _warm_available(),
+        "warm": warm,
         "cooldown": time.monotonic() < _retry_after,
         "model": "Qwen 0.8B GGUF (operator supplied)",
-        "ready": bool(paths and free is not None and free >= (_WARM_HEADROOM if _warm_available(paths) else START_HEADROOM)
+        "ready": bool(paths and free is not None and free >= required
                       and not _GATE.locked() and time.monotonic() >= _retry_after),
     }
 
@@ -370,6 +372,10 @@ async def answer(prompt, config, *, routing=False, history=()):
         if time.monotonic() < _retry_after:
             return None
         paths = _paths()
+        # Release an idle child before evaluating cold-start memory. A caller
+        # that disables warm mode (or changes model files) cannot reuse it.
+        if _warm and (not natural.get("local_warm", False) or not paths or not _warm_available(paths)):
+            await _discard_warm()
         if paths is None or not _can_start(paths):
             await _discard_warm()
             _runtime_counts["memory"] += 1
