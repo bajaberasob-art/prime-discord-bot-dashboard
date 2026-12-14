@@ -700,7 +700,7 @@ class P1Router:
                     interpreted = await interpret(prompt, current_config, reply_id=member_id)
                     outcome = ("action" if interpreted and (interpreted.batch or (interpreted.plan and interpreted.plan.status == "ready"))
                                else "clarify" if interpreted and interpreted.plan
-                               else "entry" if interpreted and interpreted.entry
+                               else "entry" if interpreted and (interpreted.entry or interpreted.game_name)
                                else "read" if interpreted and interpreted.query
                                else "chat" if interpreted and interpreted.text else "unavailable")
                     observe(message.guild.id, outcome, (time.monotonic() - interpret_started) * 1000)
@@ -710,7 +710,10 @@ class P1Router:
                             plan = LocalIntent("composite")
                         elif interpreted.plan is not None and batch is None:
                             plan = interpreted.plan
-                        elif interpreted.entry:
+                        elif interpreted.game_name and batch is None:
+                            game_name = interpreted.game_name
+                            plan = LocalIntent("entry")
+                        elif interpreted.entry and batch is None:
                             entry = interpreted.entry
                             plan = LocalIntent("entry")
                         elif interpreted.text or interpreted.query:
