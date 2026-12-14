@@ -497,20 +497,10 @@ class MafiaGame:
         self.players = distribute_roles(self.members, self.settings)
         self.by_id = {p.user_id: p for p in self.players}
         self.started = True
-        # Secret role assignment is sent privately; members who block DMs can still play from the shared action UI.
-        for player in self.players:
-            if is_ai(player.member):continue
-            try:
-                awaitable = player.member.send(
-                    f"🎭 دورك في Mafia Royale: **{ROLE_LABELS[player.role]}**\\n{ROLE_DESCRIPTIONS[player.role]}"
-                )
-                if hasattr(awaitable, "__await__"):
-                    asyncio.create_task(awaitable)
-            except (discord.HTTPException, AttributeError):
-                logger.debug("Could not DM role to player %s", player.user_id, exc_info=True)
+        # Players read their role using the in-channel ephemeral dossier button.
 
     async def start_night(self, interaction: discord.Interaction) -> None:
-        await interaction.response.send_message("🌑 بدأت الليلة الأولى. ستصل أزرار الأدوار السرية عبر رسائل خاصة.", ephemeral=True)
+        await interaction.response.send_message("🌑 بدأت الليلة الأولى. اضغط «ملفي السري» على لوحة اللعبة في هذا الشات لمعرفة دورك.", ephemeral=True)
         await self.run_game()
 
     async def run_game(self) -> None:
@@ -585,10 +575,7 @@ class MafiaGame:
                             target = self.by_id.get(detective_target)
                             label = target.name if target else "مشتبه به"
                             self.investigations.setdefault(detective.user_id, []).append(f"ليلة {self.day_number}: {label} — " + ("يبدو من المافيا" if verdict == "mafia" else "يبدو بريئًا"))
-                            try:
-                                if not is_ai(detective.member):await detective.member.send("🔍 نتيجة تحقيقك: " + ("المشتبه به يبدو من المافيا." if verdict == "mafia" else "المشتبه به يبدو بريئًا."))
-                            except (discord.HTTPException, AttributeError):
-                                logger.debug("Could not DM investigation result", exc_info=True)
+                            # The result is available only to the detective via the dossier button.
                 dead = [p for p in self.players if p.user_id in result["deaths"]]
                 clue = random.choice(["شوهد شخص يهرب من قرب الساحة.", "آثار أقدام تتجه نحو المستودع.", "مصباح الشارع انطفأ أثناء الجريمة."]) if self.settings.forensic_newspaper else "لا توجد أدلة جنائية الليلة."
                 wills = "\n".join(f"📜 وصية {p.name}: {p.will}" for p in dead if p.will)
