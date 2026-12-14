@@ -18,16 +18,28 @@ _WINDOW = 600
 def discover(bot):
     capabilities = catalog()
     utilities = bot.get_cog("Utilities") if bot else None
+    resolve = getattr(utilities, "_registered_command", None)
+    def registered(native):
+        if not native or not callable(resolve):
+            return False
+        try:
+            return hasattr(resolve(native), "_check_can_run")
+        except Exception:
+            return False
     commands = []
     for name, phrase in capabilities["entries"].items():
         native = entry_command(phrase)
-        available = bool(native and utilities and utilities._registered_command(native))
+        available = registered(native)
         commands.append({"id": name, "native": native, "registered": available})
     actions = []
     for name in capabilities["actions"]:
         native = "lockdown" if name in {"lock", "unlock"} else name
-        actions.append({"id": name, "registered": bool(utilities and utilities._registered_command(native))})
+        actions.append({"id": name, "registered": registered(native)})
     return {"entries": commands, "actions": actions, "reads": sorted(capabilities["reads"])}
+
+
+def available_capabilities(discovery):
+    return {key: {row["id"] for row in discovery[key] if row["registered"]} for key in ("actions", "entries")}
 
 
 def guardian_check(prompt):
