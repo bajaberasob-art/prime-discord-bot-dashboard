@@ -24,6 +24,7 @@ _QUERIES = {
     "ما اسم السيرفر": "server", "اسم السيرفر": "server",
     "قنوات السيرفر": "channels", "وش القنوات المتاحة": "channels",
     "القنوات الصوتية": "voice", "وش الرومات الصوتية": "voice",
+    "خريطة صلاحياتي": "graph", "وش القنوات والرتب المتاحة لي": "graph",
 }
 _ENTRY = {"افتح قائمة الالعاب": "arcade", "افتح الالعاب": "arcade",
           "افتح مركز الالعاب": "arcade", "اعرض بروفايلي": "profile",
@@ -102,6 +103,12 @@ async def service_answer(guild, actor, kind, visible_channel):
                 "الإدارة: نظف 20 رسالة، قفل الشات، تايم @عضو 10 دقائق.\n"
                 "التذكير: ذكرني بعد 10 دقائق: نص التذكير.\n"
                 "الإجراءات الحساسة تحتاج الصلاحيات والتأكيد؛ الميزات الاختيارية تعتمد على إعدادات السيرفر.")
+    if kind == "graph":
+        from prime_p1_studio import knowledge_graph
+        graph = await knowledge_graph(guild, actor)
+        roles = "، ".join(discord.utils.escape_markdown(name) for name in graph["roles"]) or "لا توجد رتب إضافية"
+        lines = [f"<#{row['id']}> — " + ("كتابة وقراءة" if row["send"] and row["read_history"] else "عرض فقط أو صلاحيات محدودة") for row in graph["channels"]]
+        return ("**خريطة وصولك الحالية**\nالرتب: " + roles + "\nالقنوات:\n" + ("\n".join(lines) or "لا توجد قنوات متاحة.") + "\nالنتيجة حسب صلاحياتك الحالية؛ حد 15 قناة.")
     if kind == "channels":
         visible = []
         candidates = [channel for channel in getattr(guild, "text_channels", ())
