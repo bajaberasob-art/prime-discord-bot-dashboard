@@ -12120,12 +12120,31 @@
     if (dirty()) await save();
     if (onboardingDirty()) await saveOnboarding();
   }
+  let pc3DockResizeObserver;
+  function pc3MeasureSaveDock(nav, dock, style) {
+    for (const [node, key] of [[nav, "--pc3-mobile-nav-height"], [dock, "--pc3-save-dock-height"]]) {
+      const height = Math.ceil(node?.getBoundingClientRect().height || 0);
+      if (height > 0) style.setProperty(key, height + "px");
+      else style.removeProperty(key);
+    }
+  }
+  function pc3ObserveSaveDock(dock) {
+    pc3DockResizeObserver?.disconnect();
+    const nav = $(".mobile-nav-wrap");
+    const measure = () => pc3MeasureSaveDock(nav, dock, document.body.style);
+    measure();
+    if (typeof ResizeObserver !== "undefined") {
+      pc3DockResizeObserver = new ResizeObserver(measure);
+      if (nav) pc3DockResizeObserver.observe(nav);
+      pc3DockResizeObserver.observe(dock);
+    }
+  }
   function renderDock() {
     let d = $(".dock");
     if (d) d.remove();
     d = el(
       "div",
-      { class: "dock" },
+      { class: "dock pc3-save-dock" },
       el("div", { class: "dock-text", text: "⚠️ لديك تعديلات غير محفوظة" }),
       el("button", {
         class: "btn primary",
@@ -12146,6 +12165,7 @@
     );
     document.body.append(d);
     renderDynamic();
+    pc3ObserveSaveDock(d);
   }
   // Saving and conflict handling
   async function save() {

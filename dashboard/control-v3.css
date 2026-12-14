@@ -378,3 +378,56 @@
 .command-detail-drawer .command-detail-tab.active {color:var(--text,#ecf0f8);border-color:var(--blue,#7289ed);background:color-mix(in srgb,var(--blue,#7289ed) 12%,var(--surface,#111722));}
 @media(max-width:720px){.pc3-side-dialog{width:100vw;border-radius:0;padding:14px;}.pc3-side-dialog .pc3-notice-head{inset-block-start:-14px;}}
 @media(prefers-reduced-motion:reduce){.pc3-side-dialog[open]{animation:none;}}
+
+
+/* Mobile save dock: the navigation stays at the bottom, with saving above it.
+   Measure the real boxes so text scaling, safe areas and rotation cannot overlap them. */
+body .dock.pc3-save-dock:not(.show):not(.prime-saved) {
+  visibility: hidden;
+  pointer-events: none;
+}
+@media (max-width: 720px) {
+  body .dock.pc3-save-dock {
+    bottom: calc(max(10px, env(safe-area-inset-bottom, 0px)) + var(--pc3-mobile-nav-height, 88px) + 10px);
+    z-index: 79;
+    left: max(10px, env(safe-area-inset-left, 0px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+    width: auto;
+    max-width: 650px;
+    margin-inline: auto;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 7px;
+    padding: 9px 12px;
+    transform: translateY(140%);
+  }
+  body .dock.pc3-save-dock.show { transform: none; }
+  body .dock.pc3-save-dock .dock-text {
+    grid-column: 1 / -1;
+    width: auto;
+    min-width: 0;
+    text-align: center;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+  }
+  body .dock.pc3-save-dock .btn {
+    min-height: 44px;
+    min-width: 0;
+    width: 100%;
+    white-space: normal;
+  }
+  body .dock.pc3-save-dock.prime-saved:not(.show) {
+    transform: none;
+    display: flex;
+    justify-content: center;
+    width: min(230px, calc(100vw - 24px));
+  }
+  body:has(.pc3-save-dock.show) #app.pc3-shell #main {
+    padding-bottom: calc(max(10px, env(safe-area-inset-bottom, 0px)) + var(--pc3-mobile-nav-height, 88px) + var(--pc3-save-dock-height, 100px) + 28px) !important;
+  }
+  body.drawer-visible .dock.pc3-save-dock {
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
