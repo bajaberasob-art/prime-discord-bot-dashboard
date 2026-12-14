@@ -264,11 +264,15 @@ def register_community_application_routes(
             sample = {"id": 123, "user_id": member.id, "form_name": "PRIME Test"}
             embed = build_service_event_embed(config, sample, "رسالة تجريبية", score=5, guild=guild)
             files=await attach_service_images(guild.id,config,embed)
-            await member.send(content="معاينة تجريبية خاصة", embed=embed, files=files, allowed_mentions=discord.AllowedMentions.none())
+            channel_id = body.get("channel_id") or config.get("channel_id")
+            channel = guild.get_channel(int(channel_id)) if channel_id else None
+            if not isinstance(channel, discord.TextChannel) or not channel.permissions_for(member).view_channel:
+                return json_error(400, "test_channel_required")
+            await channel.send(content="معاينة تجريبية", embed=embed, files=files, allowed_mentions=discord.AllowedMentions.none())
         except (ValueError, TypeError, KeyError, ApplicationStoreError):
             return json_error(400, "invalid_template")
         except discord.HTTPException:
-            return json_error(503, "test_dm_failed")
+            return json_error(503, "test_channel_failed")
         return web.json_response({"ok": True})
 
     @routes.get("/api/guild/{guild_id}/applications/ticket-categories")
@@ -621,12 +625,8 @@ def register_community_application_routes(
                 return json_error(400, "validation", fields={"message": str(error)})
             if not changed:
                 return json_error(409, "information_request_unavailable")
-            try:
-                member = guild.get_member(int(application["user_id"])) or await guild.fetch_member(int(application["user_id"]))
-                await member.send(f"مطلوب معلومات إضافية للطلب #{application_id} في {guild.name}:\n{str(body['message'])[:500]}\nرد من داخل السيرفر عبر /services application_reply.",
-                                  allowed_mentions=discord.AllowedMentions.none())
-            except (discord.HTTPException, TimeoutError):
-                pass
+            # The member can retrieve the stored request from /services application_history.
+            # Never publish the message body to a general server channel.
             await publish_service_event(guild, application, "operations", "طلب معلومات إضافية")
             return web.json_response({"ok": True, "application": await get_community_application(guild.id, application_id)})
         if action == "confirm_payment":

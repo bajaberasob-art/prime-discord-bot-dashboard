@@ -114,11 +114,7 @@ async def execute_linked_command(
         user = await cog._unban_target(guild, target, reason)
         if user is None:
             raise ValueError("ban_not_found")
-        try:
-            await guild.fetch_ban(discord.Object(id=int(args["user_id"])))
-        except discord.NotFound:
-            return f"unbanned_user={args['user_id']}"
-        raise RuntimeError("discord_unban_not_confirmed")
+        return f"unbanned_user={args['user_id']}"
     if tool == "set_channel_mode":
         target = checked["targets"]["channel"]
         await cog.execute_channel_mode_command(

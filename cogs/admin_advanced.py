@@ -279,7 +279,7 @@ class AdminAdvancedCog(commands.Cog):
             ],
         )
 
-    @app_commands.command(name="summon", description="استدعاء عضو برسالة خاصة")
+    @app_commands.command(name="summon", description="استدعاء عضو في الشات الحالي")
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_messages=True)
     async def summon(
@@ -307,19 +307,22 @@ class AdminAdvancedCog(commands.Cog):
         if banner:
             embed.set_image(url=str(banner))
         try:
-            await member.send(embed=embed)
+            await interaction.channel.send(
+                content=member.mention, embed=embed,
+                allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False),
+            )
         except (discord.Forbidden, discord.HTTPException):
             return await self._error(
                 interaction,
                 "summon",
-                "تعذر إرسال الاستدعاء؛ الرسائل الخاصة مغلقة لدى العضو.",
+                "تعذر إرسال الاستدعاء في الشات الحالي.",
                 category="log_member",
             )
         return await self._respond(
             interaction,
             "summon",
             "📩 تم إرسال الاستدعاء",
-            f"تم إرسال رسالة استدعاء خاصة إلى {member.mention}.",
+            f"تم إرسال استدعاء في الشات الحالي إلى {member.mention}.",
             category="log_member",
             color=0x22C55E,
             fields=[*self._member_fields(member), ("📝 السبب", message, False)],

@@ -3009,30 +3009,26 @@ async def api_guild_gaming_credentials(req):
         description=credentials,
         color=0x8B5CF6,
     )
-    embed.set_footer(text=f"SCRIM:{scrim_id} • رسالة خاصة للمشاركين المسجلين")
-    sent_count = 0
-    failed_count = 0
-    for user_id in sorted(recipients):
-        member = guild.get_member(user_id)
-        if member is None:
-            try:
-                member = await guild.fetch_member(user_id)
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                failed_count += 1
-                continue
-        try:
-            await member.send(embed=embed)
-            sent_count += 1
-        except (discord.Forbidden, discord.HTTPException):
-            failed_count += 1
-
-    if sent_count == 0:
-        return json_error(502, "participant_dm_unavailable")
-    return web.json_response({
-        "ok": True,
-        "sent_count": sent_count,
-        "failed_count": failed_count,
-    })
+    embed.set_footer(text=f"SCRIM:{scrim_id} • للمشاركين المسجلين")
+    # Never broadcast room credentials into a shared or unverified channel.
+    try:
+        channel_id = int(body.get("channel_id") or 0)
+    except (ValueError, TypeError):
+        return json_error(400, "participant_channel_required")
+    channel = guild.get_channel(channel_id)
+    if not isinstance(channel, discord.TextChannel) or channel.permissions_for(guild.default_role).view_channel:
+        return json_error(400, "participant_channel_required")
+    visible = {int(member.id) for member in channel.members if not member.bot}
+    if not recipients.issubset(visible) or any(
+        member.id not in recipients and not member.guild_permissions.administrator
+        for member in channel.members if not member.bot
+    ):
+        return json_error(400, "participant_channel_access_mismatch")
+    try:
+        await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    except (discord.Forbidden, discord.HTTPException):
+        return json_error(502, "participant_channel_unavailable")
+    return web.json_response({"ok": True, "sent_count": len(recipients), "failed_count": 0})
 
 
 

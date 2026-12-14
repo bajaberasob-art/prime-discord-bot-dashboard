@@ -188,14 +188,7 @@ class ToolsChannelsCog(commands.Cog):
                     await channel.send(content, allowed_mentions=discord.AllowedMentions(users=True))
                     delivered = True
             except (discord.Forbidden, discord.NotFound, discord.HTTPException):
-                logger.info("Reminder %s channel delivery failed; trying DM", row["id"])
-            if not delivered:
-                try:
-                    user = self.bot.get_user(int(row["user_id"])) or await self.bot.fetch_user(int(row["user_id"]))
-                    await user.send(content, allowed_mentions=discord.AllowedMentions(users=True))
-                    delivered = True
-                except (discord.Forbidden, discord.NotFound, discord.HTTPException):
-                    logger.info("Reminder %s could not be delivered yet", row["id"])
+                logger.info("Reminder %s channel delivery failed; keeping pending without DM", row["id"])
             if delivered:
                 await delete_reminder(int(row["id"]))
 

@@ -199,9 +199,7 @@ class EngagementTests(unittest.IsolatedAsyncioTestCase):
         logs = await database.get_onboarding_delivery_logs(self.guild.id)
         self.assertEqual(self.guild.channel.sent[0][0].split(" — ")[0], "أهلاً <@88> في Test Guild")
         self.assertEqual({entry["delivery_type"]: entry["status"] for entry in logs},
-                         {"dm": "failed", "welcome": "sent"})
-        self.assertEqual(next(row for row in logs if row["delivery_type"] == "dm")["reason"],
-                         "delivery_error")
+                         {"welcome": "sent"})
         self.assertNotIn("content", logs[0])
 
     async def test_leave_message_is_delivered_and_recorded(self):

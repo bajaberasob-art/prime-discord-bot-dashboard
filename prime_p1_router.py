@@ -692,7 +692,7 @@ class P1Router:
             except Exception:
                 log.exception("P1 knowledge lookup failed")
                 answer = None
-            from prime_p1_presentation import send_knowledge, persona_greeting, isolated_general_answer
+            from prime_p1_presentation import show_knowledge_in_channel, persona_greeting, isolated_general_answer
             # Configuration failures must never disclose private content or enable a provider.
             try:
                 config = (await prime_ai_control.get_control_settings(message.guild.id))["config"]
@@ -720,9 +720,9 @@ class P1Router:
                         style = await get(message.guild.id, actor.id)
                         if style:
                             natural = {**natural, "local_format": style}
-                    await send_knowledge(actor, answer, natural)
+                    await show_knowledge_in_channel(message, actor, answer, natural)
                 except discord.HTTPException:
-                    await self.reply(message, "ما قدرت أرسل الإجابة بشكل خاص. فعّل الرسائل الخاصة وحاول مجدداً.")
+                    await self.reply(message, "ما قدرت أعرض الإجابة في الشات. حاول مجدداً.")
                 else:
                     if explicit_p1 and (service_intent(prompt) or topic_for(prompt)):
                         # Retain only the canonical topic (not arbitrary user text).
@@ -730,7 +730,6 @@ class P1Router:
                         canonical = canonical_query(prompt, topic_for(prompt))
                         if canonical:
                             self.read_context.put(key, LocalIntent("context", arguments=canonical), message.id)
-                    await self.reply(message, "أرسلت لك الإجابة بالخاص.")
             else:
                 await self.reply(message, persona_greeting(natural) if not prompt.strip() else "ما عندي جواب محلي مؤكد لهذا الطلب.")
         return True

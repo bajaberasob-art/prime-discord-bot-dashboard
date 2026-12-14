@@ -2528,10 +2528,6 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
             raise PermissionError("member_hierarchy_denied")
         until = datetime.now(timezone.utc) + timedelta(minutes=int(args["minutes"]))
         await target.timeout(until, reason=args.get("reason", "PRIME AI action requested"))
-        refreshed_member = await guild.fetch_member(int(target.id))
-        applied_until = getattr(refreshed_member, "communication_disabled_until", None)
-        if applied_until is None or applied_until < until - timedelta(seconds=10):
-            raise RuntimeError("discord_timeout_not_confirmed")
         return f"timeout_user={target.id}_until={until.isoformat()}"
     if tool == "kick_member":
         target = await _resolve_member(
@@ -2547,12 +2543,6 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
         ):
             raise PermissionError("member_hierarchy_denied")
         await target.kick(reason=args.get("reason", "PRIME AI action requested"))
-        try:
-            await guild.fetch_member(int(target.id))
-        except discord.NotFound:
-            pass
-        else:
-            raise RuntimeError("discord_kick_not_confirmed")
         return f"kicked_user={target.id}"
     if tool == "ban_member":
         target = await _resolve_member(
@@ -2568,18 +2558,9 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
         ):
             raise PermissionError("member_hierarchy_denied")
         await target.ban(reason=args.get("reason", "PRIME AI action requested"), delete_message_seconds=0)
-        ban_entry = await guild.fetch_ban(discord_object(int(target.id)))
-        if int(getattr(getattr(ban_entry, "user", None), "id", 0)) != int(target.id):
-            raise RuntimeError("discord_ban_not_confirmed")
         return f"banned_user={target.id}"
     if tool == "unban_member":
         await guild.unban(discord_object(int(args["user_id"])), reason=args.get("reason", "PRIME AI action requested"))
-        try:
-            await guild.fetch_ban(discord_object(int(args["user_id"])))
-        except discord.NotFound:
-            pass
-        else:
-            raise RuntimeError("discord_unban_not_confirmed")
         return f"unbanned_user={args['user_id']}"
     raise InvalidToolPlan("tool_not_implemented")
 

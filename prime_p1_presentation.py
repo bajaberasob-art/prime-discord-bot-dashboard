@@ -104,8 +104,26 @@ def render_card(body, name="P1", color="#6366F1", *, theme="midnight", size="com
     return out
 
 
+async def show_knowledge_in_channel(message, actor, answer, config):
+    """Use a requester-only button in the source channel; never send a DM."""
+    view = discord.ui.View(timeout=120)
+    button = discord.ui.Button(label="عرض إجابة P1", style=discord.ButtonStyle.primary)
+    async def callback(interaction):
+        if int(interaction.user.id) != int(actor.id) or interaction.guild_id != message.guild.id:
+            return await interaction.response.send_message("هذه الإجابة لصاحب السؤال فقط.", ephemeral=True)
+        class EphemeralSender:
+            async def send(self, content=None, **kwargs):
+                return await interaction.followup.send(content, ephemeral=True, **kwargs)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await send_knowledge(EphemeralSender(), answer, config)
+    button.callback = callback
+    view.add_item(button)
+    return await message.reply("إجابتك جاهزة داخل الشات. اضغط الزر لعرضها.", view=view,
+                               mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+
+
 async def send_knowledge(actor, answer, config):
-    """Send only to the requester; keep clickable links and exact text as caption."""
+    """Render knowledge into a supplied in-server ephemeral sender."""
     kwargs = {"allowed_mentions": discord.AllowedMentions.none()}
     name = config.get("local_name", "P1")
     style = config.get("local_format", "text")

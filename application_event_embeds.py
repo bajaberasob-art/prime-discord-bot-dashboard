@@ -73,10 +73,19 @@ async def deliver_service_event(guild, delivery_id):
             if not form["service"].get("notify_member",True):
                 status="skipped"
                 return True
-            try:
-                recipient=guild.get_member(int(application["user_id"])) or await guild.fetch_member(int(application["user_id"]))
-            except discord.NotFound:
-                status,error="skipped","member_left"
+            recipient = guild.get_member(int(application["user_id"]))
+            channel = None
+            if application.get("ticket_action_status") == "done" and application.get("ticket_action_id"):
+                from database import get_ticket
+                ticket = await get_ticket(guild.id, int(application["ticket_action_id"]))
+                if ticket and ticket.get("channel_id"):
+                    channel = guild.get_channel(int(ticket["channel_id"]))
+            if channel is None and config.get("channel_id"):
+                channel = guild.get_channel(int(config["channel_id"]))
+            if (not isinstance(channel, discord.TextChannel) or recipient is None
+                    or not channel.permissions_for(recipient).view_channel
+                    or channel.permissions_for(guild.default_role).view_channel):
+                status,error="skipped","no_private_server_channel"
                 return False
             embed=build_service_event_embed(config,application,row["event"],score=row["score"],guild=guild)
             files=await attach_service_images(guild.id,config,embed)
@@ -91,9 +100,9 @@ async def deliver_service_event(guild, delivery_id):
                         ticket = await get_ticket(guild.id, int(application["ticket_action_id"]))
                         if ticket and ticket.get("channel_id"):
                             embed.add_field(name="تذكرة متابعة الخدمة", value=f"[فتح التذكرة](https://discord.com/channels/{guild.id}/{int(ticket['channel_id'])})", inline=False)
-                await recipient.send(embed=embed,files=files,allowed_mentions=discord.AllowedMentions.none(),**options)
+                await channel.send(embed=embed,files=files,allowed_mentions=discord.AllowedMentions.none(),**options)
             except (discord.Forbidden,discord.NotFound):
-                status,error="skipped","dm_unavailable"
+                status,error="skipped","channel_unavailable"
                 return False
             status="sent"
             return True
@@ -159,13 +168,6 @@ async def retry_due_service_events(bot, guild_id=None, application_id=None):
 
 
 async def send_service_decision_dm(guild, application, member, decision):
-    from community_applications_store import normalize_event_notifications
-    form = await get_application_form(guild.id, application["form_id"])
-    if form and not form["service"].get("notify_member", True):
-        return
-    settings = form.get("service", {}).get("notifications", {}) if form else {}
+    # Compatibility name: delivery is now routed through the server-only policy.
     kind = "dm_approved" if decision == "approved" else "dm_rejected"
-    config = settings.get(kind) or normalize_event_notifications()[kind]
-    embed=build_service_event_embed(config, application, decision, guild=guild)
-    files=await attach_service_images(guild.id,config,embed)
-    await member.send(embed=embed,files=files,allowed_mentions=discord.AllowedMentions.none())
+    return await publish_service_event(guild, application, kind, decision)

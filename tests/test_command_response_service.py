@@ -47,3 +47,14 @@ class CommandResponseServiceTests(unittest.TestCase):
         self.assertEqual(plan["content"], "تم حظر @Hana.\nالسبب: إزعاج")
         self.assertFalse(response_presentation({}, "معلومات", "عضو", command_key="userinfo")["compact"])
         self.assertFalse(response_presentation({"response_style": "embed"}, "حظر", "تم الحظر", command_key="ban")["compact"])
+
+    def test_action_receipts_are_public_even_with_legacy_silent_policy(self):
+        for key in ("timeout", "sanctions ban", "clear"):
+            plan = response_presentation({"response_style": "silent"}, "title", "done", command_key=key)
+            self.assertFalse(plan["ephemeral"])
+            error = response_presentation({}, "error", "failed", failed=True, command_key=key)
+            self.assertFalse(error["ephemeral"])
+
+    def test_protected_data_is_not_public(self):
+        plan = response_presentation({}, "title", "secret", ephemeral=True, command_key="dossier")
+        self.assertTrue(plan["ephemeral"])

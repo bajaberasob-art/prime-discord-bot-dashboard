@@ -90,14 +90,15 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
             self.message.reply.assert_awaited_once()
 
     async def test_local_knowledge_never_calls_external_provider(self):
-        self.message.guild.fetch_member = AsyncMock(return_value=NS(send=AsyncMock()))
+        self.message.guild.fetch_member = AsyncMock(return_value=NS(id=int(A), send=AsyncMock()))
         with patch("prime_p1_router.prime_ai_service.allow_request", return_value=0), \
              patch("prime_p1_router.knowledge_answer", new_callable=AsyncMock, return_value="local result"), \
              patch("prime_p1_router.prime_ai_service.generate_response", new_callable=AsyncMock) as provider:
             self.assertTrue(await self.router.handle(self.message, "وين أقدم؟",
                             addressed=True, explicit_p1=True, referenced=None))
             provider.assert_not_awaited()
-            self.message.guild.fetch_member.return_value.send.assert_awaited_once()
+            self.message.guild.fetch_member.return_value.send.assert_not_awaited()
+            self.assertIn("عرضها", self.message.reply.await_args.args[0])
 
 
     async def test_context_repeat_requires_explicit_target_and_confirmation(self):
@@ -121,7 +122,8 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
             answer.return_value = "updated"
             await self.router.handle(self.message, "وضح أكثر", addressed=True, explicit_p1=True, referenced=None)
             self.assertEqual(answer.await_args.args[2], "التقديم")
-            self.assertEqual(self.message.guild.fetch_member.return_value.send.await_args.args[0], "updated")
+            self.message.guild.fetch_member.return_value.send.assert_not_awaited()
+            self.assertIn("عرضها", self.message.reply.await_args.args[0])
             self.assertFalse(await self.router.handle(self.message, "وضح أكثر", addressed=False, explicit_p1=False, referenced=None))
 
 

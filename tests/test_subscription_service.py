@@ -356,8 +356,8 @@ class SubscriptionServiceTests(unittest.IsolatedAsyncioTestCase):
             ) as cursor:
                 row = await cursor.fetchone()
         self.assertEqual(row[0], "failed")
-        self.assertIn("Forbidden", row[1])
-        user.send.assert_awaited_once()
+        self.assertIn("server notification channel required", row[1])
+        user.send.assert_not_awaited()
         self.assertIsNotNone(created["subscription"]["subscription_id"])
 
     async def test_expired_notification_is_suppressed_if_renewed_before_delivery(self):

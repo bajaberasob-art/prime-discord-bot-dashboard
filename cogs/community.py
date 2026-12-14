@@ -1219,36 +1219,7 @@ class Community(commands.Cog):
                         )
                     self._schedule_ticket_channel_deletion(channel, closed["id"])
 
-                    member = guild.get_member(int(closed["user_id"]))
-                    if member is None:
-                        try:
-                            member = await self.bot.fetch_user(int(closed["user_id"]))
-                        except (discord.NotFound, discord.HTTPException):
-                            member = None
-                    if member is not None:
-                        try:
-                            await member.send(
-                                f"أُغلقت تذكرتك رقم #{closed['id']} تلقائياً لعدم وصول رد خلال {idle_minutes} دقيقة.\n"
-                                "أرفقنا نسخة من المحادثة:",
-                                files=[
-                                    discord.File(
-                                        io.BytesIO(content_html.encode("utf-8")),
-                                        filename=f"ticket-{closed['id']}.html",
-                                    ),
-                                    discord.File(
-                                        io.BytesIO(text.encode("utf-8")),
-                                        filename=f"ticket-{closed['id']}.txt",
-                                    ),
-                                ],
-                                view=PersistentDMRatingView(
-                                    closed["id"], closed["guild_id"], closed["user_id"]
-                                ),
-                            )
-                        except (discord.Forbidden, discord.HTTPException):
-                            logger.info(
-                                "[TICKET_AUTO_CLOSE] Could not DM transcript for ticket %s",
-                                closed["id"],
-                            )
+                    await self._post_closed_ticket_receipt(channel, closed, text, content_html)
                     logger.info(
                         "[TICKET_AUTO_CLOSE] Closed ticket %s in guild %s after %s idle minutes",
                         closed["id"], guild.id, idle_minutes,
@@ -1742,8 +1713,34 @@ class Community(commands.Cog):
                 logger.warning("Could not reopen ticket channel %s", ticket["channel_id"])
         return ticket
 
+    async def _post_closed_ticket_receipt(self, channel, ticket, text, content_html):
+        # Ticket transcripts must never be redirected into public channels.
+        try:
+            embed = discord.Embed(title="⭐ قيّم مستوى خدمة التذاكر",
+                                  description="اختر عدد النجوم ثم اكتب ملاحظاتك عن الخدمة.",
+                                  color=0xF59E0B)
+            embed.set_footer(text=f"ticket:{ticket['id']}:{ticket['guild_id']}")
+            await channel.send(
+                f"📁 أُغلقت التذكرة #{ticket['id']} وحُفظ سجلها.",
+                embed=embed,
+                files=[
+                    discord.File(io.BytesIO(content_html.encode("utf-8")), filename=f"ticket-{ticket['id']}.html"),
+                    discord.File(io.BytesIO(text.encode("utf-8")), filename=f"ticket-{ticket['id']}.txt"),
+                ],
+                view=PersistentDMRatingView(ticket["id"], ticket["guild_id"], ticket["user_id"]),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return True
+        except (discord.Forbidden, discord.HTTPException):
+            logger.exception("Closed ticket receipt could not be posted")
+            return False
+
     async def _delete_ticket_channel_after_delay(self, channel, ticket_id: int):
-        await asyncio.sleep(10)
+        # Leave time for the owner to download the transcript and rate in-server.
+        await asyncio.sleep(86400)
+        ticket = await get_ticket(channel.guild.id, ticket_id)
+        if not ticket or ticket.get("status") != "closed":
+            return
         try:
             await channel.delete(reason=f"Ticket #{ticket_id} closed; delayed cleanup")
         except discord.NotFound:
@@ -1785,6 +1782,7 @@ class Community(commands.Cog):
                 logger.warning("Could not archive ticket channel %s", ticket["channel_id"])
         closed = await close_ticket(guild_id, ticket_id, staff_id, reason)
         if closed and channel is not None:
+            await self._post_closed_ticket_receipt(channel, closed, text, content_html)
             self._schedule_ticket_channel_deletion(channel, closed["id"])
         return closed
 
@@ -2461,45 +2459,10 @@ class Community(commands.Cog):
         self.bot.add_view(
             TicketRatingView(ticket["id"], ticket["user_id"], ticket["guild_id"])
         )
-        user = itx.guild.get_member(ticket["user_id"])
-        if user is None:
-            try:
-                user = await self.bot.fetch_user(ticket["user_id"])
-            except (discord.NotFound, discord.HTTPException):
-                user = None
-        if user:
-            try:
-                await user.send(
-                    f"📁 تم إغلاق تذكرتك **#{ticket['id']}**.\n"
-                    "نقدّر تقييمك لتجربة الدعم:",
-                    files=[
-                        discord.File(
-                            io.BytesIO(content_html.encode("utf-8")),
-                            filename=f"ticket-{ticket['id']}.html",
-                        ),
-                        discord.File(
-                            io.BytesIO(text.encode("utf-8")),
-                            filename=f"ticket-{ticket['id']}.txt",
-                        ),
-                    ],
-                    embed=(lambda rating_embed: (
-                        rating_embed.set_footer(
-                            text=f"ticket:{ticket['id']}:{ticket['guild_id']}"
-                        ),
-                        rating_embed,
-                    )[1])(discord.Embed(
-                        title="⭐ قيّم مستوى خدمة التذاكر",
-                        description="اختر عدد النجوم ثم اكتب ملاحظاتك عن الخدمة.",
-                        color=0xF59E0B,
-                    )),
-                    view=PersistentDMRatingView(
-                        ticket["id"], ticket["guild_id"], ticket["user_id"]
-                    ),
-                )
-            except (discord.Forbidden, discord.HTTPException):
-                logger.info("Could not DM transcript for ticket %s", ticket["id"])
+        delivered = await self._post_closed_ticket_receipt(itx.channel, ticket, text, content_html)
         await itx.followup.send(
-            "✅ أُغلقت التذكرة وحُفظ transcript وأُرسل للمستخدم.", ephemeral=True
+            "✅ أُغلقت التذكرة وحُفظ سجلها." + (" أُضيف التقييم داخل التذكرة." if delivered else " تعذر نشر التقييم في القناة."),
+            ephemeral=True,
         )
         analytics = self.bot.get_cog("Analytics")
         if analytics:
@@ -2609,71 +2572,10 @@ class Community(commands.Cog):
                         "[REMINDER] تعذر الإرسال في القناة %s",
                         item["channel_id"],
                     )
-            if not delivered:
-                try:
-                    user = self.bot.get_user(int(item["user_id"])) or await self.bot.fetch_user(int(item["user_id"]))
-                    await user.send(f"🔔 تذكيرك المستحق:\n**{item['reminder']}**")
-                    delivered = True
-                except (discord.Forbidden, discord.HTTPException):
-                    logger.warning(
-                        "[REMINDER] تعذر الإرسال الخاص للمستخدم %s",
-                        item["user_id"],
-                    )
             if delivered:
                 await complete_reminder(int(item["id"]))
-        streak_experience_cache = {}
-        for item in await claim_due_streak_reminders():
-            try:
-                user = (
-                    self.bot.get_user(int(item["user_id"]))
-                    or await self.bot.fetch_user(int(item["user_id"]))
-                )
-                guild_id = int(item["guild_id"])
-                if guild_id not in streak_experience_cache:
-                    try:
-                        streak_experience_cache[guild_id] = (
-                            await database.get_level_streak_experience_config(guild_id)
-                        )
-                    except Exception:
-                        logger.exception(
-                            "[STREAK REMINDER] تعذر تحميل إعدادات العرض للسيرفر %s",
-                            guild_id,
-                        )
-                        streak_experience_cache[guild_id] = {"stages": []}
-                try:
-                    ranks = await database.get_streak_ranks(
-                        guild_id, int(item["user_id"])
-                    )
-                except Exception:
-                    logger.exception(
-                        "[STREAK REMINDER] تعذر تحميل ترتيب العضو %s",
-                        item["user_id"],
-                    )
-                    ranks = {"server_rank": 1, "global_rank": 1}
-                context = build_streak_context(
-                    user,
-                    self.bot.get_guild(guild_id),
-                    {
-                        "current_streak": int(item["current_streak"]),
-                        "best_streak": int(item["best_streak"]),
-                    },
-                    streak_experience_cache[guild_id]["stages"],
-                    ranks,
-                )
-                await user.send(
-                    render_template(
-                        item["reminder_message"], context["values"],
-                    )[:1900],
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-            except (discord.Forbidden, discord.HTTPException):
-                # The daily delivery key is claimed before sending, so a retry
-                # or restart cannot send the same reminder twice.
-                logger.info(
-                    "[STREAK REMINDER] تعذر إرسال الخاص للمستخدم %s",
-                    item["user_id"],
-                    exc_info=True,
-                )
+        # Daily streak reminders have no stored destination channel. Do not
+        # send DMs or redirect personal data to a public channel.
 
     @commands.command(
         name="streakreminders",
@@ -2682,6 +2584,8 @@ class Community(commands.Cog):
     @commands.guild_only()
     async def streak_reminders(self, ctx, enabled: bool):
         """Let each member opt in without enabling unsolicited DMs by default."""
+        if enabled:
+            return await ctx.send("تذكيرات الستريك اليومية متوقفة حتى يتم دعم قناة مخصصة داخل السيرفر.")
         reminder = await set_streak_reminder(
             ctx.guild.id, ctx.author.id, enabled
         )

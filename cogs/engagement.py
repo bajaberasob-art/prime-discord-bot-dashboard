@@ -1674,18 +1674,6 @@ class Engagement(commands.Cog):
                     inviter=inviter,
                     invite_code=invite_code,
                 )
-        if config.get("welcome_dm_enabled"):
-            await self._send_onboarding_delivery(
-                mem,
-                "dm",
-                "member_join",
-                mem,
-                mem.guild,
-                config,
-                target_type="dm",
-                inviter=inviter_name,
-                invite_code=invite_code,
-            )
 
     @commands.Cog.listener()
     async def on_member_remove(self, mem: discord.Member):
@@ -1722,27 +1710,8 @@ class Engagement(commands.Cog):
         if delivery_type not in {"welcome", "leave", "dm"}:
             return {"ok": False, "error": "invalid_delivery_type"}
         config = await self.engagement_settings(guild.id)
-        if delivery_type == "dm":
-            target = self.bot.get_user(int(actor_user_id))
-            if target is None:
-                try:
-                    target = await self.bot.fetch_user(int(actor_user_id))
-                except discord.NotFound:
-                    return {"ok": False, "error": "user_not_found"}
-                except (discord.Forbidden, discord.HTTPException):
-                    return {"ok": False, "error": "user_unavailable"}
-            member = guild.get_member(int(actor_user_id)) or target
-            return await self._send_onboarding_delivery(
-                target,
-                "dm",
-                "dashboard_test",
-                member,
-                guild,
-                config,
-                target_type="dm",
-                inviter="دعوة تجريبية",
-                template_data={"user": "عضو تجريبي", "username": "عضو تجريبي"},
-            )
+        # Legacy DM templates may be previewed only in an explicitly selected
+        # server channel (or the configured welcome channel).
 
         configured_channel = (
             config.get("leave_channel_id") or config.get("welcome_channel_id")
