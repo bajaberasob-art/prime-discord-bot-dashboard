@@ -90,6 +90,34 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
             neural.assert_awaited_once()
             fallback.assert_not_awaited()
 
+    async def test_inferred_action_requires_confirmation(self):
+        from prime_p1_semantic import Interpretation
+        plan = LocalIntent("ready", "clear", "20", confirm=True)
+        config = {"natural_commands": {"local_neural": True}}
+        with patch("prime_p1_router.prime_ai_service.allow_request", return_value=0), \
+             patch("prime_p1_router.prime_ai_control.get_control_settings", new_callable=AsyncMock, return_value={"config":config}), \
+             patch("prime_p1_semantic.interpret", new_callable=AsyncMock, return_value=Interpretation(plan=plan)), \
+             patch.object(self.router, "_authorize", new_callable=AsyncMock), \
+             patch.object(self.router, "execute", new_callable=AsyncMock) as execute:
+            await self.router.handle(self.message, "شيل اخر عشرين من الكلام", addressed=True, explicit_p1=True, referenced=None, local_settings=config["natural_commands"])
+            view = self.message.reply.await_args.kwargs["view"]
+            self.assertEqual(view.plan.arguments, "20")
+            execute.assert_not_awaited()
+            view.stop()
+
+    async def test_public_chat_never_publishes_verified_knowledge(self):
+        from prime_p1_semantic import Interpretation
+        actor = NS(send=AsyncMock())
+        self.message.guild.fetch_member = AsyncMock(return_value=actor)
+        config = {"natural_commands": {"local_neural": True, "local_public_chat": True}}
+        with patch("prime_p1_router.prime_ai_service.allow_request", return_value=0), \
+             patch("prime_p1_router.prime_ai_control.get_control_settings", new_callable=AsyncMock, return_value={"config":config}), \
+             patch("prime_p1_semantic.interpret", new_callable=AsyncMock, return_value=Interpretation(text="هلا")), \
+             patch("prime_p1_router.knowledge_answer", new_callable=AsyncMock, return_value="private verified data"):
+            await self.router.handle(self.message, "معلومة عامة", addressed=True, explicit_p1=True, referenced=None, local_settings=config["natural_commands"])
+            actor.send.assert_awaited_once()
+            self.assertNotIn("private verified data", self.message.reply.await_args.args[0])
+
     async def test_duplicate_claim(self):
         self.utilities._claim_message_dispatch.return_value = False
         with patch.object(self.router, "execute", new_callable=AsyncMock) as execute:
