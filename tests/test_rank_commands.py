@@ -374,7 +374,10 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
         message = SimpleNamespace(author=self.members[1], guild=self.guild, channel=self.channel, _state=None)
         await self.bot.get_command("لفل").callback(self.cog, SimpleNamespace(message=message), None)
         self.assertEqual(len(self.generated), 1)
-        self.assertIn("الانتظار", self.members[1].send.call_args.args[0])
+        self.members[1].send.assert_not_awaited()
+        self.channel.send.assert_awaited_once()
+        receipt = self.channel.send.await_args
+        self.assertIn("الانتظار", receipt.kwargs.get("content") or receipt.args[0])
         self.clock += 8
         await self.rank(self.interaction())
         self.assertEqual(len(self.generated), 2)
