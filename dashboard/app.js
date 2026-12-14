@@ -1015,7 +1015,7 @@
       const store = group.id === "identity" ? profileStoreAdminLink() : null;
       if (!views.length && !store) return null;
       return el("details", { class: "pc3-nav-group", "data-pc3-group": group.id, open: views.includes(state.activeView) || group.id === "home" },
-        el("summary", {title:group.label,onClick:ev=>{
+        el("summary", {title:group.label,"aria-label":group.label,onClick:ev=>{
           if(app.classList.contains("pc31-rail") && ev.currentTarget.closest(".workspace-nav") && !isMobileWorkspace()){
             ev.preventDefault();pc31SetRail(false);ev.currentTarget.parentElement.open=true;
           }
@@ -1234,7 +1234,8 @@
   function pc3ToggleFocus() {
     const active=app.classList.toggle("pc3-focus");
     if(active)closeNavigationOverlays();
-    $(".pc3-focus-toggle")?.setAttribute("aria-pressed",String(active));
+    syncWorkspaceNavAccessibility();
+    const button=$(".pc3-focus-toggle");if(button){button.setAttribute("aria-pressed",String(active));button.textContent=active?"إنهاء التركيز":"تركيز";}
   }
   function workspaceToolbar(view) {
     const group = workspaceGroups.find(item => item.views.includes(view));
@@ -1249,7 +1250,7 @@
       el("div", { class: "pc3-workspace-actions" },
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-favorite": view, "aria-pressed": String(favoriteViews().includes(view)), text: favoriteViews().includes(view) ? "★ مثبت" : "☆ تثبيت", onClick: () => toggleFavorite(view) }),
         el("button", { class: "pc3-tool-button", type: "button", text: "بحث الأقسام", onClick: openCommandPalette, title:"Ctrl+K" }),
-        el("button",{class:"pc3-tool-button pc3-focus-toggle",type:"button",text:"تركيز","aria-pressed":String(app.classList.contains("pc3-focus")),onClick:pc3ToggleFocus}),
+        el("button",{class:"pc3-tool-button pc3-focus-toggle",type:"button",text:app.classList.contains("pc3-focus")?"إنهاء التركيز":"تركيز","aria-pressed":String(app.classList.contains("pc3-focus")),onClick:pc3ToggleFocus}),
         el("details",{class:"pc31-action-menu"},el("summary",{class:"pc3-tool-button",text:"أدوات إضافية ▾"}),el("div",{class:"pc31-action-list",onClick:e=>{if(e.target.closest("button"))e.currentTarget.parentElement.open=false;}},
         el("button",{class:"pc3-tool-button",type:"button",text:"مراجعة التعديلات",onClick:pc3CompareDraft}),
         el("button",{class:"pc3-tool-button",type:"button",text:"سجل التعديلات",onClick:pc3OpenHistory}),
@@ -1271,7 +1272,7 @@
   function syncWorkspaceNavAccessibility() {
     const nav = $(".workspace-nav");
     if (!nav) return;
-    const hidden = isMobileWorkspace() && !state.drawerOpen;
+    const hidden = isMobileWorkspace() && !state.drawerOpen || app.classList.contains("pc3-focus") && !state.drawerOpen;
     nav.setAttribute("aria-hidden", String(hidden));
     nav.inert = hidden;
   }
@@ -9409,15 +9410,16 @@
       { class: "fields economy-config-form" },
       el("label", {}, el("span", { text: "قناة لوحة المتصدرين" }), channelSelect),
       el("label", {}, el("span", { text: "المكافأة اليومية الأساسية" }), el("input", { name: "daily_base_amount", type: "number", min: "0", max: "1000000", value: String(config.daily_base_amount ?? 200) })),
-      el("div", { class: "economy-role-multipliers" },
-        el("div", { class: "panel-heading" }, el("h3", { text: "مضاعفات الرتب" }), el("small", { text: "اترك القيمة فارغة لإلغاء المضاعف" })),
+      el("details", { class: "economy-role-multipliers pc31-advanced" },
+        el("summary",{},el("strong",{text:"مضاعفات الرتب"}),el("small",{text:String(roles.length)+" رتبة · إعدادات متقدمة"})),
+        el("p",{class:"hint",text:"اترك القيمة فارغة لإلغاء المضاعف"}),
         ...roles.map((role) => {
           const input = el("input", { type: "number", min: "0.1", max: "10", step: "0.1", value: state.economy.multipliers[String(role.id)] ?? "", "data-role-multiplier": role.id, placeholder: "1.0×" });
           return el("label", { class: "economy-role-row" }, el("span", { text: role.name }), input);
         }),
       ),
       el("label", {}, el("span", { text: "أدوار دعم الاقتصاد" }), supportSelect),
-      el("button", { class: "btn primary", type: "submit", text: "حفظ وتثبيت اللوحة 📌" }),
+      el("div",{class:"pc31-form-actions wide"},el("button", { class: "btn primary", type: "submit", text: "حفظ وتثبيت اللوحة 📌" })),
     );
     form.onsubmit = async (event) => {
       event.preventDefault();
@@ -11993,7 +11995,7 @@
                 el("p", { text: "اختر طريقة عرض الأزرار الأساسية." }))),
             buttonStyles)),
         el("div", { class: "theme-settings-aside" },
-          preview,
+          el("details",{class:"pc31-theme-preview",open:!isMobileWorkspace()},el("summary",{text:"المعاينة المباشرة للمظهر"}),preview),
           el("div", { class: "theme-save-panel" },
             el("div", { class: "theme-save-status", role: "status", "aria-live": "polite" }),
             el("div", { class: "theme-save-actions" },
@@ -12201,12 +12203,7 @@
       const tab = document.querySelector(`[aria-controls="${panel.id}"]`);
       tab?.classList.toggle("pc3-has-errors", invalid);
     });
-    const d = $(".dock");
-    if (d) {
-      const pending = dirty() || onboardingDirty();
-      if (pending) d.classList.remove("prime-saved");
-      d.classList.toggle("show", pending);
-    }
+    pc31SyncSaveDock();
     const onboardingSave = $(".onboarding-save");
     if (onboardingSave) onboardingSave.disabled = !onboardingDirty() || state.saving || !state.online;
     document.querySelectorAll(".onboarding-test").forEach((button) => {
@@ -12217,9 +12214,25 @@
     });
     refreshEmbedPreview();
   }
+  function pc31SyncSaveDock() {
+    const d=$(".dock");if(!d)return;
+    const pending=dirty()||onboardingDirty();
+    if(pending)d.classList.remove("prime-saved");
+    d.classList.toggle("show",pending||state.saving);
+    d.setAttribute("aria-busy",String(Boolean(state.saving)));
+    const label=d.querySelector(".dock-text");
+    const button=d.querySelector(".primary"),cancel=d.querySelector(".cancel");
+    if(label)label.textContent=state.saving?"جارٍ حفظ التغييرات…":!state.online?"الاتصال غير متاح — تعديلاتك محفوظة محليًا":"لديك تعديلات غير محفوظة";
+    if(button){button.disabled=state.saving||!state.online||!pending;if(!state.saving)button.textContent="حفظ التغييرات";}
+    if(cancel)cancel.disabled=Boolean(state.saving);
+  }
+  function pc31PendingAfterSave(keys, draft, sent, equal) {
+    return Object.fromEntries(keys.filter(k=>!equal(draft[k],sent[k])).map(k=>[k,draft[k]]));
+  }
   async function saveAll() {
+    if(state.saving||!state.online)return;
     if (dirty()) await save();
-    if (onboardingDirty()) await saveOnboarding();
+    if (onboardingDirty() && !dirty()) await saveOnboarding();
   }
   let pc3DockResizeObserver;
   function pc3MeasureSaveDock(nav, dock, style) {
@@ -12245,8 +12258,8 @@
     if (d) d.remove();
     d = el(
       "div",
-      { class: "dock pc3-save-dock" },
-      el("div", { class: "dock-text", text: "⚠️ لديك تعديلات غير محفوظة" }),
+      { class: "dock pc3-save-dock",role:"region","aria-label":"حفظ إعدادات السيرفر" },
+      el("div", { class: "dock-text", role:"status",text: "لديك تعديلات غير محفوظة" }),
       el("button", {
         class: "btn primary",
         type: "button",
@@ -12273,8 +12286,9 @@
     if (state.saving || !dirty() || !state.online) return;
     const guildId = state.guild.id,
       snap = changes(),
-      sent = { ...clone(state.baseline), ...snap };
+      sent = { ...clone(state.baseline), ...clone(snap) };
     state.saving = true;
+    pc31SyncSaveDock();
     const b = $(".dock .primary");
     b.disabled = true;
     b.replaceChildren(el("span", { class: "spinner" }));
@@ -12287,11 +12301,7 @@
       const data = await readJson(r, {});
       if (r.status === 200 && data.ok) {
         // تعديلات أُجريت أثناء الحفظ فقط هي التي تبقى غير محفوظة
-        const later = Object.fromEntries(
-          settingsKeys
-            .filter((k) => !sameValue(state.draft[k], sent[k]))
-            .map((k) => [k, state.draft[k]]),
-        );
+        const later = pc31PendingAfterSave(keys,state.draft,sent,sameValue);
         if (data.revision >= state.revision) {
           state.baseline = clone(data.settings);
           state.revision = data.revision;
@@ -12323,18 +12333,16 @@
         toast("تعذر الاتصال بالخادم. احتفظنا بتعديلاتك");
     } finally {
       state.saving = false;
-      if ($(".dock .primary")) {
-        b.disabled = !state.online;
-        b.textContent = "حفظ التغييرات";
-      }
+      pc31SyncSaveDock();
     }
   }
   async function saveOnboarding() {
     if (state.saving || !onboardingDirty() || !state.online) return false;
     const guildId = state.guild.id;
     const snap = onboardingChanges();
-    const sent = { ...clone(state.baseline), ...snap };
+    const sent = { ...clone(state.baseline), ...clone(snap) };
     state.saving = true;
+    pc31SyncSaveDock();
     const button = $(".onboarding-save");
     if (button) {
       button.disabled = true;
@@ -12348,11 +12356,7 @@
       if (guildId !== state.guild.id) return false;
       const data = await readJson(r, {});
       if (r.ok && data.revision != null) {
-        const later = Object.fromEntries(
-          onboardingKeys
-            .filter((key) => state.draft[key] !== sent[key])
-            .map((key) => [key, state.draft[key]]),
-        );
+        const later = pc31PendingAfterSave(keys,state.draft,sent,sameValue);
         state.baseline = { ...state.baseline, ...(data.settings || {}) };
         state.revision = data.revision;
         state.updated = data.updated_at;
@@ -13055,8 +13059,7 @@
         });
         document.body.append(x);
       }
-      const b = $(".dock .primary");
-      if (b) b.disabled = true;
+      pc31SyncSaveDock();
     }
   }
   let pc3HealthPending = false;
@@ -13073,8 +13076,7 @@
       state.failures = 0;
       state.online = true;
       $(".net-banner")?.remove();
-      const b = $(".dock .primary");
-      if (b) b.disabled = false;
+      pc31SyncSaveDock();
       if (["overview","analytics","moderation","community","system"].includes(state.activeView)) await refreshDashboardStats(state.guild?.id, false);
     } catch (e) {
       state.failures++;

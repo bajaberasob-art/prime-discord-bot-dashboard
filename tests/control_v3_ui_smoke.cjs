@@ -129,3 +129,9 @@ assert.ok(source.includes('workspaceSections("security",'));
 assert.ok(source.includes('workspaceSections("appearance",'));
 assert.ok(source.includes('pc3ObserveSaveDock(dock)'));
 console.log("PASS: configurable mobile shortcuts, invalid preferences, focused security and appearance workspaces");
+
+const pendingAfterSave=new Function(fragment("  function pc31PendingAfterSave","  async function saveAll")+"return pc31PendingAfterSave;")();
+const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+assert.deepEqual(pendingAfterSave(["prefix","welcome","theme"],{prefix:"?",welcome:"new",theme:{x:1}},{prefix:"?",welcome:"old",theme:{x:1}},equal),{welcome:"new"});
+assert.deepEqual(pendingAfterSave(["prefix","welcome"],{prefix:"!",welcome:"new"},{prefix:"?",welcome:"new"},equal),{prefix:"!"});
+console.log("PASS: preserve unrelated drafts and changes made while saving");
