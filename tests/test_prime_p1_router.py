@@ -77,7 +77,9 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
              patch("prime_p1_router.knowledge_answer", new_callable=AsyncMock, return_value="استخدم /timeout") as lookup:
             self.assertTrue(await self.router.handle(self.message, "كيف اعطي تايم", addressed=True, explicit_p1=False, referenced=None))
             lookup.assert_awaited_once()
-            self.message.guild.fetch_member.return_value.send.assert_awaited_once()
+            self.message.guild.fetch_member.return_value.send.assert_not_awaited()
+            self.assertIn("عرضها", self.message.reply.await_args.args[0])
+            self.assertIsNotNone(self.message.reply.await_args.kwargs.get("view"))
 
     async def test_neural_reply_stays_local_when_model_unavailable(self):
         self.message.guild.fetch_member = AsyncMock(return_value=NS(send=AsyncMock()))
@@ -107,7 +109,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_public_chat_never_publishes_verified_knowledge(self):
         from prime_p1_semantic import Interpretation
-        actor = NS(send=AsyncMock())
+        actor = NS(id=int(A), send=AsyncMock())
         self.message.guild.fetch_member = AsyncMock(return_value=actor)
         config = {"natural_commands": {"local_neural": True, "local_public_chat": True}}
         with patch("prime_p1_router.prime_ai_service.allow_request", return_value=0), \
@@ -115,8 +117,9 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
              patch("prime_p1_semantic.interpret", new_callable=AsyncMock, return_value=Interpretation(text="هلا")), \
              patch("prime_p1_router.knowledge_answer", new_callable=AsyncMock, return_value="private verified data"):
             await self.router.handle(self.message, "معلومة عامة", addressed=True, explicit_p1=True, referenced=None, local_settings=config["natural_commands"])
-            actor.send.assert_awaited_once()
+            actor.send.assert_not_awaited()
             self.assertNotIn("private verified data", self.message.reply.await_args.args[0])
+            self.assertIsNotNone(self.message.reply.await_args.kwargs.get("view"))
 
     async def test_duplicate_claim(self):
         self.utilities._claim_message_dispatch.return_value = False
