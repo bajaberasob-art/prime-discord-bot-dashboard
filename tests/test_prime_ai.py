@@ -4492,6 +4492,7 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
             guild=guild,
             guild_id=guild.id,
             user=actor,
+            followup=SimpleNamespace(send=AsyncMock(return_value=SimpleNamespace(id=300000000000000905))),
         )
         cog = AITools(bot)
 
@@ -4549,13 +4550,14 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(update_action.await_count, 2)
         self.assertEqual(update_action.await_args_list[0].args[2], "REVIEWING")
         self.assertEqual(update_action.await_args_list[1].args[2], "ACTION_PENDING")
-        actor.send.assert_awaited_once()
+        actor.send.assert_not_awaited()
+        interaction.followup.send.assert_awaited_once()
         attach_message.assert_awaited_once_with(
             operation["operation_id"], 300000000000000905
         )
         register_view.assert_called_once()
         send_interaction.assert_awaited_once()
-        self.assertIn("أرسلت طلب التأكيد الخاص", send_interaction.await_args.args[1])
+        self.assertIn("أرسلت طلب التأكيد داخل السيرفر", send_interaction.await_args.args[1])
 
     async def test_non_administrator_can_request_permitted_single_action(self):
         guild, actor, channel, bot, _channels, _members = self._runtime_context()
