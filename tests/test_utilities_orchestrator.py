@@ -642,8 +642,9 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         await self.cog.on_message(message)
 
         self.assertEqual(executed, [])
-        self.assertEqual(message.channel.sent, [])
-        self.assertIn("غير مسموح", message.author.send.await_args.args[0])
+        self.assertEqual(len(message.channel.sent), 1)
+        self.assertIn("غير مسموح", message.channel.sent[0][0])
+        message.author.send.assert_not_awaited()
 
     async def test_bare_command_keyword_shows_adaptive_help_when_arguments_are_missing(self):
         command = SimpleNamespace(
