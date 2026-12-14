@@ -1187,10 +1187,15 @@
       addControlSection("p1-persona", p1Identity);
       addControlSection("p1-actions", p1Automation);
       addControlSection("p1-dialect", p1Dialect);
-      const p1Neural = controlDisclosure("P1 Hybrid Lite", "نموذج محلي اختياري؛ لا يُنزّل أو يُشغّل تلقائياً. يعتمد على ملفات يثبتها مالك الاستضافة.", true);
+      const p1Neural = controlDisclosure("P1 Intelligence V2", "فهم لغوي محلي، ذاكرة مؤقتة، تعلم بإشراف الإدارة، ومراقبة الأداء.", true);
       p1Neural.content.append(
         controlToggle("natural_commands.local_neural", "توليد رد لغوي محلي عند تعذر المحرك الأساسي", natural.local_neural === true),
         controlToggle("natural_commands.local_fuzzy_knowledge", "بحث موسّع في المصادر الحية حسب تشابه الكلمات", natural.local_fuzzy_knowledge === true),
+        controlToggle("natural_commands.local_chat_context", "ذاكرة محادثة مؤقتة لمدة 3 دقائق (داخل السيرفر والقناة والعضو فقط)", natural.local_chat_context === true),
+        controlToggle("natural_commands.local_public_chat", "الرد العام للنص اللغوي فقط؛ المعرفة الشخصية تبقى خاصة", natural.local_public_chat === true),
+        controlToggle("natural_commands.local_warm", "إبقاء النموذج جاهزاً حتى 12 ثانية عند توفر الذاكرة", natural.local_warm === true),
+        controlToggle("natural_commands.local_feedback", "استقبال تصحيحات اختيارية من الأعضاء عبر P1 تصحيح: عبارة", natural.local_feedback === true),
+        controlInput("natural_commands.local_read_aliases", "اعتماد تصحيحات المعرفة: عبارة=معرف القراءة (دون إجراءات إدارية)", natural.local_read_aliases || "", {multiline: true, maxLength: 2000}),
         el("p", "prime-ai-help", "طلب واحد، سياق 1024، حد 160 توكن، خيط CPU واحد. لا أدوات تنفيذ للنموذج، ولا إرسال للمزود الخارجي إلا وفق خياره المنفصل."),
         button(state.p1NeuralBusy ? "جارٍ التحقق..." : "فحص جاهزية النموذج والرام", "p1-neural-status", "prime-ai-button prime-ai-button-secondary", state.p1NeuralBusy)
       );
@@ -1201,7 +1206,20 @@
           " · الملفات: " + (n.files_present ? "موجودة (البصمة تُفحص قبل التشغيل)" : "غير جاهزة") +
           " · الهامش: " + (n.memory_known ? n.headroom_mib + " MiB" : "غير معروف") +
           " · المطلوب: " + n.required_mib + " MiB" +
-          " · الحالة: " + (n.busy ? "مشغول" : n.ready ? "مؤهل للتجربة" : "غير متاح")));
+          " · الحالة: " + (n.busy ? "مشغول" : n.warm ? "جاهز مؤقتاً" : n.ready ? "مؤهل للتجربة" : "غير متاح")));
+        const metrics = n.semantic_metrics || {};
+        const counts = metrics.counts || {};
+        p1Neural.content.append(
+          el("p", "prime-ai-help", "محاولات الفهم: " + (metrics.total || 0) + " · متوسط الزمن: " + (metrics.average_ms || 0) + " ms · نسبة التعرف (ليست دقة مثبتة): " + (metrics.recognized_pct == null ? "—" : metrics.recognized_pct + "%")),
+          el("p", "prime-ai-help", "إجراءات: " + (counts.action || 0) + " · معرفة: " + (counts.read || 0) + " · خدمات: " + (counts.entry || 0) + " · محادثة: " + (counts.chat || 0) + " · توضيح: " + (counts.clarify || 0) + " · غير متاح: " + (counts.unavailable || 0))
+        );
+        const capabilities = n.capabilities || {};
+        p1Neural.content.append(el("p", "prime-ai-help", "الوظائف المدعومة: " + (capabilities.actions || []).length + " إجراء، " + Object.keys(capabilities.reads || {}).length + " قراءة، " + Object.keys(capabilities.entries || {}).length + " خدمة."));
+        p1Neural.content.append(el("p", "prime-ai-help", "معرفات القراءة المعتمدة: " + Object.keys(capabilities.reads || {}).join("، ")));
+        for (const sample of n.feedback || []) {
+          p1Neural.content.append(el("p", "prime-ai-help", "تصحيح بانتظار المراجعة: " + String(sample.phrase)));
+        }
+        p1Neural.content.append(el("p", "prime-ai-help", "التصحيحات مؤقتة لمدة يوم، ويعتمد المسؤول المناسب منها في حقل تصحيحات المعرفة ثم يحفظ الإعدادات. لا يوجد تدريب تلقائي للأوزان أو منح صلاحيات."));
       }
       addControlSection("p1-neural", p1Neural);
       if (config.standalone) {
