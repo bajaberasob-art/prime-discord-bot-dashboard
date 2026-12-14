@@ -820,13 +820,13 @@ class AITools(commands.Cog):
             guild.id, candidate["id"], interaction.user.id
         )
         try:
-            dm = await interaction.user.send(embed=embed, view=view)
+            dm = await interaction.followup.send(embed=embed, view=view, ephemeral=True, wait=True)
         except discord.Forbidden:
             await prime_ai_service.cancel_memory_candidate(
                 guild.id, candidate["id"], interaction.user.id
             )
             return await interaction.followup.send(
-                "تعذر إرسال طلب الموافقة الخاص. فعّل الرسائل الخاصة من PRIME ثم أعد الطلب؛ لم تُحفظ الذاكرة.",
+                "تعذر عرض طلب الموافقة داخل السيرفر؛ لم تُحفظ الذاكرة.",
                 ephemeral=True,
             )
         except Exception:
@@ -866,10 +866,7 @@ class AITools(commands.Cog):
                 "تعذر حفظ حالة الموافقة؛ أزلت الاقتراح ولم تُحفظ الذاكرة.",
                 ephemeral=True,
             )
-        return await interaction.followup.send(
-            "أرسلت اقتراحاً خاصاً إلى رسائلك؛ لا يُحفظ إلا بعد موافقتك.",
-            ephemeral=True,
-        )
+        return
 
     async def _handle_private_memory_command(
         self,
