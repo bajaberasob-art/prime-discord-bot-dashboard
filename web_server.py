@@ -4995,12 +4995,17 @@ async def api_guild_tickets_action(req):
         ):
             return json_error(403, "ticket_action_forbidden")
     if action == "close":
-        result = await community.force_close_ticket(
-            guild.id,
-            ticket_id,
-            int(session["id"]),
-            str(body.get("reason") or "أُغلقت من لوحة الإدارة"),
-        )
+        try:
+            result = await community.force_close_ticket(
+                guild.id,
+                ticket_id,
+                int(session["id"]),
+                str(body.get("reason") or "أُغلقت من لوحة الإدارة"),
+            )
+        except (PermissionError, discord.HTTPException, AttributeError):
+            return json_error(409, "ticket_archive_unavailable", fields={
+                "ticket": "تحقق من وجود قناة التذكرة وصلاحيات عرضها وقراءة سجل الرسائل."
+            })
     elif action == "reassign":
         try:
             staff_id = int(body.get("staff_id"))

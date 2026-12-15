@@ -3996,7 +3996,7 @@
       staffId = prompt("أدخل Discord ID للموظف الجديد:", ticket.claimed_by || "");
       if (!staffId) return;
     }
-    if (action === "close" && !confirm(`إغلاق التذكرة #${ticket.id} وأرشفتها؟`)) return null;
+    if (action === "close" && !confirm(`إغلاق التذكرة #${ticket.id} وحفظ سجلها ثم حذف قناتها؟ سيُرسل طلب التقييم لصاحبها بالخاص.`)) return null;
     try {
       const r = await writeApi(`api/guild/${state.guild.id}/tickets/action`, {
           ticket_id: ticket.id,
@@ -4104,7 +4104,12 @@
           text: "فتح القناة ↗",
         }),
       );
-      if (current.status === "closed") {
+      if (current.channel_deleted != null) {
+        const delivery = { sent: "أُرسل طلب التقييم بالخاص", failed: "تعذر إرسال التقييم بالخاص", rated: "سبق تقييم التذكرة", pending: "التقييم بانتظار الإرسال", sending: "لم يتأكد تسليم التقييم" };
+        actions.replaceChildren(el("span", { text: current.channel_deleted ? "حُذفت القناة وحُفظ السجل" : "الحذف معلّق، تحقق من صلاحية إدارة القنوات" }),
+          el("span", { text: current.rating ? "تم التقييم" : delivery[current.rating_delivery] || "" }),
+          el("button", { class: "btn primary", type: "button", text: "عرض السجل", onClick: () => openTicketTranscript(current) }));
+      } else if (current.status === "closed") {
         actions.append(el("button", {
           class: "btn primary",
           type: "button",
@@ -4115,7 +4120,7 @@
         actions.append(el("button", {
           class: "btn danger",
           type: "button",
-          text: "إغلاق وأرشفة",
+          text: "إغلاق وحذف القناة",
           onClick: async () => { await ticketAction(current, "close"); closeDrawer(); },
         }));
       }
@@ -5097,7 +5102,7 @@
       ];
       if (archived) {
         actions.push(el("button", { class: "ticket-inline-action", type: "button", text: "السجل", onClick: () => openTicketTranscript(ticket) }));
-        if (status === "closed") {
+        if (status === "closed" && ticket.channel_deleted == null) {
           actions.push(el("button", { class: "ticket-inline-action", type: "button", text: "إعادة فتح", onClick: () => ticketAction(ticket, "reopen") }));
         }
       } else {
