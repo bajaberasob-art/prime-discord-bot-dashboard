@@ -1025,7 +1025,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v88";
+    return """const CACHE = "prime-dashboard-shell-v89";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
@@ -1050,7 +1050,9 @@ const STATIC = [
   "./static/ai-magic-island.js?v=prime-ai-usage-1",
   "./static/arcade-workspace.css?v=eclipse-1",
   "./static/control-v3.css?v=control-v3-10",
-  "./static/app.js?v=control-v3-11",
+  "./static/community-os.js?v=1",
+  "./static/community-os.css?v=1",
+  "./static/app.js?v=control-v3-12",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -4993,12 +4995,17 @@ async def api_guild_tickets_action(req):
         ):
             return json_error(403, "ticket_action_forbidden")
     if action == "close":
-        result = await community.force_close_ticket(
-            guild.id,
-            ticket_id,
-            int(session["id"]),
-            str(body.get("reason") or "أُغلقت من لوحة الإدارة"),
-        )
+        try:
+            result = await community.force_close_ticket(
+                guild.id,
+                ticket_id,
+                int(session["id"]),
+                str(body.get("reason") or "أُغلقت من لوحة الإدارة"),
+            )
+        except (PermissionError, discord.HTTPException, AttributeError):
+            return json_error(409, "ticket_archive_unavailable", fields={
+                "ticket": "تحقق من وجود قناة التذكرة وصلاحيات عرضها وقراءة سجل الرسائل."
+            })
     elif action == "reassign":
         try:
             staff_id = int(body.get("staff_id"))
@@ -7163,6 +7170,8 @@ async def static_asset(req):
         "admin-center.css": "text/css",
         "admin-center.js": "application/javascript",
         "member-reputation.js": "application/javascript",
+        "community-os.js": "application/javascript",
+        "community-os.css": "text/css",
         "app.js": "application/javascript",
         "profile-store-admin.js": "application/javascript",
     }
@@ -7816,6 +7825,10 @@ async def start_web_server(bot):
         json_error=json_error,
         management_check=live_management_grant,
     )
+    from community_os.api import register as register_community_os
+    from community_os.store import install as install_community_os
+    await install_community_os()
+    register_community_os(routes, authorize, read_json_body, json_error)
     import guild_templates
     guild_templates.register_routes(
         routes,

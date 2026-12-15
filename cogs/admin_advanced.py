@@ -571,6 +571,9 @@ class AdminAdvancedCog(commands.Cog):
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def roleall(self, interaction: discord.Interaction, role: discord.Role):
+        from community_os.approval import approve_bulk, WAIT
+        if not await approve_bulk(interaction, "roleall", role.id):
+            return await self._error(interaction, "roleall", WAIT, category="log_roles")
         await interaction.response.defer()
         success, failed = await self._bulk_role_change(interaction, "roleall", role, add=True, members=interaction.guild.members)
         return await self._role_result(interaction, "roleall", "🎭 رتبة للكل", f"تم منح الرتبة لـ **{success}** عضواً وفشل **{failed}**.", role)
@@ -579,6 +582,9 @@ class AdminAdvancedCog(commands.Cog):
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def removeroleall(self, interaction: discord.Interaction, role: discord.Role):
+        from community_os.approval import approve_bulk, WAIT
+        if not await approve_bulk(interaction, "removeroleall", role.id):
+            return await self._error(interaction, "removeroleall", WAIT, category="log_roles")
         await interaction.response.defer()
         success, failed = await self._bulk_role_change(interaction, "removeroleall", role, add=False, members=interaction.guild.members)
         return await self._role_result(interaction, "removeroleall", "↩️ سحب رتبة الكل", f"تم سحب الرتبة من **{success}** عضواً وفشل **{failed}**.", role, color=0xF59E0B)
@@ -612,6 +618,9 @@ class AdminAdvancedCog(commands.Cog):
             members = [member for member in members if member.bot]
         elif scope.value == "role":
             members = [member for member in members if source_role in member.roles]
+        from community_os.approval import approve_bulk, WAIT
+        if not await approve_bulk(interaction, "massrole", role.id, action.value, scope.value, getattr(source_role, "id", None)):
+            return await self._error(interaction, "massrole", WAIT, category="log_roles")
         await interaction.response.defer()
         success, failed = await self._bulk_role_change(
             interaction,

@@ -32,6 +32,11 @@ async def ensure_game_schema() -> None:
         await ensure_tournament_link_schema(db)
         from prime_games.ranked import ensure_schema as ensure_ranked_schema
         await ensure_ranked_schema(db)
+        await db.execute("""CREATE TABLE IF NOT EXISTS prime_match_timeline(
+            guild_id INTEGER NOT NULL, session_id INTEGER NOT NULL, turn INTEGER NOT NULL,
+            actor_id INTEGER NOT NULL, move TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY(guild_id,session_id,turn))""")
+        await db.execute("DELETE FROM prime_match_timeline WHERE created_at < datetime('now','-30 days')")
         await db.execute("""
             CREATE TABLE IF NOT EXISTS prime_game_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -384,6 +389,18 @@ async def apply_action(
             await db.rollback()
             return _failure("stale_game_state")
 
+        # Store only board coordinates or the action category, never free text or secrets.
+        move = next((key for key in ("index","column","choice","answer","answer_text",
+                     "ability","roll","lock","hint","trap","arena_power") if key in action), "turn")
+        if move in ("index", "column") and type(action[move]) is int:
+            move += f" {action[move]+1}"
+        board = transition.state.get("board")
+        if game.key in ("xo", "connect4") and isinstance(board, list) and len(board) in (9, 42):
+            if all(piece in (None, "X", "O", "R", "Y") for piece in board):
+                move += "|" + "".join(piece or "." for piece in board)
+        await db.execute("""INSERT INTO prime_match_timeline
+            (guild_id,session_id,turn,actor_id,move) VALUES(?,?,?,?,?)""",
+            (session["guild_id"], session_id, session["version"]+1, actor_id, move))
         reward = 0
         reward_capped = False
         configured_reward=await reward_for(db,session["guild_id"],game.key)

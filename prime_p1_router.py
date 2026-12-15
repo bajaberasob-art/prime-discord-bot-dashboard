@@ -13,7 +13,8 @@ import prime_ai_control
 import prime_ai_runtime
 import prime_ai_service
 import prime_ai_knowledge
-from prime_p1_local import LocalIntent, normalize, parse_local_intent, parse_taught_intent, parse_named_intent, parse_composite
+from prime_p1_dialogue import checked_chat, conversation_reply
+from prime_p1_local import LocalIntent, is_question, normalize, parse_local_intent, parse_taught_intent, parse_named_intent, parse_composite
 
 log = logging.getLogger(__name__)
 TTL = 120
@@ -89,6 +90,8 @@ class SessionStore:
 
 def continuation(plan: LocalIntent, prompt: str) -> LocalIntent:
     """Only accept complete slot values; never concatenate arbitrary conversation."""
+    if is_question(prompt) or "\n" in prompt or "\r" in prompt or len(prompt) > 80:
+        return LocalIntent("unmatched")
     value = normalize(prompt)
     if value in {"الغاء", "الغ الطلب", "الغي", "الغي الطلب", "لا", "cancel", "وقف الطلب"}:
         return LocalIntent("blocked", question="ألغيت الطلب.")
@@ -526,7 +529,7 @@ class P1Router:
 
     def accepts_followup(self, message, prompt):
         pending = self.sessions.get(self.key(message))
-        if not pending or len(prompt) > 80 or "\n" in prompt:
+        if not pending or is_question(prompt) or len(prompt) > 80 or "\n" in prompt:
             return False
         # A bare follow-up must be a complete slot value, not another command
         # or general conversation. Explicit replies may ask for clarification.
@@ -538,10 +541,20 @@ class P1Router:
         key = self.key(message)
         pending = self.sessions.get(key)
         reply_id = getattr(referenced, "id", None)
-        is_followup = bool(pending and (reply_id == pending.prompt_id
+        is_followup = bool(pending and not is_question(prompt) and (reply_id == pending.prompt_id
                                        or self.accepts_followup(message, prompt)))
         if not addressed and not is_followup:
             return False
+        direct_reply = conversation_reply(prompt) if addressed else None
+        extra_aliases = ""
+        if explicit_p1 and addressed and not is_followup and not direct_reply:
+            community = getattr(self.bot, "get_cog", lambda name: None)("CommunityOS")
+            if community is not None and hasattr(community, "prompt"):
+                response = await community.prompt(message, prompt.strip())
+                if response is True:
+                    return True
+                if isinstance(response, str):
+                    extra_aliases = response
         # Local conversational mode also handles direct mentions and replies,
         # but never ambient chat. Existing external mode remains opt-in separately.
         local_conversation = bool(addressed and (local_settings or {}).get("local_neural", False)
@@ -556,6 +569,15 @@ class P1Router:
             replied = getattr(referenced, "author", None)
             member_id = str(replied.id) if replied and not replied.bot and getattr(replied, "guild", None) == message.guild else None
             aliases = (local_settings or {}).get("local_aliases", "") if explicit_p1 else ""
+            if extra_aliases:
+                from prime_p1_local import validate_local_aliases
+                merged = (aliases + "\n" + extra_aliases).strip()
+                try:
+                    validate_local_aliases(merged)
+                except ValueError:
+                    pass  # Original P1 settings take precedence on conflict.
+                else:
+                    aliases = merged
             members = getattr(message.guild, "members", ())
             if explicit_p1 and getattr(message.guild, "chunked", False) and len(members) <= 5000:
                 plan = parse_named_intent(prompt, members, reply_id=member_id, aliases=aliases)
@@ -587,7 +609,7 @@ class P1Router:
             local_question = True
         entry = entry_command(prompt) if explicit_p1 and not contextual else None
         game_name = game_request(prompt) if explicit_p1 and not contextual and not entry else None
-        repeat = re.fullmatch(r"(?:سو|سوي|طبق)\s+(?:له\s+)?نفس\s+(?:الشي|الشيء|العقوبة|الكتم)(?:\s+(<@!?\d{15,22}>))?", normalize(prompt)) if explicit_p1 else None
+        repeat = re.fullmatch(r"(?:سو|سوي|طبق)\s+(?:له\s+)?نفس\s+(?:الشي|الشيء|العقوبة|الكتم)(?:\s+(<@!?\d{15,22}>))?", normalize(prompt)) if explicit_p1 and not is_question(prompt) else None
         if repeat:
             prior = self.action_context.get(key)
             replied = getattr(referenced, "author", None)
@@ -609,7 +631,17 @@ class P1Router:
             local_question = True
         if local_question and plan.status not in {"ready", "composite", "reminder", "entry", "preference"} and not is_followup:
             plan = LocalIntent("unmatched")
-        if plan.status == "unmatched" and not explicit_p1 and not local_question and not local_conversation:
+        # Do not let a question shaped like an action fall through to another
+        # shortcut handler when neural chat is disabled. Never execute this probe.
+        if addressed and is_question(prompt) and not direct_reply and not local_question and not reminder:
+            probe = normalize(prompt)
+            candidate = parse_taught_intent(probe, addressed=True, aliases=aliases)
+            if (candidate.command or entry_command(probe) or game_request(probe)
+                    or parse_preference(probe) or parse_reminder(probe)
+                    or parse_composite(probe, addressed=True)
+                    or re.fullmatch(r"(?:سو|سوي|طبق) (?:له )?نفس .+", probe)):
+                direct_reply = "فهمت إنك تسأل، وما غيّرت شيء. إذا تبي شرح الأمر، اكتب «كيف» واسم الأمر."
+        if plan.status == "unmatched" and not explicit_p1 and not local_question and not local_conversation and not direct_reply:
             return False
         utilities = self.bot.get_cog("Utilities")
         if utilities is None:
@@ -645,7 +677,11 @@ class P1Router:
                 return True
         if not natural_input.get("local_chat_context", False):
             self.chat_context.clear_guild(message.guild.id)
-        if addressed and normalize(prompt) in {"انس المحادثة", "امسح سياق المحادثة", "ابدا محادثة جديدة"}:
+        if direct_reply:
+            self.sessions.pop(key)
+            await self.reply(message, direct_reply)
+            return True
+        if addressed and not is_question(prompt) and normalize(prompt) in {"انس المحادثة", "امسح سياق المحادثة", "ابدا محادثة جديدة"}:
             self.chat_context.clear(key)
             self.sessions.pop(key)
             self.read_context.pop(key)
@@ -718,7 +754,7 @@ class P1Router:
                             plan = LocalIntent("entry")
                         elif interpreted.text or interpreted.query:
                             plan = LocalIntent("unmatched")
-                        semantic_text = interpreted.text
+                        semantic_text = checked_chat(interpreted.text)
                         semantic_query = interpreted.query
             except Exception:
                 log.warning("P1 semantic interpretation unavailable", exc_info=False)
@@ -814,7 +850,7 @@ class P1Router:
                 await self.reply(message, "تعذر التحقق من الطلب.")
                 return True
             # Preserve existing mandatory confirmations for dangerous AI actions.
-            if plan.confirm or plan.command in {"timeout", "lockdown"}:
+            if plan.confirm or plan.command in {"timeout", "untimeout", "lockdown"}:
                 if plan.command in _SANCTION_LABELS:
                     parts = plan.arguments.split(maxsplit=2 if plan.command == "ban" else 1)
                     reason = parts[-1] if len(parts) > (2 if plan.command == "ban" else 1) else ""
@@ -877,6 +913,7 @@ class P1Router:
                         if tone:
                             personal_config = {**config, "natural_commands": {**natural, "local_tone": tone}}
                     generated = await neural_answer(prompt, personal_config, history=history if contextual_chat else ()) if contextual_chat else await neural_answer(prompt, personal_config)
+                    generated = checked_chat(generated)
                     if generated:
                         generated_text = generated
                         answer = "رد لغوي محلي (تجريبي؛ لم يُنفّذ أي إجراء):\n" + generated
@@ -885,7 +922,7 @@ class P1Router:
             if actor is not None and not answer and explicit_p1 and prompt.strip() and (not semantic_attempted or natural.get("local_smart_fallback", False)):
                 # The isolated fallback independently checks a fixed public-question allowlist.
                 try:
-                    answer = await isolated_general_answer(self.bot, message.guild.id, prompt, config)
+                    answer = checked_chat(await isolated_general_answer(self.bot, message.guild.id, prompt, config))
                 except Exception:
                     log.debug("P1 fallback unavailable", exc_info=True)
             if answer:
@@ -932,6 +969,11 @@ async def local_preview(bot, guild, actor, channel, prompt):
     from prime_p1_services import entry_command, service_intent, game_request
     from prime_p1_preferences import parse_preference
     from prime_p1_reminders import parse_reminder
+    reply = conversation_reply(raw)
+    if reply:
+        return {"intent": "LOCAL_KNOWLEDGE", "clarification": reply,
+                "steps": [], "permission_decisions": [], "local_engine": True,
+                "context_preview": {"channel": channel.name, "target_candidates": 0}}
     entry = entry_command(raw)
     kind = service_intent(raw)
     preference = parse_preference(raw)
@@ -977,7 +1019,7 @@ async def local_preview(bot, guild, actor, channel, prompt):
     from types import SimpleNamespace
     original = SimpleNamespace(guild=guild, channel=channel, author=actor)
     result["steps"] = [{"name": "/" + plan.command, "arguments": {"input": plan.arguments,
-                        "confirmation": plan.confirm or plan.command in {"timeout", "lockdown"}}}]
+                        "confirmation": plan.confirm or plan.command in {"timeout", "untimeout", "lockdown"}}}]
     try:
         utilities, fresh, target = await P1Router(bot)._authorize(original, plan)
         # The native policy interceptor acknowledges interactions and may send

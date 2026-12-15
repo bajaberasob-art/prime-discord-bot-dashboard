@@ -2,7 +2,7 @@
 from __future__ import annotations
 import discord
 import database
-from prime_p1_local import normalize
+from prime_p1_local import is_question, normalize
 
 _QUERIES = {
     "مستواي": "level", "لفلي": "level", "كم لفلي": "level", "كم مستواي": "level",
@@ -64,7 +64,7 @@ def contextual_query(prompt, previous):
 
 def game_request(prompt):
     import re
-    if not isinstance(prompt, str) or len(prompt) > 100 or "\n" in prompt or prompt.rstrip().endswith(("?", "؟")):
+    if not isinstance(prompt, str) or len(prompt) > 100 or "\n" in prompt or is_question(prompt):
         return None
     match = re.fullmatch(r"(?:شغل|ابدأ|ابدا|العب)\s+لعبة\s+(.{1,64})", normalize(prompt))
     return match[1] if match else None
@@ -93,7 +93,7 @@ def service_intent(prompt):
 
 
 def entry_command(prompt):
-    return _ENTRY.get(normalize(prompt))
+    return None if is_question(prompt) else _ENTRY.get(normalize(prompt))
 
 
 async def service_answer(guild, actor, kind, visible_channel):

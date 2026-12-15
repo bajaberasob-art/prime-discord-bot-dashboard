@@ -7,7 +7,8 @@ from dataclasses import dataclass, replace
 import json
 import re
 
-from prime_p1_local import LocalIntent, normalize, parse_local_intent
+from prime_p1_dialogue import checked_chat, conversation_reply
+from prime_p1_local import is_question, LocalIntent, normalize, parse_local_intent
 
 # Finite capabilities, unlimited natural-language phrasings. No dynamic command
 # names, tool arguments, SQL, Python, shell commands or arbitrary callbacks.
@@ -28,7 +29,7 @@ def system_for(available=None):
         'Read server info: {"kind":"read","name":"my_level"}. Reads: ' + ",".join(_READ) + ". "
         'Open menu: {"kind":"entry","name":"arcade"}. Menus: ' + ",".join(entries) + ". "
         'Specific game: {"kind":"game","name":"literal game name from request"}. '
-        'General chat: {"kind":"chat","text":"short Arabic reply"}. '
+        'Math, jokes, greetings and general chat are never actions. Be respectful, never scold or claim repetition. General chat: {"kind":"chat","text":"short Arabic reply"}. '
         'Two channel steps: {"kind":"batch","steps":[{"name":"lock","value":null},{"name":"clear","value":20}]}. '
         "Only lock then clear/slowmode or clear/slowmode then unlock. "
         'Ambiguous/negated/hypothetical/quoted/other multiple actions: {"kind":"clarify"}. '
@@ -57,13 +58,13 @@ def _unique_keys(pairs):
     return result
 
 
-def _clarify(question="لم أتأكد من قصدك؛ حدد طلباً واحداً والهدف والمدة أو العدد عند الحاجة."):
+def _clarify(question="وش تقصد بالضبط؟"):
     return Interpretation(plan=LocalIntent("clarify", question=question))
 
 
 def _action_allowed(prompt):
     value = normalize(prompt)
-    if (not value or len(prompt) > 500 or "\n" in prompt or "\r" in prompt
+    if (not value or is_question(prompt) or len(prompt) > 500 or "\n" in prompt or "\r" in prompt
             or any(mark in prompt for mark in ('?', '؟', '"', "'", '«', '»', chr(96)))):
         return False
     if re.search(r"(?:^|\s)(?:لا|لات|مو|مش|ليس|بدون|كيف|هل|ليش|لماذا|لو|اذا|مثلا|ثم|وبعدها|وبعدين|not|don't|never|if|how)(?:\s|$)", value):
@@ -73,6 +74,41 @@ def _action_allowed(prompt):
     if re.search(r"<#\d+>|@everyone|@here", value):
         return False
     return True
+
+
+def _evidence(prompt, name, reply_id):
+    """Independently bind the requested verb and its direction to the proposal."""
+    plan = parse_local_intent(prompt, addressed=True, reply_id=reply_id)
+    if plan.command and plan.status in {"ready", "blocked"}:
+        if plan.command == "lockdown":
+            return name == ("lock" if plan.arguments == "true" else "unlock")
+        return name == plan.command
+
+    # Additional dialect forms not covered by the exact command grammar.
+    # A mention or a quantity alone is never an instruction.
+    from prime_p1_local import _NUMBER
+    text = normalize(prompt)
+    person = r"(?: <@!?\d{15,22}>)?"
+    room = r"(?:الروم|الشات|القناة|القناه|المحادثة)"
+    span = (rf"(?:{_NUMBER}\s*(?:دقيقة|دقيقه|دقايق|دقائق|د|m|min|ساعة|ساعه|ساعات|h|يوم|ايام|d)"
+            r"|(?:ربع|نص|نصف) ساع[ةه]|دقيقتين|ساعتين|دقيقة)")
+    forms = {
+        "timeout": rf"(?:ريحنا من|ريح|ريحه|هجد|اكتم|سكت|عطه تايم){person}(?: (?:لمدة )?{span})?",
+        "untimeout": rf"(?:خله يرجع يتكلم|رجع له الكلام|شيل الكتم عن|ارفع الكتم عن){person}",
+        "lock": rf"(?:خل|خلي) {room} للقراء[ةه](?: بس| فقط)?",
+        "unlock": rf"(?:رجع|افتح) الكلام (?:للروم|للشات|في {room})",
+        "clear": rf"(?:شيل|امسح|احذف|نظف)(?: اخر)?(?: {_NUMBER})?(?: من الكلام| من الشات| رسال[ةه]| رسا[ئي]ل)?",
+        "slowmode": rf"(?:خل|خلي) كل واحد ينتظر {_NUMBER}\s*(?:ثانية|ثواني|دقيقة|دقائق|دقايق)",
+        "give_role": r"(?:خل|خلي) <@!?\d{15,22}> معه <@&\d{15,22}>",
+    }
+    return name in forms and re.fullmatch(forms[name], text) is not None
+
+
+def _menu_requested(prompt, phrase):
+    from prime_p1_services import entry_command
+    text = re.sub(r"^(?:ودي|ابي|ابغي|ممكن|لو سمحت|من فضلك) ", "", normalize(prompt))
+    target = entry_command(phrase)
+    return bool(target and entry_command(text) == target)
 
 
 def numeric_evidence(prompt, name):
@@ -118,13 +154,16 @@ def decode(raw, prompt, *, reply_id=None):
         return None
     if not isinstance(item, dict):
         return None
+    direct = conversation_reply(prompt)
+    if direct:
+        return Interpretation(text=direct)
     kind = item.get("kind")
     if kind == "clarify" and set(item) == {"kind"}:
         return _clarify()
     if kind == "chat" and set(item) == {"kind", "text"}:
         text = item["text"]
         if isinstance(text, str) and text.strip():
-            return Interpretation(text=text.strip()[:900])
+            return Interpretation(text=checked_chat(text))
         return None
     if kind == "batch" and set(item) == {"kind", "steps"}:
         steps = item["steps"]
@@ -154,25 +193,27 @@ def decode(raw, prompt, *, reply_id=None):
     if kind == "game" and set(item) == {"kind", "name"}:
         literal = normalize(name)
         if (not _action_allowed(prompt) or not 1 <= len(literal) <= 64
+                or not re.fullmatch(r"(?:(?:ودي|ابي|ابغي|ممكن) )?(?:العب|شغل|ابدا|نلعب)(?: لعبة)? "
+                                    + re.escape(literal) + r"(?: مع الشباب)?", normalize(prompt))
                 or re.search(r"<[@#]", prompt)
                 or not re.search(r"(?<!\w)" + re.escape(literal) + r"(?!\w)", normalize(prompt))):
             return _clarify("حدد اسم اللعبة التي تريد تشغيلها بوضوح.")
         return Interpretation(game_name=literal)
     entries = entry_catalog()
     if kind == "entry" and set(item) == {"kind", "name"} and name in entries:
-        if not _action_allowed(prompt) or re.search(r"<[@#]", prompt):
+        if not _action_allowed(prompt) or not _menu_requested(prompt, entries[name]) or re.search(r"<[@#]", prompt):
             return _clarify("حدد الخدمة التي تريد فتحها دون أهداف إضافية.")
         from prime_p1_services import entry_command
         return Interpretation(entry=entry_command(entries[name]))
     if kind != "action" or set(item) != {"kind", "name", "value"} or name not in _ACTIONS:
         return None
-    if not _action_allowed(prompt):
-        return _clarify("لا أستطيع اعتبار السؤال أو النفي أو الطلب المركب أمراً للتنفيذ.")
     value = item["value"]
     if value is not None and (type(value) is not int or not 0 <= value <= 40320):
         return None
+    if not _action_allowed(prompt) or not _evidence(prompt, name, reply_id):
+        return _clarify("ممكن توضّح قصدك أكثر؟")
     if name in {"clear", "timeout", "slowmode"} and value is not None and value not in numeric_evidence(prompt, name):
-        return _clarify("لم أتأكد من العدد أو المدة في رسالتك؛ اكتبها بالأرقام بوضوح.")
+        return _clarify("حدّد مقدارًا واحدًا واضحًا لهذا الإجراء.")
     members = set(re.findall(r"<@!?(\d{15,22})>", normalize(prompt)))
     roles = set(re.findall(r"<@&(\d{15,22})>", normalize(prompt)))
     # Bare IDs are not guessed as members by the model-assisted path.

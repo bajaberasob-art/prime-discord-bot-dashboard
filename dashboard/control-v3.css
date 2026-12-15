@@ -514,7 +514,7 @@ body .dock.pc3-save-dock:not(.show):not(.prime-saved) {
 @media(min-width:721px){
  .pc3-shell:not(.pc3-focus) .workspace-nav {max-height:calc(100dvh - 112px);}
  .pc3-shell.pc31-rail:not(.pc3-focus) .workspace-layout {grid-template-columns:68px minmax(0,1fr);}
- .pc3-shell.pc31-rail .workspace-nav {padding:7px;}
+ #app.pc3-shell.pc31-rail .workspace-nav {padding:7px;width:68px!important;min-width:0!important;max-width:68px!important;box-sizing:border-box;}
  .pc3-shell.pc31-rail .workspace-nav :is(.pc31-brand-copy,.pc31-nav-brand > .nav-icon,.pc31-tool-label,.pc31-group-label,.pc31-group-count,.pc3-chevron,.pc3-nav-group-items,.pc3-favorites,.pc31-recent,.workspace-nav-foot) {display:none;}
  .pc3-shell.pc31-rail .workspace-nav .pc31-nav-brand {justify-content:center;}
  .pc3-shell.pc31-rail .workspace-nav .pc31-nav-tools {flex-direction:column;}

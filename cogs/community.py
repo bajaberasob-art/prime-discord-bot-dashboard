@@ -1,7 +1,6 @@
 import asyncio
 import datetime
 import html
-import io
 import json
 import logging
 import re
@@ -53,7 +52,10 @@ from database import (
     save_ticket_panel,
     save_ticket_rating,
     save_ticket_log,
-    save_ticket_transcript,
+    claim_ticket_closure,
+    update_ticket_closure,
+    due_ticket_closures,
+    queue_archived_ticket,
     complete_reminder,
     create_reminder,
     get_due_reminders,
@@ -360,8 +362,12 @@ class TicketCloseConfirmView(discord.ui.View):
     def __init__(self, owner_id: int):
         super().__init__(timeout=60)
         self.owner_id = int(owner_id)
+        self.used = False
 
     async def interaction_check(self, itx: discord.Interaction) -> bool:
+        if self.used:
+            await itx.response.send_message("تم التعامل مع التأكيد مسبقًا.", ephemeral=True)
+            return False
         if int(itx.user.id) != self.owner_id:
             await itx.response.send_message("التأكيد لمن بدأ الإغلاق فقط.", ephemeral=True)
             return False
@@ -377,10 +383,11 @@ class TicketCloseConfirmView(discord.ui.View):
         cog = itx.client.get_cog("Community")
         if cog is None:
             return await itx.response.send_message("نظام التذاكر غير متاح حالياً.", ephemeral=True)
+        self.used = True
         await cog.close_ticket_from_interaction(
             itx,
             "أُغلقت بواسطة فريق الدعم",
-            delay_seconds=5,
+            delay_seconds=5, archived_ok=True,
         )
 
     @discord.ui.button(
@@ -390,6 +397,7 @@ class TicketCloseConfirmView(discord.ui.View):
         custom_id="tkt_close_cancel",
     )
     async def cancel(self, itx: discord.Interaction, btn: discord.ui.Button):
+        self.used = True
         for child in self.children:
             child.disabled = True
         await itx.response.edit_message(content="تم إلغاء الإغلاق.", view=self)
@@ -573,7 +581,7 @@ class StreamlinedTicketControlsView(discord.ui.View):
         cog = await self._ticket(itx)
         if cog:
             await itx.response.send_message(
-                "⚠️ سيتم إغلاق التذكرة وأرشفتها خلال 5 ثوانٍ...\nيمكنك الإلغاء الآن.",
+                "بعد التأكيد بـ5 ثوانٍ سيُحفظ السجل ويُرسل التقييم لصاحب التذكرة بالخاص ثم تُحذف القناة. ينطبق الحذف أيضًا على التذكرة المؤرشفة.",
                 view=TicketCloseConfirmView(itx.user.id),
                 ephemeral=True,
             )
@@ -607,6 +615,8 @@ class TicketRatingModal(discord.ui.Modal, title="تقييم مستوى الخد�
         self.source_message = source_message
 
     async def on_submit(self, itx: discord.Interaction):
+        if itx.user.id != self.user_id:
+            return await itx.response.send_message("التقييم لصاحب التذكرة فقط.", ephemeral=True)
         await itx.response.defer()
         rating = await save_ticket_rating(
             self.ticket_id,
@@ -616,7 +626,7 @@ class TicketRatingModal(discord.ui.Modal, title="تقييم مستوى الخد�
             str(self.feedback),
         )
         if not rating:
-            return await itx.followup.send("تعذر التقييم. تأكد من إغلاق التذكرة.", ephemeral=True)
+            return await itx.followup.send("سبق تقييم التذكرة أو لم تُغلق بعد.", ephemeral=True)
         if self.source_message is not None:
             try:
                 await self.source_message.edit(view=None)
@@ -659,6 +669,8 @@ class PersistentDMRatingView(discord.ui.View):
                 ticket = await get_ticket(guild_id, ticket_id)
                 if not ticket or int(ticket["user_id"]) != int(itx.user.id):
                     return await itx.response.send_message("التقييم لصاحب التذكرة فقط.", ephemeral=True)
+                if ticket.get("rating"):
+                    return await itx.response.send_message("سبق تقييم هذه التذكرة.", ephemeral=True)
                 await itx.response.send_modal(
                     TicketRatingModal(ticket_id, guild_id, itx.user.id, value, itx.message)
                 )
@@ -1141,6 +1153,11 @@ class Community(commands.Cog):
             return
         for guild in tuple(getattr(self.bot, "guilds", ())):
             try:
+                for job in await due_ticket_closures(guild.id):
+                    try:
+                        await self._finish_ticket_close(guild.id, job["id"], job["channel_id"])
+                    except Exception:
+                        logger.exception("Ticket deletion retry failed for %s", job["id"])
                 config = await get_ticket_config(guild.id) or {}
                 idle_minutes = int(config.get("auto_close_minutes") or 0)
                 if idle_minutes <= 0:
@@ -1162,7 +1179,6 @@ class Community(commands.Cog):
                     )
                     continue
                 try:
-                    text, content_html = await self._build_transcript(channel, ticket)
                     reason = (
                         f"أُغلقت تلقائياً بعد {idle_minutes} دقيقة من انتظار رد صاحب التذكرة."
                     )
@@ -1175,25 +1191,11 @@ class Community(commands.Cog):
                         int(bot_user_id),
                         idle_minutes,
                         reason,
+                        transcript=await self._ticket_snapshot(channel, ticket, reason),
                     )
                     if not closed:
                         continue
 
-                    text += f"\n\nClose reason: {reason}"
-                    content_html = content_html.replace(
-                        "</body></html>",
-                        f"<hr><p><strong>سبب الإغلاق:</strong> {html.escape(reason)}</p></body></html>",
-                    )
-                    try:
-                        await save_ticket_transcript(
-                            closed["id"], closed["guild_id"], closed["channel_id"],
-                            text, content_html,
-                        )
-                    except Exception:
-                        logger.exception(
-                            "[TICKET_AUTO_CLOSE] Could not persist transcript for ticket %s",
-                            closed["id"],
-                        )
                     try:
                         await save_ticket_log(
                             closed["id"],
@@ -1207,19 +1209,7 @@ class Community(commands.Cog):
                             "[TICKET_AUTO_CLOSE] Could not write audit log for ticket %s",
                             closed["id"],
                         )
-                    try:
-                        await channel.edit(
-                            name=f"archived-ticket-{closed['id']}"[:100],
-                            topic="Archived ticket • automatically closed after member inactivity",
-                        )
-                    except (discord.Forbidden, discord.HTTPException):
-                        logger.warning(
-                            "[TICKET_AUTO_CLOSE] Could not archive channel %s",
-                            channel.id,
-                        )
-                    self._schedule_ticket_channel_deletion(channel, closed["id"])
-
-                    await self._post_closed_ticket_receipt(channel, closed, text, content_html)
+                    await self._finish_ticket_close(guild.id, closed["id"], channel.id, channel)
                     logger.info(
                         "[TICKET_AUTO_CLOSE] Closed ticket %s in guild %s after %s idle minutes",
                         closed["id"], guild.id, idle_minutes,
@@ -1443,7 +1433,7 @@ class Community(commands.Cog):
         config = await get_ticket_config(guild_id) or {}
         channel_id = config.get("evaluation_channel_id")
         channel = self.bot.get_channel(int(channel_id)) if channel_id else None
-        if channel is None or ticket is None:
+        if channel is None or ticket is None or channel.guild.id != int(guild_id) or channel.id == ticket["channel_id"]:
             return
         guild = self.bot.get_guild(int(guild_id))
         user = guild.get_member(int(ticket["user_id"])) if guild else None
@@ -1713,77 +1703,98 @@ class Community(commands.Cog):
                 logger.warning("Could not reopen ticket channel %s", ticket["channel_id"])
         return ticket
 
-    async def _post_closed_ticket_receipt(self, channel, ticket, text, content_html):
-        # Ticket transcripts must never be redirected into public channels.
-        try:
-            embed = discord.Embed(title="⭐ قيّم مستوى خدمة التذاكر",
-                                  description="اختر عدد النجوم ثم اكتب ملاحظاتك عن الخدمة.",
-                                  color=0xF59E0B)
-            embed.set_footer(text=f"ticket:{ticket['id']}:{ticket['guild_id']}")
-            await channel.send(
-                f"📁 أُغلقت التذكرة #{ticket['id']} وحُفظ سجلها.",
-                embed=embed,
-                files=[
-                    discord.File(io.BytesIO(content_html.encode("utf-8")), filename=f"ticket-{ticket['id']}.html"),
-                    discord.File(io.BytesIO(text.encode("utf-8")), filename=f"ticket-{ticket['id']}.txt"),
-                ],
-                view=PersistentDMRatingView(ticket["id"], ticket["guild_id"], ticket["user_id"]),
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-            return True
-        except (discord.Forbidden, discord.HTTPException):
-            logger.exception("Closed ticket receipt could not be posted")
-            return False
+    async def _ticket_snapshot(self, channel, ticket, reason):
+        if channel.id != ticket["channel_id"] or channel.guild.id != ticket["guild_id"]:
+            raise ValueError("Ticket channel mismatch")
+        permissions = channel.permissions_for(channel.guild.me)
+        if not permissions.view_channel or not permissions.read_message_history:
+            raise PermissionError("Missing ticket history permissions")
+        text, page = await self._build_transcript(channel, ticket)
+        return text + f"\n\nClose reason: {reason}", page.replace(
+            "</body></html>",
+            f"<hr><p><strong>سبب الإغلاق:</strong> {html.escape(reason)}</p></body></html>",
+        )
 
-    async def _delete_ticket_channel_after_delay(self, channel, ticket_id: int):
-        # Leave time for the owner to download the transcript and rate in-server.
-        await asyncio.sleep(86400)
-        ticket = await get_ticket(channel.guild.id, ticket_id)
-        if not ticket or ticket.get("status") != "closed":
+    async def _send_ticket_rating(self, ticket):
+        guild_id, key, uid = ticket["guild_id"], ticket["id"], ticket["user_id"]
+        guild = self.bot.get_guild(guild_id)
+        recipient = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
+        if recipient.id != uid or recipient.bot:
+            raise ValueError("Invalid ticket recipient")
+        embed = discord.Embed(
+            title=f"⭐ كيف كانت تجربتك مع الدعم؟",
+            description=f"أُغلقت تذكرتك **#{key}**. اختر من نجمة إلى خمس نجوم، وبإمكانك إضافة ملاحظة لفريق الدعم.",
+            color=0xF59E0B,
+        )
+        if guild:
+            embed.set_author(name=guild.name, icon_url=guild.icon.url if guild.icon else None)
+        embed.set_footer(text=f"ticket:{key}:{guild_id}")
+        await recipient.send(
+            embed=embed, view=PersistentDMRatingView(key, guild_id, uid),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+
+    async def _finish_ticket_close(self, guild_id, key, channel_id, channel=None, itx=None):
+        state = await claim_ticket_closure(guild_id, key, channel_id)
+        if not state:
             return
+        ticket = await get_ticket(guild_id, key)
+        if not ticket or ticket["status"] != "closed" or ticket["channel_id"] != channel_id:
+            return
+        if state == "pending":
+            # Mark the attempt before external I/O so recovery cannot spam the owner.
+            await update_ticket_closure(key, dm_state="sending")
+            try:
+                await asyncio.wait_for(self._send_ticket_rating(ticket), timeout=8)
+                state = "sent"
+            except Exception:
+                state = "failed"
+                logger.warning("Could not DM rating for ticket %s", key, exc_info=True)
+            await update_ticket_closure(key, dm_state=state)
+            try:
+                await save_ticket_log(key, guild_id, "rating_dm_" + state, target_user_id=ticket["user_id"])
+            except Exception:
+                logger.exception("Could not log rating delivery for ticket %s", key)
+        if itx:
+            info = {"sent": "أُرسل التقييم لصاحب التذكرة بالخاص.", "rated": "سبق تقييم التذكرة."}
+            try:
+                await itx.followup.send(
+                    "حُفظ السجل. " + info.get(state, "تعذر إرسال التقييم بالخاص.") + " جارٍ حذف القناة.",
+                    ephemeral=True,
+                )
+            except discord.HTTPException:
+                pass
         try:
-            await channel.delete(reason=f"Ticket #{ticket_id} closed; delayed cleanup")
+            channel = channel or self.bot.get_channel(channel_id) or await self.bot.fetch_channel(channel_id)
+            if (not isinstance(channel, discord.TextChannel) or channel.id != channel_id
+                    or channel.guild.id != guild_id):
+                logger.error("Refusing mismatched channel for ticket %s", key)
+                return
+            await channel.delete(reason=f"Ticket #{key} closed and transcript saved")
         except discord.NotFound:
+            pass
+        except discord.HTTPException:
+            logger.warning("Deletion pending for ticket %s in %s", key, guild_id, exc_info=True)
+            if itx:
+                await itx.followup.send(
+                    "تعذر حذف القناة. تحقق من صلاحية إدارة القنوات. سيعيد البوت المحاولة تلقائيًا.",
+                    ephemeral=True,
+                )
             return
-        except (discord.Forbidden, discord.HTTPException):
-            logger.warning("Could not delete closed ticket channel %s", getattr(channel, "id", "?"))
-
-    def _schedule_ticket_channel_deletion(self, channel, ticket_id: int):
-        asyncio.create_task(self._delete_ticket_channel_after_delay(channel, ticket_id))
+        await update_ticket_closure(key, deleted=True)
 
     async def force_close_ticket(
-        self,
-        guild_id: int,
-        ticket_id: int,
-        staff_id: int,
+        self, guild_id: int, ticket_id: int, staff_id: int,
         reason: str = "أُغلقت من لوحة الإدارة",
     ) -> dict | None:
-        active = await get_active_tickets(guild_id)
-        ticket = next((item for item in active if item["id"] == int(ticket_id)), None)
-        if not ticket:
+        ticket = await get_ticket(guild_id, ticket_id)
+        if not ticket or ticket["status"] == "closed":
             return None
-        channel = self.bot.get_channel(ticket["channel_id"])
-        if channel is not None:
-            text, content_html = await self._build_transcript(channel, ticket)
-            text += f"\n\nClose reason: {reason}"
-            content_html = content_html.replace(
-                "</body></html>",
-                f"<hr><p><strong>سبب الإغلاق:</strong> {html.escape(reason)}</p></body></html>",
-            )
-            await save_ticket_transcript(
-                ticket["id"], ticket["guild_id"], ticket["channel_id"], text, content_html
-            )
-            try:
-                await channel.edit(
-                    name=f"archived-ticket-{ticket['id']}"[:100],
-                    topic=f"Archived ticket • closed by dashboard",
-                )
-            except (discord.Forbidden, discord.HTTPException):
-                logger.warning("Could not archive ticket channel %s", ticket["channel_id"])
-        closed = await close_ticket(guild_id, ticket_id, staff_id, reason)
-        if closed and channel is not None:
-            await self._post_closed_ticket_receipt(channel, closed, text, content_html)
-            self._schedule_ticket_channel_deletion(channel, closed["id"])
+        channel = self.bot.get_channel(ticket["channel_id"]) or await self.bot.fetch_channel(ticket["channel_id"])
+        snapshot = await self._ticket_snapshot(channel, ticket, reason)
+        closed = await close_ticket(guild_id, ticket_id, staff_id, reason, transcript=snapshot)
+        if closed:
+            await self._finish_ticket_close(guild_id, ticket_id, channel.id, channel)
         return closed
 
     @staticmethod
@@ -2366,104 +2377,41 @@ class Community(commands.Cog):
         await itx.response.send_modal(CloseTicketModal())
 
     async def delete_ticket_from_interaction(self, itx: discord.Interaction):
-        ticket = await get_ticket_by_channel(itx.channel.id)
-        if not ticket:
-            return await itx.response.send_message(
-                "هذه القناة ليست تذكرة.", ephemeral=True
-            )
-        if not await self._ticket_action_allowed(itx.user, ticket, "close"):
-            return await self._ticket_denied(itx)
-        await itx.response.defer(ephemeral=True)
-        existing_transcript = await get_ticket_transcript(
-            ticket["guild_id"],
-            ticket["id"],
-        )
-        if not existing_transcript:
-            text, content_html = await self._build_transcript(itx.channel, ticket)
-            text += "\n\nClose reason: Deleted by staff"
-            content_html = content_html.replace(
-                "</body></html>",
-                "<hr><p><strong>سبب الإغلاق:</strong> حذف بواسطة فريق الدعم</p></body></html>",
-            )
-            await save_ticket_transcript(
-                ticket["id"],
-                ticket["guild_id"],
-                ticket["channel_id"],
-                text,
-                content_html,
-            )
-        if ticket["status"] != "closed":
-            await close_ticket(
-                ticket["guild_id"],
-                ticket["id"],
-                itx.user.id,
-                "Deleted by staff after transcript capture",
-            )
-        try:
-            await itx.channel.delete(reason=f"Ticket #{ticket['id']} deleted by staff")
-        except (discord.Forbidden, discord.HTTPException):
-            return await itx.followup.send(
-                "تعذر حذف قناة التذكرة. تحقق من صلاحيات البوت.",
-                ephemeral=True,
-            )
+        await self.close_ticket_from_interaction(itx, "حذف بواسطة فريق الدعم", archived_ok=True)
 
     async def close_ticket_from_interaction(
-        self,
-        itx: discord.Interaction,
-        reason: str,
-        delay_seconds: int = 0,
+        self, itx: discord.Interaction, reason: str, delay_seconds: int = 0, *, archived_ok=False,
     ):
         ticket = await get_ticket_by_channel(itx.channel.id)
-        if not ticket or ticket["status"] == "closed":
-            return await itx.response.send_message("هذه التذكرة مغلقة.", ephemeral=True)
+        if not ticket or ticket["guild_id"] != itx.guild.id:
+            return await itx.response.send_message("هذه القناة ليست تذكرة.", ephemeral=True)
         if not await self._ticket_action_allowed(itx.user, ticket, "close"):
             return await self._ticket_denied(itx)
         await itx.response.defer(ephemeral=True)
         if delay_seconds:
             await asyncio.sleep(max(0, min(int(delay_seconds), 30)))
-        text, content_html = await self._build_transcript(itx.channel, ticket)
-        text += f"\n\nClose reason: {reason}"
-        content_html = content_html.replace(
-            "</body></html>",
-            f"<hr><p><strong>سبب الإغلاق:</strong> {html.escape(reason)}</p></body></html>",
-        )
-        await save_ticket_transcript(
-            ticket["id"], ticket["guild_id"], ticket["channel_id"], text, content_html
-        )
-        ticket = await close_ticket(ticket["guild_id"], ticket["id"], itx.user.id, reason)
-        await save_ticket_log(
-            ticket["id"],
-            ticket["guild_id"],
-            "closed",
-            staff_id=itx.user.id,
-            metadata={"reason": reason},
-        )
-        await send_ticket_action_embed(
-            itx.channel,
-            "🔒 تم إغلاق التذكرة",
-            f"تم إغلاق التذكرة **#{ticket['id']}** وأرشفتها.",
-            0xEF4444,
-            itx.user,
-            extra_field=("السبب", reason),
-        )
-        self._schedule_ticket_channel_deletion(itx.channel, ticket["id"])
-        await itx.channel.edit(
-            name=f"archived-ticket-{ticket['id']}"[:100],
-            topic=f"Archived ticket • closed by {itx.user.display_name}",
-        )
-        for target in [itx.guild.get_member(ticket["user_id"]), itx.user]:
-            if target:
-                overwrite = itx.channel.overwrites_for(target)
-                overwrite.send_messages = False
-                await itx.channel.set_permissions(target, overwrite=overwrite)
-        self.bot.add_view(
-            TicketRatingView(ticket["id"], ticket["user_id"], ticket["guild_id"])
-        )
-        delivered = await self._post_closed_ticket_receipt(itx.channel, ticket, text, content_html)
-        await itx.followup.send(
-            "✅ أُغلقت التذكرة وحُفظ سجلها." + (" أُضيف التقييم داخل التذكرة." if delivered else " تعذر نشر التقييم في القناة."),
-            ephemeral=True,
-        )
+        try:
+            snapshot = await self._ticket_snapshot(itx.channel, ticket, reason)
+        except (PermissionError, discord.HTTPException, AttributeError):
+            return await itx.followup.send(
+                "تعذر حفظ السجل، فبقيت القناة. تحقق من صلاحية عرض القناة وقراءة سجل الرسائل.",
+                ephemeral=True,
+            )
+        if ticket["status"] == "closed":
+            if not archived_ok:
+                return await itx.followup.send("التذكرة مغلقة بالفعل.", ephemeral=True)
+            closed = await queue_archived_ticket(itx.guild.id, ticket["id"], itx.channel.id, snapshot)
+        else:
+            closed = await close_ticket(itx.guild.id, ticket["id"], itx.user.id, reason, transcript=snapshot)
+        if not closed:
+            return await itx.followup.send("عولج الطلب مسبقًا أو تغيّرت حالة التذكرة.", ephemeral=True)
+        try:
+            await save_ticket_log(ticket["id"], itx.guild.id, "closed", staff_id=itx.user.id,
+                                  metadata={"reason": reason})
+        except Exception:
+            logger.exception("Could not log closure of ticket %s", ticket["id"])
+        await self._finish_ticket_close(itx.guild.id, ticket["id"], itx.channel.id, itx.channel, itx)
+
         analytics = self.bot.get_cog("Analytics")
         if analytics:
             await analytics.log_ticket_event(
@@ -2508,6 +2456,7 @@ class Community(commands.Cog):
                 )
         except (AttributeError, discord.HTTPException):
             logger.warning("Could not read transcript history for ticket %s", ticket["id"])
+            raise
         html_lines.append("</body></html>")
         return "\n".join(lines), "\n".join(html_lines)
 

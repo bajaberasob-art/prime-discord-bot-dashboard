@@ -32,6 +32,10 @@ def persona_greeting(config):
     name = config.get("local_name", "P1")
     tone = config.get("local_tone", "friendly")
     return {
+        "saudi": f"يا هلا، معك {name}. وش ودّك نسوي؟",
+        "hadrami": f"حيّاك، معك {name}. إيش تبغى اليوم؟",
+        "witty": f"معك {name}، وش التحدّي اليوم؟",
+        "director": f"أهلاً، أنا {name}. ما المهمة التي نبدأ بها؟",
         "formal": f"مرحباً، أنا {name}. كيف يمكنني مساعدتك؟",
         "gaming": f"هلا! معك {name}، جاهز للمساعدة.",
         "friendly": f"هلا، معك {name}. وش تحتاج؟",

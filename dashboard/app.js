@@ -859,6 +859,7 @@
   }
   const viewLabels = {
     overview: { label: "نظرة عامة", icon: "⌂", hint: "مركز القيادة" },
+    studio: { label: "استوديو برايم", icon: "✧", hint: "PRIME Studio" },
     controlCenter: { label: "مركز الإدارة", icon: "▦", hint: "PRIME Control Center" },
     reputation: { label: "سمعة الأعضاء", icon: "✧", hint: "Member Reputation" },
     tickets: { label: "التذاكر", icon: "▣", hint: "Help Desk" },
@@ -888,7 +889,7 @@
   // PRIME CONTROL 3.0: stable routes organized by task, not implementation.
   const workspaceGroups = [
     { id: "home", label: "الرئيسية", views: ["overview"] },
-    { id: "management", label: "الإدارة والحماية", views: ["controlCenter", "moderation", "security", "reputation"] },
+    { id: "management", label: "الإدارة والحماية", views: ["controlCenter", "studio", "moderation", "security", "reputation"] },
     { id: "automation", label: "الأوامر والتفاعل", views: ["commands", "interactiveInfo", "broadcast", "announcements"] },
     { id: "community", label: "الخدمات والمجتمع", views: ["tickets", "applications", "onboarding", "tempVoice", "community"] },
     { id: "play", label: "الترفيه والاقتصاد", views: ["gaming", "clan", "economy", "subscriptions"] },
@@ -3995,7 +3996,7 @@
       staffId = prompt("أدخل Discord ID للموظف الجديد:", ticket.claimed_by || "");
       if (!staffId) return;
     }
-    if (action === "close" && !confirm(`إغلاق التذكرة #${ticket.id} وأرشفتها؟`)) return null;
+    if (action === "close" && !confirm(`إغلاق التذكرة #${ticket.id} وحفظ سجلها ثم حذف قناتها؟ سيُرسل طلب التقييم لصاحبها بالخاص.`)) return null;
     try {
       const r = await writeApi(`api/guild/${state.guild.id}/tickets/action`, {
           ticket_id: ticket.id,
@@ -4103,7 +4104,12 @@
           text: "فتح القناة ↗",
         }),
       );
-      if (current.status === "closed") {
+      if (current.channel_deleted != null) {
+        const delivery = { sent: "أُرسل طلب التقييم بالخاص", failed: "تعذر إرسال التقييم بالخاص", rated: "سبق تقييم التذكرة", pending: "التقييم بانتظار الإرسال", sending: "لم يتأكد تسليم التقييم" };
+        actions.replaceChildren(el("span", { text: current.channel_deleted ? "حُذفت القناة وحُفظ السجل" : "الحذف معلّق، تحقق من صلاحية إدارة القنوات" }),
+          el("span", { text: current.rating ? "تم التقييم" : delivery[current.rating_delivery] || "" }),
+          el("button", { class: "btn primary", type: "button", text: "عرض السجل", onClick: () => openTicketTranscript(current) }));
+      } else if (current.status === "closed") {
         actions.append(el("button", {
           class: "btn primary",
           type: "button",
@@ -4114,7 +4120,7 @@
         actions.append(el("button", {
           class: "btn danger",
           type: "button",
-          text: "إغلاق وأرشفة",
+          text: "إغلاق وحذف القناة",
           onClick: async () => { await ticketAction(current, "close"); closeDrawer(); },
         }));
       }
@@ -5096,7 +5102,7 @@
       ];
       if (archived) {
         actions.push(el("button", { class: "ticket-inline-action", type: "button", text: "السجل", onClick: () => openTicketTranscript(ticket) }));
-        if (status === "closed") {
+        if (status === "closed" && ticket.channel_deleted == null) {
           actions.push(el("button", { class: "ticket-inline-action", type: "button", text: "إعادة فتح", onClick: () => ticketAction(ticket, "reopen") }));
         }
       } else {
@@ -12076,6 +12082,12 @@
     document.body.classList.toggle("leveling-route", view === "leveling");
     if (viewLabels[view]) main.append(workspaceToolbar(view));
     if (view === "overview") main.append(enhancedOverviewView());
+    else if (view === "studio") {
+      const host = el("section", { class: "prime-os", dir: "rtl" });
+      main.append(host);
+      if (state.guild && window.PrimeStudio) window.PrimeStudio(host, { guildId: String(state.guild.id), api, writeApi, readJson, toast, navigate: navigateView, views: viewLabels });
+      else host.textContent = "اختر سيرفرًا ثم أعد تحميل الاستوديو.";
+    }
     else if (view === "controlCenter") {
       const host = el("section", { id: "view-control-center" });
       main.append(host);

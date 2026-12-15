@@ -2008,6 +2008,7 @@ async def init_db() -> None:
                 "CREATE INDEX IF NOT EXISTS idx_economy_audit_guild "
                 "ON economy_audit_logs(guild_id, created_at DESC);"
             )
+            await db.execute("CREATE INDEX IF NOT EXISTS economy_member_action ON economy_audit_logs(guild_id,user_id,action,id DESC)")
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS economy_transactions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2732,6 +2733,16 @@ async def init_db() -> None:
                 "ON ticket_notes(guild_id, ticket_id, created_at DESC);"
             )
             await db.execute("""
+                CREATE TABLE IF NOT EXISTS ticket_close_jobs (
+                    ticket_id INTEGER PRIMARY KEY,
+                    transcript_id INTEGER NOT NULL,
+                    dm_state TEXT NOT NULL DEFAULT 'pending',
+                    deleted INTEGER NOT NULL DEFAULT 0,
+                    retry_at INTEGER NOT NULL DEFAULT 0
+                );
+            """)
+            await db.execute("CREATE INDEX IF NOT EXISTS idx_ticket_close_due ON ticket_close_jobs(deleted,retry_at)")
+            await db.execute("""
                 CREATE TABLE IF NOT EXISTS ticket_transcripts (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     ticket_id INTEGER NOT NULL,
@@ -2742,6 +2753,7 @@ async def init_db() -> None:
                     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
             """)
+            await db.execute("CREATE INDEX IF NOT EXISTS idx_ticket_transcripts_latest ON ticket_transcripts(ticket_id,guild_id,id)")
             await db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_ticket_transcripts_guild "
                 "ON ticket_transcripts(guild_id, created_at DESC);"
@@ -6612,6 +6624,9 @@ async def claim_scaled_daily_reward(
             if cur.rowcount != 1:
                 await db.rollback()
                 return None
+            await db.execute("""INSERT INTO economy_audit_logs
+                (guild_id,user_id,actor_id,action,wallet_delta)
+                VALUES(?,?,?,'daily',?)""",(guild_id,user_id,user_id,reward))
             await db.commit()
             return {
                 "reward": int(reward),
@@ -6696,6 +6711,28 @@ async def add_economy_audit(
         await db.commit()
 
 
+async def claim_work_reward(guild_id: int, user_id: int, earned: int) -> int:
+    """Grant one work shift per guild/member per five minutes, including after restarts."""
+    if not 80 <= earned <= 250:
+        raise ValueError("invalid work reward")
+    async with connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute("""SELECT 300 - (unixepoch() - unixepoch(created_at))
+            FROM economy_audit_logs WHERE guild_id=? AND user_id=? AND action='work'
+            ORDER BY id DESC LIMIT 1""", (guild_id,user_id)) as cursor:
+            row = await cursor.fetchone()
+        if row and row[0] > 0:
+            await db.rollback()
+            return row[0]
+        await db.execute("INSERT OR IGNORE INTO users(user_id,guild_id) VALUES(?,?)",(user_id,guild_id))
+        await db.execute("UPDATE users SET balance=balance+? WHERE user_id=? AND guild_id=?",
+                         (earned,user_id,guild_id))
+        await db.execute("""INSERT INTO economy_audit_logs(guild_id,user_id,actor_id,action,wallet_delta)
+            VALUES(?,?,?,'work',?)""",(guild_id,user_id,user_id,earned))
+        await db.commit()
+        return 0
+
+
 async def move_balance(
     user_id: int,
     guild_id: int,
@@ -6735,6 +6772,11 @@ async def move_balance(
                 """,
                 (amount, int(user_id), int(guild_id)),
             )
+            await db.execute("""INSERT INTO economy_audit_logs
+                (guild_id,user_id,actor_id,action,wallet_delta)
+                VALUES(?,?,?,?,?)""",(guild_id,user_id,user_id,
+                "deposit" if from_account=="balance" else "withdraw",
+                -amount if from_account=="balance" else amount))
             await db.commit()
             return True
         except Exception:
@@ -10119,7 +10161,9 @@ async def get_ticket_by_channel(channel_id: int) -> dict[str, Any] | None:
 async def get_ticket(guild_id: int, ticket_id: int) -> dict[str, Any] | None:
     async with connect(aiosqlite.Row) as db:
         async with db.execute(
-            "SELECT * FROM tickets WHERE guild_id = ? AND id = ?",
+            """SELECT t.*, j.deleted AS channel_deleted, j.dm_state AS rating_delivery
+               FROM tickets t LEFT JOIN ticket_close_jobs j ON j.ticket_id=t.id
+               WHERE t.guild_id = ? AND t.id = ?""",
             (int(guild_id), int(ticket_id)),
         ) as cur:
             row = await cur.fetchone()
@@ -10166,12 +10210,84 @@ async def get_tickets_due_auto_close(
             return [_ticket_row(dict(row)) for row in await cur.fetchall()]
 
 
+async def _queue_ticket_close(db, row, transcript):
+    # Archive and enqueue in the same transaction as the conditional close.
+    text, page = transcript
+    if not text or not page:
+        raise ValueError("Missing transcript")
+    cursor = await db.execute(
+        """INSERT INTO ticket_transcripts(ticket_id,guild_id,channel_id,content_text,content_html)
+           VALUES(?,?,?,?,?)""",
+        (row["id"], row["guild_id"], row["channel_id"], text, page),
+    )
+    await db.execute(
+        """INSERT INTO ticket_close_jobs(ticket_id, transcript_id, dm_state)
+           VALUES(?,?,?)""",
+        (row["id"], cursor.lastrowid, "rated" if row["rating"] else "pending"),
+    )
+
+
+async def queue_archived_ticket(guild_id, ticket_id, channel_id, transcript):
+    """Only migrate an old archive after explicit staff confirmation."""
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        async with db.execute(
+            """SELECT * FROM tickets WHERE guild_id=? AND id=? AND channel_id=?
+               AND status='closed' AND NOT EXISTS
+               (SELECT 1 FROM ticket_close_jobs WHERE ticket_id=tickets.id)""",
+            (guild_id, ticket_id, channel_id),
+        ) as cur:
+            row = await cur.fetchone()
+        if row:
+            await _queue_ticket_close(db, row, transcript)
+        await db.commit()
+        return _ticket_row(dict(row)) if row else None
+
+
+async def due_ticket_closures(guild_id):
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT t.id,t.channel_id FROM ticket_close_jobs j JOIN tickets t ON j.ticket_id=t.id
+               WHERE t.guild_id=? AND t.status='closed' AND j.deleted=0 AND j.retry_at<=unixepoch()
+               ORDER BY j.retry_at,j.ticket_id LIMIT 25""", (guild_id,)
+        ) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
+
+async def claim_ticket_closure(guild_id, ticket_id, channel_id):
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """UPDATE ticket_close_jobs SET retry_at=unixepoch()+300
+               WHERE ticket_id=? AND deleted=0 AND retry_at<=unixepoch()
+               AND EXISTS (SELECT 1 FROM tickets t JOIN ticket_transcripts a
+                 ON a.ticket_id=t.id AND a.guild_id=t.guild_id AND a.channel_id=t.channel_id
+                 WHERE t.id=ticket_close_jobs.ticket_id AND a.id=ticket_close_jobs.transcript_id
+                 AND t.guild_id=? AND t.channel_id=? AND t.status='closed')
+               RETURNING dm_state""", (ticket_id,guild_id,channel_id)
+        ) as cur:
+            row = await cur.fetchone()
+        await db.commit()
+        return row["dm_state"] if row else None
+
+
+async def update_ticket_closure(ticket_id, *, dm_state=None, deleted=False):
+    async with connect() as db:
+        await db.execute(
+            """UPDATE ticket_close_jobs SET dm_state=COALESCE(?,dm_state),
+               deleted=MAX(deleted,?) WHERE ticket_id=?""",
+            (dm_state,int(deleted),ticket_id),
+        )
+        await db.commit()
+
+
 async def close_ticket_if_idle(
     guild_id: int,
     ticket_id: int,
     closed_by: int,
     idle_minutes: int,
     reason: str,
+    *,
+    transcript: tuple[str, str] | None = None,
 ) -> dict[str, Any] | None:
     """Atomically close only if the ticket is still waiting for its member."""
     minutes = max(1, min(10080, int(idle_minutes)))
@@ -10199,6 +10315,8 @@ async def close_ticket_if_idle(
         )
         row = await cursor.fetchone()
         await cursor.close()
+        if row and transcript is not None:
+            await _queue_ticket_close(db, row, transcript)
         await db.commit()
     return _ticket_row(dict(row)) if row else None
 
@@ -10404,6 +10522,7 @@ async def reopen_ticket(
             SET status = 'active', closed_at = NULL, closed_by = NULL,
                 close_reason = '', waiting_since = NULL, claimed_by = ?
             WHERE guild_id = ? AND id = ? AND status = 'closed'
+              AND NOT EXISTS (SELECT 1 FROM ticket_close_jobs WHERE ticket_id=tickets.id)
             """,
             (int(staff_id), int(guild_id), int(ticket_id)),
         )
@@ -10465,6 +10584,8 @@ async def close_ticket(
     ticket_id: int,
     staff_id: int,
     reason: str,
+    *,
+    transcript: tuple[str, str] | None = None,
 ) -> dict[str, Any] | None:
     async with connect(aiosqlite.Row) as db:
         cursor = await db.execute(
@@ -10484,6 +10605,8 @@ async def close_ticket(
             (int(guild_id), int(ticket_id)),
         ) as cur:
             row = await cur.fetchone()
+        if row and transcript is not None:
+            await _queue_ticket_close(db, row, transcript)
         await db.commit()
     return _ticket_row(dict(row)) if row else None
 
@@ -10546,9 +10669,14 @@ async def get_ticket_archive(
     async with connect(aiosqlite.Row) as db:
         async with db.execute(
             """
-            SELECT t.*, tt.id AS transcript_id, tt.created_at AS transcript_created_at
+            SELECT t.*, tt.id AS transcript_id, tt.created_at AS transcript_created_at,
+                   j.deleted AS channel_deleted, j.dm_state AS rating_delivery
             FROM tickets t
-            LEFT JOIN ticket_transcripts tt ON tt.ticket_id = t.id
+            LEFT JOIN ticket_close_jobs j ON j.ticket_id=t.id
+            LEFT JOIN ticket_transcripts tt ON tt.id = (
+                SELECT MAX(a.id) FROM ticket_transcripts a
+                WHERE a.ticket_id=t.id AND a.guild_id=t.guild_id
+            )
             WHERE t.guild_id = ? AND t.status = 'closed'
               AND (
                 ? = '' OR t.subject LIKE ? OR t.category_label LIKE ?
@@ -10590,37 +10718,26 @@ async def save_ticket_rating(
     stars: int,
     feedback: str = "",
 ) -> dict[str, Any] | None:
+    if not 1 <= int(stars) <= 5:
+        return None
     async with connect(aiosqlite.Row) as db:
-        async with db.execute(
-            "SELECT closed_by, status FROM tickets WHERE guild_id = ? AND id = ?",
-            (int(guild_id), int(ticket_id)),
-        ) as cur:
-            ticket = await cur.fetchone()
-        if not ticket or ticket["status"] != "closed":
-            await db.rollback()
-            return None
-        staff_id = ticket["closed_by"] if ticket else None
         cursor = await db.execute(
             """
-            INSERT INTO ticket_ratings
-                (ticket_id, guild_id, staff_id, user_id, stars, feedback)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(ticket_id) DO UPDATE SET
-                stars = excluded.stars,
-                feedback = excluded.feedback,
-                staff_id = excluded.staff_id
-            RETURNING *
+            INSERT INTO ticket_ratings(ticket_id, guild_id, staff_id, user_id, stars, feedback)
+            SELECT id, guild_id, closed_by, user_id, ?, ? FROM tickets
+            WHERE guild_id=? AND id=? AND user_id=? AND status='closed'
+            ON CONFLICT(ticket_id) DO NOTHING RETURNING *
             """,
-            (
-                int(ticket_id), int(guild_id),
-                int(staff_id) if staff_id is not None else None,
-                int(user_id), max(1, min(5, int(stars))), str(feedback)[:1000],
-            ),
+            (int(stars), str(feedback)[:1000], int(guild_id), int(ticket_id), int(user_id)),
         )
         row = await cursor.fetchone()
+        await cursor.close()
+        if not row:
+            await db.rollback()
+            return None
         await db.execute(
             "UPDATE tickets SET rating = ? WHERE guild_id = ? AND id = ?",
-            (max(1, min(5, int(stars))), int(guild_id), int(ticket_id)),
+            (int(stars), int(guild_id), int(ticket_id)),
         )
         await db.commit()
     return dict(row)

@@ -1,7 +1,7 @@
 """Consent-based, minimal P1 response preferences with a fixed retention period."""
 import time
 import database
-from prime_p1_local import normalize
+from prime_p1_local import is_question, normalize
 
 _FORMATS = {"نص": "text", "صورة": "image", "امبد": "embed"}
 RETENTION = 30 * 86400
@@ -10,6 +10,8 @@ _TONES = {"ودي": "friendly", "رسمي": "formal", "مرح": "gaming"}
 
 def parse_preference(prompt):
     value = normalize(prompt)
+    if is_question(prompt) and value != "تفضيلاتي":
+        return None
     if value == "انس تفضيلاتي":
         return ("delete", None)
     if value == "تفضيلاتي":

@@ -12,7 +12,7 @@ const cssPaths=[...html.matchAll(/href="static\/([^"?]+\.css)\?[^"]+"/g)].map(m=
 const source=fs.readFileSync(path.join(root,"app.js"),"utf8");
 const labelBlock=source.split("const viewLabels = {")[1].split("\n  };")[0];
 const labels=Object.fromEntries([...labelBlock.matchAll(/^    (\w+): \{ label: "([^"]+)"/gm)].map(m=>[m[1],m[2]]));
-assert.equal(Object.keys(labels).length,26);
+assert.equal(Object.keys(labels).length,27);
 const esc=s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll('"',"&quot;");
 const button=(key,active=false)=>'<button class="nav-item sidebar-item nav-link '+(active?'active':'')+'" data-nav-view="'+key+'"><span class="nav-icon">○</span><span class="nav-copy"><b>'+esc(labels[key])+'</b><small>Service</small></span></button>';
 const groups=Object.entries(labels).map(([k,v])=>'<details class="pc3-nav-group" open><summary><span class="nav-icon">○</span><span class="pc31-group-label">'+esc(v)+'</span><span class="pc31-group-count">1</span><span class="pc3-chevron">⌄</span></summary><div class="pc3-nav-group-items">'+button(k)+'</div></details>').join("");
@@ -67,5 +67,6 @@ const doc='<!doctype html><html lang="ar" dir="rtl"><head><meta name="viewport" 
     await measure();
     assert.ok((await geometry(".pc3-save-dock")).y+(await geometry(".pc3-save-dock")).height< (await geometry(".mobile-nav-wrap")).y);
     console.log("PASS light theme shell geometry");
+    require("./community_studio_browser.cjs");
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

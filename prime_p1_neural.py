@@ -312,7 +312,7 @@ async def _infer(paths, prompt, *, routing=False, warm=False, system_extra="", h
                 return None
             model_id = result["data"][0]["id"]
             # No tools, no member records, no stored conversation, no source text.
-            system = "أنت مساعد P1. أجب بالعربية باختصار. لا تستطيع تنفيذ إجراءات أو قراءة بيانات السيرفر. لا تدّع أنك نفذت أمراً. إذا طلب المستخدم إجراءً أو بيانات خاصة فاطلب توضيحاً أو وجهه للأوامر المحلية. لا تخترع معلومات عن السيرفر. هذا رد لغوي فقط."
+            system = "أنت مساعد P1. أجب بالعربية باختصار واحترام. لا تعاتب السائل أو تدّعي أنه كرر كلامه. لا تستطيع تنفيذ إجراءات أو قراءة بيانات السيرفر. لا تدّع أنك نفذت أمراً. إذا طلب المستخدم إجراءً أو بيانات خاصة فاطلب توضيحاً أو وجهه للأوامر المحلية. لا تخترع معلومات عن السيرفر. هذا رد لغوي فقط."
             if routing:
                 from prime_p1_semantic import system_for
                 system = system_for(available)
@@ -390,7 +390,9 @@ async def answer(prompt, config, *, routing=False, history=()):
             if not _can_start(paths):
                 await _discard_warm()
                 return None
-            tone = {"friendly": "Use warm casual Arabic.", "formal": "Use formal concise Arabic.", "gaming": "Use playful concise Arabic."}.get(natural.get("local_tone"), "")
+            tone = {"saudi":"Use natural casual Saudi Arabic.", "hadrami":"Use concise Yemeni Hadrami Arabic.",
+                    "witty":"Use gentle witty Arabic without insults.", "director":"Use concise professional managerial Arabic.",
+                    "friendly": "Use warm casual Arabic.", "formal": "Use formal concise Arabic.", "gaming": "Use playful concise Arabic."}.get(natural.get("local_tone"), "")
             name = str(natural.get("local_name", "P1"))
             extra = ("Assistant name: " + name + ". " + tone) if re.fullmatch(r"[\w \u0600-\u06ff-]{1,24}", name) else tone
             options = {}
