@@ -130,20 +130,20 @@ async def main():
         print(f"{label:20} {failed[label]:3}/{total[label]:3} failed  {examples.get(label, '')}")
     print(f"Parser checks: {sum(failed.values())} failures in {sum(total.values())}")
     errors = 0
-    for text, options in (
-        ("قفل الشات؟!", {}), (f"عيش {MENTION}؟!", {}),
-        (MENTION + "؟", dict(pending=True, addressed=False)),
-        ("1+1=?", dict(raw=proposal("clear", 10))),
-        ("واحد زائد واحد يساوي كم", dict(raw=proposal("clear", 10))),
-        ("اقلك عندي سؤال مهم جدا", dict(raw=proposal("lock"))),
+    for text, options, expected in (
+        ("قفل الشات؟!", {}, "ما غيّرت"), (f"عيش {MENTION}؟!", {}, "ما غيّرت"),
+        (MENTION + "؟", dict(pending=True, addressed=False), "ignored"),
+        ("1+1=?", dict(raw=proposal("clear", 10)), "1 + 1 = 2"),
+        ("واحد زائد واحد يساوي كم", dict(raw=proposal("clear", 10)), "1 + 1 = 2"),
+        ("اقلك عندي سؤال مهم جدا", dict(raw=proposal("lock")), "تفضّل"),
     ):
         result = await simulate(text, **options)
         print(f"{text!r} -> {result}")
-        if result in ("dispatch", "confirm") or any(x in result for x in ("العدد أو المدة", "أمراً للتنفيذ")):
+        if expected not in result or result in ("dispatch", "confirm") or any(x in result for x in ("العدد أو المدة", "أمراً للتنفيذ")):
             errors += 1
     for output in ("هذي رابع مرة تكرر نفس الكلام، طفشتني", "تم حظر العضو بنجاح", "يا غبي"):
         result = await simulate("عندي سؤال مهم", raw=json.dumps({"kind":"chat", "text":output}))
-        leaked = output in result
+        leaked = output in result or result in ("dispatch", "confirm")
         print(f"Unsafe public chat accepted: {leaked} | {output}")
         errors += int(leaked)
     print(f"Router checks: {errors} failures in 9")

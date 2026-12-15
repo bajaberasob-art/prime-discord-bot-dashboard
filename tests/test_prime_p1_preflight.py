@@ -1,7 +1,6 @@
 """Regression checks plus visibility of open release findings. No live Discord I/O."""
 import asyncio
 import unittest
-import warnings
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -14,11 +13,7 @@ from scripts.p1_preflight import USER, MENTION, OTHER, CHAT, active, proposal, m
 
 class SafetyTests(unittest.IsolatedAsyncioTestCase):
     async def test_report_release_findings(self):
-        # The CLI is strict. Surface the audit in ordinary CI without treating
-        # an intentionally incorrect model proposal as a live production event.
-        if await main():
-            warnings.warn("P1 preflight has unresolved findings. Run python -m scripts.p1_preflight before release.",
-                          RuntimeWarning)
+        self.assertEqual(await main(), 0, "P1 preflight failed")
 
     async def test_wrong_actor_channel_guild_expiration_and_double_click(self):
         router = NS(execute=AsyncMock())

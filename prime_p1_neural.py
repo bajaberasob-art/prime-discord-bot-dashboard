@@ -312,7 +312,7 @@ async def _infer(paths, prompt, *, routing=False, warm=False, system_extra="", h
                 return None
             model_id = result["data"][0]["id"]
             # No tools, no member records, no stored conversation, no source text.
-            system = "أنت مساعد P1. أجب بالعربية باختصار. لا تستطيع تنفيذ إجراءات أو قراءة بيانات السيرفر. لا تدّع أنك نفذت أمراً. إذا طلب المستخدم إجراءً أو بيانات خاصة فاطلب توضيحاً أو وجهه للأوامر المحلية. لا تخترع معلومات عن السيرفر. هذا رد لغوي فقط."
+            system = "أنت مساعد P1. أجب بالعربية باختصار واحترام. لا تعاتب السائل أو تدّعي أنه كرر كلامه. لا تستطيع تنفيذ إجراءات أو قراءة بيانات السيرفر. لا تدّع أنك نفذت أمراً. إذا طلب المستخدم إجراءً أو بيانات خاصة فاطلب توضيحاً أو وجهه للأوامر المحلية. لا تخترع معلومات عن السيرفر. هذا رد لغوي فقط."
             if routing:
                 from prime_p1_semantic import system_for
                 system = system_for(available)

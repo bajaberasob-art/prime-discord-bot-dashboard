@@ -24,6 +24,11 @@ class LocalIntent:
     confirm: bool = False
 
 
+def is_question(value: str) -> bool:
+    """Check before normalization strips punctuation or an alias replaces it."""
+    return any(mark in unicodedata.normalize("NFKC", value) for mark in ("?", "؟", "⸮"))
+
+
 def normalize(value: str) -> str:
     value = unicodedata.normalize('NFKC', str(value)).translate(_TRANSLATE).casefold()
     value = ''.join(c for c in value if not unicodedata.combining(c) and c != 'ـ')
@@ -40,7 +45,7 @@ def strip_p1_wake(text: str) -> tuple[bool, str]:
     match = _P1_WAKE.match(value)
     if not match:
         return False, value
-    return True, value[match.end():].lstrip(" \t,،:;.!؟?…—-").strip()
+    return True, value[match.end():].lstrip(" \t,،:;.!…—-").strip()
 
 
 def _number(value: str) -> int:
@@ -73,7 +78,7 @@ def parse_local_intent(prompt: str, *, addressed: bool, reply_id: str | None = N
     if not addressed or len(prompt) > 300 or '\n' in prompt or '\r' in prompt:
         return LocalIntent('unmatched')
     text = normalize(prompt)
-    if not text or prompt.rstrip().endswith(('?', '؟')) or any(c in text for c in ('"', "'", '«', '»', '`')):
+    if not text or is_question(prompt) or any(c in text for c in ('"', "'", '«', '»', '`')):
         return LocalIntent('unmatched')
     if re.search(r'(?:^|\s)(?:لا|لات|مو|مش|ليس|بدون|كيف|هل|ليش|لماذا|لو|اذا|مثلا)(?:\s|$)', text):
         return LocalIntent('unmatched')
@@ -91,7 +96,7 @@ def parse_local_intent(prompt: str, *, addressed: bool, reply_id: str | None = N
     match = re.fullmatch(rf'{_FILL}{_UNMUTE}(?:\s+(?P<target>{_TARGET}))?', text)
     if match:
         target, question = _target(match['target'], reply_id)
-        return LocalIntent('ready', 'untimeout', target) if target else LocalIntent('clarify', 'untimeout', question=question)
+        return LocalIntent('ready', 'untimeout', target, confirm=True) if target else LocalIntent('clarify', 'untimeout', question=question)
     patterns = (
         rf'{_FILL}{_MUTE}(?:\s+(?P<target>{_TARGET}))?(?:\s+(?:لمدة\s+)?{_DURATION})?',
         rf'{_FILL}(?P<target>{_TARGET})\s+{_MUTE}(?:\s+(?:لمدة\s+)?{_DURATION})?',
@@ -208,7 +213,7 @@ def parse_taught_intent(prompt: str, *, addressed: bool, reply_id=None, aliases=
     plan = parse_local_intent(prompt, addressed=addressed, reply_id=reply_id)
     if not addressed or plan.status != "unmatched" or not aliases:
         return plan
-    if len(prompt) > 300 or "\n" in prompt or "\r" in prompt or prompt.rstrip().endswith(("?", "؟")):
+    if len(prompt) > 300 or "\n" in prompt or "\r" in prompt or is_question(prompt):
         return plan
     value = normalize(prompt)
     if any(c in value for c in ('"', "'", '«', '»', chr(96))):
@@ -237,7 +242,7 @@ def parse_named_intent(prompt: str, members, *, reply_id=None, aliases="") -> Lo
     baseline = parse_taught_intent(prompt, addressed=True, reply_id=reply_id, aliases=aliases)
     if baseline.status == "ready" or len(prompt) > 300 or "\n" in prompt or "\r" in prompt:
         return baseline
-    if prompt.rstrip().endswith(("?", "؟")) or re.search(_TARGET, prompt):
+    if is_question(prompt) or re.search(_TARGET, prompt):
         return baseline
     value = normalize(prompt)
     if any(c in value for c in ('"', "'", '«', '»', chr(96))):

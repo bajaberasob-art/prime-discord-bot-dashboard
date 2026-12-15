@@ -7,7 +7,7 @@ import logging
 import aiosqlite
 import discord
 import database
-from prime_p1_local import normalize
+from prime_p1_local import is_question, normalize
 
 log = logging.getLogger(__name__)
 
@@ -16,6 +16,8 @@ def parse_reminder(prompt):
     value = normalize(prompt)
     if value in {"تذكيراتي", "اعرض تذكيراتي"}:
         return ("list",)
+    if is_question(prompt.split(":", 1)[0].split("：", 1)[0]):
+        return None
     cancel = re.fullmatch(r"الغ تذكير ([0-9]{1,18})|الغي تذكير ([0-9]{1,18})", value)
     if cancel:
         return ("cancel", int(cancel[1] or cancel[2]))
