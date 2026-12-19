@@ -1,6 +1,7 @@
 import unittest
 
 import prime_ai_intelligence
+import prime_ai_persistence
 
 
 class TestPrimeAIIntelligence(unittest.TestCase):
@@ -24,6 +25,55 @@ class TestPrimeAIIntelligence(unittest.TestCase):
                 [{"role": "user", "content": "غير اسم القناة إلى الأخبار"}],
             )
         )
+        self.assertTrue(
+            prime_ai_intelligence.should_probe_semantic_action(
+                "دقيقة وحدة؟",
+                [{"role": "user", "content": "اعط f7lgoat تايم اوت"}],
+            )
+        )
+        self.assertTrue(
+            prime_ai_intelligence.should_probe_semantic_action(
+                "خله ساعة",
+                [{"role": "user", "content": "ميوت f7lgoat"}],
+            )
+        )
+        self.assertFalse(
+            prime_ai_intelligence.should_probe_semantic_action(
+                "دقيقة وحدة؟",
+                [{"role": "user", "content": "وش رأيك في التصميم؟"}],
+            )
+        )
+        self.assertTrue(prime_ai_persistence.is_follow_up("دقيقة وحدة؟"))
+        self.assertTrue(prime_ai_persistence.is_follow_up("خله ساعة"))
+
+    def test_semantic_probe_covers_every_registered_discord_action_family(self):
+        # Regression matrix for the 19 registered server-action tools.
+        requests = (
+            "أرسل رسالة في العام",
+            "رد على رسالة العضو",
+            "حط تفاعل على الرسالة",
+            "عدل رسالة PRIME",
+            "احذف رسالة PRIME",
+            "أنشئ قناة جديدة",
+            "غير اسم القناة",
+            "غير لقب خالد",
+            "احذف القناة",
+            "اقفل القناة للقراءة فقط",
+            "أنشئ رتبة جديدة",
+            "غير لون رتبة المشرف",
+            "احذف رتبة قديمة",
+            "عط خالد رتبة مشرف",
+            "شيل رتبة مشرف من خالد",
+            "اسكت خالد لمدة دقيقة",
+            "اطرد خالد من السيرفر",
+            "احظر خالد",
+            "فك الحظر عن خالد",
+        )
+        for request in requests:
+            with self.subTest(request=request):
+                self.assertTrue(
+                    prime_ai_intelligence.should_probe_semantic_action(request)
+                )
 
     def test_semantic_probe_ignores_common_arabic_substrings(self):
         self.assertFalse(
