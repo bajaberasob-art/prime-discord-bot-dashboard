@@ -1124,6 +1124,7 @@ def _build_system_prompt(
     mode: str = "CHAT",
     internal: bool = False,
     knowledge_sources: list[dict] | None = None,
+    turn_text: str = "",
 ) -> str:
     instructions = settings["system_prompt"].strip() or DEFAULT_SYSTEM_PROMPT
     shared_memories = "\n".join(
@@ -1322,6 +1323,14 @@ def _build_system_prompt(
             "معلومة لا يحتويها. إذا لم تكفِ المقتطفات للإجابة، وضّح ذلك واطلب مزيداً "
             "من المعلومات أو أجب بما يمكن تمييزه بوضوح عن معرفة الخادم.\n\n"
         )
+    if turn_text and not internal and mode in {"CHAT", "ASSISTANT"}:
+        from prime_ai.agent_persona import guidance
+        turn_style = guidance(
+            turn_text, control_config, context or {}, personality, user_preferences,
+            mode=mode, internal=internal,
+        )
+        if turn_style:
+            persona_lines.append(turn_style)
     prompt_header = f"تعليمات PRIME AI:\n{instructions}\n\n"
     if mode_guidance:
         prompt_header += f"وضع التشغيل:\n{mode_guidance}\n\n"
@@ -1650,6 +1659,7 @@ async def generate_response(
             mode=mode,
             internal=internal,
             knowledge_sources=knowledge_sources,
+            turn_text=value if skill == "conversation" else "",
         )
     if safe_media_parts or extracted_attachment_text:
         system_prompt += (
