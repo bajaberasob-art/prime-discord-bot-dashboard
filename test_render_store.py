@@ -86,3 +86,45 @@ async def roundtrip(root):
     finally:
         await other.close()
         await c.close()
+
+
+@pytest.mark.skipif(not os.getenv("PRIME_TEST_DSN"), reason="needs disposable PostgreSQL")
+def test_first_boot_and_dashboard_restore(tmp_path, monkeypatch):
+    import database
+    import guild_backup
+
+    async def exercise():
+        c = await asyncpg.connect(os.environ["PRIME_TEST_DSN"])
+        try:
+            assert not await c.fetchval("SELECT to_regnamespace('prime_private') IS NOT NULL")
+            tx = c.transaction()
+            await tx.start()
+            await store.acquire(c)
+            path = tmp_path / "new.db"
+            monkeypatch.setattr(database, "DB_NAME", str(path))
+            monkeypatch.setattr(database, "_db_semaphore", None)
+            monkeypatch.delenv("PRIME_FIRST_BOOT", raising=False)
+            with pytest.raises(RuntimeError):
+                await store.prepare_database(c, path, tmp_path)
+            monkeypatch.setenv("PRIME_FIRST_BOOT", "1")
+            await store.prepare_database(c, path, tmp_path)
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("INSERT INTO guild_settings(guild_id,prefix) VALUES (700,'?')")
+                db.commit()
+                data, _ = guild_backup.create_guild_backup(700)
+                db.execute("DELETE FROM guild_settings WHERE guild_id=700")
+                db.commit()
+            guild_backup.restore_guild_backup(700, data)
+            await store.save(c, path, tmp_path)
+            restarted = tmp_path / "restart.db"
+            await store.prepare_database(c, restarted, tmp_path)
+            with closing(sqlite3.connect(restarted)) as db:
+                assert db.execute("SELECT prefix FROM guild_settings WHERE guild_id=700").fetchone() == ("?",)
+            await c.execute("UPDATE prime_private.parts SET payload='bad'")
+            with pytest.raises(ValueError):
+                await store.prepare_database(c, tmp_path / "damaged.db", tmp_path)
+            await tx.rollback()
+        finally:
+            await c.close()
+
+    asyncio.run(exercise())
