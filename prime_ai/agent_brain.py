@@ -29,7 +29,8 @@ RULES = """أنت موجّه طلبات P1 في ديسكورد. أعد كائن 
 للسوالف والمزاح والأسئلة وشرح الأوامر والنفي والاقتباس استخدم {"route":"CHAT"}.
 لطلب تغيير واحد واضح الآن استخدم {"route":"ACTION","tool":"اسم الأداة"} من القائمة فقط.
 إن كانت الرسالة تتمة صريحة للطلب المعلق استخدم {"route":"CONTINUE","tool":"اسم الأداة"}.
-لا تستنتج طلب تنفيذ من التاريخ أو من رسالة عادية أو من موافقة عامة.
+إذا كانت تتمة واضحة ولكن بقي نقص فاستخدم {"route":"MORE","missing":"duration"} بنفس خيارات CLARIFY.
+استخدم CLARIFY لطلب جديد فقط. لا تستنتج طلب تنفيذ من التاريخ أو من رسالة عادية أو من موافقة عامة.
 إذا نقصت تفاصيل استخدم {"route":"CLARIFY","missing":"target"} واختر بدلا من target
 مدة duration أو نص content أو اسم name أو scope لطلب مركب أو مبهم.
 عند إلغاء الطلب المعلق استخدم {"route":"CANCEL"}. لا تضف أي حقول أخرى.
@@ -60,7 +61,7 @@ def parse_decision(raw, tools, *, pending=False):
         return Decision("CHAT")
     if data == {"route": "CANCEL"} and pending:
         return CANCEL
-    if route == "CLARIFY" and set(data) == {"route", "missing"}:
+    if (route == "CLARIFY" or (pending and route == "MORE")) and set(data) == {"route", "missing"}:
         if data["missing"] in QUESTIONS:
             return Decision(route, question=QUESTIONS[data["missing"]])
     if route == "ACTION" or (pending and route == "CONTINUE"):
@@ -99,11 +100,13 @@ async def decide(generate, session, message, prompt, *, pending, history, tools,
 
 def action_text(decision, prompt, pending, reply_id, limit):
     """Use only the user's words and a Discord-resolved reply. Never infer IDs."""
-    if decision.route == "CONTINUE":
+    if decision.route in {"CONTINUE", "MORE"}:
         if not pending:
             return None
         prompt = f"{pending}\nتوضيح من صاحب الطلب: {prompt}"
-    if reply_id and (decision.route == "CLARIFY" or decision.tool in {"timeout_member", "kick_member", "ban_member",
+    if decision.route in {"CONTINUE", "MORE"} and len(set(re.findall(r"<@!?(\d+)>", prompt))) > 1:
+        return None
+    if reply_id and (decision.route in {"CLARIFY", "MORE"} or decision.tool in {"timeout_member", "kick_member", "ban_member",
                                       "assign_role", "remove_role", "set_member_nickname"}):
         targets = set(re.findall(r"<@!?(\d+)>", prompt))
         if targets and targets != {str(reply_id)}:
