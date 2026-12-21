@@ -1790,6 +1790,8 @@ async def plan_action(
             "error": "action_disabled",
             "permissions": {},
         }
+    if forced_tools:
+        available = [item for item in available if item["name"] in forced_tools]
     recent_conversation = []
     for item in (context or [])[-2:]:
         if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
@@ -2421,7 +2423,12 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
         if target is None:
             raise ValueError("channel_not_found")
         await target.delete(reason=f"PRIME AI action requested by {actor.id}")
-        if guild.get_channel(int(args["channel_id"])) is not None:
+        # Discord's gateway cache may still contain a successfully deleted channel.
+        try:
+            await guild.fetch_channel(int(args["channel_id"]))
+        except discord.NotFound:
+            pass
+        else:
             raise RuntimeError("discord_channel_delete_not_confirmed")
         return f"deleted_channel_id={target.id}"
     if tool == "set_channel_mode":
@@ -2479,7 +2486,7 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
         if role is None or role.is_default() or role.managed:
             raise ValueError("role_not_deletable")
         await role.delete(reason=f"PRIME AI action requested by {actor.id}")
-        if guild.get_role(int(args["role_id"])) is not None:
+        if any(int(role.id) == int(args["role_id"]) for role in await guild.fetch_roles()):
             raise RuntimeError("discord_role_delete_not_confirmed")
         return f"deleted_role_id={role.id}"
     if tool in {"assign_role", "remove_role"}:
