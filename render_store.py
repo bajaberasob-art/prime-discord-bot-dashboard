@@ -151,6 +151,26 @@ async def seed(path, root):
         await c.close()
 
 
+async def prepare_database(c, path, root):
+    """Called only while holding the session's exclusive writer lock."""
+    if os.getenv("PRIME_FIRST_BOOT") != "1" or await c.fetchval(
+        "SELECT EXISTS(SELECT 1 FROM prime_private.state)"
+    ):
+        await restore(c, path, root)
+        return
+    if await c.fetchval("SELECT EXISTS(SELECT 1 FROM prime_private.parts)"):
+        raise RuntimeError("Incomplete PRIME snapshot. Recover it before booting.")
+    if any(Path(str(path) + suffix).exists() for suffix in ("", "-wal", "-shm", "-journal")):
+        raise FileExistsError("Local PRIME data exists. Seed it explicitly.")
+    from database import init_db
+    await init_db()
+    async with c.transaction():
+        await save(c, path, root)
+        with tempfile.TemporaryDirectory() as tmp:
+            await restore(c, Path(tmp) / "verify.db", Path(tmp))
+    LOG.info("PRIME first snapshot verified. Remove PRIME_FIRST_BOOT.")
+
+
 async def run_protected(main, bot):
     from database import DB_NAME
     path = Path(DB_NAME)
@@ -158,13 +178,20 @@ async def run_protected(main, bot):
     c = await connect()
     try:
         await acquire(c)
-        await restore(c, path, root)
+        await prepare_database(c, path, root)
+        lock = asyncio.Lock()
+
+        async def persist():
+            async with lock:
+                await save(c, path, root)
+
+        bot.persist_guild_restore = persist
         task = asyncio.create_task(main())
         try:
             while not task.done():
                 await asyncio.wait({task}, timeout=60)
                 if not task.done():
-                    await save(c, path, root)
+                    await persist()
             await task
         finally:
             if not task.done():
@@ -173,7 +200,7 @@ async def run_protected(main, bot):
                 if not bot.is_closed():
                     await bot.close()
             if not c.is_closed():
-                await save(c, path, root)
+                await persist()
     finally:
         await c.close()
 
