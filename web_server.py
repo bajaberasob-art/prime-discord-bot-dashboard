@@ -7019,6 +7019,14 @@ async def api_restore_guild_backup(req):
         logger.exception("Could not restore guild backup for guild %s", guild.id)
         return json_error(503, "تعذر استعادة النسخة الاحتياطية حالياً.")
 
+    persist = getattr(request_bot(req), "persist_guild_restore", None)
+    if persist is not None:
+        try:
+            await persist()
+        except Exception:
+            logger.exception("Could not persist restored guild %s", guild.id)
+            return json_error(503, "تمت الاستعادة محلياً وتعذّر تأكيد الحفظ الخارجي. احتفظ بالملف وتحقق من سجل النسخ قبل إعادة التشغيل.")
+
     logger.warning(
         "Guild backup restored for guild %s by user %s: %s tables, %s rows",
         guild.id,
