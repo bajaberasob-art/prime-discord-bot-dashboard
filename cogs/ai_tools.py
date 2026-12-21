@@ -16,6 +16,7 @@ import prime_ai_service
 import prime_ai_multimodal
 import prime_ai_control
 import prime_ai_runtime
+from prime_ai.agent_routing import agent_enabled, should_listen
 import prime_ai_intelligence
 import prime_ai_persistence
 import database
@@ -2615,6 +2616,50 @@ class AITools(commands.Cog):
         except Exception:
             LOGGER.exception("[AI] Moderation classification failed; no action was taken.")
 
+    @commands.command(name="p1channel")
+    @commands.guild_only()
+    @commands.has_guild_permissions(manage_guild=True)
+    async def p1_channel(self, ctx, mode: str = "status"):
+        """Set the staff conversation channel without adding a global slash command."""
+        snapshot = await prime_ai_control.get_control_settings(ctx.guild.id)
+        config = snapshot["config"]
+        talk = config["talk_channel"]
+        if mode == "status":
+            if agent_enabled(config):
+                await ctx.send(f"قناة إدارة P1 هي <#{talk['channel_id']}>.")
+            else:
+                await ctx.send("وضع قناة إدارة P1 متوقف.")
+            return
+        if mode == "here":
+            if talk["enabled"] and not agent_enabled(config):
+                await ctx.send("أوقف حصر المحادثة القديم من لوحة التحكم قبل تفعيل وضع الإدارة.")
+                return
+            if not isinstance(ctx.channel, discord.TextChannel):
+                await ctx.send("اختر قناة نصية عادية للإدارة.")
+                return
+            allowed, _ = prime_ai_runtime.access_allowed(config, ctx.author, ctx.channel)
+            if not allowed:
+                await ctx.send("راجع قيود الوصول إلى الذكاء في هذه القناة أولًا.")
+                return
+            talk.update(enabled=True, channel_id=str(ctx.channel.id), agent_routing=True)
+            result = ("حُفظت قناة إدارة P1 هنا. عند تشغيل الذكاء، نادني في القنوات الأخرى "
+                      "بالاسم أو المنشن أو الرد. تبقى قيود الوصول والصلاحيات سارية.")
+        elif mode == "off" and agent_enabled(config):
+            talk.update(enabled=False, channel_id="", agent_routing=False)
+            result = "أوقفت قناة الإدارة والرد دون نداء."
+        else:
+            await ctx.send(f"استخدم {ctx.clean_prefix}p1channel مع here أو status أو off.")
+            return
+        try:
+            await prime_ai_control.save_control_settings(
+                ctx.guild.id, ctx.author.id, config, snapshot["revision"]
+            )
+        except prime_ai_control.ControlSettingsConflict:
+            await ctx.send("تغيّرت الإعدادات بالتزامن مع طلبك. حاول مجددًا.")
+            return
+        self._runtime_policy_cache.pop(ctx.guild.id, None)
+        await ctx.send(result)
+
     @commands.Cog.listener()
     @runtime_diagnostics.timed_async("discord.ai_message_listener")
     async def on_message(self, message: discord.Message):
@@ -2654,6 +2699,15 @@ class AITools(commands.Cog):
             return
         if not config.get("modes", {}).get(mode.lower(), False):
             return
+        if (
+            settings["allowed_channel_ids"]
+            and str(message.channel.id) not in settings["allowed_channel_ids"]
+        ):
+            return
+        allowed, _ = prime_ai_runtime.access_allowed(config, message.author, message.channel)
+        if not allowed:
+            return
+
         access = config.get("activation", {})
         bot_id = int(getattr(self.bot.user, "id", 0) or 0)
         is_mention = bool(bot_id and any(int(item.id) == bot_id for item in message.mentions))
@@ -2699,12 +2753,14 @@ class AITools(commands.Cog):
             if replied_to_bot and reference_message_id
             else None
         )
-        # PRIME only responds when addressed. Ignore any stale automatic flag at
-        # runtime as a second guard, even though settings normalization disables it.
+        addressed = is_mention or replied_to_bot or wake_triggered
+        agent_mode = agent_enabled(config)
+        if agent_mode and not should_listen(config, message, addressed=addressed):
+            return
         is_talk_auto = prime_ai_runtime.talk_channel_auto_reply(
             config, message.channel.id
         )
-        is_triggered = is_mention or replied_to_bot or wake_triggered or is_talk_auto
+        is_triggered = addressed or is_talk_auto
         attached_media = bool(
             getattr(message, "attachments", None) or getattr(message, "stickers", None)
         )
@@ -2723,15 +2779,6 @@ class AITools(commands.Cog):
                            and p1_router.accepts_followup(message, message.content))
         if not is_triggered and not pending_action and not p1_followup:
             return
-        if (
-            settings["allowed_channel_ids"]
-            and str(message.channel.id) not in settings["allowed_channel_ids"]
-        ):
-            return
-        allowed, _ = prime_ai_runtime.access_allowed(config, message.author, message.channel)
-        if not allowed:
-            return
-
         prompt = (
             wake_prompt if wake_triggered else content_without_mention
         ).strip()
@@ -2742,7 +2789,7 @@ class AITools(commands.Cog):
                     self._p1_router = P1Router(self.bot)
                 # Do not turn a quoted bot response into a fresh command.
                 if await self._p1_router.handle(
-                    message, prompt, addressed=bool(is_mention or wake_triggered or replied_to_bot),
+                    message, prompt, addressed=bool(addressed or (agent_mode and is_talk_auto)),
                     explicit_p1=explicit_p1, referenced=referenced,
                     local_settings=natural_settings,
                 ):
