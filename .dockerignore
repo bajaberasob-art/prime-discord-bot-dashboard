@@ -1,0 +1,14 @@
+.git
+**/.env*
+**/__pycache__
+.venv
+.pythonlibs
+.cache
+.local
+**/*.db*
+**/*.sqlite*
+**/*.gguf
+**/*.pem
+**/*.key
+**/*.log
+**/level_card_uploads

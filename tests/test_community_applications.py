@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import database
@@ -688,7 +689,7 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(await set_application_reviewer(700, created["id"], 104, 101))
         interview_id = await schedule_application_interview(
-            700, created["id"], "2026-12-20T16:00:00+03:00", 101,
+            700, created["id"], (datetime.now(timezone(timedelta(hours=3))) + timedelta(days=2)).isoformat(timespec="seconds"), 101,
             "غرفة المقابلات", "إحضار نماذج الأعمال",
         )
         interviews = await list_application_interviews(700, created["id"])
@@ -704,7 +705,7 @@ class CommunityApplicationStoreTests(unittest.IsolatedAsyncioTestCase):
             700, form["id"], 63, "Applicant", {"experience": "خبرة", "availability": ""},
         )
         interview_id = await schedule_application_interview(
-            700, created["id"], "2026-12-21T15:00:00+03:00", 101,
+            700, created["id"], (datetime.now(timezone(timedelta(hours=3))) + timedelta(days=2)).isoformat(timespec="seconds"), 101,
         )
         self.assertTrue(await update_application_interview_status(
             700, interview_id, "completed", 101,

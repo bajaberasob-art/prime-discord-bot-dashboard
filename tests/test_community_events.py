@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 
 import database
 from cogs.community_events import (
@@ -13,6 +14,11 @@ from cogs.community_events import (
     payout_event_rewards,
     toggle_event_rsvp,
 )
+
+
+def _upcoming_event_time() -> str:
+    local_time = datetime.now(timezone(timedelta(hours=3)))
+    return (local_time + timedelta(days=2)).isoformat(timespec="seconds")
 
 
 class CommunityEventsStoreTests(unittest.IsolatedAsyncioTestCase):
@@ -36,7 +42,7 @@ class CommunityEventsStoreTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_capacity_waitlist_and_promotion_are_consistent(self) -> None:
         event = await create_event(
-            700, "لقاء المجتمع", "لقاء مفتوح", "2026-12-20T18:00:00+03:00",
+            700, "لقاء المجتمع", "لقاء مفتوح", _upcoming_event_time(),
             "Discord Stage", 1, 100,
         )
         self.assertEqual(await toggle_event_rsvp(700, event["id"], 1), ("going", 1, 0))
@@ -51,9 +57,9 @@ class CommunityEventsStoreTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_event_is_guild_scoped_and_requires_timezone(self) -> None:
         with self.assertRaises(ValueError):
-            await create_event(700, "لقاء", "", "2026-12-20T18:00:00", "", 0, 100)
+            await create_event(700, "لقاء", "", (datetime.now(timezone.utc) + timedelta(days=2)).replace(tzinfo=None).isoformat(), "", 0, 100)
         event = await create_event(
-            700, "لقاء المجتمع", "", "2026-12-20T18:00:00+03:00", "", 0, 100,
+            700, "لقاء المجتمع", "", _upcoming_event_time(), "", 0, 100,
         )
         self.assertIsNotNone(await get_event(700, event["id"]))
         self.assertIsNone(await get_event(701, event["id"]))
@@ -61,7 +67,7 @@ class CommunityEventsStoreTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_event_reward_is_paid_once_to_confirmed_attendees(self) -> None:
         event = await create_event(
-            700, "فعالية المكافآت", "", "2026-12-10T18:00:00+03:00", "", 0, 100,
+            700, "فعالية المكافآت", "", (datetime.now(timezone.utc) - timedelta(days=2)).isoformat(timespec="seconds"), "", 0, 100,
         )
         await toggle_event_rsvp(700, event["id"], 10)
         await toggle_event_rsvp(700, event["id"], 11)
@@ -96,7 +102,7 @@ class CommunityEventsStoreTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_event_can_be_cancelled_only_once(self) -> None:
         event = await create_event(
-            700, "فعالية تجريبية", "", "2026-12-20T18:00:00+03:00", "", 0, 100,
+            700, "فعالية تجريبية", "", _upcoming_event_time(), "", 0, 100,
         )
         self.assertTrue(await cancel_event(700, event["id"]))
         self.assertFalse(await cancel_event(700, event["id"]))

@@ -149,7 +149,8 @@ LEGACY_ALIASES = {
 AUTOMOD_ACTIONS = {"warn_delete", "timeout", "kick", "ban"}
 
 CACHE_TTL = 60.0
-CACHE_MAX = 1024
+LOW_MEMORY = os.getenv("PRIME_LOW_MEMORY") == "1"
+CACHE_MAX = 128 if LOW_MEMORY else 1024
 _settings_cache: "OrderedDict[int, Tuple[float, Dict[str, Any]]]" = OrderedDict()
 _stats_cache: "OrderedDict[int, Tuple[float, Dict[str, Any]]]" = OrderedDict()
 COMMAND_CACHE: Dict[int, Dict[str, Dict[str, Any]]] = {}
@@ -216,13 +217,13 @@ async def _configure(db: aiosqlite.Connection) -> None:
     await db.execute("PRAGMA foreign_keys = ON;")
     await db.execute("PRAGMA journal_mode = WAL;")
     await db.execute("PRAGMA synchronous = NORMAL;")
-    await db.execute("PRAGMA cache_size = -32000;")
-    await db.execute("PRAGMA temp_store = MEMORY;")
+    await db.execute("PRAGMA cache_size = -2048;" if LOW_MEMORY else "PRAGMA cache_size = -32000;")
+    await db.execute("PRAGMA temp_store = FILE;" if LOW_MEMORY else "PRAGMA temp_store = MEMORY;")
     await db.execute(f"PRAGMA busy_timeout = {int(DB_TIMEOUT * 1000)};")
 
 
 class _Connection:
-    """اتصال محدود العدد (الكاش 64MB لكل اتصال) مع تطبيق PRAGMA تلقائياً."""
+    """اتصال محدود العدد (حجم الكاش حسب إعداد الذاكرة) مع تطبيق PRAGMA تلقائياً."""
 
     def __init__(self, row_factory=None):
         self._row_factory = row_factory
@@ -232,7 +233,7 @@ class _Connection:
     async def __aenter__(self) -> aiosqlite.Connection:
         global _db_semaphore
         if _db_semaphore is None:
-            _db_semaphore = asyncio.Semaphore(8)
+            _db_semaphore = asyncio.Semaphore(4 if LOW_MEMORY else 8)
         semaphore_started = time.perf_counter()
         await _db_semaphore.acquire()
         runtime_diagnostics.record_timing(
