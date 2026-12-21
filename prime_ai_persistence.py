@@ -33,7 +33,9 @@ _FOLLOW_UP_PATTERN = re.compile(
     r"(?i)(?:\b(?:it|that|this|they|those|same|previous|there|and|also|"
     r"what about|how about|which one|the second)\b|"
     r"(?<![\u0600-\u06ff])(?:هذا|هذه|هذي|ذلك|ذالك|هو|هي|هم|نفس(?:ه|ها)|"
-    r"هناك|طيب|تمام|بعدها|نكمل|كمل(?:ها)?|كيف ذلك|وش|ايش|كم|وين)"
+    r"هناك|طيب|تمام|بعدها|نكمل|كمل(?:ها)?|كيف ذلك|وش|ايش|كم|وين|"
+    r"اللي قبل|نفس اللي قبل|خلها|خليها|خليه|خله|غيرها|عدلها|عدله|بدلها|"
+    r"رجعها|رجعه|والثاني|والثانية|له|لها|عليه|عليها|ذي|ذا|هاذي)"
     r"(?![\u0600-\u06ff]))"
 )
 _SAFE_TOPIC_KEYS = {
@@ -484,8 +486,7 @@ async def _latest_topic(
                     "AND assistant_message_id=$4 AND expires_at>NOW() LIMIT 1",
                     guild_id, channel_id, user_id, reference_message_id,
                 )
-                if topic:
-                    return str(topic)
+                return str(topic) if topic else None
             topic = await conn.fetchval(
                 "SELECT topic_key FROM prime_ai_conversation_turns "
                 "WHERE guild_id=$1 AND channel_id=$2 AND user_id=$3 "
@@ -502,8 +503,7 @@ async def _latest_topic(
                 (guild_id, channel_id, user_id, reference_message_id, _now().isoformat()),
             ) as cursor:
                 row = await cursor.fetchone()
-                if row:
-                    return str(row["topic_key"])
+                return str(row["topic_key"]) if row else None
         async with db.execute(
             "SELECT topic_key FROM prime_ai_conversation_turns "
             "WHERE guild_id=? AND channel_id=? AND user_id=? AND expires_at>? "
@@ -524,7 +524,7 @@ async def resolve_topic_key(
     allow_inherit: bool = False,
 ) -> str:
     detected = str(detected_topic or "").strip()
-    if detected in _SAFE_TOPIC_KEYS and detected != "general":
+    if not reference_message_id and detected in _SAFE_TOPIC_KEYS and detected != "general":
         return detected
     if reference_message_id or allow_inherit:
         inherited = (
@@ -642,11 +642,35 @@ async def load_turns(
     topic = str(topic_key or "general")
     if topic not in _SAFE_TOPIC_KEYS:
         topic = "general"
+    if int(limit) <= 0:
+        return []
     selected_topic = topic
+    count = min(int(limit), 20)
     if reference_message_id:
-        selected_topic = await _latest_topic(gid, cid, uid, reference_message_id) or topic
-    count = max(1, min(int(limit), 20))
-    if _pool is not None:
+        # Pin replies to the exact turn, even when the conversation has moved
+        # on. A foreign, deleted or expired anchor must yield no history.
+        query = """
+            WITH anchor AS (
+                SELECT topic_key, created_at, turn_key FROM prime_ai_conversation_turns
+                WHERE guild_id=$1 AND channel_id=$2 AND user_id=$3
+                  AND assistant_message_id=$4 AND expires_at>$5
+                ORDER BY created_at DESC, turn_key DESC LIMIT 1
+            )
+            SELECT t.user_content, t.assistant_content
+            FROM prime_ai_conversation_turns t JOIN anchor a ON t.topic_key=a.topic_key
+            WHERE t.guild_id=$1 AND t.channel_id=$2 AND t.user_id=$3 AND t.expires_at>$5
+              AND (t.created_at < a.created_at OR t.turn_key=a.turn_key)
+            ORDER BY t.created_at DESC, t.turn_key DESC LIMIT $6
+        """
+        args = (gid, cid, uid, int(reference_message_id))
+        if _pool is not None:
+            async with _pool.acquire() as conn:
+                rows = await conn.fetch(query, *args, _now(), count)
+        else:
+            async with database.connect(aiosqlite.Row) as db:
+                async with db.execute(query.replace("$", "?"), (*args, _now().isoformat(), count)) as cursor:
+                    rows = await cursor.fetchall()
+    elif _pool is not None:
         async with _pool.acquire() as conn:
             rows = await conn.fetch(
                 """
