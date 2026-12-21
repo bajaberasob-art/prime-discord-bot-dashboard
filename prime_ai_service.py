@@ -559,6 +559,10 @@ async def _forget_user_storage(guild_id: int, user_id: int) -> dict:
                 "AND COALESCE(owner_user_id, CAST(scope_id AS INTEGER))=?",
                 (int(guild_id), int(user_id)),
             )
+            await db.execute(
+                "DELETE FROM prime_ai_pending_actions WHERE guild_id=? AND user_id=?",
+                (int(guild_id), int(user_id)),
+            )
             profile = await db.execute(
                 "DELETE FROM prime_ai_user_profiles WHERE guild_id=? AND user_id=?",
                 (int(guild_id), int(user_id)),
@@ -1605,7 +1609,11 @@ async def generate_response(
     prompt_context = dict(context or {})
     # Bind provider-visible user context to the authenticated Discord actor.
     # Reuse an already-loaded profile to avoid a duplicate database read.
-    if guild_id is not None and actor_id:
+    memory_policy = config.get("memory", {})
+    if not all(memory_policy.get(key, True) for key in
+               ("enabled", "user_memory_enabled", "retrieval_enabled")):
+        prompt_context["user_profile"] = {}
+    elif guild_id is not None and actor_id:
         try:
             from prime_ai_intelligence import extract_preference_signals, load_user_profile
             profile = prompt_context.get("user_profile")
