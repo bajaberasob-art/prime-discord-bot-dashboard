@@ -2660,9 +2660,9 @@ class AITools(commands.Cog):
             decision = agent_brain.INVALID
         if decision.route == "CANCEL":
             await prime_ai_control.clear_pending_action_context(*key)
-        elif decision.route == "CLARIFY":
+        elif decision.route in {"CLARIFY", "MORE"}:
             # Do not silently concatenate unrelated turns or truncate the target.
-            request = agent_brain.action_text(decision, prompt, None, reply_id, 1500)
+            request = agent_brain.action_text(decision, prompt, pending, reply_id, 1500)
             if request and decision.question != agent_brain.QUESTIONS["scope"]:
                 await prime_ai_control.save_pending_action_context(*key, request, expires_in=600)
             elif request:
@@ -2674,6 +2674,32 @@ class AITools(commands.Cog):
             decision.question, mention_author=False, allowed_mentions=discord.AllowedMentions.none()
         )
         return None
+
+    @commands.command(name="p1memory")
+    @commands.guild_only()
+    async def p1_memory(self, ctx, mode: str = "status"):
+        """Inspect retention or discard only the caller's conversation here."""
+        key = (ctx.guild.id, ctx.channel.id, ctx.author.id)
+        if mode in {"clear", "مسح"}:
+            store = prime_ai_runtime.CONVERSATION_STATE
+            async with store.lock_for(key):
+                async with store.mutation_lock_for(ctx.guild.id, ctx.author.id):
+                    store.clear_channel(key)
+                    await prime_ai_control.clear_pending_action_context(*key)
+                    await prime_ai_persistence.forget_conversation_user(
+                        ctx.guild.id, ctx.author.id, channel_id=ctx.channel.id
+                    )
+            await ctx.send("مسحت سياق محادثتك وطلب التوضيح هنا. بقيت رسائل ديسكورد وتفضيلاتك المحفوظة.")
+            return
+        snapshot = await prime_ai_control.get_control_settings(ctx.guild.id)
+        policy = dialogue.ConversationPolicy.from_config(snapshot["config"])
+        status = (
+            f"سياق المحادثة حتى {policy.messages} رسالة، والحفظ حتى {policy.retention_days} يوم."
+            if policy.messages and policy.retention_days else "سجل المحادثة متوقف."
+        )
+        profile = "مفعّل" if policy.read_profile else "متوقف"
+        await ctx.send(f"{status} استرجاع التفضيلات الشخصية {profile}. لمسح سياقك هنا استخدم {ctx.clean_prefix}p1memory clear",
+                       allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(name="p1channel")
     @commands.guild_only()
@@ -2988,23 +3014,31 @@ class AITools(commands.Cog):
             config.get("retention", {}).get("conversation_days", 7)
         )
         conversation = []
-        if history_limit and retention_days > 0:
-            conversation_topic = await prime_ai_persistence.resolve_topic_key(
-                message.guild.id,
-                message.channel.id,
-                message.author.id,
-                prime_ai_intelligence._extract_topic(prompt),
-                conversation_reference_id,
-                allow_inherit=prime_ai_persistence.is_follow_up(prompt),
-            )
-            conversation = await prime_ai_persistence.load_turns(
-                message.guild.id,
-                message.channel.id,
-                message.author.id,
-                conversation_topic,
-                reference_message_id=conversation_reference_id,
-                limit=history_limit // 2,
-            )
+        try:
+            if history_limit and retention_days > 0:
+                conversation_topic = await prime_ai_persistence.resolve_topic_key(
+                    message.guild.id,
+                    message.channel.id,
+                    message.author.id,
+                    prime_ai_intelligence._extract_topic(prompt),
+                    conversation_reference_id,
+                    allow_inherit=prime_ai_persistence.is_follow_up(prompt),
+                )
+                conversation = await prime_ai_persistence.load_turns(
+                    message.guild.id,
+                    message.channel.id,
+                    message.author.id,
+                    conversation_topic,
+                    reference_message_id=conversation_reference_id,
+                    limit=history_limit // 2,
+                )
+        except Exception as error:
+            LOGGER.warning("[P1] History unavailable (%s)", type(error).__name__)
+            if not agent_mode:
+                raise
+            if pending_action or conversation_reference_id or prime_ai_persistence.is_follow_up(prompt):
+                await message.reply("تعذّر استرجاع السياق. اكتب الطلب كاملًا من جديد.", mention_author=False)
+                return
         current_request = None if agent_mode else prime_ai_runtime.detect_skill_request(prompt)
         current_is_action = bool(
             current_request and current_request.get("intent") == "SERVER_ACTION"
@@ -3222,6 +3256,7 @@ class AITools(commands.Cog):
                     turn_prompt,
                     action_response,
                     config,
+                    assistant_message_id=getattr(status_message, "id", None),
                     turn_key=turn_key,
                     user_message_id=turn_message_id,
                     reference_message_id=getattr(
@@ -3268,6 +3303,9 @@ class AITools(commands.Cog):
             )
             else None
         )
+        if agent_mode and replied_to_bot and not conversation:
+            # A reply to a deleted, expired or foreign turn is not a memory source.
+            safe_reply_context = None
         context, _channel_history = await prime_ai_runtime.build_context(
             message,
             config,
