@@ -90,7 +90,7 @@ class EnterpriseBot(commands.Bot):
             command_prefix=dynamic_prefix,
             intents=intents,
             help_command=None,
-            max_messages=1000,
+            max_messages=200 if os.getenv("PRIME_LOW_MEMORY") == "1" else 1000,
             chunk_guilds_at_startup=True,
         )
         self.tree.__class__ = RoutedCommandTree
@@ -100,7 +100,7 @@ class EnterpriseBot(commands.Bot):
         self.presence_step = 0
         self.sync_guild = configured_sync_guild()
         self.metrics: deque[dict[str, int | float | str | None]] = deque(maxlen=600)
-        self._analytics_queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=10000)
+        self._analytics_queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=2500 if os.getenv("PRIME_LOW_MEMORY") == "1" else 10000)
         self._analytics_writer_task: asyncio.Task | None = None
         self._voice_sessions: dict[tuple[int, int], tuple[int, float]] = {}
         self._gateway_watchdog_task: asyncio.Task | None = None
@@ -769,6 +769,10 @@ async def main():
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main())
+        if os.getenv("RENDER") == "true" or os.getenv("PRIME_RENDER") == "1":
+            from render_store import run_protected
+            asyncio.run(run_protected(main, bot))
+        else:
+            asyncio.run(main())
     except KeyboardInterrupt:
         logger.info("🚪 تم إيقاف تشغيل الخادم يدوياً بواسطة المطور.")
