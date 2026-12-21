@@ -297,6 +297,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "unknown_command_behavior": "respond",
     },
     "talk_channel": {
+        "agent_routing": False,
         "enabled": False,
         "channel_id": "",
     },
@@ -726,6 +727,7 @@ def normalize_control_settings(
     talk_channel = value["talk_channel"]
     if (
         not isinstance(talk_channel, dict)
+        or not isinstance(talk_channel.get("agent_routing"), bool)
         or not isinstance(talk_channel.get("enabled"), bool)
     ):
         raise ValueError("invalid_talk_channel")
