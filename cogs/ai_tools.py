@@ -25,7 +25,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import agent_brain, dialogue
+from prime_ai import agent_brain, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -1975,6 +1975,8 @@ class AITools(commands.Cog):
                 result = await prime_ai_runtime.execute_tool(
                     self.bot, guild, current_actor, channel, step
                 )
+                if source == "p1_agent" and not agent_tools.matches_result(step, result):
+                    raise RuntimeError("unconfirmed_agent_tool_result")
                 external_result = str(result)[:500]
                 step["status"] = "SUCCESS"
                 step["result"] = external_result
@@ -2622,11 +2624,6 @@ class AITools(commands.Cog):
 
     async def _agent_decision(self, message, prompt, pending, history, config, referenced):
         """Route one authorized turn. Return None once a notice was sent."""
-        tools = {
-            key: meta["name"] for key, meta in prime_ai_control.ACTION_REGISTRY.items()
-            if key in prime_ai_runtime.ACTION_TOOL_SCHEMAS
-            and config.get("actions", {}).get(key, {}).get("enabled") is True
-        }
         reply_id = None
         author = getattr(referenced, "author", None)
         if (author and not author.bot and getattr(referenced, "channel", None) == message.channel
@@ -2634,10 +2631,12 @@ class AITools(commands.Cog):
             reply_id = author.id
         key = (message.guild.id, message.channel.id, message.author.id)
         try:
+            catalog = await self._agent_catalog(message.guild.id, config)
+            tools, reads = agent_tools.offers(catalog, config, message.author)
             decision = await agent_brain.decide(
                 prime_ai_service.generate_response, self._current_http_session(),
                 message, prompt, pending=pending, history=history, tools=tools,
-                reply_member=bool(reply_id),
+                reply_member=bool(reply_id), read_tools=reads,
                 negated=prime_ai_runtime.is_negated_action_request(prompt),
             )
         except (prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
@@ -2649,6 +2648,15 @@ class AITools(commands.Cog):
                 mention_author=False, allowed_mentions=discord.AllowedMentions.none(),
             )
             return None
+        if decision.route == "READ":
+            request = agent_tools.read_request(
+                catalog[decision.tool], prompt, prime_ai_runtime.detect_skill_request(prompt),
+                reply_id=reply_id,
+            )
+            if request is None:
+                await message.reply(agent_brain.QUESTIONS["target"], mention_author=False)
+                return None
+            return request
         if decision.route == "CHAT":
             return decision
         if decision.route in ("ACTION", "CONTINUE"):
@@ -2674,6 +2682,72 @@ class AITools(commands.Cog):
             decision.question, mention_author=False, allowed_mentions=discord.AllowedMentions.none()
         )
         return None
+
+    async def _agent_catalog(self, guild_id, config):
+        return agent_tools.catalog(
+            prime_ai_control.ACTION_REGISTRY, prime_ai_runtime.TOOL_SCHEMAS,
+            await prime_ai_control.get_skills(guild_id), config,
+        )
+
+    @commands.command(name="p1tools")
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
+    async def p1_tools(self, ctx, mode: str = "list", value: str = "1"):
+        """List tools, inspect a contract or change this guild's tool policy."""
+        async def send(text):
+            await ctx.send(text, allowed_mentions=discord.AllowedMentions.none())
+
+        if mode in {"list", "commands"} and (not value.isdecimal() or len(value) > 5):
+            return await send("اكتب رقم الصفحة.")
+        if mode == "commands":
+            rows = agent_tools.inventory(
+                self.bot, ctx.guild, prime_ai_command_catalog.build_reviewed_command_catalog(self.bot)
+            )
+            return await send("الأوامر المحمّلة. السهم يوضح ربط السلاش المراجع.\n"
+                              + agent_tools.page(rows, int(value)))
+        gid = ctx.guild.id
+        snapshot = await prime_ai_control.get_control_settings(gid)
+        config = snapshot["config"]
+        skills = await prime_ai_control.get_skills(gid)
+        catalog = agent_tools.catalog(prime_ai_control.ACTION_REGISTRY,
+                                      prime_ai_runtime.TOOL_SCHEMAS, skills, config)
+        if mode == "list":
+            rows = [f"{'🟢' if t.enabled else '⚪'} {t.key} · {t.label} · {t.risk}"
+                    for t in catalog.values()]
+            return await send("إعدادات الأدوات قبل فحص صلاحيات الطلب\n"
+                              + agent_tools.page(rows, int(value)))
+        tool = catalog.get(value)
+        if mode == "info" and tool:
+            args = ", ".join(f"{k}={v}" for k, v in tool.arguments) or "—"
+            key = f"skill:{tool.skill}" if tool.skill else tool.key
+            return await send(
+                f"{tool.label} · {tool.risk}\nالصلاحيات {' / '.join(tool.permissions)}\n"
+                f"المدخلات {args}\nمفتاح التفعيل {key}\n"
+                + ("قراءة فقط" if tool.skill else "يلزم تأكيد صاحب الطلب في وضع الوكيل")
+            )
+        if mode not in {"enable", "disable"}:
+            return await send("استخدم list أو commands مع رقم الصفحة، أو info أو enable أو disable مع المفتاح.")
+        enabled = mode == "enable"
+        try:
+            if tool and not tool.skill:
+                config["actions"][value]["enabled"] = enabled
+                await prime_ai_control.save_control_settings(gid, ctx.author.id, config, snapshot["revision"])
+                affected = [value]
+            elif value.startswith("skill:"):
+                name = value[6:]
+                affected = [t.key for t in catalog.values() if t.skill == name and name]
+                if not affected:
+                    return await send("مهارة غير معروفة.")
+                skill = next(s for s in skills if s["key"] == name)
+                await prime_ai_control.save_skill(gid, ctx.author.id, name, {"enabled": enabled}, skill["revision"])
+            elif tool:
+                return await send(f"هذا الإعداد مشترك. استخدم المفتاح skill:{tool.skill} لكل أدوات المهارة.")
+            else:
+                return await send("الأداة غير مسجلة.")
+        except prime_ai_control.ControlSettingsConflict:
+            return await send("تغيّرت الإعدادات. راجع القائمة وحاول مجددًا.")
+        self._runtime_policy_cache.pop(gid, None)
+        await send(("فعّلت " if enabled else "عطّلت ") + "، ".join(affected) + " في هذا السيرفر.")
 
     @commands.command(name="p1memory")
     @commands.guild_only()
@@ -3039,6 +3113,7 @@ class AITools(commands.Cog):
             if pending_action or conversation_reference_id or prime_ai_persistence.is_follow_up(prompt):
                 await message.reply("تعذّر استرجاع السياق. اكتب الطلب كاملًا من جديد.", mention_author=False)
                 return
+        agent_read = None
         current_request = None if agent_mode else prime_ai_runtime.detect_skill_request(prompt)
         current_is_action = bool(
             current_request and current_request.get("intent") == "SERVER_ACTION"
@@ -3055,7 +3130,9 @@ class AITools(commands.Cog):
                 )
                 if decision is None:
                     return
-                if decision.route in ("ACTION", "CONTINUE"):
+                if isinstance(decision, dict):
+                    agent_read = decision
+                elif decision.route in ("ACTION", "CONTINUE"):
                     current_is_action = True
                     forced_tool = decision.tool
                     normalized_action_request = decision.request
@@ -3314,7 +3391,7 @@ class AITools(commands.Cog):
         )
         context["talk_channel_auto_reply"] = is_talk_auto
         context["intent"] = prime_ai_runtime.classify_intent(prompt)
-        skill_request = prime_ai_runtime.detect_skill_request(prompt)
+        skill_request = agent_read or prime_ai_runtime.detect_skill_request(prompt)
         if agent_mode and skill_request and skill_request.get("intent") == "SERVER_ACTION":
             skill_request = None
             context["intent"] = "CHAT"
