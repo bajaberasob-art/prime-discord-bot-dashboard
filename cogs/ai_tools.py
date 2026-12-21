@@ -25,7 +25,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import dialogue
+from prime_ai import agent_brain, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -1767,10 +1767,14 @@ class AITools(commands.Cog):
             if not clarification:
                 clarification = "ما الإجراء أو الهدف الذي تقصده تحديداً؟"
             await prime_ai_control.save_pending_action_context(
-                guild.id, channel.id, actor.id, question, expires_in=600
+                guild.id, channel.id, actor.id, action_prompt if source == "p1_agent" else question, expires_in=600
             )
             return clarification[:500]
 
+        if source == "p1_agent" and (
+            len(plan["steps"]) != 1 or not forced_tool or plan["steps"][0]["tool"] != forced_tool
+        ):
+            return "تغيّرت الخطة عن الإجراء المطلوب. لم يتم التنفيذ."
         checked_steps = []
         for step in plan["steps"]:
             try:
@@ -1784,7 +1788,7 @@ class AITools(commands.Cog):
                 reason = prime_ai_runtime._sandbox_reason_text(str(error))
                 return f"{reason} لم يُنفّذ أي تغيير."
             step["confirmation_required"] = (
-                prime_ai_runtime.action_requires_confirmation(step, config)
+                source == "p1_agent" or prime_ai_runtime.action_requires_confirmation(step, config)
             )
             checked_steps.append(checked)
 
@@ -2616,6 +2620,61 @@ class AITools(commands.Cog):
         except Exception:
             LOGGER.exception("[AI] Moderation classification failed; no action was taken.")
 
+    async def _agent_decision(self, message, prompt, pending, history, config, referenced):
+        """Route one authorized turn. Return None once a notice was sent."""
+        tools = {
+            key: meta["name"] for key, meta in prime_ai_control.ACTION_REGISTRY.items()
+            if key in prime_ai_runtime.ACTION_TOOL_SCHEMAS
+            and config.get("actions", {}).get(key, {}).get("enabled") is True
+        }
+        reply_id = None
+        author = getattr(referenced, "author", None)
+        if (author and not author.bot and getattr(referenced, "channel", None) == message.channel
+                and config.get("context", {}).get("include_reply_context", True)):
+            reply_id = author.id
+        key = (message.guild.id, message.channel.id, message.author.id)
+        try:
+            decision = await agent_brain.decide(
+                prime_ai_service.generate_response, self._current_http_session(),
+                message, prompt, pending=pending, history=history, tools=tools,
+                reply_member=bool(reply_id),
+                negated=prime_ai_runtime.is_negated_action_request(prompt),
+            )
+        except (prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
+            return None
+        except Exception as error:
+            LOGGER.warning("[P1] Agent routing stopped (%s)", type(error).__name__)
+            await message.reply(
+                "تعذّر الاتصال بمحرك P1. ما نفّذت أي إجراء. جرّب بعد قليل أو استخدم أمر السلاش.",
+                mention_author=False, allowed_mentions=discord.AllowedMentions.none(),
+            )
+            return None
+        if decision.route == "CHAT":
+            return decision
+        if decision.route in ("ACTION", "CONTINUE"):
+            request = agent_brain.action_text(
+                decision, prompt, pending, reply_id, 1500
+            )
+            if request:
+                return agent_brain.Decision(decision.route, decision.tool, request=request)
+            decision = agent_brain.INVALID
+        if decision.route == "CANCEL":
+            await prime_ai_control.clear_pending_action_context(*key)
+        elif decision.route == "CLARIFY":
+            # Do not silently concatenate unrelated turns or truncate the target.
+            request = agent_brain.action_text(decision, prompt, None, reply_id, 1500)
+            if request and decision.question != agent_brain.QUESTIONS["scope"]:
+                await prime_ai_control.save_pending_action_context(*key, request, expires_in=600)
+            elif request:
+                await prime_ai_control.clear_pending_action_context(*key)
+            else:
+                await prime_ai_control.clear_pending_action_context(*key)
+                decision = agent_brain.INVALID
+        await message.reply(
+            decision.question, mention_author=False, allowed_mentions=discord.AllowedMentions.none()
+        )
+        return None
+
     @commands.command(name="p1channel")
     @commands.guild_only()
     @commands.has_guild_permissions(manage_guild=True)
@@ -2642,7 +2701,7 @@ class AITools(commands.Cog):
                 await ctx.send("راجع قيود الوصول إلى الذكاء في هذه القناة أولًا.")
                 return
             talk.update(enabled=True, channel_id=str(ctx.channel.id), agent_routing=True)
-            result = ("حُفظت قناة إدارة P1 هنا. عند تشغيل الذكاء، نادني في القنوات الأخرى "
+            result = ("حُفظت قناة إدارة P1 هنا. عند تشغيل الذكاء تُحلّل الطلبات عبر المزوّد المهيّأ. نادني في القنوات الأخرى "
                       "بالاسم أو المنشن أو الرد. تبقى قيود الوصول والصلاحيات سارية.")
         elif mode == "off" and agent_enabled(config):
             talk.update(enabled=False, channel_id="", agent_routing=False)
@@ -2775,21 +2834,27 @@ class AITools(commands.Cog):
             )
             return
         p1_router = getattr(self, "_p1_router", None)
-        p1_followup = bool(natural_settings.get("local_enabled", True) and p1_router
+        p1_followup = bool(not agent_mode and natural_settings.get("local_enabled", True) and p1_router
                            and p1_router.accepts_followup(message, message.content))
         if not is_triggered and not pending_action and not p1_followup:
             return
         prompt = (
             wake_prompt if wake_triggered else content_without_mention
         ).strip()
-        if natural_settings.get("local_enabled", True):
+        if agent_mode:
+            if len(prompt) > prime_ai_service.MAX_CHAT_PROMPT:
+                await message.reply("اختصر طلبك عشان ما ينقص منه شيء.", mention_author=False)
+                return
+            if not prompt and not attached_media:
+                prompt = "هلا"
+        elif natural_settings.get("local_enabled", True):
             try:
                 from prime_p1_router import P1Router
                 if not hasattr(self, "_p1_router"):
                     self._p1_router = P1Router(self.bot)
                 # Do not turn a quoted bot response into a fresh command.
                 if await self._p1_router.handle(
-                    message, prompt, addressed=bool(addressed or (agent_mode and is_talk_auto)),
+                    message, prompt, addressed=addressed,
                     explicit_p1=explicit_p1, referenced=referenced,
                     local_settings=natural_settings,
                 ):
@@ -2841,7 +2906,7 @@ class AITools(commands.Cog):
         get_cog = getattr(self.bot, "get_cog", None)
         utilities_cog = get_cog("Utilities") if callable(get_cog) else None
         assistant_dispatch = getattr(utilities_cog, "dispatch_assistant_prompt", None)
-        if callable(assistant_dispatch) and not attached_media:
+        if not agent_mode and callable(assistant_dispatch) and not attached_media:
             try:
                 if await assistant_dispatch(message, prompt):
                     return
@@ -2940,7 +3005,7 @@ class AITools(commands.Cog):
                 reference_message_id=conversation_reference_id,
                 limit=history_limit // 2,
             )
-        current_request = prime_ai_runtime.detect_skill_request(prompt)
+        current_request = None if agent_mode else prime_ai_runtime.detect_skill_request(prompt)
         current_is_action = bool(
             current_request and current_request.get("intent") == "SERVER_ACTION"
         )
@@ -2949,7 +3014,21 @@ class AITools(commands.Cog):
 
         # Local routing handles common commands cheaply. For indirect or colloquial
         # action language, ask the LLM only for the missing semantic interpretation.
-        if not current_is_action and not pending_action:
+        if agent_mode:
+            if not attached_media:
+                decision = await self._agent_decision(
+                    message, prompt, pending_action, conversation, config, referenced
+                )
+                if decision is None:
+                    return
+                if decision.route in ("ACTION", "CONTINUE"):
+                    current_is_action = True
+                    forced_tool = decision.tool
+                    normalized_action_request = decision.request
+            # Only CONTINUE can consume an earlier request. Ordinary conversation
+            # must never enter the legacy pending-action execution path.
+            pending_action = None
+        elif not current_is_action and not pending_action:
             try:
                 semantic_route = await prime_ai_intelligence.infer_natural_action(
                     self._current_http_session(),
@@ -3097,7 +3176,7 @@ class AITools(commands.Cog):
                     message.channel,
                     prompt,
                     config,
-                    source="natural_chat",
+                    source="p1_agent" if agent_mode else "natural_chat",
                     conversation=conversation,
                     forced_tool=forced_tool,
                     normalized_request=normalized_action_request,
@@ -3198,6 +3277,9 @@ class AITools(commands.Cog):
         context["talk_channel_auto_reply"] = is_talk_auto
         context["intent"] = prime_ai_runtime.classify_intent(prompt)
         skill_request = prime_ai_runtime.detect_skill_request(prompt)
+        if agent_mode and skill_request and skill_request.get("intent") == "SERVER_ACTION":
+            skill_request = None
+            context["intent"] = "CHAT"
         if skill_request:
             skill_result = await prime_ai_runtime.route_skill_request(
                 message.guild, message.author, message.channel, skill_request
