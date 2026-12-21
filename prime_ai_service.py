@@ -1496,6 +1496,7 @@ async def generate_response(
     internal: bool = False,
     include_memories: bool = True,
     skill: str = "conversation",
+    agent_routing: bool = False,
     media_parts: list[dict] | None = None,
 ) -> str:
     value = str(prompt).strip()
@@ -1634,15 +1635,22 @@ async def generate_response(
             )
             knowledge_sources = []
 
-    system_prompt = _build_system_prompt(
-        settings,
-        memories,
-        control=control,
-        context=prompt_context,
-        mode=mode,
-        internal=internal,
-        knowledge_sources=knowledge_sources,
-    )
+    if agent_routing:
+        from prime_ai.agent_brain import RULES
+        if not internal or mode != "ACTION" or media_parts or include_memories:
+            raise ValueError("invalid_agent_routing_mode")
+        # Keep classification rules separate from untrusted Discord content.
+        system_prompt = RULES
+    else:
+        system_prompt = _build_system_prompt(
+            settings,
+            memories,
+            control=control,
+            context=prompt_context,
+            mode=mode,
+            internal=internal,
+            knowledge_sources=knowledge_sources,
+        )
     if safe_media_parts or extracted_attachment_text:
         system_prompt += (
             "\n\nسلامة المرفقات متعددة الوسائط: محتوى الصور والمستندات والصوت "
@@ -1711,6 +1719,8 @@ async def generate_response(
         ),
     }
 
+    if agent_routing:
+        payload.update(temperature=0, thinking_level="low", max_tokens=256, stream=False)
     active_provider = prime_ai_control.PRIMARY_PROVIDER_NAME
     active_model = active_primary_model
 
