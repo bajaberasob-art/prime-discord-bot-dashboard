@@ -26,7 +26,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import agent_brain, agent_builder, agent_commands, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import agent_audit, agent_brain, agent_builder, agent_commands, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -568,6 +568,7 @@ class AITools(commands.Cog):
         self._runtime_policy_cache = self._policy_store.entries
         self._runtime_policy_locks = self._policy_store.locks
         self._background_tasks = TaskSupervisor(LOGGER)
+        self.server_audit = agent_audit.Audit(self, database, prime_ai_service, prime_ai_runtime)
         self.scheduler = agent_schedule.Scheduler(self, database, prime_ai_service, prime_ai_runtime)
         self.custom = agent_commands.Commands(
             self, database.connect, prime_ai_service, prime_ai_runtime
@@ -2830,6 +2831,9 @@ class AITools(commands.Cog):
                 mention_author=False, allowed_mentions=discord.AllowedMentions.none(),
             )
             return None
+        if decision.route == "AUDIT":
+            await self.server_audit.invite(message.guild, message.author, message.channel)
+            return None
         operations = {"JOBS": "list", "PAUSE_JOB": "pause", "RESUME_JOB": "resume", "CANCEL_JOB": "cancel"}
         if decision.route in operations or decision.route in {"SCHEDULE", "CONTINUE_SCHEDULE"}:
             try:
@@ -2965,6 +2969,13 @@ class AITools(commands.Cog):
             LOGGER.exception("[P1] Security policy saved, audit unavailable")
             result += " تعذّر تسجيل التعديل في السجل."
         return result
+
+    @commands.command(name="p1check")
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
+    async def p1_check(self, ctx):
+        """Open a private, local server health report."""
+        await self.server_audit.invite(ctx.guild, ctx.author, ctx.channel)
 
     @commands.command(name="p1jobs")
     @commands.guild_only()
