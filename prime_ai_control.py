@@ -303,6 +303,9 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
     },
     "actions": ACTION_POLICY_DEFAULTS,
     "safety": {
+        "p1_paused": False,
+        "protected_role_ids": [],
+        "protected_channel_ids": [],
         "enabled": True,
         "dry_run": False,
         "confirmation_enabled": False,
@@ -767,6 +770,10 @@ def normalize_control_settings(
         policy["minimum_role_id"] = minimum_role_id
 
     safety = value["safety"]
+    if not isinstance(safety["p1_paused"], bool):
+        raise ValueError("invalid_pause")
+    for key in ("protected_role_ids", "protected_channel_ids"):
+        safety[key] = _ids(safety[key], key)
     for key in (
         "enabled", "dry_run", "confirmation_enabled",
         "prompt_injection_protection", "mass_action_protection",
@@ -1174,6 +1181,7 @@ async def save_control_settings(
     actor_id: int,
     config: dict,
     expected_revision: int,
+    *, security_change: bool = False,
 ) -> dict:
     if isinstance(expected_revision, bool) or not isinstance(expected_revision, int) or expected_revision < 0:
         raise ValueError("invalid_revision")
@@ -1204,6 +1212,13 @@ async def save_control_settings(
             )
             if current["revision"] != expected_revision:
                 raise ControlSettingsConflict(current)
+            if not security_change:
+                # Older dashboard clients must never silently clear server guards.
+                for key in ("p1_paused", "protected_role_ids", "protected_channel_ids"):
+                    normalized["safety"][key] = current["config"]["safety"][key]
+            elif normalized["safety"]["p1_paused"]:
+                from prime_ai.agent_security import cancel_pending
+                await cancel_pending(db, gid, updated_at)
             current_access = current["config"]["access"]
             next_access = normalized["access"]
             if current_access["legacy_allowlist_conflict"]:
@@ -2094,12 +2109,41 @@ async def set_operation_status(
     return cur.rowcount == 1
 
 
+async def claim_agent_operation(operation: dict) -> bool:
+    """Compare the exact reviewed plan, then reserve once across workers."""
+    from prime_ai.agent_security import reserve
+
+    async with database.connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            now = now_utc()
+            cur = await db.execute(
+                "UPDATE prime_ai_operations SET status='RUNNING', updated_at=? "
+                "WHERE operation_id=? AND guild_id=? AND channel_id=? AND user_id=? "
+                "AND message_id=? AND request=? AND steps_json=? AND confirmation='required' "
+                "AND status='PENDING' AND expires_at=? AND expires_at>?",
+                (timestamp(now), operation["operation_id"], int(operation["guild_id"]),
+                 int(operation["channel_id"]), int(operation["user_id"]), int(operation["message_id"]),
+                 operation["request"], json.dumps(operation["steps"], ensure_ascii=False),
+                 operation["expires_at"], timestamp(now)),
+            )
+            if cur.rowcount != 1 or not await reserve(db, operation, now):
+                await db.rollback()
+                return False
+            await db.commit()
+            return True
+        except BaseException:
+            await db.rollback()
+            raise
+
+
 async def claim_operation(operation_id: str, user_id: int) -> bool:
     """Atomically reserve a pending request for its requester before Discord calls."""
     async with database.connect() as db:
         cur = await db.execute(
             "UPDATE prime_ai_operations SET status='RUNNING', updated_at=? "
-            "WHERE operation_id=? AND user_id=? AND status='PENDING' AND expires_at>?",
+            "WHERE operation_id=? AND user_id=? AND status='PENDING' AND expires_at>? "
+            "AND request NOT LIKE 'p1_agent:%'",
             (timestamp(), str(operation_id), int(user_id), timestamp()),
         )
         await db.commit()
