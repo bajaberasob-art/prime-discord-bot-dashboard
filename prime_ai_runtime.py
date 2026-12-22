@@ -15,6 +15,7 @@ import prime_ai_service as service
 import subscription_service
 from prime_ai.conversation import ConversationStateStore, CONVERSATION_STATE
 from prime_ai.errors import AccessDenied, InvalidToolPlan
+from prime_ai.agent_security import guard_targets
 from prime_ai.linked_commands import (
     execute_linked_command as _execute_linked_command,
     ensure_read_skill_command_policy as _ensure_read_skill_command_policy,
@@ -1975,6 +1976,11 @@ async def plan_action(
 def _sandbox_reason_text(reason: str) -> str:
     reason = str(reason or "")
     fixed_reasons = {
+        "p1_paused": "الإدارة أوقفت تنفيذ إجراءات الذكاء مؤقتًا.",
+        "protected_channel": "القناة أو قسمها محمي من التغييرات.",
+        "protected_member": "العضو محمي من هذا الإجراء.",
+        "protected_role": "لا يمكن تغيير هذه الرتبة المحمية عبر الذكاء.",
+        "role_permission_escalation": "الرتبة تتضمن صلاحيات تتجاوز صلاحيات منفّذ الطلب أو البوت.",
         "action_engine_disabled": "محرك الإجراءات متوقف في إعدادات الخادم.",
         "action_disabled": "هذا الإجراء غير مفعّل في إعدادات الخادم.",
         "administrator_required": "لا تسمح سياسة PRIME AI الحالية بهذا الإجراء.",
@@ -2272,6 +2278,7 @@ async def validate_action_policy(
             or getattr(permissions, metadata["discord_permission"], False)
         )
 
+    guard_targets(guild, actor, permission_member, tool, targets, policy_channel, safety)
     if not has_discord_permission(actor):
         raise AccessDenied(f"requester_missing_{metadata['discord_permission']}")
     if not has_discord_permission(permission_member):
