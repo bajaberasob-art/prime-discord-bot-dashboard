@@ -831,12 +831,12 @@ class MafiaLobbySettingsView(discord.ui.View):
 
 
 class MafiaLobbyView(UniversalLobbyView):
-    def __init__(self, host: discord.Member, *, on_start, avatar_session=None):
+    def __init__(self, host: discord.Member, *, on_start, avatar_session=None, capacity=MAX_PLAYERS):
         self.mafia_settings = MafiaSettings()
         super().__init__(
             host, game_name="Mafia Royale",
             rules="خصص الأدوار والميزات من زر ⚙️ المخصص للمضيف. نفّذ الأدوار سرًا ليلًا، ناقش الأدلة نهارًا، ثم صوّت للمحاكمة.",
-            on_start=on_start, min_players=MIN_PLAYERS, max_players=MAX_PLAYERS,
+            on_start=on_start, min_players=MIN_PLAYERS, max_players=capacity,
             timeout=300, avatar_session=avatar_session,
         )
 
@@ -869,7 +869,9 @@ class Mafia(commands.Cog):
     async def mafia(self, interaction: discord.Interaction) -> None:
         await self.launch_arcade(interaction)
 
-    async def launch_arcade(self, interaction: discord.Interaction):
+    async def launch_arcade(self, interaction: discord.Interaction, *, capacity=MAX_PLAYERS):
+        if type(capacity) is not int or not MIN_PLAYERS <= capacity <= MAX_PLAYERS:
+            raise ValueError("invalid_mafia_capacity")
         from prime_games.legacy_ui import allowed,publish_legacy_lobby
         from prime_games.launch_context import LaunchContext
         interaction=LaunchContext.from_origin(interaction)
@@ -885,8 +887,8 @@ class Mafia(commands.Cog):
                 return
 
         async def on_start(lobby_interaction: discord.Interaction, members: Sequence[discord.Member]) -> None:
-            if not MIN_PLAYERS <= len(members) <= MAX_PLAYERS:
-                await lobby_interaction.followup.send(f"المافيا تحتاج من {MIN_PLAYERS} إلى {MAX_PLAYERS} لاعبًا.", ephemeral=True)
+            if not MIN_PLAYERS <= len(members) <= capacity:
+                await lobby_interaction.followup.send(f"المافيا تحتاج من {MIN_PLAYERS} إلى {capacity} لاعبًا.", ephemeral=True)
                 return
             game = MafiaGame(self, interaction.user, members, settings=lobby.mafia_settings)
             from prime_games.studio import profile as load_studio
@@ -910,7 +912,7 @@ class Mafia(commands.Cog):
                 f.close()
             game.message = message
 
-        lobby = MafiaLobbyView(interaction.user, on_start=on_start, avatar_session=getattr(self.bot, "session", None))
+        lobby = MafiaLobbyView(interaction.user, on_start=on_start, capacity=capacity, avatar_session=getattr(self.bot, "session", None))
         await publish_legacy_lobby(interaction,lobby,"mafia")
 
 
