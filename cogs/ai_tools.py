@@ -26,7 +26,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -570,6 +570,7 @@ class AITools(commands.Cog):
         self._background_tasks = TaskSupervisor(LOGGER)
         self.media = agent_media.Media(self, prime_ai_service, prime_ai_runtime,
                                        prime_ai_control, _provider_failure_message)
+        self.services = agent_services.Services(self, database)
         self.server_audit = agent_audit.Audit(self, database, prime_ai_service, prime_ai_runtime)
         self.scheduler = agent_schedule.Scheduler(self, database, prime_ai_service, prime_ai_runtime)
         self.custom = agent_commands.Commands(
@@ -3378,6 +3379,8 @@ class AITools(commands.Cog):
             message.guild, message.author, message.channel, config, mode
         )
         if wait:
+            return
+        if agent_mode and not pending_action and await self.services.handle(message, prompt):
             return
         if wake_presence:
             history = prime_ai_runtime.CONVERSATION_STATE.get(
