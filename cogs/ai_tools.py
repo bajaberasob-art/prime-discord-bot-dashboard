@@ -26,7 +26,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import agent_brain, agent_builder, agent_commands, agent_plans, agent_security, agent_tools, dialogue
+from prime_ai import agent_brain, agent_builder, agent_commands, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -568,6 +568,7 @@ class AITools(commands.Cog):
         self._runtime_policy_cache = self._policy_store.entries
         self._runtime_policy_locks = self._policy_store.locks
         self._background_tasks = TaskSupervisor(LOGGER)
+        self.scheduler = agent_schedule.Scheduler(self, database, prime_ai_service, prime_ai_runtime)
         self.custom = agent_commands.Commands(
             self, database.connect, prime_ai_service, prime_ai_runtime
         )
@@ -606,6 +607,7 @@ class AITools(commands.Cog):
         try:
             await prime_ai_intelligence.ensure_schema()
             await self.custom.store.init()
+            await self.scheduler.store.init()
             self.bot.add_dynamic_items(agent_commands.Accept)
         except Exception as error:
             raise RuntimeError("PRIME AI profile storage is not ready") from error
@@ -613,6 +615,7 @@ class AITools(commands.Cog):
             await self.restore_pending_action_views()
         except Exception:
             LOGGER.exception("[AI] Failed to restore pending confirmations.")
+        self._background_tasks.spawn(self.scheduler.loop(), name="prime-p1-scheduler")
         if self._retention_task is None or self._retention_task.done():
             self._retention_task = self._background_tasks.spawn(
                 self._retention_loop(), name="prime-ai-retention",
@@ -2827,6 +2830,35 @@ class AITools(commands.Cog):
                 mention_author=False, allowed_mentions=discord.AllowedMentions.none(),
             )
             return None
+        operations = {"JOBS": "list", "PAUSE_JOB": "pause", "RESUME_JOB": "resume", "CANCEL_JOB": "cancel"}
+        if decision.route in operations or decision.route in {"SCHEDULE", "CONTINUE_SCHEDULE"}:
+            try:
+                if decision.route in operations:
+                    ids = re.findall(r"(?<![0-9a-z])[a-f0-9]{8}(?![0-9a-z])", prompt, re.I)
+                    selected = ids[0] if len(ids) == 1 else ""
+                    if not ids and decision.route == "PAUSE_JOB" and re.search(r"أمس|امس|yesterday", prompt, re.I):
+                        selected = "yesterday"
+                    await self.scheduler.manage(message.guild, message.author, message.channel,
+                                                operations[decision.route], selected)
+                else:
+                    request = agent_brain.action_text(decision, prompt, pending, None, 1500)
+                    if not request:
+                        raise agent_schedule.Notice("اجمع تفاصيل الموعد في طلب واحد أقصر.")
+                    await self.scheduler.plan(message, request)
+                    await prime_ai_control.clear_pending_action_context(*key)
+                return None
+            except agent_schedule.Clarify as exc:
+                await prime_ai_control.save_pending_action_context(*key, request, expires_in=600)
+                result = str(exc)
+            except agent_schedule.Notice as exc:
+                result = str(exc)
+            except (prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan):
+                result = "سياسة السيرفر أو صلاحيات القناة لا تسمح بهذه المهمة."
+            except Exception:
+                LOGGER.exception("[P1] Could not prepare schedule")
+                result = "تعذّر تجهيز الجدول. راجع قائمة المهام."
+            await message.reply(result, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return None
         if decision.route in {"CUSTOM", "EDIT_CUSTOM", "CONTINUE_CUSTOM"}:
             request = agent_brain.action_text(decision, prompt, pending, None, 1500)
             await prime_ai_control.clear_pending_action_context(*key)
@@ -2933,6 +2965,16 @@ class AITools(commands.Cog):
             LOGGER.exception("[P1] Security policy saved, audit unavailable")
             result += " تعذّر تسجيل التعديل في السجل."
         return result
+
+    @commands.command(name="p1jobs")
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
+    async def p1_jobs(self, ctx, action: str = "list", key: str = ""):
+        """Review or manage the guild's P1 schedules."""
+        try:
+            await self.scheduler.manage(ctx.guild, ctx.author, ctx.channel, action, key)
+        except agent_schedule.Notice as exc:
+            await ctx.send(str(exc), allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command(name="p1commands")
     @commands.guild_only()
