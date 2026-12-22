@@ -17,7 +17,7 @@ import prime_ai_service
 import prime_ai_multimodal
 import prime_ai_control
 import prime_ai_runtime
-from prime_ai.agent_routing import agent_enabled, should_listen
+from prime_ai.agent_routing import agent_enabled, should_listen, strip_p1_wake
 import prime_ai_intelligence
 import prime_ai_persistence
 import database
@@ -687,6 +687,9 @@ class AITools(commands.Cog):
                                     guild.id, int(match.group(1)), "ACTION_PENDING",
                                     expected_action="REVIEWING",
                                 )
+                            if not match and not request.startswith("p1_agent:"):
+                                # Preserve the record, but never re-arm a pre-V2 write.
+                                continue
                             self._register_persistent_view(
                                 f"operation:{operation['operation_id']}",
                                 PrimeAIActionView(self, operation["operation_id"]),
@@ -755,14 +758,6 @@ class AITools(commands.Cog):
                 try:
                     snapshot = await prime_ai_control.get_control_settings(guild.id)
                     await prime_ai_control.prune_expired_data(guild.id, snapshot["config"])
-                    if snapshot["config"].get("natural_commands", {}).get("local_digest", False):
-                        from prime_p1_digest import send_daily_digest
-                        await send_daily_digest(guild, snapshot["config"])
-                    from prime_p1_preferences import prune
-                    await prune(guild.id, enabled=snapshot["config"].get("natural_commands", {}).get("local_preferences", False))
-                    if snapshot["config"].get("natural_commands", {}).get("local_reminders", False):
-                        from prime_p1_reminders import deliver_due
-                        await deliver_due(guild, snapshot["config"])
                 except Exception:
                     LOGGER.exception("[AI] Retention cleanup failed for guild %s.", guild.id)
             try:
@@ -811,30 +806,12 @@ class AITools(commands.Cog):
         except Exception:
             LOGGER.exception("[TRANSLATE_ERR] translation failed")
 
-    @app_commands.command(
-        name="ask_ai",
-        description="طرح سؤال ذكي وتلقي إجابة تحليلية فورية",
-    )
-    @app_commands.describe(
-        question="اكتب سؤالك التقني أو العام هنا",
-        mode="اختر المحادثة أو مساعد القراءة أو تنفيذ إجراء محمي.",
-        attachment="أرفق صورة أو مستنداً أو ملفاً صوتياً لتحليله.",
-    )
-    @app_commands.choices(
-        mode=[
-            app_commands.Choice(name="محادثة", value="CHAT"),
-            app_commands.Choice(name="مساعد PRIME للقراءة", value="ASSISTANT"),
-            app_commands.Choice(name="إجراء محمي", value="ACTION"),
-        ]
-    )
+    @app_commands.command(name="ask_ai", description="اسأل وكيل P1 في هذه القناة")
+    @app_commands.guild_only()
     async def ask_ai(
-        self,
-        itx: discord.Interaction,
-        question: str,
-        mode: str | None = None,
-        attachment: discord.Attachment | None = None,
+        self, itx: discord.Interaction, question: str, attachment: discord.Attachment | None = None
     ):
-        await self.answer_ai(itx, question, mode, attachment=attachment)
+        await self.answer_ai(itx, question, attachment=attachment)
 
     async def _take_runtime_limits(self, guild, member, channel, config, mode):
         limits = config.get("rate_limits", {})
@@ -1454,314 +1431,30 @@ class AITools(commands.Cog):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    async def answer_ai(
-        self,
-        itx: discord.Interaction,
-        question: str,
-        mode: str | None = None,
-        *,
-        attachment: discord.Attachment | None = None,
-    ):
-        question = str(question or "").strip()[:prime_ai_service.MAX_CHAT_PROMPT]
-        if not question and attachment:
-            question = "حلل المرفق، ولخّص محتواه، واذكر بوضوح أي تفاصيل غير مقروءة أو غير مؤكدة."
-        if not question:
-            return await itx.response.send_message(
-                "اكتب سؤالاً قبل إرسال الطلب.",
-                ephemeral=True,
-            )
+    async def answer_ai(self, itx, question, *, attachment=None):
+        """Route both slash aliases through the same P1 policy and decision as a mention."""
+        from types import SimpleNamespace
 
-        guild = itx.guild
-        try:
-            settings = await prime_ai_service.get_settings(guild.id) if guild else None
-            snapshot = await prime_ai_control.get_control_settings(guild.id) if guild else None
-        except Exception:
-            LOGGER.exception("[AI] تعذر تحميل إعدادات PRIME AI")
-            return await itx.response.send_message(
-                "تعذر تحميل إعدادات المساعد حالياً.",
-                ephemeral=True,
-            )
+        if not itx.guild or not itx.channel:
+            return await itx.response.send_message("استخدم P1 داخل السيرفر.", ephemeral=True)
+        await itx.response.defer(ephemeral=True, thinking=True)
+        replied = False
 
-        config = snapshot["config"] if snapshot else prime_ai_control.DEFAULT_CONTROL_SETTINGS
-        requested_mode = str(mode or config.get("mode", "CHAT")).upper()
-        if requested_mode not in {"CHAT", "ASSISTANT", "ACTION"}:
-            return await itx.response.send_message(
-                "نمط PRIME AI المطلوب غير متاح؛ لم يُنفّذ أي إجراء.",
-                ephemeral=True,
-            )
-        if requested_mode == "ACTION" and guild is None:
-            return await itx.response.send_message(
-                "الإجراءات المحمية متاحة داخل الخادم فقط.",
-                ephemeral=True,
-            )
-        selected_mode = requested_mode
-        if attachment and selected_mode == "ACTION":
-            return await itx.response.send_message(
-                "تحليل المرفقات متاح في نمطي المحادثة ومساعد القراءة فقط؛ لم يُنفّذ أي إجراء.",
-                ephemeral=True,
-            )
-        if guild and settings and not settings["enabled"]:
-            return await itx.response.send_message(
-                "أوقف مشرفو هذا الخادم PRIME AI حالياً.",
-                ephemeral=True,
-            )
-        if guild and settings and settings["allowed_channel_ids"] and str(itx.channel_id or "") not in settings["allowed_channel_ids"]:
-            return await itx.response.send_message(
-                "هذا الأمر غير مفعّل في هذه القناة.",
-                ephemeral=True,
-            )
-        if guild and not config.get("activation", {}).get("command", True):
-            return await itx.response.send_message("PRIME AI معطل في السيرفر.", ephemeral=True)
-        if selected_mode == "SANDBOX":
-            if not config.get("sandbox", {}).get("enabled", True):
-                return await itx.response.send_message("وضع المعاينة معطل.", ephemeral=True)
-        elif guild and not config.get("modes", {}).get(requested_mode.lower(), False):
-            return await itx.response.send_message("هذا النمط معطل.", ephemeral=True)
-        if guild:
-            allowed, reason = prime_ai_runtime.access_allowed(config, itx.user, itx.channel)
-            if not allowed:
-                return await itx.response.send_message(
-                    f"لا تسمح سياسة الوصول الحالية بهذا الطلب ({reason}).",
-                    ephemeral=True,
-                )
-            wait = await self._take_runtime_limits(guild, itx.user, itx.channel, config, selected_mode)
-            if wait:
-                return await itx.response.send_message(
-                    f"أرسل طلبات أقل ثم حاول بعد {max(1, int(wait) + 1)} ثانية.",
-                    ephemeral=True,
-                )
+        async def respond(*args, **kwargs):
+            nonlocal replied
+            kwargs.pop("mention_author", None)
+            sent = await itx.followup.send(*args, ephemeral=True, wait=True, **kwargs)
+            replied = True
+            return sent
 
-        guild_id = guild.id if guild is not None else 0
-        interaction_channel_id = (
-            getattr(itx, "channel_id", None)
-            or getattr(getattr(itx, "channel", None), "id", None)
+        turn = SimpleNamespace(
+            id=itx.id, guild=itx.guild, channel=itx.channel, author=itx.user,
+            content=question.strip(), attachments=[attachment] if attachment else [],
+            mentions=[], stickers=[], reference=None, reply=respond,
         )
-        conversation = []
-        if guild is not None and interaction_channel_id is not None:
-            retention_days = int(
-                config.get("retention", {}).get("conversation_days", 7)
-            )
-            history_limit = max(
-                0,
-                min(int(config.get("context", {}).get("max_messages", 12)), 30),
-            )
-            history_limit -= history_limit % 2
-            if retention_days > 0 and history_limit:
-                conversation_topic = await prime_ai_persistence.resolve_topic_key(
-                    guild.id,
-                    interaction_channel_id,
-                    itx.user.id,
-                    prime_ai_intelligence._extract_topic(question),
-                    allow_inherit=prime_ai_persistence.is_follow_up(question),
-                )
-                conversation = await prime_ai_persistence.load_turns(
-                    guild.id,
-                    interaction_channel_id,
-                    itx.user.id,
-                    conversation_topic,
-                    limit=history_limit // 2,
-                )
-        wait = prime_ai_service.allow_request(
-            guild_id,
-            itx.user.id,
-            action=f"command:{selected_mode.lower()}",
-            limit=5,
-            window_seconds=60,
-        )
-        if wait:
-            return await itx.response.send_message(
-                f"أرسل طلبات أقل ثم حاول مجدداً بعد {max(1, int(wait) + 1)} ثانية.",
-                ephemeral=True,
-            )
-
-        await itx.response.defer(thinking=True)
-
-        media_parts = []
-        media_warnings = []
-        try:
-            if attachment:
-                detected = prime_ai_runtime.detect_skill_request(question)
-                if detected and detected.get("intent") == "SERVER_ACTION":
-                    return await itx.followup.send(
-                        "لا أدمج المرفق مع طلب تنفيذ إجراء إداري. أعد إرسال الإجراء بدون مرفق، أو أرسل المرفق كسؤال في نمط المحادثة.",
-                        ephemeral=True,
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    )
-                if (
-                    prime_ai_service.extract_explicit_memory_request(question)
-                    or _parse_private_memory_command(question) is not None
-                ):
-                    return await itx.followup.send(
-                        "افصل طلب إدارة الذاكرة عن تحليل المرفقات حتى لا يُحفظ محتوى غير مقصود.",
-                        ephemeral=True,
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    )
-                prepared = await prime_ai_multimodal.prepare_inputs(
-                    attachments=[attachment],
-                    session=self._current_http_session(),
-                )
-                media_parts = prepared.parts
-                media_warnings = prepared.warnings
-                if not media_parts:
-                    details = prepared.warning_text or "نوع الملف غير مدعوم."
-                    return await itx.followup.send(
-                        f"لم أستطع قراءة المرفق. {details}\nالأنواع المدعومة: PNG/JPEG/WEBP، PDF، DOCX/PPTX/XLSX، ملفات النص، MP3/WAV/M4A/OGG/FLAC/WEBM.",
-                        ephemeral=True,
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    )
-            if (
-                guild is not None
-                and selected_mode in {"CHAT", "ASSISTANT"}
-                and await self._handle_private_memory_command(
-                    itx, guild, question
-                )
-            ):
-                return
-            blocked_request = prime_ai_runtime.detect_skill_request(question)
-            if attachment and blocked_request and blocked_request.get("intent") == "SERVER_ACTION":
-                return await itx.followup.send(
-                    "لا أستخدم المرفق لتنفيذ إجراء إداري؛ أرسل طلب التنفيذ منفصلاً.",
-                    ephemeral=True,
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-            if blocked_request and blocked_request.get("intent") == "SERVER_ACTION":
-                if guild is None:
-                    return await itx.followup.send(
-                        "إجراءات Discord متاحة داخل الخادم فقط؛ لم يُنفّذ أي تغيير.",
-                        ephemeral=True,
-                    )
-                response_text = await self._run_action_request(
-                    guild,
-                    itx.user,
-                    itx.channel,
-                    question,
-                    config,
-                    source="ask_ai",
-                    conversation=conversation,
-                )
-                await self._record_message_turn(
-                    guild, itx.user, itx.channel, question, response_text, config,
-                    turn_key=str(itx.id), user_message_id=int(itx.id),
-                )
-                return await itx.followup.send(
-                    response_text,
-                    allowed_mentions=discord.AllowedMentions.none(),
-                    ephemeral=True,
-                )
-            memory_request = (
-                prime_ai_service.extract_explicit_memory_request(question)
-                if selected_mode in {"CHAT", "ASSISTANT"} and guild
-                else None
-            )
-            if memory_request:
-                return await self._submit_memory_candidate(
-                    itx,
-                    guild,
-                    question,
-                    memory_request,
-                    config,
-                    selected_mode,
-                )
-
-            context = {}
-            if guild:
-                context, _ = await prime_ai_runtime.build_interaction_context(
-                    itx, config, include_channel_history=False
-                )
-
-            if selected_mode == "ACTION" and guild:
-                response_text = await self._run_action_request(
-                    guild,
-                    itx.user,
-                    itx.channel,
-                    question,
-                    config,
-                    source="ask_ai",
-                    conversation=conversation,
-                )
-                await self._record_message_turn(
-                    guild, itx.user, itx.channel, question, response_text, config,
-                    turn_key=str(itx.id), user_message_id=int(itx.id),
-                )
-                return await itx.followup.send(
-                    response_text,
-                    allowed_mentions=discord.AllowedMentions.none(),
-                    ephemeral=True,
-                )
-
-            request = prime_ai_runtime.detect_skill_request(question)
-            context["intent"] = (
-                request["intent"] if request else prime_ai_runtime.classify_intent(question)
-            )
-            if request and request.get("intent") != "SERVER_ACTION" and guild:
-                skill_result = await prime_ai_runtime.route_skill_request(
-                    guild, itx.user, itx.channel, request
-                )
-                if not skill_result.get("success"):
-                    return await itx.followup.send(
-                        prime_ai_runtime.skill_error_text(
-                            skill_result,
-                            config.get("natural_commands", {}).get(
-                                "clarification_behavior", "ask"
-                            ),
-                        ),
-                        allowed_mentions=discord.AllowedMentions.none(),
-                        ephemeral=True,
-                    )
-                context["prime_data"] = skill_result
-            answer = await self._generate_user_response(
-                guild,
-                itx.user,
-                itx.channel,
-                question,
-                config=config,
-                context=context,
-                mode=selected_mode,
-                audit_action="محادثة PRIME AI",
-                turn_key=f"interaction:{itx.id}",
-                user_message_id=int(itx.id),
-                reference_message_id=getattr(
-                    getattr(itx, "message", None), "id", None
-                ),
-                media_parts=media_parts,
-            )
-            if media_warnings:
-                answer += "\n\nملاحظة بشأن المرفق: " + " ".join(media_warnings[:3])
-            embed = discord.Embed(
-                title="المساعد الذكي",
-                description=answer,
-                color=0x2ECC71,
-            )
-            embed.set_footer(text="PRIME AI · Google Gemini")
-            response_message = await itx.followup.send(
-                embed=embed,
-                allowed_mentions=discord.AllowedMentions.none(),
-                ephemeral=selected_mode == "ASSISTANT",
-            )
-            await prime_ai_persistence.set_assistant_message_id(
-                f"interaction:{itx.id}", int(response_message.id)
-            )
-        except prime_ai_service.AIProviderUnavailable as error:
-            LOGGER.warning(
-                "[AI] Provider request failed (%s).",
-                str(error)[:80] or "unknown",
-            )
-            await itx.followup.send(
-                _provider_failure_message(error),
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        except prime_ai_runtime.AccessDenied as error:
-            await itx.followup.send(
-                f"رفضت سياسة الصلاحيات تنفيذ الطلب: {error}.",
-                ephemeral=True,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        except Exception:
-            LOGGER.exception("[AI] فشل طلب PRIME AI.")
-            await itx.followup.send(
-                "تعذر إكمال الطلب حالياً. حاول لاحقاً.",
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
+        await self._handle_agent_message(turn, explicit=True)
+        if not replied:
+            await respond("لا يتوفر رد هنا. راجع تفعيل P1 وصلاحيات القناة وحدود الاستخدام.")
 
     async def _take_action_rate_limits(self, guild, actor, tool, config):
         rates = config.get("rate_limits", {})
@@ -1801,7 +1494,10 @@ class AITools(commands.Cog):
         layout_items: list | None = None,
         normalized_request: str | None = None,
     ) -> str:
-        """Plan, authorize, and execute a natural-language action server-side."""
+        """Accept only a routed V2 decision. Writes always go through channel review."""
+        if (source != "p1_agent" or not agent_enabled(config)
+                or config.get("safety", {}).get("p1_paused") or not (forced_tool or agent_plan)):
+            return "تعذر اعتماد مسار طلب P1. لم يُنفّذ أي إجراء."
         if len(agent_plan) > agent_plans.limit(config):
             return f"الحد الحالي {agent_plans.limit(config)} خطوات. قسّم الطلب إلى دفعتين."
         try:
@@ -1834,7 +1530,7 @@ class AITools(commands.Cog):
 
         try:
             action_prompt = str(normalized_request or question).strip()[:prime_ai_service.MAX_CHAT_PROMPT]
-            building = source == "p1_agent" and forced_tool == "build_layout"
+            building = forced_tool == "build_layout"
             if building:
                 if actor.id != guild.owner_id and not actor.guild_permissions.administrator:
                     return "بناء الهيكل متاح لمالك السيرفر والأدمن فقط."
@@ -1885,11 +1581,11 @@ class AITools(commands.Cog):
             if not clarification:
                 clarification = "ما الإجراء أو الهدف الذي تقصده تحديداً؟"
             await prime_ai_control.save_pending_action_context(
-                guild.id, channel.id, actor.id, action_prompt if source == "p1_agent" else question, expires_in=600
+                guild.id, channel.id, actor.id, action_prompt, expires_in=600
             )
             return clarification[:500]
 
-        if source == "p1_agent" and not building:
+        if not building:
             issue = agent_plans.problem(plan["steps"], agent_plan or (forced_tool,), config)
             if issue:
                 await prime_ai_control.clear_pending_action_context(guild.id, channel.id, actor.id)
@@ -1909,9 +1605,7 @@ class AITools(commands.Cog):
                     return "فيه اسم موجود مسبقًا من النوع نفسه. غيّر الاسم لتجنب التكرار. ما تغيّر شيء."
                 reason = prime_ai_runtime._sandbox_reason_text(str(error))
                 return f"{reason} لم يُنفّذ أي تغيير."
-            step["confirmation_required"] = (
-                source == "p1_agent" or prime_ai_runtime.action_requires_confirmation(step, config)
-            )
+            step["confirmation_required"] = True
 
         await prime_ai_control.clear_pending_action_context(
             guild.id, channel.id, actor.id
@@ -1936,11 +1630,6 @@ class AITools(commands.Cog):
 
         if building:
             return await self._offer_build(guild, actor, channel, plan["steps"], [], config)
-        # Normal authorized actions execute directly. Confirmation is reserved
-        # for registered HIGH/CRITICAL operations (or an explicit step policy).
-        requires_confirmation = any(
-            step["confirmation_required"] for step in plan["steps"]
-        )
         operation = await prime_ai_control.create_operation(
             guild_id=guild.id,
             user_id=actor.id,
@@ -1951,23 +1640,8 @@ class AITools(commands.Cog):
             steps=plan["steps"],
             permissions=plan["permissions"],
             expires_in=600,
-            confirmation="required" if requires_confirmation else "not_required",
+            confirmation="required",
         )
-        if not requires_confirmation:
-            if not await prime_ai_control.claim_operation(
-                operation["operation_id"], actor.id
-            ):
-                return "تعذر حجز الإجراء؛ لم يُنفّذ أي تغيير."
-            return await self._execute_operation(
-                operation,
-                guild,
-                actor,
-                channel,
-                config,
-                confirmation_status="not_required",
-                source=source,
-            )
-
         return await self._post_approval(guild, actor, channel, operation, source)
 
     async def _offer_build(self, guild, actor, channel, remaining, done, config):
@@ -1990,7 +1664,7 @@ class AITools(commands.Cog):
         try:
             # The view verifies the requester before accepting an action.
             # Do not expose the raw request or target details in a shared channel.
-            dm_message = await channel.send(
+            approval_message = await channel.send(
                 f"<@{actor.id}> — PRIME يحتاج تأكيدك للإجراء المطلوب.{notice}",
                 view=view, allowed_mentions=discord.AllowedMentions(users=[actor], roles=False, everyone=False),
             )
@@ -2002,10 +1676,10 @@ class AITools(commands.Cog):
             )
             return "تعذر عرض طلب التأكيد في الشات؛ أُلغي الإجراء ولم يتغير شيء."
         await prime_ai_control.attach_operation_message(
-            operation["operation_id"], dm_message.id
+            operation["operation_id"], approval_message.id
         )
         self._register_persistent_view(
-            f"operation:{operation['operation_id']}", view, int(dm_message.id)
+            f"operation:{operation['operation_id']}", view, int(approval_message.id)
         )
         if notice:
             return "استخدم زر المراجعة في الشات لتأكيد الدفعة المحددة فقط."
@@ -2056,6 +1730,7 @@ class AITools(commands.Cog):
                 settings = await prime_ai_service.get_settings(guild.id)
                 if (
                     not settings["enabled"]
+                    or live_config.get("safety", {}).get("p1_paused")
                     or not live_config.get("safety", {}).get("enabled", False)
                 ):
                     raise prime_ai_runtime.AccessDenied("action_engine_disabled")
@@ -2366,6 +2041,10 @@ class AITools(commands.Cog):
             await prime_ai_control.set_operation_status(operation_id, "EXPIRED")
             self.disable_action_view(interaction)
             return await send_interaction_message(interaction, "انتهت صلاحية التأكيد؛ أنشئ طلباً جديداً.", ephemeral=True)
+        if not is_agent and not re.fullmatch(r"moderation_event:\d+", str(operation.get("request", ""))):
+            return await send_interaction_message(
+                interaction, "هذا الطلب من إصدار سابق. أعد إرساله إلى P1 للمراجعة.", ephemeral=True
+            )
         guild = self.bot.get_guild(int(operation["guild_id"]))
         if guild is None:
             await prime_ai_control.set_operation_status(operation_id, "CANCELLED", error="Guild is no longer available.")
@@ -2421,11 +2100,7 @@ class AITools(commands.Cog):
             channel,
             config,
             confirmation_status="confirmed",
-            source=(
-                "moderation_review"
-                if str(operation.get("request", "")).startswith("moderation_event:")
-                else str(operation.get("request", "ask_ai")).split(":", 1)[0]
-            ),
+            source="p1_agent" if is_agent else "moderation_review",
         )
         self.disable_action_view(interaction)
         if original:
@@ -2472,6 +2147,7 @@ class AITools(commands.Cog):
         moderation = config.get("moderation", {})
         if (
             not settings["enabled"]
+            or config.get("safety", {}).get("p1_paused")
             or moderation.get("mode") != "AUTO_WITH_CONFIRMATION"
             or moderation.get("auto_action_policy") != "TIMEOUT_MEMBER"
             or not moderation.get("log_findings")
@@ -2554,12 +2230,12 @@ class AITools(commands.Cog):
                 inline=False,
             )
             view = PrimeAIActionView(self, operation["operation_id"])
-            dm_message = await interaction.followup.send(embed=summary, view=view, ephemeral=True, wait=True)
+            approval_message = await interaction.followup.send(embed=summary, view=view, ephemeral=True, wait=True)
             await prime_ai_control.attach_operation_message(
-                operation["operation_id"], dm_message.id
+                operation["operation_id"], approval_message.id
             )
             self._register_persistent_view(
-                f"operation:{operation['operation_id']}", view, int(dm_message.id)
+                f"operation:{operation['operation_id']}", view, int(approval_message.id)
             )
             if not await prime_ai_control.update_moderation_action(
                 guild.id, event_id, "ACTION_PENDING", expected_action="REVIEWING"
@@ -3146,7 +2822,7 @@ class AITools(commands.Cog):
                       "بالاسم أو المنشن أو الرد. تبقى قيود الوصول والصلاحيات سارية.")
         elif mode == "off" and agent_enabled(config):
             talk.update(enabled=False, channel_id="", agent_routing=False)
-            result = "أوقفت قناة الإدارة والرد دون نداء."
+            result = "أوقفت استجابة P1 في جميع القنوات."
         else:
             await ctx.send(f"استخدم {ctx.clean_prefix}p1channel مع here أو status أو off.")
             return
@@ -3163,6 +2839,9 @@ class AITools(commands.Cog):
     @commands.Cog.listener()
     @runtime_diagnostics.timed_async("discord.ai_message_listener")
     async def on_message(self, message: discord.Message):
+        await self._handle_agent_message(message)
+
+    async def _handle_agent_message(self, message, *, explicit=False):
         if (
             message.guild is None
             or message.author.bot
@@ -3174,20 +2853,23 @@ class AITools(commands.Cog):
         try:
             settings, snapshot = await self._runtime_policies(message.guild.id)
             config = snapshot["config"]
-            if settings["enabled"]:
+            if settings["enabled"] and agent_enabled(config) and not explicit:
                 await self.moderate_message(message, config, settings)
         except Exception:
             LOGGER.exception("[AI] Could not load runtime policies for incoming message.")
             return
 
-        try:
-            command_context = await self.bot.get_context(message)
-            if command_context.valid:
-                return
-        except Exception:
-            LOGGER.debug("[AI] Command detection failed; continuing with guarded triggers.", exc_info=True)
+        if explicit:
+            config = {**config, "response": {**config.get("response", {}), "reply_behavior": True}}
+        else:
+            try:
+                command_context = await self.bot.get_context(message)
+                if command_context.valid:
+                    return
+            except Exception:
+                LOGGER.debug("[AI] Command detection failed; continuing with guarded triggers.", exc_info=True)
 
-        if not settings["enabled"]:
+        if not settings["enabled"] or not agent_enabled(config):
             return
         natural_settings = config.get("natural_commands", {})
         if not natural_settings.get("enabled", True):
@@ -3209,6 +2891,8 @@ class AITools(commands.Cog):
             return
 
         access = config.get("activation", {})
+        if explicit and not access.get("command", True):
+            return
         bot_id = int(getattr(self.bot.user, "id", 0) or 0)
         is_mention = bool(bot_id and any(int(item.id) == bot_id for item in message.mentions))
         if not access.get("mention", True):
@@ -3219,8 +2903,6 @@ class AITools(commands.Cog):
         wake_called, wake_prompt = prime_ai_runtime.strip_wake_word(
             content_without_mention
         )
-        # P1 and PRIME share the same explicit local-first invocation.
-        from prime_p1_local import strip_p1_wake
         # A leading wake word already identifies the addressee. Preserve
         # explicit member mentions in its arguments, even if the target is
         # this bot, so the local authorization layer can reject that target.
@@ -3253,21 +2935,13 @@ class AITools(commands.Cog):
             if replied_to_bot and reference_message_id
             else None
         )
-        addressed = is_mention or replied_to_bot or wake_triggered
-        agent_mode = agent_enabled(config)
-        if agent_mode and not should_listen(config, message, addressed=addressed):
+        addressed = explicit or is_mention or replied_to_bot or wake_triggered
+        if not should_listen(config, message, addressed=addressed):
             return
-        is_talk_auto = prime_ai_runtime.talk_channel_auto_reply(
-            config, message.channel.id
-        )
-        is_triggered = addressed or is_talk_auto
-        attached_media = bool(
-            getattr(message, "attachments", None) or getattr(message, "stickers", None)
-        )
         pending_action = await prime_ai_control.get_pending_action_context(
             message.guild.id, message.channel.id, message.author.id
         )
-        if agent_mode and (dot_name := agent_commands.key(message.content)):
+        if (dot_name := agent_commands.key(message.content)):
             # Only a free name can answer a pending question. Existing commands
             # belong to Utilities and the games router even during clarification.
             if not pending_action or await self.custom.store.get(message.guild.id, name=dot_name):
@@ -3276,165 +2950,37 @@ class AITools(commands.Cog):
                 await self.custom.conflict(message.guild, dot_name)
             except agent_commands.Notice:
                 return
-        media_source = agent_media.source_for(message, referenced, config) if agent_mode else None
-        if pending_action and (attached_media or media_source is not None):
+        media_source = agent_media.source_for(message, referenced, config)
+        if pending_action and media_source is not None:
             await message.reply(
                 "أكمل أو ألغِ طلب الإجراء المعلّق أولاً، ثم أرسل المرفق للتحليل منفصلاً. لم يتم تنفيذ أي إجراء.",
                 mention_author=False,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return
-        p1_router = getattr(self, "_p1_router", None)
-        p1_followup = bool(not agent_mode and natural_settings.get("local_enabled", True) and p1_router
-                           and p1_router.accepts_followup(message, message.content))
-        if not is_triggered and not pending_action and not p1_followup:
-            return
         prompt = (
             wake_prompt if wake_triggered else content_without_mention
         ).strip()
-        if agent_mode:
-            if len(prompt) > prime_ai_service.MAX_CHAT_PROMPT:
-                await message.reply("اختصر طلبك عشان ما ينقص منه شيء.", mention_author=False)
-                return
-            if media_source is not None:
-                if not await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
-                    await self.media.handle(message, media_source, prompt, mode)
-                return
-            if not prompt and not attached_media:
-                prompt = "هلا"
-        elif natural_settings.get("local_enabled", True):
-            try:
-                from prime_p1_router import P1Router
-                if not hasattr(self, "_p1_router"):
-                    self._p1_router = P1Router(self.bot)
-                # Do not turn a quoted bot response into a fresh command.
-                if await self._p1_router.handle(
-                    message, prompt, addressed=addressed,
-                    explicit_p1=explicit_p1, referenced=referenced,
-                    local_settings=natural_settings,
-                ):
-                    return
-                if p1_followup:
-                    return
-            except Exception:
-                LOGGER.exception("[P1] local routing failed; no external retry")
-                return
-        elif explicit_p1:
-            await message.reply("المحرك المحلي P1 متوقف من إعدادات السيرفر.", mention_author=False,
-                                allowed_mentions=discord.AllowedMentions.none())
+        if len(prompt) > prime_ai_service.MAX_CHAT_PROMPT:
+            await message.reply("اختصر طلبك عشان ما ينقص منه شيء.", mention_author=False)
             return
-        if is_talk_auto and not prompt and not (
-            getattr(message, "attachments", None) or getattr(message, "stickers", None)
-        ):
+        if media_source is not None:
+            if not await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
+                await self.media.handle(message, media_source, prompt, mode)
             return
-        if (
-            not prompt
-            and replied_to_bot
-            and referenced is not None
-            and config.get("context", {}).get("include_reply_context", True)
-        ):
-            prompt = str(getattr(referenced, "content", "")).strip()
-        wake_presence = bool(wake_triggered and not prompt and not pending_action)
         if not prompt:
-            if pending_action:
-                return
-            if not wake_presence:
-                prompt = (
-                    "حلل المرفقات أو الملصقات في رسالتي واشرح ما يظهر فيها."
-                    if getattr(message, "attachments", None) or getattr(message, "stickers", None)
-                    else "ساعدني في سؤالي."
-                )
-        prompt = prompt[:prime_ai_service.MAX_CHAT_PROMPT]
-
-        attachment_action = prime_ai_runtime.detect_skill_request(prompt)
-        if attached_media and attachment_action and attachment_action.get("intent") == "SERVER_ACTION":
-            await message.reply(
-                "أرسل طلب تنفيذ الإجراء بدون مرفق، أو أرسل المرفق كسؤال مستقل للتحليل. لم يتم تنفيذ أي إجراء.",
-                mention_author=False,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-            return
-
-        # Resolve explicit, configured command aliases/shortcuts locally before
-        # spending AI rate limits or asking a model to reinterpret the request.
-        # Utilities owns the existing command callbacks and applies policy checks.
-        get_cog = getattr(self.bot, "get_cog", None)
-        utilities_cog = get_cog("Utilities") if callable(get_cog) else None
-        assistant_dispatch = getattr(utilities_cog, "dispatch_assistant_prompt", None)
-        if not agent_mode and callable(assistant_dispatch) and not attached_media:
-            try:
-                if await assistant_dispatch(message, prompt):
-                    return
-            except Exception:
-                # A routed action may have reached Discord before an unexpected
-                # exception. Never fall through to AI planning and risk executing
-                # the same administrative request a second time.
-                LOGGER.exception(
-                    "[AI] Local PRIME command dispatch failed; stopping fallback "
-                    "to prevent a duplicate action."
-                )
-                return
+            prompt = "هلا"
 
         wait = await self._take_runtime_limits(
             message.guild, message.author, message.channel, config, mode
         )
         if wait:
             return
-        if agent_mode and not pending_action and await self.services.handle(message, prompt):
+        if (not pending_action and natural_settings.get("unknown_command_behavior") == "ignore"
+                and prime_ai_runtime.classify_intent(prompt) == "UNKNOWN"
+                and not any(char.isalnum() for char in prompt)):
             return
-        if wake_presence:
-            history = prime_ai_runtime.CONVERSATION_STATE.get(
-                (message.guild.id, message.channel.id, message.author.id)
-            )
-            previous_assistant_messages = {
-                str(item.get("content", ""))
-                for item in history
-                if item.get("role") == "assistant"
-            }
-            arabic_presence = (
-                "نعم، أنا هنا. كيف أساعدك؟",
-                "معك يا PRIME، تفضل.",
-                "سمعتك، وش تحتاج؟",
-            )
-            english_presence = (
-                "I'm here. What can I help you with?",
-                "Yes, I'm listening. Go ahead.",
-                "I'm with you. What do you need?",
-            )
-            options = (
-                arabic_presence
-                if re.search(r"[\u0600-\u06ff]", message.content)
-                else english_presence
-            )
-            presence = next(
-                (item for item in options if item not in previous_assistant_messages),
-                options[0],
-            )
-            if config.get("response", {}).get("reply_behavior", True):
-                sent_presence = await message.reply(
-                    presence,
-                    mention_author=False,
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-            else:
-                sent_presence = await message.channel.send(
-                    presence, allowed_mentions=discord.AllowedMentions.none()
-                )
-            await self._record_message_turn(
-                message.guild,
-                message.author,
-                message.channel,
-                message.content,
-                presence,
-                config,
-                turn_key=turn_key,
-                user_message_id=turn_message_id,
-                assistant_message_id=getattr(sent_presence, "id", None),
-                reference_message_id=getattr(
-                    getattr(message, "reference", None), "message_id", None
-                ),
-                mentioned_user_ids=[int(item.id) for item in message.mentions],
-            )
+        if not pending_action and await self.services.handle(message, prompt):
             return
         turn_prompt = prompt
         history_limit = max(
@@ -3465,157 +3011,28 @@ class AITools(commands.Cog):
                 )
         except Exception as error:
             LOGGER.warning("[P1] History unavailable (%s)", type(error).__name__)
-            if not agent_mode:
-                raise
             if pending_action or conversation_reference_id or prime_ai_persistence.is_follow_up(prompt):
                 await message.reply("تعذّر استرجاع السياق. اكتب الطلب كاملًا من جديد.", mention_author=False)
                 return
         agent_read = None
-        current_request = None if agent_mode else prime_ai_runtime.detect_skill_request(prompt)
-        current_is_action = bool(
-            current_request and current_request.get("intent") == "SERVER_ACTION"
-        )
+        current_is_action = False
         forced_tool = None
         agent_plan = ()
         normalized_action_request = None
 
-        # Local routing handles common commands cheaply. For indirect or colloquial
-        # action language, ask the LLM only for the missing semantic interpretation.
-        if agent_mode:
-            if not attached_media:
-                decision = await self._agent_decision(
-                    message, prompt, pending_action, conversation, config, referenced
-                )
-                if decision is None:
-                    return
-                if isinstance(decision, dict):
-                    agent_read = decision
-                elif decision.route in ("ACTION", "CONTINUE", "PLAN", "CONTINUE_PLAN", "BUILD", "CONTINUE_BUILD"):
-                    current_is_action = True
-                    forced_tool = decision.tool
-                    agent_plan = decision.tools
-                    normalized_action_request = decision.request
-            # Only CONTINUE can consume an earlier request. Ordinary conversation
-            # must never enter the legacy pending-action execution path.
-            pending_action = None
-        elif not current_is_action and not pending_action:
-            try:
-                semantic_route = await prime_ai_intelligence.infer_natural_action(
-                    self._current_http_session(),
-                    message.guild,
-                    message.author,
-                    message.channel,
-                    prompt,
-                    conversation=conversation,
-                    config=config,
-                )
-            except prime_ai_service.AIProviderUnavailable as error:
-                # Semantic routing is an optional classifier, not the chat
-                # response itself. If it is unavailable, do not execute a
-                # natural-language action; safely continue through normal chat
-                # generation so ordinary questions can still receive an answer.
-                LOGGER.warning(
-                    "[AI] Semantic intent routing unavailable (%s); "
-                    "falling back to safe chat response without executing actions.",
-                    str(error)[:80] or "unknown",
-                )
-                semantic_route = None
-            except (
-                prime_ai_service.AIChannelDenied,
-                prime_ai_service.AISettingsDisabled,
-            ):
-                semantic_route = None
-            except Exception:
-                LOGGER.exception("[AI] Semantic PRIME intent routing failed.")
-                semantic_route = None
-
-            if semantic_route:
-                if semantic_route.get("route") == "ACTION":
-                    current_is_action = True
-                    forced_tool = semantic_route.get("tool")
-                    normalized_action_request = (
-                        semantic_route.get("normalized_request") or prompt
-                    )
-                    prompt = str(normalized_action_request)[:prime_ai_service.MAX_CHAT_PROMPT]
-                elif semantic_route.get("route") == "CLARIFY":
-                    clarification = (
-                        semantic_route.get("clarification")
-                        or "وضح لي الإجراء الذي تريده بشكل أدق."
-                    )
-                    await message.reply(
-                        clarification[:500],
-                        mention_author=False,
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    )
-                    await self._record_message_turn(
-                        message.guild,
-                        message.author,
-                        message.channel,
-                        turn_prompt,
-                        clarification,
-                        config,
-                        turn_key=turn_key,
-                        user_message_id=turn_message_id,
-                        reference_message_id=getattr(
-                            getattr(message, "reference", None), "message_id", None
-                        ),
-                        mentioned_user_ids=[int(item.id) for item in message.mentions],
-                    )
-                    return
-
-        if pending_action:
-            if re.search(
-                r"^\s*(?:cancel|abort|stop|never\s*mind|no|nope|لا|لأ|كلا|"
-                r"don't\s+(?:do\s+(?:it|that)|execute)|do\s+not\s+"
-                r"(?:do\s+(?:it|that)|execute)|الغ(?:ي|اء)\s+الطلب|"
-                r"الغاء|إلغاء|وقف\s+الطلب)\s*[.!؟؟]*\s*$",
-                prime_ai_runtime._normalize_intent_text(prompt),
-                re.I,
-            ) or prime_ai_runtime.is_negated_action_request(prompt):
-                await prime_ai_control.clear_pending_action_context(
-                    message.guild.id, message.channel.id, message.author.id
-                )
-                notice = "ألغيت طلب التوضيح؛ لم يُنفّذ أي إجراء."
-                if config.get("response", {}).get("reply_behavior", True):
-                    await message.reply(
-                        notice, allowed_mentions=discord.AllowedMentions.none()
-                    )
-                else:
-                    await message.channel.send(
-                        notice, allowed_mentions=discord.AllowedMentions.none()
-                    )
-                await self._record_message_turn(
-                    message.guild,
-                    message.author,
-                    message.channel,
-                    turn_prompt,
-                    notice,
-                    config,
-                    turn_key=turn_key,
-                    user_message_id=turn_message_id,
-                    reference_message_id=getattr(
-                        getattr(message, "reference", None), "message_id", None
-                    ),
-                    mentioned_user_ids=[int(item.id) for item in message.mentions],
-                )
-                return
-            if current_is_action:
-                await prime_ai_control.clear_pending_action_context(
-                    message.guild.id, message.channel.id, message.author.id
-                )
-            else:
-                prompt = (
-                    f"{pending_action}\nتوضيح من صاحب الطلب: {prompt}"
-                )[:prime_ai_service.MAX_CHAT_PROMPT]
-        if current_is_action and attached_media:
-            await message.reply(
-                "لا أستخدم المرفقات ضمن طلبات تنفيذ إجراءات إدارية. أرسل الإجراء بدون مرفق، أو أرسل المرفق كسؤال منفصل للتحليل؛ لم يتم تنفيذ أي إجراء.",
-                mention_author=False,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
+        decision = await self._agent_decision(
+            message, prompt, pending_action, conversation, config, referenced
+        )
+        if decision is None:
             return
-
-        if current_is_action or pending_action:
+        if isinstance(decision, dict):
+            agent_read = decision
+        elif decision.route in ("ACTION", "CONTINUE", "PLAN", "CONTINUE_PLAN", "BUILD", "CONTINUE_BUILD"):
+            current_is_action = True
+            forced_tool = decision.tool
+            agent_plan = decision.tools
+            normalized_action_request = decision.request
+        if current_is_action:
             response_config = config.get("response", {})
             reply_behavior = response_config.get("reply_behavior", True)
             status_message = None
@@ -3646,7 +3063,7 @@ class AITools(commands.Cog):
                     message.channel,
                     prompt,
                     config,
-                    source="p1_agent" if agent_mode else "natural_chat",
+                    source="p1_agent",
                     conversation=conversation,
                     forced_tool=forced_tool,
                     agent_plan=agent_plan,
@@ -3706,26 +3123,6 @@ class AITools(commands.Cog):
                 LOGGER.exception("[AI] Could not record the natural action conversation turn.")
             return
 
-        try:
-            prepared_media = await prime_ai_multimodal.prepare_inputs(
-                attachments=getattr(message, "attachments", ()),
-                stickers=getattr(message, "stickers", ()),
-                message_content=str(getattr(message, "content", "") or ""),
-                session=self._current_http_session(),
-            )
-            media_parts = prepared_media.parts
-            media_warnings = prepared_media.warnings
-        except Exception:
-            LOGGER.exception("[AI] Failed to prepare a bounded multimodal Discord input.")
-            media_parts = []
-            media_warnings = ["تعذر تحليل أحد المرفقات؛ أعد إرساله بصيغة مدعومة."]
-        if media_warnings:
-            # The model receives only accepted media parts; the user is told what was skipped.
-            LOGGER.info(
-                "[AI] Multimodal input skipped %s item(s) in guild %s.",
-                len(media_warnings), message.guild.id,
-            )
-
         referenced_author = getattr(referenced, "author", None)
         safe_reply_context = (
             referenced
@@ -3740,7 +3137,7 @@ class AITools(commands.Cog):
             )
             else None
         )
-        if agent_mode and replied_to_bot and not conversation:
+        if replied_to_bot and not conversation:
             # A reply to a deleted, expired or foreign turn is not a memory source.
             safe_reply_context = None
         context, _channel_history = await prime_ai_runtime.build_context(
@@ -3749,10 +3146,10 @@ class AITools(commands.Cog):
             replied_message=safe_reply_context,
             include_channel_history=False,
         )
-        context["talk_channel_auto_reply"] = is_talk_auto
+        context["talk_channel_auto_reply"] = not addressed
         context["intent"] = prime_ai_runtime.classify_intent(prompt)
         skill_request = agent_read or prime_ai_runtime.detect_skill_request(prompt)
-        if agent_mode and skill_request and skill_request.get("intent") == "SERVER_ACTION":
+        if skill_request and skill_request.get("intent") == "SERVER_ACTION":
             skill_request = None
             context["intent"] = "CHAT"
         if skill_request:
@@ -3813,7 +3210,6 @@ class AITools(commands.Cog):
                             if isinstance(message.channel, discord.Thread)
                             else None
                         ),
-                        media_parts=media_parts,
                     )
             else:
                 answer = await self._generate_user_response(
@@ -3836,10 +3232,7 @@ class AITools(commands.Cog):
                         if isinstance(message.channel, discord.Thread)
                         else None
                     ),
-                    media_parts=media_parts,
                 )
-            if media_warnings:
-                answer += "\n\nملاحظة بشأن المرفقات: " + " ".join(media_warnings[:3])
             allowed_mentions = discord.AllowedMentions.none()
             if not response_config.get("markdown", True):
                 answer = discord.utils.escape_markdown(str(answer), as_needed=False)

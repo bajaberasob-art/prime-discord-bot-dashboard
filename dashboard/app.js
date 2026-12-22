@@ -20,6 +20,8 @@
       });
     return n;
   };
+  // Carry an open session across the retirement of the standalone conversation page.
+  if (sessionStorage.getItem("dashboard-view") === "talk") sessionStorage.setItem("dashboard-view", "ai");
   // State
   const state = {
     session: null,
@@ -879,8 +881,7 @@
     economy: { label: "الاقتصاد", icon: "◌", hint: "Economy" },
     community: { label: "المجتمع", icon: "◎", hint: "Community" },
     applications: { label: "التقديمات", icon: "▤", hint: "Applications" },
-    ai: { label: "الذكاء الاصطناعي", icon: "✧", hint: "AI Tools" },
-    talk: { label: "Talk", icon: "◉", hint: "محادثة PRIME" },
+    ai: { label: "الذكاء الاصطناعي", icon: "✧", hint: "P1 Agent" },
     appearance: { label: "المظهر الشخصي", icon: "◐", hint: "Personal Theme" },
     settings: { label: "الإعدادات", icon: "⚙", hint: "Configuration" },
     backup: { label: "النسخ الاحتياطي", icon: "⤓", hint: "Guild Backup & Restore" },
@@ -894,7 +895,7 @@
     { id: "community", label: "الخدمات والمجتمع", views: ["tickets", "applications", "onboarding", "tempVoice", "community"] },
     { id: "play", label: "الترفيه والاقتصاد", views: ["gaming", "clan", "economy", "subscriptions"] },
     { id: "identity", label: "الهوية والتصميم", views: ["leveling", "appearance"] },
-    { id: "ai", label: "PRIME AI", views: ["ai", "talk"] },
+    { id: "ai", label: "P1 Agent", views: ["ai"] },
     { id: "system", label: "النظام والإعدادات", views: ["analytics", "settings", "backup", "system"] },
   ];
   const favoriteKey = () => "prime-control-v3-favorites:" + (state.session?.id || state.session?.user_id || state.session?.username || "local");
@@ -1256,7 +1257,7 @@
         el("button",{class:"pc3-tool-button",type:"button",text:"مراجعة التعديلات",onClick:pc3CompareDraft}),
         el("button",{class:"pc3-tool-button",type:"button",text:"سجل التعديلات",onClick:pc3OpenHistory}),
         el("button",{class:"pc3-tool-button",type:"button",text:"هوية اللوحة",onClick:pc3EditBrand}),
-        el("button",{class:"pc3-tool-button",type:"button",text:"المساعد الذكي",onClick:()=>navigateView("talk")}),
+        el("button",{class:"pc3-tool-button",type:"button",text:"المساعد الذكي",onClick:()=>navigateView("ai")}),
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-density": "", "aria-pressed": String(workspaceDensity() === "compact"), text: workspaceDensity() === "compact" ? "عرض مريح" : "عرض مدمج", onClick: toggleWorkspaceDensity }),
         el("button",{class:"pc3-tool-button",type:"button",text:"تخصيص التنقل",onClick:pc31CustomizeNav}))),
         el("button", { class: "pc3-tool-button", type: "button", "data-pc3-notices": "", text: currentNotices().some(item => item.unread) ? `الإشعارات (${currentNotices().filter(item => item.unread).length})` : "الإشعارات", onClick: openWorkspaceNotices }),
@@ -1421,7 +1422,6 @@
     community: "M4 8A4 4 0 1 0 12 8A4 4 0 1 0 4 8M2 20Q8 9 15 20M16 4Q23 8 16 12M17 15Q21 16 22 20",
     applications: "M8 5H4V22H20V5H16M8 3H16V7H8ZM8 12H16M8 17H13",
     ai: "M10 3Q11 12 19 13Q11 14 10 22Q9 14 2 13Q9 12 10 3ZM19 2V8M16 5H22",
-    talk: "M3 4H21V17H10L4 21V17H3ZM8 9H16M8 13H13",
     appearance: "M2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12M12 2V22M16 8V16",
     settings: "M10 2H14L15 5L17 6L20 5L22 9L20 11V13L22 15L20 19L17 18L15 19L14 22H10L9 19L7 18L4 19L2 15L4 13V11L2 9L4 5L7 6L9 5ZM8.5 12A3.5 3.5 0 1 0 15.5 12A3.5 3.5 0 1 0 8.5 12",
     backup: "M12 3V15M7 10 12 15 17 10M3 15V21H21V15",
@@ -8333,9 +8333,9 @@
             const created = !script;
             if (!script) {
               script = document.createElement("script");
-              const source = document.querySelector('script[src*="ai-control.js"]');
-              script.src = (source?.src || new URL("static/ai-control.js", document.baseURI).href)
-                .replace("ai-control.js", "ai-magic-island.js");
+              const source = document.querySelector('script[src*="p1-agent.js"]');
+              script.src = (source?.src || new URL("static/p1-agent.js", document.baseURI).href)
+                .replace("p1-agent.js", "ai-magic-island.js");
               script.async = true;
               script.dataset.primeAiIsland = "1";
             }
@@ -12174,24 +12174,22 @@
     else if (view === "analytics") main.append(analyticsView());
     else if (view === "economy") main.append(economyView());
     else if (view === "leveling") main.append(levelingView());
-    else if (view === "ai" || view === "talk") {
+    else if (view === "ai") {
       const panel = el("div", { class: "prime-ai-host" });
       main.append(panel);
-      if (window.PrimeAIControl?.mount) {
-        state.aiControlCleanup = window.PrimeAIControl.mount(panel, {
+      if (window.PrimeP1Agent?.mount) {
+        state.aiControlCleanup = window.PrimeP1Agent.mount(panel, {
           guildId: state.guild.id,
           request: primeAIRequest,
           guardNavigation: guard => { state.aiGuard = guard; },
           toast,
-          initialDestination: view === "talk" ? "talk" : "overview",
-          standalone: view === "talk",
         });
       } else {
         panel.append(
           el("div", {
             class: "notice",
             role: "alert",
-            text: "تعذر تحميل وحدة PRIME AI. أعد تحميل لوحة التحكم.",
+            text: "تعذر تحميل وحدة P1. أعد تحميل لوحة التحكم.",
           }),
         );
       }

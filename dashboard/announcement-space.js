@@ -42,9 +42,9 @@
         document.querySelector('script[src*="ai-magic-island.js"]');
       var created = !s;
       if (!s) {
-        var own = document.querySelector('script[src*="ai-control.js"]');
+        var own = document.querySelector('script[src*="p1-agent.js"]');
         s = document.createElement("script");
-        s.src = own ? own.src.replace(/ai-control\.js/, "ai-magic-island.js") : "static/ai-magic-island.js";
+        s.src = own ? own.src.replace(/p1-agent\.js/, "ai-magic-island.js") : "static/ai-magic-island.js";
         s.async = true;
         s.dataset.primeAiIsland = "1";
       }

@@ -1026,11 +1026,11 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v90";
+    return """const CACHE = "prime-dashboard-shell-v91";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
-  "./static/ai-control.css?v=p1-agent-v2-14",
+  "./static/p1-agent.css?v=p1-agent-v2-15",
   "./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2",
   "./static/subscriptions.css?v=subs-1",
   "./static/announcement-space.css?v=announcements-3",
@@ -1047,13 +1047,13 @@ const STATIC = [
   "./static/admin-center.js?v=prime-control-center-8",
   "./static/member-reputation.js?v=prime-reputation-3",
   "./static/leveling-card-assets.css?v=phase7",
-  "./static/ai-control.js?v=p1-agent-v2-14",
-  "./static/ai-magic-island.js?v=p1-agent-v2-14",
+  "./static/p1-agent.js?v=p1-agent-v2-15",
+  "./static/ai-magic-island.js?v=p1-agent-v2-15",
   "./static/arcade-workspace.css?v=eclipse-1",
   "./static/control-v3.css?v=control-v3-10",
   "./static/community-os.js?v=1",
   "./static/community-os.css?v=1",
-  "./static/app.js?v=control-v3-13",
+  "./static/app.js?v=control-v3-14",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -5891,7 +5891,7 @@ async def api_get_prime_ai_control(req):
             {
                 "id": str(item.id),
                 "name": str(item.name),
-                "type": type(item).__name__,
+                "type": "TextChannel" if isinstance(item, discord.TextChannel) else type(item).__name__,
                 "text_based": isinstance(
                     item, (discord.TextChannel, discord.Thread)
                 ),
@@ -5905,6 +5905,7 @@ async def api_get_prime_ai_control(req):
         ]
         return web.json_response({
             "control": snapshot,
+            "settings": _prime_ai_public_settings(await prime_ai_service.get_settings(guild.id)),
             "agent": p1_dashboard.metadata(bot_ref, snapshot["config"], registered),
             "skills": skills,
             "action_registry": [
@@ -6029,7 +6030,9 @@ async def api_p1_agent(req):
     except (prime_ai_runtime.AccessDenied, PermissionError, discord.Forbidden, discord.NotFound,
             prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
         return json_error(403, "forbidden", message="تحقق من الصلاحيات وقناة الإدارة وتفعيل P1.")
-    except (prime_ai_service.AIProviderUnavailable, asyncio.TimeoutError):
+    except (prime_ai_service.AIProviderUnavailable, asyncio.TimeoutError) as error:
+        if getattr(error, "status_code", None) == 429:
+            return json_error(429, "provider_rate_limited", message="بلغ المزوّد حد الطلبات أو الاستهلاك.")
         return json_error(503, "provider_unavailable", message="تعذّر الاتصال بالمزوّد أو انتهت المهلة.")
     except (KeyError, TypeError, ValueError, OverflowError):
         return json_error(400, "validation", message="راجع الحقول والأسماء والروابط بين عناصر المخطط.")
@@ -6051,81 +6054,6 @@ async def api_get_prime_ai_knowledge(req):
         "max_sources": prime_ai_knowledge.MAX_SOURCES_PER_GUILD,
         "max_content_chars": prime_ai_knowledge.MAX_CONTENT_CHARS,
     })
-
-
-@routes.get('/api/guild/{guild_id}/ai/p1-neural-status')
-async def api_p1_neural_status(req):
-    session, guild = await authorize(req, write=True)
-    if prime_ai_service.allow_request(guild.id, int(session["id"]), action="p1-neural-status", limit=10, window_seconds=60):
-        return json_error(429, "rate_limited")
-    from prime_p1_neural import status
-    state = await asyncio.to_thread(status)
-    from prime_p1_registry import catalog
-    from prime_p1_conversation import snapshot, feedback_rows
-    state["semantic_metrics"] = snapshot(guild.id)
-    state["capabilities"] = catalog()
-    state["feedback"] = feedback_rows(guild.id)
-    from prime_p1_studio import discover, diagnose, guardian_status, case_list
-    discovery = discover(bot_ref)
-    state["discovery"] = discovery
-    state["diagnostics"] = diagnose(state, discovery)
-    state["guardian"] = guardian_status(guild.id)
-    state["lab_cases"] = case_list()
-    return web.json_response(state, headers={"Cache-Control": "no-store"})
-
-
-@routes.post('/api/guild/{guild_id}/ai/p1-lab')
-async def api_p1_lab(req):
-    session, guild = await authorize(req, write=True)
-    if prime_ai_service.allow_request(guild.id, int(session["id"]), action="p1-lab", limit=4, window_seconds=60):
-        return json_error(429, "rate_limited")
-    raw = await read_json_body(req, max_bytes=1024)
-    if not isinstance(raw, dict) or set(raw) != {"case_id"} or not isinstance(raw["case_id"], str):
-        return json_error(400, "invalid_case")
-    from prime_p1_studio import evaluate
-    config = (await prime_ai_control.get_control_settings(guild.id))["config"]
-    try:
-        result = await evaluate(raw["case_id"], config)
-    except ValueError:
-        return json_error(400, "invalid_case")
-    return web.json_response(result, headers={"Cache-Control": "no-store"})
-
-
-@routes.post('/api/guild/{guild_id}/ai/p1-feedback-dismiss')
-async def api_p1_feedback_dismiss(req):
-    session, guild = await authorize(req, write=True)
-    if prime_ai_service.allow_request(guild.id, int(session["id"]), action="p1-feedback-dismiss", limit=10, window_seconds=60):
-        return json_error(429, "rate_limited")
-    raw = await read_json_body(req, max_bytes=2048)
-    if not isinstance(raw, dict) or set(raw) != {"phrase"} or not isinstance(raw["phrase"], str) or len(raw["phrase"]) > 120:
-        return json_error(400, "invalid_feedback")
-    from prime_p1_conversation import remove_feedback
-    return web.json_response({"removed": remove_feedback(guild.id, raw["phrase"])}, headers={"Cache-Control": "no-store"})
-
-
-@routes.post('/api/guild/{guild_id}/ai/p1-card-preview')
-async def api_p1_card_preview(req):
-    session, guild = await authorize(req, write=True)
-    if prime_ai_service.allow_request(guild.id, int(session["id"]), action="p1-card-preview", limit=8, window_seconds=60):
-        return json_error(429, "rate_limited")
-    try:
-        raw = await read_json_body(req, max_bytes=8192)
-        if not isinstance(raw, dict):
-            raise ValueError("invalid_card_style")
-        keys = {"local_name", "local_color", "local_card_theme", "local_card_size", "local_card_footer"}
-        config = prime_ai_control.normalize_control_settings({"natural_commands": {key: raw[key] for key in keys if key in raw}})
-        style = config["natural_commands"]
-        from prime_p1_presentation import render_card
-        import base64
-        image = await asyncio.to_thread(render_card, "مرحباً بك في برايم. هذه معاينة محلية للبطاقة.\nالمصدر المعتمد يبقى متاحاً في نص الرسالة.",
-                                        style["local_name"], style["local_color"], theme=style["local_card_theme"],
-                                        size=style["local_card_size"], footer=style["local_card_footer"])
-        return web.json_response({"ok": True, "png_base64": base64.b64encode(image.getvalue()).decode("ascii")}, headers={"Cache-Control": "no-store"})
-    except (ValueError, RuntimeError, OSError, TypeError):
-        return json_error(400, "invalid_card_style", message="تعذر رسم المعاينة؛ تحقق من الإعدادات والخط العربي.")
-    except Exception:
-        logger.exception("P1 preview failed")
-        return json_error(503, "ai_storage_unavailable")
 
 
 @routes.get('/api/guild/{guild_id}/ai/knowledge-export')
@@ -6419,169 +6347,6 @@ async def api_clear_prime_ai_memories(req):
     return web.json_response({"ok": True, "deleted": deleted})
 
 
-@routes.post('/api/guild/{guild_id}/ai/sandbox')
-async def api_prime_ai_sandbox(req):
-    session, guild = await authorize(req, write=True)
-    body = await read_json_body(req)
-    prompt = body.get("prompt")
-    channel_id = str(body.get("channel_id", "")).strip()
-    if not isinstance(prompt, str) or not prompt.strip():
-        return json_error(
-            400,
-            "validation",
-            fields={"prompt": "اكتب طلباً لمعاينته."},
-        )
-    if len(prompt) > prime_ai_service.MAX_TEST_PROMPT:
-        return json_error(
-            400,
-            "validation",
-            fields={
-                "prompt": (
-                    f"الحد الأقصى {prime_ai_service.MAX_TEST_PROMPT} حرف."
-                )
-            },
-        )
-    if not channel_id.isdigit() or not 15 <= len(channel_id) <= 22:
-        return json_error(
-            400,
-            "validation",
-            fields={"channel_id": "اختر قناة نصية صالحة."},
-        )
-
-    actor_id = int(session["id"])
-    actor = guild.get_member(actor_id)
-    if actor is None:
-        try:
-            actor = await guild.fetch_member(actor_id)
-        except discord.NotFound:
-            return json_error(403, "sandbox_member_unavailable")
-        except (discord.Forbidden, discord.HTTPException):
-            return json_error(503, "sandbox_member_unavailable")
-    channel = guild.get_channel(int(channel_id))
-    if channel is None:
-        get_thread = getattr(guild, "get_thread", None)
-        channel = get_thread(int(channel_id)) if callable(get_thread) else None
-    if channel is None or not isinstance(channel, (discord.TextChannel, discord.Thread)):
-        return json_error(400, "sandbox_channel_unavailable")
-    channel_guild = getattr(channel, "guild", None)
-    if channel_guild is None or int(getattr(channel_guild, "id", 0)) != int(guild.id):
-        return json_error(400, "sandbox_channel_unavailable")
-
-    bot = request_bot(req)
-    shared_session = getattr(bot, "session", None) if bot else None
-    from prime_p1_local import strip_p1_wake
-    p1_preview, _ = strip_p1_wake(prompt)
-    if (
-        bot is None
-        or (not p1_preview and (shared_session is None or getattr(shared_session, "closed", False)))
-    ):
-        return json_error(503, "ai_runtime_unavailable")
-    bot_member = getattr(guild, "me", None)
-    if bot_member is None:
-        return json_error(503, "ai_runtime_unavailable")
-    permissions_for = getattr(channel, "permissions_for", None)
-    if not callable(permissions_for):
-        return json_error(403, "sandbox_channel_forbidden")
-    try:
-        if not permissions_for(actor).view_channel:
-            return json_error(403, "sandbox_channel_forbidden")
-        if not permissions_for(bot_member).view_channel:
-            return json_error(403, "sandbox_bot_channel_forbidden")
-    except Exception:
-        return json_error(403, "sandbox_channel_forbidden")
-
-    wait = prime_ai_service.allow_request(
-        guild.id,
-        actor_id,
-        action="dashboard-sandbox",
-        limit=3,
-        window_seconds=60,
-    )
-    if wait:
-        return json_error(429, "rate_limited", retry_after=int(wait) + 1)
-    try:
-        snapshot = await prime_ai_control.get_control_settings(guild.id)
-        if p1_preview:
-            from prime_p1_router import local_preview
-            preview = await local_preview(bot, guild, actor, channel, prompt.strip())
-        else:
-            preview = await prime_ai_runtime.sandbox_plan(
-                shared_session,
-                bot,
-                guild,
-                actor,
-                channel,
-                prompt.strip(),
-                config=snapshot["config"],
-            )
-    except prime_ai_service.AIProviderUnavailable as error:
-        reason = str(error or "")
-        if reason in {"no_free_provider_configured", "no_free_text_provider_configured", "groq_api_key_missing", "openrouter_api_key_missing"}:
-            return json_error(
-                503, "ai_provider_not_configured",
-                message="لم يُضبط أي مزوّد مجاني. أضف GROQ_API_KEY للمسار الأساسي وOPENROUTER_API_KEY للاحتياطي في متغيرات Discloud.",
-            )
-        if reason == "groq_model_not_allowed":
-            return json_error(
-                503, "ai_provider_misconfigured",
-                message="تم رفض نموذج Groq غير المعتمد. يستخدم PRIME النموذج المجاني المثبّت فقط.",
-            )
-        if reason == "gemini_fallback_disabled":
-            return json_error(
-                503, "ai_provider_not_configured",
-                message="Gemini هو الاحتياطي الثالث الاختياري ولا يعمل تلقائياً لتجنب أي تكلفة غير مقصودة. فعّله يدوياً فقط إذا كنت تقبل شروط الاستخدام والرسوم المحتملة.",
-            )
-        if reason == "openrouter_paid_model_blocked":
-            return json_error(
-                503, "ai_provider_misconfigured",
-                message="إعداد النموذج ليس مجانياً بشكل مؤكد. استخدم openrouter/free أو معرّفاً ينتهي بـ :free.",
-            )
-        if reason == "openrouter_text_only":
-            return json_error(
-                400, "ai_text_only",
-                message="المزوّد المجاني الحالي يدعم النص فقط ولا يعالج الصور أو المرفقات الثنائية.",
-            )
-        if error.status_code in {401, 403}:
-            return json_error(
-                503, "ai_provider_auth_failed",
-                message="رفض مزوّد الذكاء المفتاح أو صلاحياته. تحقق من GROQ_API_KEY وOPENROUTER_API_KEY في Discloud.",
-            )
-        if error.status_code == 404:
-            return json_error(
-                503, "ai_provider_model_unavailable",
-                message="النموذج المجاني المحدد غير متاح حالياً. استخدم openrouter/free أو نموذجاً مجانياً صالحاً.",
-            )
-        if error.status_code == 429:
-            return json_error(
-                429, "ai_provider_rate_limited",
-                message="انتهت الحصة المجانية أو بلغ المزوّد حد الطلبات. لن يتحول PRIME إلى نموذج مدفوع.",
-            )
-        if error.status_code == 504 or reason in {"openrouter_timeout", "provider_stack_timeout"}:
-            return json_error(
-                504, "ai_provider_timeout",
-                message="انتهت مهلة المزوّد المجاني. حاول لاحقاً؛ لم يتم التحويل إلى نموذج مدفوع.",
-            )
-        if error.status_code == 503:
-            return json_error(
-                503, "ai_provider_busy",
-                message="المزوّد المجاني غير متاح مؤقتاً. لم يتم التحويل إلى نموذج مدفوع.",
-            )
-        return json_error(
-            502, "ai_provider_unavailable",
-            message="تعذر إكمال الطلب عبر المزوّد المجاني. لم يتم استخدام نموذج مدفوع.",
-        )
-    except prime_ai_runtime.InvalidToolPlan:
-        return json_error(502, "ai_plan_unavailable")
-    except Exception:
-        logger.exception(
-            "PRIME AI dry-run preview failed for guild %s by user %s",
-            guild.id,
-            actor_id,
-        )
-        return json_error(503, "ai_runtime_unavailable")
-    return web.json_response({"ok": True, **preview})
-
-
 @routes.get('/api/guild/{guild_id}/ai/operations')
 async def api_prime_ai_operations(req):
     _, guild = await authorize(req)
@@ -6705,6 +6470,9 @@ async def api_save_prime_ai_settings(req):
         )
         return json_error(503, "ai_storage_unavailable")
 
+    cog = getattr(bot_ref, "get_cog", lambda _: None)("AITools")
+    if cog is not None:
+        cog._runtime_policy_cache.pop(guild.id, None)
     return web.json_response({
         "ok": True,
         "settings": _prime_ai_public_settings(updated),
@@ -6827,102 +6595,6 @@ async def api_get_prime_ai_audit(req):
         )
         return json_error(503, "ai_storage_unavailable")
     return web.json_response({"events": events})
-
-
-@routes.post('/api/guild/{guild_id}/ai/test')
-async def api_test_prime_ai(req):
-    session, guild = await authorize(req, write=True)
-    actor_id = int(session["id"])
-    wait = prime_ai_service.allow_request(
-        guild.id,
-        actor_id,
-        action="dashboard-test",
-        limit=4,
-        window_seconds=60,
-    )
-    if wait:
-        return json_error(
-            429,
-            "rate_limited",
-            retry_after=int(wait) + 1,
-        )
-    body = await read_json_body(req)
-    prompt = body.get("prompt")
-    if not isinstance(prompt, str) or not prompt.strip():
-        return json_error(
-            400,
-            "validation",
-            fields={"prompt": "اكتب رسالة الاختبار."},
-        )
-    if len(prompt) > prime_ai_service.MAX_TEST_PROMPT:
-        return json_error(
-            400,
-            "validation",
-            fields={
-                "prompt": (
-                    f"الحد الأقصى {prime_ai_service.MAX_TEST_PROMPT} حرف."
-                )
-            },
-        )
-
-    bot = bot_ref
-    shared_session = getattr(bot, "session", None) if bot else None
-    if shared_session is None:
-        await prime_ai_service.record_audit(
-            guild.id,
-            actor_id,
-            "اختبار PRIME AI",
-            "فشل",
-            "جلسة البوت المشتركة غير متاحة.",
-        )
-        return json_error(503, "ai_runtime_unavailable")
-    try:
-        answer = await prime_ai_service.generate_response(
-            shared_session,
-            guild.id,
-            actor_id,
-            None,
-            prompt,
-            bypass_guild_controls=True,
-            audit_action="اختبار PRIME AI",
-        )
-    except prime_ai_service.AIProviderUnavailable as error:
-        reason = str(error or "")
-        if reason in {"no_free_provider_configured", "no_free_text_provider_configured", "groq_api_key_missing", "openrouter_api_key_missing"}:
-            return json_error(503, "ai_provider_not_configured", message="لم يُضبط أي مزوّد مجاني. أضف GROQ_API_KEY للمسار الأساسي وOPENROUTER_API_KEY للاحتياطي في متغيرات Discloud.")
-        if reason == "groq_model_not_allowed":
-            return json_error(503, "ai_provider_misconfigured", message="تم رفض نموذج Groq غير المعتمد. يستخدم PRIME النموذج المجاني المثبّت فقط.")
-        if reason == "gemini_fallback_disabled":
-            return json_error(503, "ai_provider_not_configured", message="Gemini هو الاحتياطي الثالث الاختياري ولا يعمل تلقائياً لتجنب أي تكلفة غير مقصودة.")
-        if reason == "openrouter_paid_model_blocked":
-            return json_error(503, "ai_provider_misconfigured", message="النموذج المحدد ليس مجانياً بشكل مؤكد. استخدم openrouter/free أو معرّفاً ينتهي بـ :free.")
-        if reason == "openrouter_text_only":
-            return json_error(400, "ai_text_only", message="المسار المجاني الحالي يدعم النص فقط ولا يعالج الصور أو الصوت.")
-        if error.status_code in {401, 403}:
-            return json_error(503, "ai_provider_auth_failed", message="رفض OpenRouter المفتاح أو صلاحياته. تحقق من المفتاح في Discloud ولوحة OpenRouter.")
-        if error.status_code == 404:
-            return json_error(503, "ai_provider_model_unavailable", message="النموذج المجاني غير متاح حالياً. جرّب openrouter/free.")
-        if error.status_code == 429:
-            return json_error(429, "ai_provider_rate_limited", message="انتهت الحصة المجانية أو بلغ المزوّد حد الطلبات. لن يتحول PRIME إلى نموذج مدفوع.")
-        if error.status_code == 504 or reason in {"openrouter_timeout", "provider_stack_timeout"}:
-            return json_error(504, "ai_provider_timeout", message="انتهت مهلة المزوّد المجاني. حاول لاحقاً؛ لم يتم التحويل إلى نموذج مدفوع.")
-        if error.status_code == 503:
-            return json_error(503, "ai_provider_busy", message="المزوّد المجاني غير متاح مؤقتاً. لم يتم التحويل إلى نموذج مدفوع.")
-        return json_error(502, "ai_provider_unavailable", message="تعذر إكمال الطلب عبر المزوّد المجاني. لم يتم استخدام نموذج مدفوع.")
-    except ValueError:
-        return json_error(
-            400,
-            "validation",
-            fields={"prompt": "رسالة الاختبار غير صالحة."},
-        )
-    except Exception:
-        logger.exception(
-            "PRIME AI dashboard test failed for guild %s by user %s",
-            guild.id,
-            actor_id,
-        )
-        return json_error(503, "ai_runtime_unavailable")
-    return web.json_response({"ok": True, "answer": answer})
 
 
 @routes.get('/api/guild/{guild_id}/settings')
@@ -7215,11 +6887,11 @@ async def static_asset(req):
         return web.FileResponse(path, headers={"Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600"})
     types = {
         "app.css": "text/css",
-        "ai-control.css": "text/css",
+        "p1-agent.css": "text/css",
         "visual-refresh.css": "text/css",
         "control-v3.css": "text/css",
         "leveling-card-assets.css": "text/css",
-        "ai-control.js": "application/javascript",
+        "p1-agent.js": "application/javascript",
         "ai-magic-island.js": "application/javascript",
         "subscriptions.css": "text/css",
         "announcement-space.css": "text/css",

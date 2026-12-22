@@ -36,25 +36,22 @@ async def check_viewport(browser, server, output, width):
     errors = []
     base = str(server.make_url("/"))
     await page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(base) else r.abort())
-    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.on("pageerror", lambda exc: (print(exc), errors.append(str(exc))))
     page.on("response", lambda r: errors.append((r.status, r.url)) if "/ai/" in r.url and r.status >= 400 else None)
     await page.add_init_script(
         f"sessionStorage.setItem('dashboard-guild','{harness.FakeGuild.id}');"
-        "sessionStorage.setItem('dashboard-view','ai')"
+        f"sessionStorage.setItem('dashboard-view','{'talk' if width == 320 else 'ai'}')"
     )
     await page.goto(base + "__test_login")
-    await page.locator(".p1-overview .prime-ai-island-tile").first.wait_for(timeout=12000)
-    await page.wait_for_timeout(900)  # Let the optional counter animation settle for the capture.
+    await page.locator(".p1-home .p1-metrics").first.wait_for(timeout=12000)
+    assert await page.locator(".p1-tiles button").count() == 15
     await page.screenshot(path=output / f"overview{width}.png")
     picker = page.locator(".p1-picker")
     ids = await picker.locator("option").evaluate_all("rows=>rows.map(r=>r.value)")
     assert len(ids) == 16
 
     async def navigate(key):
-        if await picker.is_visible():
-            await picker.select_option(key)
-        else:
-            await page.locator(f'.p1-rail [data-destination="{key}"]').click()
+        await picker.select_option(key)
         await page.locator(f'.p1-shell[data-destination="{key}"]').wait_for()
 
     for key in ids:
@@ -63,23 +60,42 @@ async def check_viewport(browser, server, output, width):
         for tab in tabs or [key]:
             if tab != key:
                 await page.locator(f'.p1-tabs button[data-destination="{tab}"]').click()
-            await page.locator(".prime-ai-content .prime-ai-card").first.wait_for()
+            await page.locator(".p1-content .p1-card, .p1-home").first.wait_for()
             extra = await page.evaluate("document.documentElement.scrollWidth-window.innerWidth")
             assert extra <= 1, (width, tab, extra)
 
+    await navigate("overview")
+    await page.locator('[data-destination="general"]').click()
+    await page.locator('[data-control-path="enabled"]').wait_for()
     await navigate("channels")
-    for key in ("enabled", "agent_routing"):
+    for key in ("agent_routing",):
         await page.locator(f'[data-control-path="talk_channel.{key}"]').check()
     await page.locator('[data-control-path="talk_channel.channel_id"]').select_option(str(harness.CHANNELS[3].id))
     await page.locator('[data-control-path="activation.mention"]').set_checked(width != 1450)
     if width == 320:
         await page.locator('[data-control-path="activation.reply"]').uncheck()
     await page.screenshot(path=output / f"channels{width}.png")
-    dock = await page.locator(".prime-ai-save-dock").bounding_box()
+    dock = await page.locator(".p1-dock").bounding_box()
     nav = await page.locator(".mobile-nav-wrap").bounding_box()
     assert dock and (not nav or dock["y"] + dock["height"] < nav["y"]), (dock, nav)
     await page.locator('[data-action="save-control"]').click()
-    await page.locator(".prime-ai-save-dock").wait_for(state="hidden")
+    await page.locator(".p1-dock").wait_for(state="hidden")
+    assert await page.locator('[data-control-path="talk_channel.agent_routing"]').is_checked()
+    await navigate("personality")
+    tone = page.locator('[data-control-path="personality.tone"]')
+    previous = await tone.input_value()
+    await tone.fill("ودود ومباشر")
+    await picker.select_option("channels")  # Playwright dismisses unsaved-change confirmation.
+    assert await tone.input_value() == "ودود ومباشر"
+    await page.get_by_text("تراجع", exact=True).click()
+    assert await tone.input_value() == previous
+    await navigate("providers")
+    await page.locator('.p1-tabs [data-destination="budget"]').click()
+    limit = page.locator('[data-control-path="monthly_limit_usd"]')
+    await limit.fill(str(width))
+    await page.locator('[data-action="save-control"]').click()
+    await page.locator(".p1-dock").wait_for(state="hidden")
+    assert await limit.input_value() == str(width)
     await navigate("build")
     await page.locator(".p1-layout-row input").first.fill("العاب")
     await page.get_by_text("معاينة المخطط", exact=True).click()
@@ -98,6 +114,8 @@ async def check_viewport(browser, server, output, width):
     await preview.locator("select").select_option("0")
     await preview.get_by_text("كل مساء", exact=True).wait_for()
     assert await page.evaluate("document.documentElement.scrollWidth-window.innerWidth") <= 1
+    await preview.scroll_into_view_if_needed()
+    await page.screenshot(path=output / f"editor{width}.png")
     await page.close()
     assert not errors, errors
     print(f"{width}px · 16 sections, saved channel policy, previewed build")

@@ -412,9 +412,6 @@ class EnterpriseBot(commands.Bot):
             self.dashboard_runner = None
         if self.session and not self.session.closed:
             await self.session.close()
-        with contextlib.suppress(Exception):
-            from prime_p1_neural import close_runtime
-            await asyncio.wait_for(close_runtime(), timeout=3)
         await prime_ai_persistence.close_durable_store()
         await super().close()
 
@@ -689,13 +686,6 @@ async def on_app_command_error(
 
 
 async def main():
-    # Existing local assets are optional. Failure must never block PRIME boot.
-    try:
-        from prime_p1_neural import configure_installed_runtime
-        state = configure_installed_runtime()
-        logger.info("[P1] Local model startup configuration: %s (inference remains on demand)", state)
-    except Exception:
-        logger.warning("[P1] Local model configuration unavailable; continuing without automatic setup")
     loop = asyncio.get_running_loop()
     logger.info(
         "🚀 PRIME deployment marker | python=%s | discord.py=%s | port=%s",

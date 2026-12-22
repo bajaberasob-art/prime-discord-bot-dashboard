@@ -1,5 +1,18 @@
 """P1 v2 attention policy. Listening never grants permission to use a tool."""
 
+import re
+
+_P1_WAKE = re.compile(r"^\s*(?:(?:يا|hey|hi|hello|yo)\s+)?(?:p1|prime|برايم)(?=$|[\s,،:;.!؟?…—-])", re.I)
+
+
+def strip_p1_wake(text: str) -> tuple[bool, str]:
+    value = str(text or "")
+    match = _P1_WAKE.match(value)
+    if not match:
+        return False, value
+    return True, value[match.end():].lstrip(" \t,،:;.!…—-").strip()
+
+
 STAFF_PERMISSIONS = (
     "administrator", "manage_guild", "manage_channels", "manage_roles",
     "moderate_members", "ban_members", "kick_members", "manage_messages",

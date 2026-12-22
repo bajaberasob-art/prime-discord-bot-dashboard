@@ -1,17 +1,35 @@
-# PRIME AI dashboard
+# PRIME P1 Agent V2 dashboard
 
-## Production surface
+## Entry point
 
-The signed-in dashboard's AI/Talk surfaces are rendered by
-`dashboard/ai-control.js` and styled by `dashboard/ai-control.css`.
-`dashboard/app.js` supplies the authenticated request adapter and guild identity.
-The React artifact's home page is not the signed-in AI administration interface.
+The signed-in AI section mounts `dashboard/p1-agent.js` and
+`dashboard/p1-agent.css`. The host in `dashboard/app.js` supplies the guild,
+authenticated requests, navigation guard and notifications. The overview and
+page selector share a map of 16 pages. Only the current page is mounted.
+The former AI controller, Talk page and local lab are retired.
 
-The P1 workspace has 16 destinations. The desktop rail and compact selector
-share one map. Standalone Talk still uses the same control record. Chat and
-the old local engine remain available while the new agent is being verified.
-Choose a text channel, enable the selected channel and enable P1 V2 routing
-to opt in. Configuring a provider does not test its connectivity.
+## Activation and rollback
+
+1. Check provider availability in the engine page. The status reports the
+   host configuration. Use the playground to verify an actual response.
+2. Select a text channel in **القنوات**, explicitly enable P1 and allow
+   natural requests. Check the channel and role lists in **الصلاحيات**.
+3. Turn on the guild-wide switch in **إعداد التشغيل** when ready. Existing
+   installations with the old single-channel flag alone stay inactive.
+4. Only staff can make hands-free requests in the selected channel. In
+   other allowed channels members must invoke P1. The slash aliases use
+   the same V2 dispatcher and ephemeral replies. Explicit opt-in content
+   moderation is a separate policy under **الحماية**.
+5. Use the emergency pause to cancel pending P1 operations. Disabling
+   routing stops P1 reception. Neither option redirects traffic to the
+   legacy engine. Review outstanding jobs and reminders before rollout.
+
+The old runtime source remains in Git for rollback until live acceptance.
+Reverting the cutover requires reviewing pending work and backing up the
+current database before changing the deployed revision. Old local digests
+and personal reminders are suspended. Their records are preserved and
+are never replayed as V2 jobs. Keep the shared validators, persistence,
+permissions and provider clients available to other PRIME modules.
 
 ## Backend contracts
 
@@ -39,39 +57,17 @@ to opt in. Configuring a provider does not test its connectivity.
   reuses P1's authorized repair path. Issue descriptions and proposed targets
   from the browser cannot define a repair.
 
-## Magic UI enhancement
+## Assets
 
-The small React island lives in
-`artifacts/prime-dashboard/src/ai-island/`. It uses registry Magic UI components
-for numbers, entrance transitions and a restrained border effect.
-
-- It is built to `dashboard/ai-magic-island.js`, a self-contained production IIFE.
-- AI lazily loads it using the same base URL and cache version as its own script.
-- It receives actual loaded counters, not fabricated usage figures.
-- Static status tiles remain usable if the optional bundle does not load.
-- Roots and the island's injected style are disposed on rerender/navigation.
-- Reduced motion disables the moving border and animated counters.
-- AI styles use the existing PRIME theme variables; do not apply the island's
-  Tailwind reset or theme globally to unrelated dashboard pages.
-
-## Build
-
-From the workspace root:
+The AI workspace is plain JavaScript and uses scoped styles. Other sections
+including subscriptions and announcements still load `ai-magic-island.js`.
+Keep this shared bundle in the static allowlist. When changing asset versions,
+update both HTML and the service worker precache in `web_server.py`.
 
 ```sh
-PORT=8099 BASE_PATH=/ pnpm --filter @workspace/prime-dashboard run build
-pnpm --filter @workspace/prime-dashboard run typecheck
-node --check dashboard/ai-control.js
+node --check dashboard/p1-agent.js
+node --check dashboard/app.js
 ```
-
-The regular artifact build regenerates the island before building the artifact.
-The standalone `build:ai-island` command also regenerates just the optional
-dashboard enhancement.
-
-The Python server intentionally uses a static-file allowlist. Register any new
-dashboard bundle there; do not replace it with unrestricted filesystem serving.
-Keep HTML asset versions, the lazy-load URL and service-worker precache URLs in
-sync when changing assets.
 
 ## Verification without live data changes
 
@@ -92,7 +88,7 @@ With the Python dependencies, Playwright and Chromium installed, run
 `CHROMIUM_PATH` for a different executable. Set `P1_SCREENSHOTS` to keep
 captures. The test starts a loopback server with simulated Discord and a
 temporary database. It exercises all 16 pages and their subpages, compares
-the mobile navigation and save dock bounds, saves channel settings and
+the mobile navigation and save dock bounds, checks unsaved edits, saves channel and budget settings, and
 previews a build at 1450, 390 and 320 CSS pixels. This does not validate any
 live bot or provider behavior. It also exercises both interactive reply
 previews. The [P1 verification notes](p1-agent-v2-validation.md) include

@@ -12,6 +12,7 @@ import aiosqlite
 import discord
 import database
 import prime_ai_control
+from prime_ai.agent_brain import Decision
 import prime_ai_runtime
 import prime_ai_intelligence
 import prime_ai_knowledge
@@ -202,63 +203,25 @@ class PrimeAIDiscordFormattingTests(unittest.TestCase):
                 self.assertIn(expected, _provider_failure_message(error))
 
 
-class PrimeAIDashboardPhaseFiveContractTests(unittest.TestCase):
-    def test_control_center_uses_one_channel_policy_and_live_overview_sources(self):
-        path = os.path.join(
-            os.path.dirname(__file__), "..", "dashboard", "ai-control.js"
-        )
-        with open(path, encoding="utf-8") as source_file:
-            source = source_file.read()
+class PrimeAIDashboardV2Tests(unittest.TestCase):
+    def test_single_channel_policy_real_analytics_and_safe_preview(self):
+        js = (ws.DASHBOARD_DIR / "p1-agent.js").read_text()
+        self.assertEqual(js.count('setting("access.allowed_channels"'), 1)
+        for token in ("state.analytics?.totals", 'api("GET","/audit")', 'run(id, "preview"', "security_change", "beforeunload"):
+            self.assertIn(token, js)
+        for obsolete in ("p1-neural", "p1-card-preview", "local_enabled", ".innerHTML"):
+            self.assertNotIn(obsolete, js)
 
-        self.assertEqual(source.count('controlSelect("access.allowed_channels"'), 1)
-        self.assertNotIn('dataset.field = "allowed-channel"', source)
-        self.assertNotIn('controlInput("context.expire_seconds"', source)
-        self.assertNotIn('controlInput("provider.context_limit"', source)
-        self.assertNotIn('controlInput("response.cooldown_seconds"', source)
-        self.assertIn("function renderOverviewCard()", source)
-        self.assertIn('request("GET", `${guildPath}/analytics`)', source)
-        self.assertIn('request("GET", `${guildPath}/audit`)', source)
-        self.assertIn("state.events[0]", source)
+    def test_no_legacy_dispatch_on_startup_message_or_dashboard(self):
+        for file in ("main.py", "cogs/ai_tools.py", "web_server.py"):
+            source = (ws.DASHBOARD_DIR.parent / file).read_text()
+            for legacy in ("prime_p1_router", "prime_p1_neural", "prime_p1_studio"):
+                self.assertNotIn(legacy, source)
 
-    def test_control_center_navigation_exposes_safe_dry_run_sandbox(self):
-        path = os.path.join(
-            os.path.dirname(__file__), "..", "dashboard", "ai-control.js"
-        )
-        with open(path, encoding="utf-8") as source_file:
-            source = source_file.read()
 
-        destinations = (
-            "overview", "general", "memory", "skills", "actions", "moderation",
-            "modes", "talk", "sandbox", "providers", "limits", "audit",
-            "analytics", "testing",
-        )
-        for destination in destinations:
-            with self.subTest(destination=destination):
-                self.assertIn(f'id: "{destination}"', source)
-
-        self.assertIn('action === "navigate-destination"', source)
-        self.assertIn("function renderSandboxCard()", source)
-        self.assertIn("`${guildPath}/sandbox`", source)
-        self.assertIn("preview_only", source)
-        self.assertIn("لا يستدعي منفّذ الإجراءات", source)
-        self.assertIn('request("POST", `${guildPath}/test`, { prompt })', source)
-
-    def test_talk_is_a_standalone_dashboard_route_with_its_own_controls(self):
-        root = os.path.join(os.path.dirname(__file__), "..", "dashboard")
-        with open(os.path.join(root, "app.js"), encoding="utf-8") as source_file:
-            app_source = source_file.read()
-        with open(os.path.join(root, "ai-control.js"), encoding="utf-8") as source_file:
-            control_source = source_file.read()
-
-        self.assertIn('talk: { label: "Talk"', app_source)
-        self.assertIn('standalone: view === "talk"', app_source)
-        self.assertIn('id: "talk"', control_source)
-        self.assertIn('addControlSection("talk", accessSection)', control_source)
-        self.assertIn('addControlSection("talk", naturalSection)', control_source)
-        self.assertIn('addControlSection("talk", actionSection)', control_source)
-        self.assertIn('addControlSection("talk", responseSection)', control_source)
-        self.assertIn('addControlSection("talk", talkLimitsSection)', control_source)
-        self.assertIn('case "talk":', control_source)
+def enable_agent(config):
+    config["talk_channel"] = dict(enabled=True, agent_routing=True, channel_id="100000000000000099")
+    return config
 
 
 class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
@@ -329,7 +292,7 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 "cogs.ai_tools.prime_ai_control.get_control_settings",
-                new=AsyncMock(return_value={"config": config}),
+                new=AsyncMock(return_value={"config": enable_agent(config)}),
             ),
             patch("cogs.ai_tools.prime_ai_runtime.access_allowed", return_value=(True, "")),
             patch(
@@ -347,6 +310,7 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
                 }),
             ),
             patch.object(cog, "_take_runtime_limits", new=AsyncMock(return_value=0)),
+            patch.object(cog, "_agent_decision", new=AsyncMock(return_value=Decision("CHAT"))),
             patch(
                 "cogs.ai_tools.prime_ai_service.generate_response",
                 new=AsyncMock(return_value=answer),
@@ -407,7 +371,7 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 "cogs.ai_tools.prime_ai_control.get_control_settings",
-                new=AsyncMock(return_value={"config": config}),
+                new=AsyncMock(return_value={"config": enable_agent(config)}),
             ),
             patch("cogs.ai_tools.prime_ai_runtime.access_allowed", return_value=(True, "")),
             patch(
@@ -425,6 +389,7 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
                 }),
             ),
             patch.object(cog, "_take_runtime_limits", new=AsyncMock(return_value=0)),
+            patch.object(cog, "_agent_decision", new=AsyncMock(return_value=Decision("CHAT"))),
             patch(
                 "cogs.ai_tools.prime_ai_service.generate_response",
                 new=AsyncMock(return_value="safe response"),
@@ -434,12 +399,55 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             generate.await_args.args[4],
-            "ساعدني في سؤالي.",
+            "هلا",
         )
         self.assertNotIn(
             "private referenced reply text",
             json.dumps(generate.await_args.kwargs["context"], ensure_ascii=False),
         )
+
+    async def test_disabled_v2_does_not_hand_off_to_the_local_engine(self):
+        cfg = deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS)
+        cfg["talk_channel"].update(enabled=True, channel_id="100000000000000020", agent_routing=False)
+        cfg["natural_commands"]["local_enabled"] = True
+        bot = SimpleNamespace(get_context=AsyncMock(return_value=SimpleNamespace(valid=False)))
+        cog = AITools(bot)
+        cog._runtime_policies = AsyncMock(return_value=({"enabled": True}, {"config": cfg}))
+        cog.moderate_message = AsyncMock()
+        cog._agent_decision = AsyncMock()
+        message = SimpleNamespace(guild=SimpleNamespace(id=1), author=SimpleNamespace(bot=False),
+                                  content="P1 hello", reply=AsyncMock())
+        with patch("prime_p1_router.P1Router.handle", AsyncMock()) as legacy:
+            await cog.on_message(message)
+            legacy.assert_not_awaited()
+        cog._agent_decision.assert_not_awaited()
+        message.reply.assert_not_awaited()
+
+    async def test_slash_uses_v2_decision_ephemerally_and_respects_command_switch(self):
+        cfg = enable_agent(deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS))
+        actor = SimpleNamespace(id=100000000000000010, bot=False, roles=[])
+        guild = SimpleNamespace(id=100000000000000001, owner_id=actor.id)
+        channel = SimpleNamespace(id=100000000000000020, guild=guild, send=AsyncMock())
+        itx = SimpleNamespace(id=100000000000000088, guild=guild, user=actor, channel=channel,
+                              response=AsyncMock(), followup=AsyncMock())
+        cog = AITools(SimpleNamespace(user=SimpleNamespace(id=100000000000000042)))
+        cog._runtime_policies = AsyncMock(return_value=(
+            {"enabled": True, "allowed_channel_ids": []}, {"config": cfg}))
+        cog._take_runtime_limits = AsyncMock(return_value=0)
+        cog.services.handle = AsyncMock(return_value=False)
+
+        async def decide(message, prompt, *_):
+            await message.reply(prompt, mention_author=False)
+
+        cog._agent_decision = AsyncMock(side_effect=decide)
+        with patch.object(prime_ai_runtime, "access_allowed", return_value=(True, "")):
+            await cog.answer_ai(itx, "مرحبا")
+            itx.followup.send.assert_awaited_once_with("مرحبا", ephemeral=True, wait=True)
+            cfg["activation"]["command"] = False
+            await cog.answer_ai(itx, "طلب آخر")
+            cog._agent_decision.assert_awaited_once()
+            self.assertTrue(itx.followup.send.await_args.kwargs["ephemeral"])
+            channel.send.assert_not_awaited()
 
     async def test_natural_command_settings_gate_message_runtime(self):
         bot_id = 100000000000000042
@@ -487,7 +495,7 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 patch(
                     "cogs.ai_tools.prime_ai_control.get_control_settings",
-                    new=AsyncMock(return_value={"config": config}),
+                    new=AsyncMock(return_value={"config": enable_agent(config)}),
                 ),
                 patch.object(
                     prime_ai_runtime, "access_allowed", return_value=(True, "global")
@@ -542,7 +550,7 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 "cogs.ai_tools.prime_ai_control.get_control_settings",
-                new=AsyncMock(return_value={"config": config}),
+                new=AsyncMock(return_value={"config": enable_agent(config)}),
             ),
             patch.object(cog, "moderate_message", new=AsyncMock()),
             patch.object(prime_ai_runtime, "access_allowed", return_value=(True, "")),
@@ -568,14 +576,14 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
                 "cogs.ai_tools.prime_ai_service.generate_response",
                 new=AsyncMock(return_value="مستواك 3"),
             ) as generate,
-            patch("prime_p1_router.P1Router.handle", new=AsyncMock(return_value=True)) as local,
+            patch.object(cog, "_agent_decision", new=AsyncMock(return_value=None)) as decide,
+            patch("prime_p1_router.P1Router.handle", new=AsyncMock()) as local,
         ):
             await cog.on_message(message)
 
-        local.assert_awaited_once()
-        self.assertEqual(local.await_args.args[1], "كم مستواي؟")
-        self.assertTrue(local.await_args.kwargs["explicit_p1"])
-        self.assertTrue(local.await_args.kwargs["addressed"])
+        local.assert_not_awaited()
+        decide.assert_awaited_once()
+        self.assertEqual(decide.await_args.args[1], "كم مستواي؟")
         generate.assert_not_awaited()
 
     async def test_unaddressed_messages_stay_silent_even_with_stale_automatic_flag(self):
@@ -614,7 +622,7 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 "cogs.ai_tools.prime_ai_control.get_control_settings",
-                new=AsyncMock(return_value={"config": config}),
+                new=AsyncMock(return_value={"config": enable_agent(config)}),
             ),
             patch.object(cog, "moderate_message", new=AsyncMock()),
             patch.object(
@@ -704,7 +712,7 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch(
                 "cogs.ai_tools.prime_ai_control.get_control_settings",
-                new=AsyncMock(return_value={"config": config}),
+                new=AsyncMock(return_value={"config": enable_agent(config)}),
             ),
             patch.object(cog, "moderate_message", new=AsyncMock()),
             patch.object(prime_ai_runtime, "access_allowed", return_value=(True, "global")),
@@ -714,6 +722,7 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
                 "get_pending_action_context",
                 new=AsyncMock(return_value=None),
             ),
+            patch.object(cog, "_agent_decision", new=AsyncMock(return_value=Decision("ACTION", "set_channel_mode", request="lock this channel"))),
             patch.object(
                 cog,
                 "_run_action_request",
@@ -728,7 +737,7 @@ class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
 
         run_action.assert_awaited_once()
         self.assertEqual(run_action.await_args.args[3], "lock this channel")
-        self.assertEqual(run_action.await_args.kwargs["source"], "natural_chat")
+        self.assertEqual(run_action.await_args.kwargs["source"], "p1_agent")
         generate.assert_not_awaited()
         message.reply.assert_awaited_once()
 
@@ -3750,57 +3759,6 @@ class PrimeAIApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(len(audit["events"]), 3)
 
     @patch.dict(os.environ, {"OPENROUTER_API_KEY": "prime-ai-test-key"})
-    async def test_dashboard_one_off_test_uses_shared_provider_and_reports_outage(self):
-        sid = "ai-admin"
-        test_prompt = "Temporary dashboard prompt; do not store."
-        ws.bot_ref.session = FakeProviderSession()
-        status, success = await call(
-            ws.api_test_prime_ai,
-            request(
-                "POST",
-                "/ai/test",
-                sid,
-                {"prompt": test_prompt},
-                self.headers(),
-            ),
-        )
-        self.assertEqual(status, 200)
-        self.assertEqual(success["answer"], "PRIME AI answer")
-        self.assertEqual(ws.bot_ref.session.method, "POST")
-
-        ws.bot_ref.session = FakeProviderSession(status=500)
-        status, failure = await call(
-            ws.api_test_prime_ai,
-            request(
-                "POST",
-                "/ai/test",
-                sid,
-                {"prompt": test_prompt},
-                self.headers(),
-            ),
-        )
-        self.assertEqual(status, 502)
-        self.assertEqual(failure["error"], "ai_provider_unavailable")
-
-        ws.bot_ref.session = FakeProviderSession(status=429)
-        status, failure = await call(
-            ws.api_test_prime_ai,
-            request(
-                "POST",
-                "/ai/test",
-                sid,
-                {"prompt": test_prompt},
-                self.headers(),
-            ),
-        )
-        self.assertEqual(status, 429)
-        self.assertEqual(failure["error"], "ai_provider_rate_limited")
-
-        events = await ai.list_audit(FakeGuild.id)
-        self.assertGreaterEqual(len(events), 2)
-        self.assertNotIn(test_prompt, json.dumps(events, ensure_ascii=False))
-
-    @patch.dict(os.environ, {"OPENROUTER_API_KEY": "prime-ai-test-key"})
     async def test_ai_control_center_scoped_memory_skills_and_runtime_contracts(self):
         sid = "ai-admin"
         async def api_call(handler, req):
@@ -4188,68 +4146,6 @@ class PrimeAIApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("failed", analytics["totals"])
         self.assertIn("avg_latency_ms", analytics["totals"])
 
-        sandbox_actor = SimpleNamespace(
-            id=100000000000000010,
-            roles=[],
-            guild_permissions=SimpleNamespace(view_channel=True),
-        )
-        sandbox_guild = FakeGuild()
-        sandbox_guild.me = SimpleNamespace(id=100000000000000042)
-        sandbox_channel = Chan(CHANNELS[0].id, CHANNELS[0].name, 0)
-        sandbox_channel.guild = sandbox_guild
-        sandbox_channel.permissions_for = Mock(
-            return_value=SimpleNamespace(view_channel=True),
-        )
-        sandbox_guild.get_member = Mock(return_value=sandbox_actor)
-        sandbox_guild.get_channel = Mock(return_value=sandbox_channel)
-        sandbox_bot = SimpleNamespace(session=FakeProviderSession())
-        sandbox_preview = {
-            "intent": "SERVER_ACTION",
-            "steps": [],
-            "permission_decisions": [],
-            "preview_only": True,
-        }
-        with (
-            patch.object(
-                ws,
-                "authorize",
-                new=AsyncMock(return_value=(
-                    {"id": str(sandbox_actor.id)},
-                    sandbox_guild,
-                )),
-            ),
-            patch.object(ws, "request_bot", return_value=sandbox_bot),
-            patch.object(
-                prime_ai_control,
-                "get_control_settings",
-                new=AsyncMock(return_value={
-                    "config": deepcopy(prime_ai_control.DEFAULT_CONTROL_SETTINGS),
-                }),
-            ),
-            patch.object(
-                prime_ai_runtime,
-                "sandbox_plan",
-                new=AsyncMock(return_value=sandbox_preview),
-            ) as sandbox_plan,
-        ):
-            status, preview = await api_call(
-                ws.api_prime_ai_sandbox,
-                request(
-                    "POST",
-                    "/ai/sandbox",
-                    sid,
-                    {
-                        "prompt": "Create a news channel",
-                        "channel_id": str(sandbox_channel.id),
-                    },
-                    self.headers(),
-                ),
-            )
-        self.assertEqual(status, 200)
-        self.assertTrue(preview["preview_only"])
-        self.assertEqual(preview["intent"], "SERVER_ACTION")
-        self.assertEqual(sandbox_plan.await_args.args[1], sandbox_bot)
-
         delete_request = request(
             "POST",
             f"/ai/memories/{memory_id}/delete",
@@ -4559,165 +4455,49 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
         send_interaction.assert_awaited_once()
         self.assertIn("أرسلت طلب التأكيد داخل السيرفر", send_interaction.await_args.args[1])
 
-    async def test_non_administrator_can_request_permitted_single_action(self):
-        guild, actor, channel, bot, _channels, _members = self._runtime_context()
-        actor.guild_permissions.administrator = False
-        config = self._action_config()
-        plan = {
-            "steps": [{
-                "tool": "send_message",
-                "arguments": {
-                    "channel_id": str(channel.id),
-                    "content": "hello",
-                },
-            }],
-            "intent": "SERVER_ACTION",
-            "skill": "actions",
-            "permissions": {"send_message": "send_messages"},
-            "clarification": "",
-        }
-        operation = {"operation_id": "non-admin-safe-action"}
-        cog = AITools(bot)
-        with patch.object(
-            prime_ai_runtime,
-            "plan_action",
-            new=AsyncMock(return_value=plan),
-        ), patch.object(
-            prime_ai_runtime,
-            "validate_action_policy",
-            new=AsyncMock(return_value={"step": plan["steps"][0], "targets": {}}),
-        ), patch.object(
-            prime_ai_control,
-            "create_operation",
-            new=AsyncMock(return_value=operation),
-        ) as create_operation, patch.object(
-            prime_ai_control,
-            "claim_operation",
-            new=AsyncMock(return_value=True),
-        ), patch.object(
-            cog,
-            "_execute_operation",
-            new=AsyncMock(return_value="تم التنفيذ"),
-        ) as execute:
-            result = await cog._run_action_request(
-                guild,
-                actor,
-                channel,
-                "send a message",
-                config,
-                source="natural_chat",
-            )
-
-        self.assertEqual(result, "تم التنفيذ")
-        self.assertEqual(create_operation.await_args.kwargs["confirmation"], "not_required")
-        self.assertEqual(execute.await_args.kwargs["confirmation_status"], "not_required")
-
-    async def test_multiple_safe_steps_execute_without_confirmation(self):
-        guild, actor, channel, bot, _channels, _members = self._runtime_context()
-        actor.guild_permissions.administrator = False
-        config = self._action_config()
+    async def _check_v2_review(self, *, admin, count):
+        guild, actor, channel, bot, _, _ = self._runtime_context()
+        actor.guild_permissions.administrator = admin
+        config = enable_agent(self._action_config())
         plan = {
             "steps": [
-                {
-                    "tool": "send_message",
-                    "arguments": {"channel_id": str(channel.id), "content": "first"},
-                },
-                {
-                    "tool": "send_message",
-                    "arguments": {"channel_id": str(channel.id), "content": "second"},
-                },
+                {"tool": "send_message", "arguments": {"channel_id": str(channel.id), "content": f"hello {i}"}}
+                for i in range(count)
             ],
-            "intent": "SERVER_ACTION",
-            "skill": "actions",
-            "permissions": {"send_message": "send_messages"},
-            "clarification": "",
+            "intent": "SERVER_ACTION", "skill": "actions", "permissions": {"send_message": "send_messages"},
         }
-        operation = {"operation_id": "multi-step-direct"}
         cog = AITools(bot)
         with (
-            patch.object(
-                prime_ai_runtime, "plan_action", new=AsyncMock(return_value=plan)
-            ),
-            patch.object(
-                prime_ai_runtime,
-                "validate_action_policy",
-                new=AsyncMock(return_value={"step": {}, "targets": {}}),
-            ),
-            patch.object(
-                prime_ai_control, "create_operation", new=AsyncMock(return_value=operation)
-            ) as create_operation,
-            patch.object(
-                prime_ai_control, "claim_operation", new=AsyncMock(return_value=True)
-            ),
-            patch.object(
-                cog, "_execute_operation", new=AsyncMock(return_value="تم التنفيذ")
-            ) as execute,
+            patch.object(prime_ai_runtime, "plan_action", AsyncMock(return_value=plan)) as planner,
+            patch.object(prime_ai_runtime, "validate_action_policy", AsyncMock()) as validate,
+            patch.object(prime_ai_control, "create_operation", AsyncMock(return_value={"operation_id": "review"})) as create,
+            patch.object(cog, "_post_approval", AsyncMock(return_value="مراجعة")) as review,
+            patch.object(cog, "_execute_operation", AsyncMock()) as execute,
         ):
+            for source in ("natural_chat", "ask_ai"):
+                await cog._run_action_request(guild, actor, channel, "hello", config, source=source)
+            planner.assert_not_awaited()
+            tools = ("send_message",) * count
             result = await cog._run_action_request(
-                guild,
-                actor,
-                channel,
-                "send two messages",
-                config,
-                source="natural_chat",
+                guild, actor, channel, "hello", config, source="p1_agent",
+                forced_tool=tools[0], agent_plan=tools if count > 1 else (),
             )
+        self.assertEqual(result, "مراجعة")
+        self.assertEqual(validate.await_count, count)
+        self.assertEqual(create.await_args.kwargs["confirmation"], "required")
+        self.assertTrue(all(s["confirmation_required"] for s in create.await_args.kwargs["steps"]))
+        review.assert_awaited_once()
+        self.assertIs(review.await_args.args[2], channel)
+        execute.assert_not_awaited()
 
-        self.assertEqual(result, "تم التنفيذ")
-        self.assertEqual(
-            create_operation.await_args.kwargs["confirmation"], "not_required"
-        )
-        self.assertEqual(
-            execute.await_args.kwargs["confirmation_status"], "not_required"
-        )
+    async def test_permitted_single_action_requires_review(self):
+        await self._check_v2_review(admin=False, count=1)
 
-    async def test_administrator_action_is_submitted_without_confirmation(self):
-        guild, actor, channel, bot, _channels, _members = self._runtime_context()
-        cog = AITools(bot)
-        config = self._action_config()
-        plan = {
-            "steps": [{
-                "tool": "send_message",
-                "arguments": {
-                    "channel_id": str(channel.id),
-                    "content": "hello",
-                },
-            }],
-            "intent": "SERVER_ACTION",
-            "skill": "actions",
-            "permissions": {"send_message": "send_messages"},
-            "clarification": "",
-        }
-        operation = {"operation_id": "autopilot-test-operation"}
-        with (
-            patch.object(
-                prime_ai_runtime, "plan_action", new=AsyncMock(return_value=plan)
-            ),
-            patch.object(
-                prime_ai_control, "create_operation", new=AsyncMock(return_value=operation)
-            ) as create_operation,
-            patch.object(prime_ai_control, "claim_operation", new=AsyncMock(return_value=True)),
-            patch.object(
-                cog, "_execute_operation", new=AsyncMock(return_value="تم التنفيذ")
-            ) as execute,
-            patch.object(
-                prime_ai_runtime,
-                "validate_action_policy",
-                new=AsyncMock(return_value={"step": {}, "targets": {}}),
-            ),
-        ):
-            result = await cog._run_action_request(
-                guild,
-                actor,
-                channel,
-                "send a message",
-                config,
-                source="natural_chat",
-            )
-        self.assertEqual(result, "تم التنفيذ")
-        self.assertEqual(create_operation.await_args.kwargs["confirmation"], "not_required")
-        self.assertEqual(
-            execute.await_args.kwargs["confirmation_status"], "not_required"
-        )
+    async def test_multiple_safe_steps_require_review(self):
+        await self._check_v2_review(admin=False, count=2)
+
+    async def test_administrator_action_requires_review(self):
+        await self._check_v2_review(admin=True, count=1)
 
     async def test_pending_clarification_is_scoped_and_expires(self):
         await prime_ai_control.save_pending_action_context(
@@ -4765,18 +4545,9 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
     async def test_semantic_action_router_can_normalize_indirect_discord_request(self):
         guild, actor, channel, bot, _channels, _members = self._runtime_context()
         config = self._action_config("rename_channel")
-        router = {
-            "route": "ACTION",
-            "tool": "rename_channel",
-            "normalized_request": "غيّر اسم هذه القناة إلى الدعم",
-            "topic": "تغيير اسم القناة",
-            "clarification": "",
-        }
-        with patch.object(
-            prime_ai_intelligence,
-            "infer_natural_action",
-            new=AsyncMock(return_value=router),
-        ):
+        enable_agent(config)
+        decision = Decision("ACTION", "rename_channel", request="غيّر اسم هذه القناة إلى الدعم")
+        with patch("cogs.ai_tools.agent_brain.decide", new=AsyncMock(return_value=decision)):
             cog = AITools(bot)
             with patch.object(
                 cog,
@@ -5399,6 +5170,9 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
             await cog.confirm_action(interaction, operation["operation_id"])
             self.assertEqual((await prime_ai_control.get_operation(operation["operation_id"]))["status"], "PENDING")
             interaction.guild_id = guild.id
+            await cog.confirm_action(interaction, operation["operation_id"])
+            self.assertIn("إصدار سابق", send.await_args.args[1])
+            execute.assert_not_awaited()
             async with database.connect() as db:
                 await db.execute(
                     "UPDATE prime_ai_operations SET expires_at=? WHERE operation_id=?",
@@ -5413,7 +5187,7 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
             ],
             "EXPIRED",
         )
-        self.assertEqual(send.await_count, 3)
+        self.assertEqual(send.await_count, 4)
         self.assertIn("انتهت صلاحية التأكيد", send.await_args.args[1])
         execute.assert_not_awaited()
 
@@ -5542,6 +5316,13 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
         await prime_ai_control.attach_operation_message(
             pending["operation_id"], 300000000000000925
         )
+        current = await prime_ai_control.create_operation(
+            guild_id=guild.id, user_id=100000000000000924, channel_id=300000000000000921,
+            request="p1_agent:send_message", intent="SERVER_ACTION", skill="actions",
+            steps=self._operation()["steps"], permissions={"send_message": "send_messages"},
+            confirmation="required",
+        )
+        await prime_ai_control.attach_operation_message(current["operation_id"], 300000000000000926)
         bot = SimpleNamespace(
             guilds=[guild],
             add_view=Mock(),
@@ -5565,7 +5346,7 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restored["status"], "PENDING")
         bot.add_view.assert_called_once()
         self.assertEqual(
-            bot.add_view.call_args.kwargs["message_id"], 300000000000000925
+            bot.add_view.call_args.kwargs["message_id"], 300000000000000926
         )
 
     async def test_preaudit_fails_closed_and_final_audit_failure_does_not_false_fail(self):

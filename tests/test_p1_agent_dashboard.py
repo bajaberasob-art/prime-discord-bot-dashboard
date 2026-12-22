@@ -143,6 +143,15 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("build", action="review", items=[["role", "test", 0, 0]]))[0], 403)
         self.assertEqual((await self.post("build", action="preview", items=[["text", "chat", 1, 0]]))[0], 400)
 
+    async def test_preview_reports_provider_failures_without_echoing_prompts(self):
+        for upstream, expected in [(429, 429), (500, 503)]:
+            with patch.object(ai, "generate_response", AsyncMock(
+                    side_effect=ai.AIProviderUnavailable("internal", status_code=upstream))):
+                status, result = await self.post("preview", prompt="private prompt")
+            self.assertEqual(status, expected)
+            self.assertNotIn("private prompt", str(result))
+            self.assertNotIn("internal", str(result))
+
     async def test_playground_preview_cannot_execute_or_change_saved_style(self):
         self.cog._run_action_request = AsyncMock()
         with patch.object(ai, "generate_response", AsyncMock(return_value="رد")) as generate:
