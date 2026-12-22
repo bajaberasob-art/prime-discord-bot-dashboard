@@ -95,13 +95,22 @@ class TestApproval(unittest.IsolatedAsyncioTestCase):
             """)
             await db.commit()
 
-    async def operation(self, guild=1, target="123456789012345678", actor=2):
+    async def operation(self, guild=1, target="123456789012345678", actor=2, steps=None):
         step = {"tool": "timeout_member", "arguments": {"user_id": target, "minutes": 10}}
         op = await self.c.create_operation(guild_id=guild, user_id=actor, channel_id=3,
             request="p1_agent:timeout_member", intent="SERVER_ACTION", skill="actions",
-            steps=[step], permissions={})
+            steps=steps or [step], permissions={})
         await self.c.attach_operation_message(op["operation_id"], 55)
         return await self.c.get_operation(op["operation_id"])
+
+    async def test_overlapping_plan_rolls_back_earlier_claims(self):
+        a = {"tool": "create_role", "arguments": {"name": "A"}}
+        b = {"tool": "create_channel", "arguments": {"name": "B"}}
+        self.assertTrue(await self.c.claim_agent_operation(await self.operation(steps=[b])))
+        overlap = await self.operation(steps=[a, b])
+        self.assertFalse(await self.c.claim_agent_operation(overlap))
+        self.assertEqual((await self.c.get_operation(overlap["operation_id"]))["status"], "PENDING")
+        self.assertTrue(await self.c.claim_agent_operation(await self.operation(steps=[a])))
 
     async def test_racing_confirmations(self):
         op = await self.operation()
