@@ -5963,18 +5963,28 @@ async def api_save_prime_ai_control(req):
     revision = body.get("revision")
     try:
         normalized = prime_ai_control.normalize_control_settings(body["config"])
-        _validate_prime_ai_references(guild, normalized)
         security_change = body.get("security_change") is True
+        pause_only = False
         if security_change:
             await p1_dashboard.administrator(guild, int(session["id"]))
             safety = normalized["safety"]
             if not {"p1_paused", "protected_channel_ids", "protected_role_ids"} <= body["config"].get("safety", {}).keys():
                 raise ValueError("incomplete_security_change")
-            if (any(not guild.get_channel(int(cid)) for cid in safety["protected_channel_ids"])
-                    or any(int(rid) == guild.id or not guild.get_role(int(rid)) for rid in safety["protected_role_ids"])):
+            # Deleted channels/roles must never block an emergency stop. Only
+            # skip reference checks for the exact stored config plus this flag.
+            if safety["p1_paused"]:
+                saved_config = (await prime_ai_control.get_control_settings(guild.id))["config"]
+                expected = dict(saved_config, safety=dict(saved_config["safety"], p1_paused=True))
+                pause_only = not saved_config["safety"]["p1_paused"] and normalized == expected
+            if not pause_only and (
+                any(not guild.get_channel(int(cid)) for cid in safety["protected_channel_ids"])
+                or any(int(rid) == guild.id or not guild.get_role(int(rid)) for rid in safety["protected_role_ids"])
+            ):
                 raise ValueError("invalid_protection_target")
+        if not pause_only:
+            _validate_prime_ai_references(guild, normalized)
         talk = normalized["talk_channel"]
-        if talk["agent_routing"] and talk["enabled"]:
+        if not pause_only and talk["agent_routing"] and talk["enabled"]:
             channel = guild.get_channel(int(talk["channel_id"]))
             actor = await p1_dashboard.administrator(guild, int(session["id"]))
             if not isinstance(channel, discord.TextChannel) or not prime_ai_runtime.access_allowed(

@@ -146,10 +146,9 @@ def finding_id(issue):
 
 
 async def diagnostics(service, guild, uid, channel, body):
-    await service.authorize(guild, uid, channel)
-    repair = body.get("action") == "repair"
-    issues, counts = await audit.scan(guild, service.db, messages=not repair)
-    if repair:
+    _, cfg = await service.authorize(guild, uid, channel)
+    if body.get("action") == "repair":
+        issues, _ = await audit.scan(guild, service.db, messages=False)
         # Never deserialize a fix or target from the browser. The existing repair
         # path reauthorizes, rescans and checks the finding again before mutation.
         issue = next((i for i in issues if i.fix and finding_id(i) == body["id"]), None)
@@ -157,6 +156,7 @@ async def diagnostics(service, guild, uid, channel, body):
             raise Notice("تغيّرت المشكلة. أعد الفحص قبل الإصلاح.")
         choice = int(body["choice"]) if issue.fix == "welcome" else 0
         return {"message": await service.repair(guild, uid, channel, issue, choice)}
+    issues, counts = await audit.scan_authorized(service, guild, cfg)
     return {"counts": counts, "issues": [
         dict(id=finding_id(i), level=audit.LEVELS[i.level], title=i.title, detail=i.detail,
              welcome=i.fix == "welcome", change=audit.change_text(i) if i.fix else "")
@@ -169,9 +169,15 @@ async def run(bot, guild, uid, operation, body):
     if operation == "inventory":
         reviewed = command_catalog.build_reviewed_command_catalog(bot)
         rows = tools.inventory(bot, guild, reviewed)
+        links = sum(" → " in row for row in rows)
+        policies = await database.get_command_policies(guild.id)
+        aliases = [f"alias {alias} → {name}" + ("" if rule.get("enabled", True) else " (معطّل)")
+                   for name, rule in policies.items() for alias in rule.get("aliases", [])]
         shortcuts = await database.get_shortcuts(guild.id)
-        return {"commands": rows + [f"shortcut {s['trigger']} → {s['target_type']} {s['target']}"
-                                     for s in shortcuts]}
+        entries = [f"shortcut {s['trigger']} → {s['target_type']} {s['target']}" for s in shortcuts]
+        return {"commands": rows + sorted(aliases) + entries,
+                "message": (f"{len(rows)} أمرًا محمّلًا · {links} ارتباطًا مباشرًا بأدوات P1"
+                            f" · {len(aliases)} اسمًا من إعدادات السيرفر · {len(entries)} اختصارًا مفعّلًا")}
     if operation == "build" and body.get("action") == "preview":
         cfg = (await control.get_control_settings(guild.id))["config"]
         steps = builder.compile_layout(body["items"])

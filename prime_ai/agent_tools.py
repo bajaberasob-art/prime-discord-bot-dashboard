@@ -124,7 +124,9 @@ def read_request(tool, text, detected, *, reply_id=None):
 
 def inventory(bot, guild, reviewed):
     """Include loaded global and guild commands plus prefix commands and aliases."""
-    links = {row["command_name"]: row["tool"] for row in reviewed}
+    from .linked_commands import read_command_links
+    links = read_command_links()
+    links.update({row.get("qualified_name", row["command_name"]): row["tool"] for row in reviewed})
     rows = set()
     for scope in (None, guild):
         label = "guild" if scope else "global"

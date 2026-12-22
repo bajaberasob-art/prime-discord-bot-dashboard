@@ -364,6 +364,9 @@ class Scheduler:
             step = {"tool": "set_channel_mode", "arguments": dict(args, mode="read_only")}
         else:
             if job["kind"] == "top":
+                await ensure_command_policy_binding(guild, actor, source, "top")
+                if source.id != target.id:
+                    await ensure_command_policy_binding(guild, actor, target, "top")
                 await self.runtime.skill_policy(guild.id, "leveling", actor, target, "query_leveling")
             content = ("⏰ تذكير · " if job["kind"] == "remind" else "") + job["text"]
             step = {"tool": "send_message", "arguments": dict(args, content=content or KINDS["top"])}

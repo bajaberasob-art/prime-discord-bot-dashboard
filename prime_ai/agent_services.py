@@ -8,13 +8,15 @@ from types import SimpleNamespace
 
 import discord
 
+from . import agent_tickets
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
 LOG = logging.getLogger(__name__)
 NONE = discord.AllowedMentions.none()
 HELP = "اكتب مثل «سوي فعالية تحدي برايم | 2030-04-25 20:00 | منتج 12». التوقيت بتوقيت اليمن."
-REPORTS = {"tickets": "التذاكر غير المستلمة", "applications": "التقديمات المعلقة",
+REPORTS = {"wallet": "محفظتك في السيرفر", "upcoming": "الفعاليات القادمة",
+           "tickets": "التذاكر غير المستلمة", "applications": "التقديمات المعلقة",
            "sales": "أكثر منتجات متجر البروفايل مبيعًا", "games": "الألعاب المفعلة",
            "products": "منتجات متجر البروفايل"}
 
@@ -41,16 +43,22 @@ def clean(value):
 
 def parse(prompt):
     text = norm(prompt).strip(" ؟?!،.")
+    if ticket := agent_tickets.parse(text):
+        return ticket
     text = re.sub(r"^(?:ممكن |لو سمحت )?(?:طلع|اعرض|وريني|ورني|هات|جيب|عطني|اعطيني|وش|ايش|ابي|ابغى|ابغي|show)(?: لي)? ", "", text)
-    if re.fullmatch(r"(?:ال)?(?:تذاكر|تكتات|تيكتات|تكت) (?:غير (?:ال)?مستلم[هة]|(?:اللي )?(?:محد|ما احد|ما حد) (?:استلمها|مسكها)|بدون مستلم)|unclaimed tickets", text):
+    if text in {"رصيدي", "كم رصيدي", "كم معي", "محفظتي", "فلوسي", "wallet", "my balance"}:
+        return Request("wallet")
+    if text in {"الفعاليات", "الفعاليات القادمة", "الفعاليات القادمه", "جدول الفعاليات", "events"}:
+        return Request("upcoming")
+    if re.fullmatch(r"(?:ال)?(?:تذاكر|تكتات|تيكتات|تكت) (?:غير (?:ال)?مستلم[هة]|(?:اللي )?(?:محد|ما احد|ما حد) (?:استلمها|مسكها)|(?:اللي |الي )?(?:ما|لسه ما|باقي ما) (?:انمسكت|انستلمت|استلموها)|بدون مستلم)|unclaimed tickets", text):
         return Request("tickets")
-    if re.fullmatch(r"(?:ال)?(?:تقديمات|طلبات التقديم|طلبات) (?:ال)?معلق[هة]|pending applications", text):
+    if re.fullmatch(r"(?:ال)?(?:تقديمات|طلبات التقديم|طلبات) (?:(?:ال)?معلق[هة]|(?:اللي )?(?:تنتظر المراجع[هة]|ما (?:راجعناها|انراجعت)))|pending applications", text):
         return Request("applications")
     if re.fullmatch(r"(?:اكثر (?:منتج|المنتجات) (?:انشري|انباع|مبيعا|مبيعات)(?: (?:في المتجر|بالمتجر))?|مبيعات المتجر|top sales)", text):
         return Request("sales")
-    if text in ("منتجات المتجر", "قائمة منتجات المتجر", "store items"):
+    if text in ("منتجات المتجر", "قائمة منتجات المتجر", "منتجات متجر البروفايل", "في المتجر", "store items"):
         return Request("products")
-    if text in ("الالعاب", "العاب", "قائمة الالعاب", "الالعاب المتاحة", "games"):
+    if text in ("الالعاب", "العاب", "قائمة الالعاب", "الالعاب المتاحة", "الالعاب المفعلة", "الالعاب المتاحه", "الالعاب اللي نقدر نلعبها", "games"):
         return Request("games")
     match = re.fullmatch(r"(?:شغل|افتح|ابدا|start|play)(?: لي)? (?:لعبة |لعبه )?(.{1,64}?)(?: (?:ل ?)?(\d{1,3})(?: (?:اشخاص|لاعبين|لاعب|players))?)?", text)
     if match:
@@ -135,13 +143,19 @@ async def applications(guild, actor):
 class Services:
     def __init__(self, cog, db):
         self.cog, self.db = cog, db
+        self.ticket_busy = set()
 
     async def authorize(self, guild, channel, uid, kind):
-        from command_policy_service import ensure_command_policy
+        from .linked_commands import ensure_command_policy_binding
         write = kind not in REPORTS
-        turn, config = await self.cog.media.fresh(guild, channel, uid, write=write)
+        # The CRM permission matrix authorizes ticket staff independently.
+        turn, config = await self.cog.media.fresh(
+            guild, channel, uid, write=write and kind not in agent_tickets.ACTIONS)
         service = {"sales": "store", "products": "store", "game": "games",
-                   "award": "events", "event": "events"}.get(kind, kind)
+                   "award": "events", "event": "events", "upcoming": "events",
+                   "wallet": "economy"}.get(kind, kind)
+        if kind in agent_tickets.ACTIONS:
+            service = "tickets"
         if not config.get("agent", {}).get(service, True):
             raise Notice("هذا الربط متوقف في إعدادات P1.")
         actor = turn.author
@@ -158,14 +172,22 @@ class Services:
             if (safety.get("dry_run", True) or not safety.get("mass_action_protection", True)
                     or not safety.get("prompt_injection_protection", True)):
                 raise Notice("تنفيذ الطلبات متوقف في إعدادات الحماية.")
-        command = {"applications":"applications_pending", "games":"game list", "products":"profile",
+        command = {"wallet":"wallet", "upcoming":"events", "applications":"applications_pending", "games":"game list", "products":"profile",
                    "event":"event_create", "award":"event_reward"}.get(kind)
         if command:
-            await ensure_command_policy(guild.id, command, actor, channel.id)
+            await ensure_command_policy_binding(guild, actor, channel, command)
         return actor
 
     async def report(self, guild, actor, kind):
-        if kind == "tickets":
+        if kind == "wallet":
+            user = await self.db.get_or_create_user(actor.id, guild.id)
+            rows = [f"الكاش · {user['balance']:,}", f"البنك · {user['bank']:,}",
+                    f"الإجمالي · {user['balance'] + user['bank']:,}"]
+        elif kind == "upcoming":
+            from cogs.community_events import list_events
+            rows = [f"#{e['id']} · {clean(e['title'])} · {e['starts_at']} · الحضور {e['attendees'] or 0}"
+                    for e in await list_events(guild.id)]
+        elif kind == "tickets":
             community = self.cog.bot.get_cog("Community")
             if not community:
                 raise Notice("نظام التذاكر غير متاح.")
@@ -210,12 +232,18 @@ class Services:
             snapshot = await self.snapshot(guild, req) if req.kind == "game" else ()
             if snapshot is None:
                 return False
-            await self.authorize(guild, channel, message.author.id, req.kind)
+            actor = await self.authorize(guild, channel, message.author.id, req.kind)
             if req.kind in ("event", "award"):
                 snapshot = await self.snapshot(guild, req)
+            if req.kind in agent_tickets.ACTIONS:
+                _, snapshot, _ = await agent_tickets.context(self, guild, actor, channel, req)
             view = Review(self, message, req, snapshot)
             if req.kind in REPORTS:
                 text = "افتح التقرير هنا. النتيجة تظهر لك وحدك."
+            elif req.kind in agent_tickets.ACTIONS:
+                text = f"{agent_tickets.ACTIONS[req.kind][1]} · #{snapshot[0]}"
+                if req.kind == "transfer":
+                    text += " · " + clean(snapshot[-1]["label"])
             elif req.kind == "game":
                 text = "تشغيل **" + clean(snapshot[2]) + "** في هذه القناة"
                 if snapshot[3]:
@@ -243,6 +271,8 @@ class Services:
 
     async def execute(self, it, req, snapshot):
         guild, channel = it.guild, it.channel
+        if req.kind in agent_tickets.ACTIONS:
+            return await agent_tickets.execute(self, it, req, snapshot)
         actor = await self.authorize(guild, channel, it.user.id, req.kind)
         if req.kind in REPORTS:
             return await self.report(guild, actor, req.kind)
@@ -305,11 +335,13 @@ class Review(discord.ui.View):
         except (AccessDenied, PermissionError, discord.Forbidden):
             text = "الصلاحيات الحالية لا تسمح بالطلب."
         except ValueError:
-            text = "راجع توفر المنتج وملكية الفائز له وحالة الفعالية."
+            text = ("تعذّر التحقق من حالة التذكرة أو إعدادات القسم." if self.req.kind in agent_tickets.ACTIONS
+                    else "راجع توفر المنتج وملكية الفائز له وحالة الفعالية.")
         except Exception:
             LOG.exception("P1 service action failed")
             text = "تعذّر تأكيد النتيجة. راجع حالة الخدمة قبل إعادة الطلب."
-        await it.followup.send(text, ephemeral=True, allowed_mentions=NONE)
+        if text is not None:  # Native ticket handlers provide their own result.
+            await it.followup.send(text, ephemeral=True, allowed_mentions=NONE)
         try:
             await it.message.edit(view=None)
         except discord.HTTPException:

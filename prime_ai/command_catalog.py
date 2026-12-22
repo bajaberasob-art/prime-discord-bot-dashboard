@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 import prime_ai_control as control
+from .linked_commands import GROUPED_COMMANDS
 
 
 # Keep this allowlist aligned with prime_ai/linked_commands.py. A bridge is
@@ -131,12 +132,12 @@ def build_reviewed_command_catalog(bot: Any) -> list[dict[str, Any]]:
     by_name = {}
     for command in loaded:
         name = _qualified_name(command)
-        if name in _REVIEWED_COMMAND_ADAPTERS:
-            by_name[name] = command
+        by_name[name] = command
 
     catalog = []
     for name, adapter in _REVIEWED_COMMAND_ADAPTERS.items():
-        command = by_name.get(name)
+        qualified = GROUPED_COMMANDS.get(name, name)
+        command = by_name.get(qualified) or by_name.get(name)
         if command is None:
             continue
         tool = str(adapter["tool"])
@@ -145,6 +146,7 @@ def build_reviewed_command_catalog(bot: Any) -> list[dict[str, Any]]:
             continue
         entry = {
             "command_name": name,
+            "qualified_name": _qualified_name(command),
             "tool": tool,
             "execution_path": str(adapter["execution_path"]),
             "operation": str(adapter["operation"]),

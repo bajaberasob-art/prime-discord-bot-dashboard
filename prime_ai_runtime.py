@@ -18,6 +18,7 @@ from prime_ai.errors import AccessDenied, InvalidToolPlan
 from prime_ai.agent_security import guard_targets
 from prime_ai.linked_commands import (
     execute_linked_command as _execute_linked_command,
+    ensure_command_policy_binding as _ensure_command_policy_binding,
     ensure_read_skill_command_policy as _ensure_read_skill_command_policy,
 )
 from management_access import (
@@ -1344,6 +1345,10 @@ async def route_skill_request(
     try:
         await skill_policy(int(guild.id), skill_key, actor, channel, tool)
         await _ensure_read_skill_command_policy(guild, actor, channel, tool)
+        if tool == "query_leveling":
+            args = request.get("arguments") or {}
+            single = args.get("target_query") or args.get("user_id") or args.get("scope") == "self"
+            await _ensure_command_policy_binding(guild, actor, channel, "rank" if single else "top")
     except AccessDenied as error:
         return {
             "skill_id": skill["skill_id"], "success": False, "data": None,

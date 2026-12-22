@@ -2112,9 +2112,10 @@
       if (id === "integrations") {
         const box = card("ربط أنظمة برايم", "الخيارات تخص P1 فقط. تستعمل التقارير الإعدادات المحفوظة وصلاحياتك الحالية.");
         const grid = el("div", "prime-ai-control-grid");
-        grid.append(toggle("games", "الألعاب", "القائمة وفتح جولة"), toggle("tickets", "التذاكر", "التذاكر المتاحة لفريق الدعم"),
+        grid.append(toggle("games", "الألعاب", "القائمة وفتح جولة"), toggle("tickets", "التذاكر", "التقارير والاستلام والترك والتصعيد ونقل القسم"),
           toggle("applications", "التقديمات", "طلبات تنتظر مراجعتك"), toggle("store", "المتجر", "المنتجات والمبيعات"),
-          toggle("events", "الفعاليات", "إنشاء فعالية وصرف جائزتها للمالك فقط"));
+          toggle("events", "الفعاليات", "القائمة وإنشاء فعالية وصرف جائزتها للمالك فقط"),
+          toggle("economy", "الاقتصاد", "استعلام العضو عن رصيده فقط"));
         box.append(grid, channelField(form, id), field(form, "kind", "تقرير من البوت", {choices: Object.entries(state.agent.reports)}),
           actionButton("عرض التقرير", () => run(id, "report", {...form}), true, result.busy), outcome(id));
         return box;
@@ -2133,7 +2134,7 @@
         return box;
       }
       if (id === "inventory") {
-        const box = card("الأوامر المحمّلة", "أوامر البادئة وأسماؤها البديلة والسلاش والاختصارات المفعّلة. يبيّن السهم وجهة الربط، وقد تكون اختصارًا لأمر آخر.");
+        const box = card("الأوامر المحمّلة", "السهم بجوار السلاش يحدّد أداة P1 المرتبطة به، وتخضع لصلاحيات الطلب. تظهر الأسماء البديلة والاختصارات مع وجهاتها. لا يشمل العدّ الخدمات المستقلة.");
         const list = el("div", "p1-result p1-scroll");
         const refresh = () => {
           const rows = result.commands?.filter(r => r.toLowerCase().includes((form.search || "").toLowerCase()));
@@ -2645,7 +2646,7 @@
           memory:["memory"], context:["context"], modes:["modes"], limits:["rate_limits","retention"],
           media:["agent.images","agent.audio","agent.files"], channels:["talk_channel","activation"],
           permissions:["access"], security:["safety"], writes:["actions"], moderation:["moderation"],
-          integrations:["agent.games","agent.tickets","agent.applications","agent.events","agent.store"],
+          integrations:["agent.games","agent.tickets","agent.applications","agent.events","agent.store","agent.economy"],
         }[active.id];
         if (defaults) content.append(actionButton("استعادة افتراضيات هذه الصفحة", () => {
           if (!confirm("استبدال إعدادات الصفحة بالقيم الافتراضية في المسودة؟ راجع التغييرات قبل الحفظ.")) return;

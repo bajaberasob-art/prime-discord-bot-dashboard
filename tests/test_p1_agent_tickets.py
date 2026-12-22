@@ -1,0 +1,147 @@
+import asyncio
+import unittest
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import discord
+
+from prime_ai import agent_services as services, agent_tickets as tickets
+from prime_ai.errors import AccessDenied
+
+
+class TicketActions(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.support = NS(_ticket_action_allowed=AsyncMock(return_value=True),
+                          claim_ticket_from_interaction=AsyncMock(), unclaim_ticket_from_interaction=AsyncMock(),
+                          escalate_ticket_from_interaction=AsyncMock(), transfer_ticket_category_from_interaction=AsyncMock())
+        self.cfg = dict(safety=dict(enabled=True, dry_run=False))
+        self.bot = NS(get_cog=lambda name: self.support)
+        self.row = dict(id=7, guild_id=1, channel_id=2, priority="normal", status="open", support_role_ids=[10])
+        self.actor = NS(id=3)
+        self.channel = NS(id=2, category_id=9, permissions_for=lambda m: discord.Permissions.all())
+        self.role = MagicMock(id=10, managed=False, permissions=discord.Permissions.none())
+        self.role.is_default.return_value = False
+        self.role.__ge__.return_value = False
+        self.guild = NS(id=1, me=NS(id=4, top_role=object()), get_role=lambda rid: self.role)
+        self.it = NS(guild=self.guild, user=self.actor, channel=self.channel, guild_id=1, channel_id=2,
+                     response=AsyncMock(), followup=AsyncMock(), message=AsyncMock())
+        self.cog = NS(bot=self.bot, _take_action_rate_limits=AsyncMock(return_value=0),
+                      _load_runtime_policies=AsyncMock(return_value=({}, {"config": self.cfg})),
+                      media=NS(fresh=AsyncMock(return_value=(NS(author=self.actor), self.cfg))))
+        db = NS(get_ticket_by_channel=AsyncMock(return_value=self.row), get_ticket_options=AsyncMock())
+        self.svc = services.Services(self.cog, db)
+        self.message = NS(guild=self.guild, author=self.actor, channel=self.channel, reply=AsyncMock())
+        self.audit = self.enterContext(patch("prime_ai_service.record_audit", AsyncMock()))
+
+    async def offer(self, prompt):
+        self.assertTrue(await self.svc.handle(self.message, prompt))
+        return self.message.reply.await_args.kwargs["view"]
+
+    def test_natural_reports_and_actions(self):
+        for prompt, kind in [
+                ("ممكن استلم هذي التذكرة", "claim"), ("اترك التكت", "unclaim"),
+                ("صعّد التذكرة", "escalate"), ("انقل التذكرة إلى قسم الدعم", "transfer"),
+                ("وريني التذاكر اللي ما انمسكت", "tickets"), ("التقديمات اللي ما راجعناها", "applications"),
+                ("وش الفعاليات القادمة؟", "upcoming"), ("كم رصيدي؟", "wallet")]:
+            self.assertEqual(services.parse(prompt).kind, kind)
+        for prompt in ("وش استلم التذكرة؟", "وريني استلم التذكرة", "لا تستلم التذكرة", "قال استلم التذكرة", "استلم التذكرة ١٢",
+                       "صعد التذكرة واحظر صاحبها", "كم رصيد أحمد", "استلم تذكرة <#1234>"):
+            self.assertIsNone(services.parse(prompt))
+
+    async def test_requester_confirmation_runs_native_claim_once(self):
+        view = await self.offer("استلم التذكرة")
+        self.support.claim_ticket_from_interaction.assert_not_awaited()
+        await asyncio.gather(view.respond(self.it), view.respond(self.it))
+        self.support.claim_ticket_from_interaction.assert_awaited_once()
+        self.assertIs(self.support.claim_ticket_from_interaction.await_args.args[0].user, self.actor)
+        self.audit.assert_awaited_once()
+        self.assertEqual(self.support._ticket_action_allowed.await_count, 2)
+
+    async def test_other_staff_and_revoked_crm_role(self):
+        view = await self.offer("ارفع أولوية التذكرة")
+        self.it.user = NS(id=5)
+        await view.respond(self.it)
+        self.it.user = self.actor
+        self.support._ticket_action_allowed.return_value = False
+        await view.respond(self.it)
+        self.support.escalate_ticket_from_interaction.assert_not_awaited()
+        self.assertTrue(self.it.followup.send.await_args.kwargs["ephemeral"])
+
+    async def test_ticket_changed_or_other_guild(self):
+        view = await self.offer("صعد التذكرة")
+        self.row["priority"] = "high"
+        await view.respond(self.it)
+        self.support.escalate_ticket_from_interaction.assert_not_awaited()
+        self.row["guild_id"] = 8
+        with self.assertRaises(services.Notice):
+            await tickets.context(self.svc, self.guild, self.actor, self.channel, services.Request("claim"))
+
+    async def test_pause_protection_and_role_scope(self):
+        view = await self.offer("استلم التذكرة")
+        self.cfg["safety"]["p1_paused"] = True
+        await view.respond(self.it)
+        self.support.claim_ticket_from_interaction.assert_not_awaited()
+        self.cfg["safety"].update(p1_paused=False, protected_role_ids=["10"])
+        with self.assertRaises(AccessDenied):
+            await tickets.context(self.svc, self.guild, self.actor, self.channel, services.Request("claim"))
+        self.cfg["agent"] = {"tickets": False}
+        with self.assertRaises(services.Notice):
+            await self.svc.authorize(self.guild, self.channel, 3, "claim")
+
+    async def test_no_duplicate_escalation_at_highest_priority(self):
+        self.row["priority"] = "management"
+        with self.assertRaises(services.Notice):
+            await tickets.context(self.svc, self.guild, self.actor, self.channel, services.Request("escalate"))
+
+    async def test_recheck_role_before_writing_overwrites(self):
+        for field in ("everyone", "higher", "privileged", "managed"):
+            with self.subTest(field=field):
+                self.role.is_default.return_value = False
+                self.role.__ge__.return_value = False
+                self.role.permissions.administrator = False
+                self.role.managed = False
+                view = await self.offer("استلم التذكرة")
+                self.role.is_default.return_value = field == "everyone"
+                self.role.__ge__.return_value = field == "higher"
+                self.role.permissions.administrator = field == "privileged"
+                self.role.managed = field == "managed"
+                await view.respond(self.it)
+                self.support.claim_ticket_from_interaction.assert_not_awaited()
+
+    async def test_unclaim_is_owner_only(self):
+        self.row["claimed_by"] = 8
+        with self.assertRaises(services.Notice):
+            await tickets.context(self.svc, self.guild, self.actor, self.channel, services.Request("unclaim"))
+        self.row["claimed_by"] = 3
+        view = await self.offer("اترك التذكرة")
+        await view.respond(self.it)
+        self.support.unclaim_ticket_from_interaction.assert_awaited_once()
+
+    async def test_transfer_checks_destination_again(self):
+        parent = MagicMock(spec=discord.CategoryChannel)
+        parent.id, parent.category_id, parent.parent_id = 42, None, None
+        self.guild.get_channel = lambda cid: parent
+        self.svc.db.get_ticket_options.return_value = [dict(label="الدعم", category_id=42)]
+        view = await self.offer("انقل التذكرة إلى قسم الدعم")
+        self.cfg["safety"]["protected_channel_ids"] = ["42"]
+        await view.respond(self.it)
+        self.support.transfer_ticket_category_from_interaction.assert_not_awaited()
+        self.cfg["safety"]["protected_channel_ids"] = []
+        view = await self.offer("حول التذكرة لقسم الدعم")
+        await view.respond(self.it)
+        self.support.transfer_ticket_category_from_interaction.assert_awaited_once()
+
+    async def test_disabled_grouped_application_report(self):
+        with patch("command_policy_service.get_command_policies", AsyncMock(return_value={
+                "services applications_pending": {"enabled": False}})):
+            with self.assertRaisesRegex(AccessDenied, "command_disabled"):
+                await self.svc.authorize(self.guild, self.channel, self.actor.id, "applications")
+
+    async def test_wallet_is_guild_scoped_and_self_only(self):
+        self.svc.db.get_or_create_user = AsyncMock(return_value={"bank": 500, "balance": 200})
+        text = await self.svc.report(self.guild, self.actor, "wallet")
+        self.assertIn("700", text)
+        self.svc.db.get_or_create_user.assert_awaited_once_with(self.actor.id, self.guild.id)
+        with patch("command_policy_service.ensure_command_policy", AsyncMock(side_effect=PermissionError)):
+            with self.assertRaises(PermissionError):
+                await self.svc.authorize(self.guild, self.channel, self.actor.id, "wallet")

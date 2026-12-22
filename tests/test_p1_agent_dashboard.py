@@ -71,6 +71,21 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         self.assertIn("query_leveling", tools)
         self.assertEqual(data["agent"]["media"]["each"], media.MAX_ATTACHMENT_BYTES)
 
+    async def test_inventory_separates_routed_tools_from_guild_aliases(self):
+        self.bot.walk_commands = lambda: [NS(qualified_name="rank", aliases=["lvl"])]
+        self.bot.tree = NS(walk_commands=lambda guild=None: [] if guild else [
+            NS(qualified_name="chat lock"), NS(qualified_name="other lock"), NS(qualified_name="tools roleinfo")])
+        with patch.object(database, "get_command_policies", AsyncMock(return_value={
+                "chat lock": {"aliases": ["قفل"], "enabled": False}})), patch.object(
+                database, "get_shortcuts", AsyncMock(return_value=[
+                    dict(trigger="فتح", target_type="slash", target="chat unlock")])):
+            status, data = await self.post("inventory")
+        self.assertEqual(status, 200, data)
+        self.assertEqual(set(data["commands"]), {
+            "text rank (lvl)", "global /chat lock → set_channel_mode", "global /other lock",
+            "global /tools roleinfo → fetch_role", "alias قفل → chat lock (معطّل)",
+            "shortcut فتح → slash chat unlock"})
+
     async def test_session_csrf_and_revoked_admin(self):
         req = request("POST", "/ai/agent/jobs", "admin", {"action": "list"})
         req.match_info["operation"] = "jobs"
@@ -98,6 +113,18 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(saved["agent"]["gemini"])
         other = await control.get_control_settings(self.guild.id + 1)
         self.assertFalse(other["config"]["safety"]["p1_paused"])
+
+    async def test_pause_only_can_survive_a_deleted_channel(self):
+        cfg = control.normalize_control_settings({})
+        cfg["talk_channel"].update(enabled=True, channel_id="123456789012345678", agent_routing=True)
+        await control.save_control_settings(self.guild.id, self.uid, cfg, 0)
+        cfg["safety"]["p1_paused"] = True
+        cfg["agent"]["games"] = False
+        self.assertEqual((await self.save(cfg, 1, security=True))[0], 400)
+        cfg["agent"]["games"] = True
+        self.assertEqual((await self.save(cfg, 1, security=True))[0], 200)
+        cfg["safety"]["p1_paused"] = False
+        self.assertEqual((await self.save(cfg, 2, security=True))[0], 400)
 
     async def test_unknown_targets_and_bad_flags_rejected(self):
         cfg = control.normalize_control_settings({})
@@ -183,7 +210,7 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
 
     async def test_repair_cannot_supply_its_own_target(self):
         service = self.cog.server_audit
-        service.authorize = AsyncMock()
+        service.authorize = AsyncMock(return_value=(self.actor, {}))
         service.repair = AsyncMock()
         with patch.object(dashboard.audit, "scan", AsyncMock(return_value=([], (0, 0, 0)))):
             status, _ = await self.post("diagnostics", action="repair", id="missing", fix="ticket", target=123)

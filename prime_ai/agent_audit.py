@@ -207,7 +207,75 @@ class Changed(Exception):
     pass
 
 
-async def scan(guild, db, *, messages=True):
+def inspect_agent(config, roles, channels, me, commands=(), jobs=(), skills=()):
+    """Review references without discarding stale restrictions or widening access."""
+    issues = []
+    role_ids = {str(r.id) for r in roles}
+    by_channel = {str(c.id): c for c in channels}
+    channel_ids = set(by_channel)
+
+    def check(title, values, known):
+        unknown = sorted({str(v) for v in values if v} - known)
+        if unknown:
+            issues.append(Finding(1, title, f"{len(unknown)} مراجع مفقودة · " + "، ".join(unknown[:5])))
+
+    def policy(title, row):
+        check(title + " · رتب", [*row.get("allowed_roles", []), row.get("minimum_role_id")], role_ids)
+        check(title + " · قنوات", row.get("allowed_channels", []), channel_ids)
+
+    access, safety = config.get("access", {}), config["safety"]
+    policy("وصول P1", access)
+    for name, ids in (("roles", role_ids), ("channels", channel_ids)):
+        blocked = set(access.get("blocked_" + name, []))
+        check("حظر الوصول · " + name, blocked, ids)
+        if blocked.intersection(access.get("allowed_" + name, [])):
+            issues.append(Finding(1, "تعارض السماح والحظر", "الحظر يتقدّم على السماح · " + name))
+    check("رتب محمية", safety.get("protected_role_ids", []), role_ids)
+    check("قنوات محمية", safety.get("protected_channel_ids", []), channel_ids)
+    check("شخصيات القنوات", config.get("channel_personas", {}), channel_ids)
+    check("استثناءات الرتب", config.get("role_overrides", {}), role_ids)
+    for key, row in config.get("actions", {}).items():
+        policy(key, row)
+    for skill in skills:
+        policy(skill["name"], skill)
+    talk = config.get("talk_channel", {})
+    if talk.get("enabled"):
+        cid = talk.get("channel_id")
+        channel = by_channel.get(cid)
+        if not isinstance(channel, discord.TextChannel):
+            issues.append(Finding(0, "قناة الإدارة مفقودة أو غير نصية", "اختر قناة نصية من إعدادات P1."))
+        else:
+            needed = missing(channel, me, ("view_channel", "send_messages", "read_message_history"))
+            if needed:
+                issues.append(Finding(1, "صلاحيات ناقصة في قناة الإدارة", "، ".join(needed)))
+            if (cid in access.get("blocked_channels", []) or access.get("legacy_allowlist_conflict")
+                    or (access.get("allowed_channels") and cid not in access["allowed_channels"])):
+                issues.append(Finding(1, "قناة الإدارة تتعارض مع سياسة الوصول", label(channel)))
+    for item in commands:
+        check(item["name"] + " · رتب الأمر", [item.get("role_id"), *item.get("allowed_roles", [])], role_ids)
+    for job in jobs:
+        if job["state"] in {"done", "missed"}:
+            continue
+        check("قنوات المهمة " + job["id"], [job["source"], job["channel"]], channel_ids)
+        if job["state"] == "uncertain":
+            issues.append(Finding(1, "مهمة تحتاج مراجعة", job["id"] + " · تحقّق من النتيجة قبل استئنافها."))
+    return issues
+
+
+async def scan_authorized(service, guild, cfg):
+    """Load the same persisted P1 records for the dashboard and p1check."""
+    from prime_ai_control import get_skills
+
+    commands, jobs, skills = [], [], []
+    if hasattr(service.cog, "custom") and hasattr(service.cog, "scheduler"):
+        commands, jobs, skills = await asyncio.gather(
+            service.cog.custom.store.listing(guild.id),
+            service.cog.scheduler.store.listing(guild.id), get_skills(guild.id))
+    return await scan(guild, service.db, agent=(cfg, commands, jobs, skills))
+
+
+
+async def scan(guild, db, *, messages=True, agent=None):
     gid = guild.id
     snapshot = await db.get_guild_settings(gid)
     settings = await db.get_ticket_settings(gid)
@@ -224,14 +292,22 @@ async def scan(guild, db, *, messages=True):
     logs = await db.get_logging_channels(gid)
     roles, channels = await asyncio.gather(guild.fetch_roles(), guild.fetch_channels())
     issues = inspect(guild, roles, channels, snapshot, tickets, panels, settings, categories+dropdown, logs)
+    if agent is not None:
+        cfg, commands, jobs, skills = agent
+        issues.extend(inspect_agent(cfg, roles, channels, guild.me, commands, jobs, skills))
     if messages:
         by_id = {ch.id: ch for ch in channels}
-        for cid, mid in sorted(panels)[:10]:
+        # Sequential reads respect Discord rate limits. Bound wall time and
+        # report partial coverage instead of silently dropping later panels.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 18
+        for index, (cid, mid) in enumerate(sorted(panels)):
             ch = by_id.get(cid)
             if not mid or not isinstance(ch, discord.TextChannel):
                 continue
             try:
-                message = await ch.fetch_message(mid)
+                async with asyncio.timeout_at(deadline):
+                    message = await ch.fetch_message(mid)
                 controls = [child for row in message.components for child in getattr(row, "children", ())
                             if getattr(child, "custom_id", None)]
                 if message.author.id != guild.me.id or not controls:
@@ -239,12 +315,14 @@ async def scan(guild, db, *, messages=True):
                 elif any(getattr(control, "disabled", False) for control in controls):
                     issues.append(Finding(1, "عناصر معطّلة في لوحة التذاكر",
                                           f"<#{cid}> · راجع أزرار الرسالة `{mid}` وقوائمها."))
+            except TimeoutError:
+                issues.append(Finding(2, "فحص جزئي للرسائل",
+                                      f"انتهت مهلة فحص اللوحات. تبقّى {len(panels)-index} من {len(panels)}."))
+                break
             except discord.NotFound:
                 issues.append(Finding(1, "رسالة لوحة التذاكر مفقودة", f"<#{cid}> · أعد نشر اللوحة بدل الرسالة `{mid}`."))
             except discord.HTTPException:
                 issues.append(Finding(2, "تعذّر فحص رسالة اللوحة", f"<#{cid}> · راجع صلاحية قراءة السجل."))
-        if len(panels) > 10:
-            issues.append(Finding(2, "فحص جزئي للرسائل", "فُحصت مراجع اللوحات، واقتصر جلب الرسائل على أول 10."))
     return sorted(issues, key=lambda i: i.level), (len(channels), len(roles), len(tickets))
 
 
@@ -416,10 +494,10 @@ class Launch(Private):
     async def show(self, it, button):
         await it.response.defer(ephemeral=True, thinking=True)
         try:
-            await self.audit.authorize(it.guild, self.uid, it.channel)
+            _, cfg = await self.audit.authorize(it.guild, self.uid, it.channel)
             if self.audit.ai.allow_request(self.gid, self.uid, action="p1-audit", limit=3, window_seconds=60):
                 return await it.followup.send("انتظر قليلًا قبل الفحص التالي.", ephemeral=True)
-            issues, counts = await scan(it.guild, self.audit.db)
+            issues, counts = await scan_authorized(self.audit, it.guild, cfg)
         except (AccessDenied, discord.Forbidden, discord.NotFound):
             return await it.followup.send("تعذّر الفحص. راجع صلاحيات البوت وسياسات قراءة السيرفر.", ephemeral=True)
         report = Report(*self.context(), issues=issues, counts=counts)

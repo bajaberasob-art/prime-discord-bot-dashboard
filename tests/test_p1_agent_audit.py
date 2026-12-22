@@ -104,6 +104,34 @@ class TestAudit(unittest.IsolatedAsyncioTestCase):
         await data["view"].forward.callback(it)
         self.assertEqual(it.response.edit_message.call_args.kwargs["view"].page, 1)
 
+    async def test_agent_stale_references_are_diagnostic_only(self):
+        self.cfg.update(access={"allowed_channels": ["13"], "blocked_channels": ["13"]},
+                        actions={"assign_role": {"allowed_roles": ["404"]}})
+        issues = a.inspect_agent(self.cfg, self.real.roles, self.real.channels, self.guild.me,
+                                 [{"name": ".help", "role_id": "555"}],
+                                 [{"state": "uncertain", "source": 13, "channel": 999, "id": "abc"}],
+                                 [{"name": "skill", "allowed_channels": ["808"]}])
+        text = " ".join(i.title + " " + i.detail for i in issues)
+        for value in ("404", "555", "999", "808", "تعارض", "مهمة تحتاج مراجعة"):
+            self.assertIn(value, text)
+        self.assertFalse(any(i.fix for i in issues))
+
+    async def test_panel_checks_continue_after_ten(self):
+        @asynccontextmanager
+        async def panels():
+            async with self.connect() as db:
+                await db.executemany("INSERT INTO ticket_panels VALUES(11,13,?)", [(i,) for i in range(1, 13)])
+                yield db
+
+        self.db.connect = panels
+        msg = NS(author=self.guild.me, components=[NS(children=[NS(custom_id="ticket:open")])])
+        with patch.object(discord.TextChannel, "fetch_message", AsyncMock(return_value=msg)) as fetch:
+            await a.scan(self.guild, self.db)
+            self.assertEqual(fetch.await_count, 12)
+        with patch.object(discord.TextChannel, "fetch_message", AsyncMock(side_effect=TimeoutError)):
+            issues, _ = await a.scan(self.guild, self.db)
+            self.assertTrue(any("جزئي" in issue.title and "12" in issue.detail for issue in issues))
+
     async def test_disabled_panel(self):
         self.db.get_ticket_config.return_value = {"channel_id": 13, "message_id": 99}
         component = NS(custom_id="ticket:category:help", disabled=True)
