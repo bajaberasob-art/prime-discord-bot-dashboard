@@ -72,12 +72,15 @@ async def reserve(db, op, now):
         "SELECT 1 FROM prime_ai_operations o WHERE o.operation_id=prime_ai_action_claims.operation_id "
         "AND o.status='RUNNING' AND o.expires_at>?)", (now.isoformat(), now.isoformat())
     )
-    cursor = await db.execute(
-        "INSERT OR IGNORE INTO prime_ai_action_claims VALUES (?,?,?,?)",
-        (int(op["guild_id"]), dedup_key(op["steps"]), op["operation_id"],
-         (now + timedelta(seconds=30)).isoformat()),
-    )
-    return cursor.rowcount == 1
+    for step in op["steps"]:
+        cursor = await db.execute(
+            "INSERT OR IGNORE INTO prime_ai_action_claims VALUES (?,?,?,?)",
+            (int(op["guild_id"]), dedup_key([step]), op["operation_id"],
+             (now + timedelta(seconds=30)).isoformat()),
+        )
+        if cursor.rowcount != 1:
+            return False
+    return bool(op["steps"])
 
 
 async def cancel_pending(db, guild_id, now):
