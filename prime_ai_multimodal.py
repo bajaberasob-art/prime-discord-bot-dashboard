@@ -111,6 +111,40 @@ def _mime_for(name: str, declared_type: str | None = None) -> str | None:
     return None
 
 
+def _office_xml(archive, name):
+    data = archive.read(name)
+    if b"<!DOCTYPE" in data.upper().replace(b"\0", b""):
+        raise ValueError("unsupported_xml_declaration")
+    return ET.fromstring(data)
+
+
+def _sheet_text(archive, names):
+    strings = []
+    if "xl/sharedStrings.xml" in names:
+        for entry in _office_xml(archive, "xl/sharedStrings.xml"):
+            strings.append("".join(t.text or "" for t in entry.iter() if t.tag.rsplit("}", 1)[-1] == "t"))
+    lines, used = [], 0
+    sheets = [n for n in names if re.fullmatch(r"xl/worksheets/sheet[0-9]+\.xml", n)]
+    for name in sorted(sheets, key=lambda n: (len(n), n)):
+        lines.append(name)
+        for cell in _office_xml(archive, name).iter():
+            if cell.tag.rsplit("}", 1)[-1] != "c":
+                continue
+            value = "".join(t.text or "" for t in cell.iter() if t.tag.rsplit("}", 1)[-1] in ("t", "v"))
+            if cell.get("t") == "s":
+                index = int(value)
+                if not 0 <= index < len(strings):
+                    raise ValueError("invalid_shared_string")
+                value = strings[index]
+            if value:
+                line = f"{cell.get('r', '')} = {value}"
+                lines.append(line)
+                used += len(line)+1
+                if used > MAX_EXTRACTED_TEXT:
+                    return "\n".join(lines)
+    return "\n".join(lines) if used else ""
+
+
 def _zip_text(data: bytes, suffix: str) -> str:
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
@@ -121,20 +155,15 @@ def _zip_text(data: bytes, suffix: str) -> str:
         if suffix == ".docx":
             wanted = ["word/document.xml"]
         elif suffix == ".pptx":
-            wanted = sorted(
-                name for name in names
-                if re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", name)
-            )
+            wanted = [name for name in names if re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", name)]
+            wanted.sort(key=lambda n: (len(n), n))
         elif suffix == ".xlsx":
-            wanted = ["xl/sharedStrings.xml"] + sorted(
-                name for name in names
-                if re.fullmatch(r"xl/worksheets/sheet[0-9]+\.xml", name)
-            )
+            return _sheet_text(archive, names)
         chunks = []
         for name in wanted:
             if name not in names:
                 continue
-            root = ET.fromstring(archive.read(name))
+            root = _office_xml(archive, name)
             for node in root.iter():
                 tag = node.tag.rsplit("}", 1)[-1] if isinstance(node.tag, str) else ""
                 if tag in {"t", "v"} and node.text:
@@ -148,7 +177,7 @@ def _extract_text(name: str, data: bytes) -> str:
     if suffix in {".docx", ".pptx", ".xlsx"}:
         text = _zip_text(data, suffix)
     elif suffix in _TEXT_TYPES:
-        text = data.decode("utf-8-sig")
+        text = data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
         if suffix in {".html", ".htm"}:
             parser = _HTMLText()
             parser.feed(text)
@@ -190,7 +219,8 @@ def validate_provider_parts(parts: list[dict] | None) -> list[dict]:
             continue
         mime = str(item.get("mime_type") or "").lower()
         encoded = item.get("data")
-        if kind not in {"image", "audio", "document"} or mime not in accepted_types or not isinstance(encoded, str):
+        expected = "document" if mime == "application/pdf" else mime.partition("/")[0]
+        if kind != expected or mime not in accepted_types or not isinstance(encoded, str):
             raise ValueError("invalid_media_part")
         if len(encoded) > ((MAX_ATTACHMENT_BYTES + 2) // 3) * 4 + 8:
             raise ValueError("media_part_too_large")
@@ -248,7 +278,12 @@ async def _download_discord_image(session, url: str, *, limit: int) -> tuple[byt
                 return None
             if response.content_length is not None and response.content_length > limit:
                 return None
-            data = await response.read()
+            buf = bytearray()
+            async for chunk in response.content.iter_chunked(65536):
+                if len(buf) + len(chunk) > limit:
+                    return None
+                buf.extend(chunk)
+            data = bytes(buf)
             if not data or len(data) > limit:
                 return None
             mime = str(response.headers.get("Content-Type", "")).split(";", 1)[0].lower()
@@ -269,12 +304,14 @@ def _normalize_image_for_gemini(data: bytes, mime_type: str) -> tuple[bytes, str
         return data, mime_type
     try:
         with Image.open(io.BytesIO(data)) as source:
+            if source.width * source.height > 8_000_000:
+                raise ValueError("animated_image_pixel_budget")
             source.seek(0)
             frame = source.convert("RGBA" if "A" in source.getbands() else "RGB")
             output = io.BytesIO()
             frame.save(output, format="PNG", optimize=True)
             converted = output.getvalue()
-    except (OSError, ValueError, UnidentifiedImageError) as error:
+    except (OSError, ValueError, Image.DecompressionBombError, UnidentifiedImageError) as error:
         raise ValueError("animated_image_decode_failed") from error
     if not converted or len(converted) > MAX_ATTACHMENT_BYTES:
         raise ValueError("normalized_image_too_large")
@@ -326,10 +363,14 @@ async def prepare_inputs(
             result.warnings.append(f"تجاوزت المرفقات حد الحجم الإجمالي؛ تم تجاوز {name}.")
             continue
 
+        if ((mime == "application/pdf" and b"%PDF-" not in data[:1024])
+                or (mime == "audio/ogg" and not data.startswith(b"OggS"))):
+            result.warnings.append(f"بيانات الملف {name} لا تطابق صيغته.")
+            continue
         suffix = PurePosixPath(name.lower()).suffix
         if mime in {"image/gif", "image/apng"}:
             try:
-                data, mime = _normalize_image_for_gemini(data, mime)
+                data, mime = await asyncio.to_thread(_normalize_image_for_gemini, data, mime)
             except ValueError:
                 result.warnings.append(f"تعذّر تحويل صورة {name} إلى تنسيق مدعوم.")
                 continue
@@ -338,8 +379,8 @@ async def prepare_inputs(
                 continue
         if mime == "text/document":
             try:
-                extracted = _extract_text(name, data)
-            except (UnicodeDecodeError, zipfile.BadZipFile, ET.ParseError, ValueError, OSError):
+                extracted = await asyncio.to_thread(_extract_text, name, data)
+            except (UnicodeDecodeError, zipfile.BadZipFile, ET.ParseError, ValueError, OSError, RuntimeError):
                 result.warnings.append(f"تعذّر استخراج النص من المستند {name}.")
                 continue
             text_used = sum(
@@ -408,7 +449,7 @@ async def prepare_inputs(
             continue
         data, mime = downloaded
         try:
-            data, mime = _normalize_image_for_gemini(data, mime)
+            data, mime = await asyncio.to_thread(_normalize_image_for_gemini, data, mime)
         except ValueError:
             result.warnings.append(f"تعذّر تحويل صورة الملصق «{name}» إلى تنسيق مدعوم.")
             continue
@@ -458,7 +499,7 @@ async def prepare_inputs(
             continue
         data, mime = downloaded
         try:
-            data, mime = _normalize_image_for_gemini(data, mime)
+            data, mime = await asyncio.to_thread(_normalize_image_for_gemini, data, mime)
         except ValueError:
             continue
         if total_bytes + len(data) > MAX_TOTAL_BYTES:
