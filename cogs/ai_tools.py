@@ -26,7 +26,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import agent_brain, agent_plans, agent_security, agent_tools, dialogue
+from prime_ai import agent_brain, agent_builder, agent_plans, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -211,7 +211,8 @@ class PrimeAIActionView(discord.ui.View):
         if not operation or str(operation["user_id"]) != str(interaction.user.id):
             return await send_interaction_message(interaction, "هذا الطلب ليس لك.", ephemeral=True)
         steps = operation.get("steps", [])
-        text = json.dumps(steps, ensure_ascii=False, indent=2, default=str)[:1700]
+        text = (agent_builder.preview(steps) if steps and "build_state" in steps[0]
+                else json.dumps(steps, ensure_ascii=False, indent=2, default=str)[:1700])
         await send_interaction_message(interaction, "تفاصيل الإجراء المطلوب:\n" + text, ephemeral=True,
                                        allowed_mentions=discord.AllowedMentions.none())
 
@@ -224,6 +225,10 @@ class PrimeAIActionView(discord.ui.View):
                     or str(interaction.guild_id) != str(op["guild_id"])
                     or not 1 <= len(op["steps"]) <= 5):
                 return await interaction.response.send_message("الطلب غير متاح أو انتهت صلاحيته.", ephemeral=True)
+            wait = agent_builder.wait_seconds(op["steps"])
+            if wait:
+                return await interaction.response.send_message(
+                    f"راجع الدفعة التالية بعد {wait} ثانية مراعاةً لحدود السيرفر.", ephemeral=True)
             labels = {
                 "user_id": "العضو", "role_id": "الرتبة", "channel_id": "القناة",
                 "message_id": "معرّف الرسالة", "category_id": "القسم", "name": "الاسم",
@@ -248,6 +253,9 @@ class PrimeAIActionView(discord.ui.View):
                     lines.append(f"**{labels.get(key, key)}** · {text}")
             embed = discord.Embed(title="مراجعة طلب P1", color=0xED4245)
             embed.description = "\n".join(lines)
+            if "build_state" in op["steps"][0]:
+                embed.title = "بناء السيرفر · التأكيد للدفعة المحددة فقط · خطورة متوسطة"
+                embed.description = agent_builder.preview(op["steps"])
             embed.set_footer(text="التأكيد خلال 90 ثانية · يتوقف عند أول تعثّر وتبقى التغييرات السابقة")
             if len(embed.description) > 4096:
                 return await interaction.response.send_message("اختصر الطلب لمراجعة التفاصيل كاملة.", ephemeral=True)
@@ -1812,20 +1820,31 @@ class AITools(commands.Cog):
 
         try:
             action_prompt = str(normalized_request or question).strip()[:prime_ai_service.MAX_CHAT_PROMPT]
-            plan = await prime_ai_runtime.plan_action(
-                self._current_http_session(),
-                guild,
-                actor,
-                channel,
-                action_prompt,
-                context=conversation,
-                config=config,
-                forced_tools=list(agent_plan) or ([forced_tool] if forced_tool else None),
-                reviewed_command_adapters=prime_ai_command_catalog.build_reviewed_command_catalog(
-                    self.bot
-                ),
-            )
+            building = source == "p1_agent" and forced_tool == "build_layout"
+            if building:
+                if actor.id != guild.owner_id and not actor.guild_permissions.administrator:
+                    return "بناء الهيكل متاح لمالك السيرفر والأدمن فقط."
+                plan = await agent_builder.propose(
+                    prime_ai_service.generate_response, self._current_http_session(),
+                    guild, actor, channel, action_prompt
+                )
+            else:
+                plan = await prime_ai_runtime.plan_action(
+                    self._current_http_session(),
+                    guild,
+                    actor,
+                    channel,
+                    action_prompt,
+                    context=conversation,
+                    config=config,
+                    forced_tools=list(agent_plan) or ([forced_tool] if forced_tool else None),
+                    reviewed_command_adapters=prime_ai_command_catalog.build_reviewed_command_catalog(
+                        self.bot
+                    ),
+                )
         except prime_ai_runtime.InvalidToolPlan as error:
+            if building:
+                return "تعذر اعتماد الهيكل. حدّد حتى 12 عنصرًا جديدًا بأسماء مختلفة واربط الغرف بأقسام ورتب جديدة فقط."
             LOGGER.info("[AI] Rejected invalid action plan (%s).", str(error)[:100])
             return (
                 "لم أستطع تحويل الطلب إلى إجراء آمن ومحدد؛ لم يتغير شيء. "
@@ -1852,27 +1871,29 @@ class AITools(commands.Cog):
             )
             return clarification[:500]
 
-        if source == "p1_agent":
+        if source == "p1_agent" and not building:
             issue = agent_plans.problem(plan["steps"], agent_plan or (forced_tool,), config)
             if issue:
                 await prime_ai_control.clear_pending_action_context(guild.id, channel.id, actor.id)
                 return issue + " ما تغيّر شيء."
-        checked_steps = []
         for step in plan["steps"]:
             try:
-                checked = await prime_ai_runtime.validate_action_policy(
+                if building:
+                    await agent_builder.check_policy(guild, actor, channel, step)
+                await prime_ai_runtime.validate_action_policy(
                     self.bot, guild, actor, channel, step, config
                 )
             except (prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan) as error:
                 await prime_ai_control.clear_pending_action_context(
                     guild.id, channel.id, actor.id
                 )
+                if str(error) == "build_existing":
+                    return "فيه اسم موجود مسبقًا من النوع نفسه. غيّر الاسم لتجنب التكرار. ما تغيّر شيء."
                 reason = prime_ai_runtime._sandbox_reason_text(str(error))
                 return f"{reason} لم يُنفّذ أي تغيير."
             step["confirmation_required"] = (
                 source == "p1_agent" or prime_ai_runtime.action_requires_confirmation(step, config)
             )
-            checked_steps.append(checked)
 
         await prime_ai_control.clear_pending_action_context(
             guild.id, channel.id, actor.id
@@ -1895,6 +1916,8 @@ class AITools(commands.Cog):
                 "لم يُنفّذ أي تغيير؛ عطّل المعاينة وفق سياسة الخادم للسماح بالتنفيذ."
             )
 
+        if building:
+            return await self._offer_build(guild, actor, channel, plan["steps"], [], config)
         # Normal authorized actions execute directly. Confirmation is reserved
         # for registered HIGH/CRITICAL operations (or an explicit step policy).
         requires_confirmation = any(
@@ -1927,39 +1950,22 @@ class AITools(commands.Cog):
                 source=source,
             )
 
-        summary = discord.Embed(
-            title="PRIME يحتاج تأكيدك لهذا الإجراء",
-            description=str(question)[:1000],
-            color=0xED4245,
+        return await self._post_approval(guild, actor, channel, operation, source)
+
+    async def _offer_build(self, guild, actor, channel, remaining, done, config):
+        steps = agent_builder.page(remaining, done, config)
+        wait = agent_builder.wait_seconds(steps)
+        permissions = {s["tool"]: prime_ai_control.ACTION_REGISTRY[s["tool"]]["discord_permission"]
+                       for s in steps}
+        operation = await prime_ai_control.create_operation(
+            guild_id=guild.id, user_id=actor.id, channel_id=channel.id, request="p1_agent:build",
+            intent="SERVER_ACTION", skill="actions", steps=steps, permissions=permissions,
+            expires_in=600 + wait, confirmation="required",
         )
-        lines = []
-        for index, (step, checked) in enumerate(zip(plan["steps"], checked_steps), 1):
-            metadata = prime_ai_control.ACTION_REGISTRY[step["tool"]]
-            targets = [
-                str(
-                    getattr(target, "display_name", None)
-                    or getattr(target, "name", None)
-                    or kind
-                )
-                for kind, target in checked["targets"].items()
-                if kind != "message"
-            ]
-            args = {
-                key: value for key, value in step["arguments"].items()
-                if not key.endswith("_id")
-            }
-            detail = f"{index}. {metadata['name']}"
-            if targets:
-                detail += f" · {', '.join(targets[:3])}"
-            if args:
-                detail += " · " + json.dumps(args, ensure_ascii=False)[:300]
-            lines.append(detail)
-        summary.add_field(name="الإجراء", value="\n".join(lines)[:1000], inline=False)
-        summary.add_field(
-            name="الحماية",
-            value="لن يحدث تغيير قبل تأكيدك الخاص. سيُعاد فحص الصلاحيات والأهداف عند التنفيذ.",
-            inline=False,
-        )
+        notice = f" مراجعة الدفعة التالية بعد {wait} ثانية." if wait else " راجع مخطط البناء."
+        return await self._post_approval(guild, actor, channel, operation, "p1_agent", notice)
+
+    async def _post_approval(self, guild, actor, channel, operation, source, notice=""):
         view = PrimeAIActionView(self, operation["operation_id"])
         if source == "p1_agent":
             view.confirm_button.label = "مراجعة وتأكيد"
@@ -1967,7 +1973,7 @@ class AITools(commands.Cog):
             # The view verifies the requester before accepting an action.
             # Do not expose the raw request or target details in a shared channel.
             dm_message = await channel.send(
-                f"<@{actor.id}> — PRIME يحتاج تأكيدك للإجراء المطلوب.",
+                f"<@{actor.id}> — PRIME يحتاج تأكيدك للإجراء المطلوب.{notice}",
                 view=view, allowed_mentions=discord.AllowedMentions(users=[actor], roles=False, everyone=False),
             )
         except discord.HTTPException:
@@ -1983,6 +1989,8 @@ class AITools(commands.Cog):
         self._register_persistent_view(
             f"operation:{operation['operation_id']}", view, int(dm_message.id)
         )
+        if notice:
+            return "استخدم زر المراجعة في الشات لتأكيد الدفعة المحددة فقط."
         return "هذا الإجراء يحتاج تأكيداً. استخدم زر التأكيد في الشات؛ لم يتغير شيء بعد."
 
     async def _execute_operation(
@@ -2000,6 +2008,8 @@ class AITools(commands.Cog):
         steps = operation.get("steps", [])
         outcomes = []
         failure = None
+        build = steps[0].get("build_state") if steps and source == "p1_agent" else None
+        done = list(build["done"]) if build else []
         checking_later = None
         for index, step in enumerate(steps):
             tool = step.get("tool", "")
@@ -2010,6 +2020,8 @@ class AITools(commands.Cog):
                 for key, value in step.get("arguments", {}).items()
                 if key.endswith("_id")
             }
+            if build:
+                target.update(step["layout"], name=step["arguments"]["name"])
             audit_details = {
                 "operation_id": operation_id,
                 "action": metadata.get("action_id", tool),
@@ -2049,6 +2061,8 @@ class AITools(commands.Cog):
                     turn = SimpleNamespace(guild=guild, author=current_actor, channel=channel)
                     if not should_listen(live_config, turn, addressed=True):
                         raise prime_ai_runtime.AccessDenied("global_access_denied")
+                if build:
+                    await agent_builder.check_policy(guild, current_actor, channel, step)
                 await prime_ai_runtime.validate_action_policy(
                     self.bot, guild, current_actor, channel, step, live_config
                 )
@@ -2057,6 +2071,8 @@ class AITools(commands.Cog):
                         raise prime_ai_runtime.AccessDenied("invalid_step_count")
                     if index == 0:
                         for checking_later, later in enumerate(steps[1:], 1):
+                            if build:
+                                await agent_builder.check_policy(guild, current_actor, channel, later)
                             await prime_ai_runtime.validate_action_policy(
                                 self.bot, guild, current_actor, channel, later, live_config
                             )
@@ -2076,9 +2092,12 @@ class AITools(commands.Cog):
                         "بدأ التنفيذ",
                         json.dumps(audit_details, ensure_ascii=False)[:700],
                     )
-                result = await prime_ai_runtime.execute_tool(
-                    self.bot, guild, current_actor, channel, step
-                )
+                if build:
+                    result = await agent_builder.create(guild, current_actor, step, done, live_config)
+                else:
+                    result = await prime_ai_runtime.execute_tool(
+                        self.bot, guild, current_actor, channel, step
+                    )
                 if source == "p1_agent" and not agent_tools.matches_result(step, result):
                     raise RuntimeError("unconfirmed_agent_tool_result")
                 external_result = str(result)[:500]
@@ -2209,6 +2228,20 @@ class AITools(commands.Cog):
                 )
             except Exception:
                 LOGGER.exception("[AI] Could not update moderation review status.")
+        if success and build:
+            message = f"✅ اكتملت الدفعة. تم إنشاء {len(done)} من {len(done)+len(build['remaining'])}."
+            if tracking_warning:
+                return message + " تعذر تثبيت السجل. راجع السيرفر قبل المتابعة."
+            if build["remaining"]:
+                try:
+                    notice = await self._offer_build(
+                        guild, actor, channel, build["remaining"], done, live_config
+                    )
+                except Exception:
+                    LOGGER.exception("[P1] Could not offer next layout page")
+                    return message + " تعذر عرض الدفعة التالية. لم تُنفذ بقية الخطة."
+                return message + "\n" + notice
+            return message + " اكتمل بناء الهيكل."
         if success:
             completed_names = []
             for step in steps:
@@ -2261,6 +2294,8 @@ class AITools(commands.Cog):
                 f"⚠️ تم تنفيذ {details} بنجاح، لكن تعذر حفظ سجل التنفيذ. "
                 "توقفت قبل الخطوات المتبقية؛ تحقق من الحالة قبل إعادة الطلب."
             )
+        if build and str(failure) == "build_existing":
+            return f"الاسم موجود بالفعل. توقف البناء بعد {len(done)} عنصرًا لتجنب التكرار."
         if isinstance(failure, prime_ai_runtime.AccessDenied):
             reason = prime_ai_runtime._sandbox_reason_text(str(failure))
         elif isinstance(failure, prime_ai_runtime.InvalidToolPlan):
@@ -2347,6 +2382,11 @@ class AITools(commands.Cog):
         if is_agent:
             if not agent_enabled(config) or config["safety"].get("p1_paused"):
                 return await send_interaction_message(interaction, "تنفيذ P1 متوقف.", ephemeral=True)
+            if not operation["steps"] or (operation["request"] == "p1_agent:build" and
+                                          "build_state" not in operation["steps"][0]):
+                return await send_interaction_message(interaction, "الطلب غير مكتمل.", ephemeral=True)
+            if agent_builder.wait_seconds(operation["steps"]):
+                return await send_interaction_message(interaction, "انتظر انتهاء مهلة الدفعة.", ephemeral=True)
             if not await prime_ai_control.claim_agent_operation(operation):
                 await prime_ai_service.record_audit(
                     guild.id, actor.id, "P1 confirmation", "رفض حجز مكرر أو منتهي", operation_id
@@ -2792,7 +2832,7 @@ class AITools(commands.Cog):
             return request
         if decision.route == "CHAT":
             return decision
-        if decision.route in ("ACTION", "CONTINUE", "PLAN", "CONTINUE_PLAN"):
+        if decision.route in ("ACTION", "CONTINUE", "PLAN", "CONTINUE_PLAN", "BUILD", "CONTINUE_BUILD"):
             request = agent_brain.action_text(
                 decision, prompt, pending, reply_id, 1500
             )
@@ -3331,7 +3371,7 @@ class AITools(commands.Cog):
                     return
                 if isinstance(decision, dict):
                     agent_read = decision
-                elif decision.route in ("ACTION", "CONTINUE", "PLAN", "CONTINUE_PLAN"):
+                elif decision.route in ("ACTION", "CONTINUE", "PLAN", "CONTINUE_PLAN", "BUILD", "CONTINUE_BUILD"):
                     current_is_action = True
                     forced_tool = decision.tool
                     agent_plan = decision.tools
