@@ -26,7 +26,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import agent_brain, agent_security, agent_tools, dialogue
+from prime_ai import agent_brain, agent_plans, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -222,12 +222,8 @@ class PrimeAIActionView(discord.ui.View):
             if (op["status"] != "PENDING" or op["expires_at"] <= prime_ai_control.timestamp()
                     or str(interaction.channel_id) != str(op["channel_id"])
                     or str(interaction.guild_id) != str(op["guild_id"])
-                    or len(op["steps"]) != 1):
+                    or not 1 <= len(op["steps"]) <= 5):
                 return await interaction.response.send_message("الطلب غير متاح أو انتهت صلاحيته.", ephemeral=True)
-            step = op["steps"][0]
-            meta = prime_ai_control.ACTION_REGISTRY.get(step["tool"])
-            if not meta:
-                return await interaction.response.send_message("الأداة غير متاحة.", ephemeral=True)
             labels = {
                 "user_id": "العضو", "role_id": "الرتبة", "channel_id": "القناة",
                 "message_id": "معرّف الرسالة", "category_id": "القسم", "name": "الاسم",
@@ -236,18 +232,23 @@ class PrimeAIActionView(discord.ui.View):
                 "nickname": "اللقب", "mode": "وضع الكتابة",
             }
             lines = []
-            for key, value in step["arguments"].items():
-                text = discord.utils.escape_markdown(str(value)).replace("\n", "\n> ")
-                if key in {"user_id", "role_id", "channel_id"} and text.isdecimal():
-                    prefix = {"user_id": "@", "role_id": "@&", "channel_id": "#"}[key]
-                    text = f"<{prefix}{text}> (`{text}`)"
-                if key == "mode":
-                    text = {"open": "فتح", "read_only": "قراءة فقط"}.get(text, text)
-                lines.append(f"**{labels.get(key, key)}** · {text}")
             risk = {"CRITICAL": "حرجة", "HIGH": "عالية", "MEDIUM": "متوسطة", "LOW": "منخفضة"}
-            embed = discord.Embed(title=meta["name"], color=0xED4245)
+            for number, step in enumerate(op["steps"], 1):
+                meta = prime_ai_control.ACTION_REGISTRY.get(step["tool"])
+                if not meta:
+                    return await interaction.response.send_message("الأداة غير متاحة.", ephemeral=True)
+                lines.append(f"**{number}. {meta['name']}** · الخطورة {risk.get(meta['risk'], meta['risk'])}")
+                for key, value in step["arguments"].items():
+                    text = discord.utils.escape_markdown(str(value)).replace("\n", "\n> ")
+                    if key in {"user_id", "role_id", "channel_id"} and text.isdecimal():
+                        prefix = {"user_id": "@", "role_id": "@&", "channel_id": "#"}[key]
+                        text = f"<{prefix}{text}> (`{text}`)"
+                    if key == "mode":
+                        text = {"open": "فتح", "read_only": "قراءة فقط"}.get(text, text)
+                    lines.append(f"**{labels.get(key, key)}** · {text}")
+            embed = discord.Embed(title="مراجعة طلب P1", color=0xED4245)
             embed.description = "\n".join(lines)
-            embed.set_footer(text=f"الخطورة {risk.get(meta['risk'], meta['risk'])} · مهلة الزر 90 ثانية ضمن صلاحية الطلب")
+            embed.set_footer(text="التأكيد خلال 90 ثانية · يتوقف عند أول تعثّر وتبقى التغييرات السابقة")
             if len(embed.description) > 4096:
                 return await interaction.response.send_message("اختصر الطلب لمراجعة التفاصيل كاملة.", ephemeral=True)
             return await interaction.response.send_message(
@@ -1775,9 +1776,12 @@ class AITools(commands.Cog):
         source: str,
         conversation: list[dict] | None = None,
         forced_tool: str | None = None,
+        agent_plan: tuple[str, ...] = (),
         normalized_request: str | None = None,
     ) -> str:
         """Plan, authorize, and execute a natural-language action server-side."""
+        if len(agent_plan) > agent_plans.limit(config):
+            return f"الحد الحالي {agent_plans.limit(config)} خطوات. قسّم الطلب إلى دفعتين."
         try:
             actor = await prime_ai_runtime._resolve_member(
                 guild, int(actor.id), force_refresh=True
@@ -1816,7 +1820,7 @@ class AITools(commands.Cog):
                 action_prompt,
                 context=conversation,
                 config=config,
-                forced_tools=[forced_tool] if forced_tool else None,
+                forced_tools=list(agent_plan) or ([forced_tool] if forced_tool else None),
                 reviewed_command_adapters=prime_ai_command_catalog.build_reviewed_command_catalog(
                     self.bot
                 ),
@@ -1837,6 +1841,8 @@ class AITools(commands.Cog):
                 guild.id, channel.id, actor.id
             )
             return "هذا الإجراء متوقف في سياسة PRIME لهذا الخادم؛ لم يتغير شيء."
+        if agent_plan and plan["steps"] and str(plan.get("clarification") or "").strip():
+            return "الخطة فيها تفاصيل ناقصة. وضّح كل خطوة وهدفها. ما تغيّر شيء."
         if not plan["steps"]:
             clarification = str(plan.get("clarification") or "").strip()
             if not clarification:
@@ -1846,10 +1852,11 @@ class AITools(commands.Cog):
             )
             return clarification[:500]
 
-        if source == "p1_agent" and (
-            len(plan["steps"]) != 1 or not forced_tool or plan["steps"][0]["tool"] != forced_tool
-        ):
-            return "تغيّرت الخطة عن الإجراء المطلوب. لم يتم التنفيذ."
+        if source == "p1_agent":
+            issue = agent_plans.problem(plan["steps"], agent_plan or (forced_tool,), config)
+            if issue:
+                await prime_ai_control.clear_pending_action_context(guild.id, channel.id, actor.id)
+                return issue + " ما تغيّر شيء."
         checked_steps = []
         for step in plan["steps"]:
             try:
@@ -1993,6 +2000,7 @@ class AITools(commands.Cog):
         steps = operation.get("steps", [])
         outcomes = []
         failure = None
+        checking_later = None
         for index, step in enumerate(steps):
             tool = step.get("tool", "")
             metadata = prime_ai_control.ACTION_REGISTRY.get(tool, {})
@@ -2044,6 +2052,15 @@ class AITools(commands.Cog):
                 await prime_ai_runtime.validate_action_policy(
                     self.bot, guild, current_actor, channel, step, live_config
                 )
+                if source == "p1_agent":
+                    if len(steps) > agent_plans.limit(live_config):
+                        raise prime_ai_runtime.AccessDenied("invalid_step_count")
+                    if index == 0:
+                        for checking_later, later in enumerate(steps[1:], 1):
+                            await prime_ai_runtime.validate_action_policy(
+                                self.bot, guild, current_actor, channel, later, live_config
+                            )
+                        checking_later = None
                 wait = await self._take_action_rate_limits(
                     guild, current_actor, tool, live_config
                 )
@@ -2117,6 +2134,10 @@ class AITools(commands.Cog):
                     step["error"] = type(error).__name__
                 for skipped in steps[index + 1:]:
                     skipped["status"] = "SKIPPED"
+                if checking_later is not None:
+                    step["status"] = "SKIPPED"
+                    steps[checking_later]["status"] = "FAILED"
+                    steps[checking_later]["error"] = step.pop("error", type(error).__name__)
                 try:
                     await prime_ai_control.update_operation_steps(operation_id, steps)
                 except Exception:
@@ -2249,6 +2270,11 @@ class AITools(commands.Cog):
                 "تعذر تنفيذ الخطوة أو لم يؤكد Discord نتيجتها. افحص حالة الخادم "
                 "قبل إعادة الطلب."
             )
+        if source == "p1_agent" and len(steps) > 1:
+            if checking_later is not None:
+                return f"تعذر فحص الخطوة {checking_later + 1}. {reason} لم يبدأ التنفيذ."
+            return (f"{reason} توقفت الخطة. تبقى التغييرات الناجحة.\n"
+                    + agent_plans.progress(steps, prime_ai_control.ACTION_REGISTRY))
         return (
             f"{reason} توقف التنفيذ بعد {len(outcomes)} من {len(steps)} خطوة؛ "
             "لم تُنفّذ الخطوات اللاحقة."
@@ -2766,12 +2792,12 @@ class AITools(commands.Cog):
             return request
         if decision.route == "CHAT":
             return decision
-        if decision.route in ("ACTION", "CONTINUE"):
+        if decision.route in ("ACTION", "CONTINUE", "PLAN", "CONTINUE_PLAN"):
             request = agent_brain.action_text(
                 decision, prompt, pending, reply_id, 1500
             )
             if request:
-                return agent_brain.Decision(decision.route, decision.tool, request=request)
+                return agent_brain.Decision(decision.route, decision.tool, request=request, tools=decision.tools)
             decision = agent_brain.INVALID
         if decision.route == "CANCEL":
             await prime_ai_control.clear_pending_action_context(*key)
@@ -3291,6 +3317,7 @@ class AITools(commands.Cog):
             current_request and current_request.get("intent") == "SERVER_ACTION"
         )
         forced_tool = None
+        agent_plan = ()
         normalized_action_request = None
 
         # Local routing handles common commands cheaply. For indirect or colloquial
@@ -3304,9 +3331,10 @@ class AITools(commands.Cog):
                     return
                 if isinstance(decision, dict):
                     agent_read = decision
-                elif decision.route in ("ACTION", "CONTINUE"):
+                elif decision.route in ("ACTION", "CONTINUE", "PLAN", "CONTINUE_PLAN"):
                     current_is_action = True
                     forced_tool = decision.tool
+                    agent_plan = decision.tools
                     normalized_action_request = decision.request
             # Only CONTINUE can consume an earlier request. Ordinary conversation
             # must never enter the legacy pending-action execution path.
@@ -3462,6 +3490,7 @@ class AITools(commands.Cog):
                     source="p1_agent" if agent_mode else "natural_chat",
                     conversation=conversation,
                     forced_tool=forced_tool,
+                    agent_plan=agent_plan,
                     normalized_request=normalized_action_request,
                 )
             except Exception:
