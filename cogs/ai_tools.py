@@ -26,7 +26,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import agent_brain, agent_builder, agent_plans, agent_security, agent_tools, dialogue
+from prime_ai import agent_brain, agent_builder, agent_commands, agent_plans, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -568,6 +568,9 @@ class AITools(commands.Cog):
         self._runtime_policy_cache = self._policy_store.entries
         self._runtime_policy_locks = self._policy_store.locks
         self._background_tasks = TaskSupervisor(LOGGER)
+        self.custom = agent_commands.Commands(
+            self, database.connect, prime_ai_service, prime_ai_runtime
+        )
 
     async def _load_runtime_policies(self, guild_id: int) -> tuple[dict, dict]:
         # Keep legacy-setting reconciliation ordered with its policy read.
@@ -602,6 +605,8 @@ class AITools(commands.Cog):
             raise RuntimeError("AITools requires the shared bot HTTP session")
         try:
             await prime_ai_intelligence.ensure_schema()
+            await self.custom.store.init()
+            self.bot.add_dynamic_items(agent_commands.Accept)
         except Exception as error:
             raise RuntimeError("PRIME AI profile storage is not ready") from error
         try:
@@ -614,6 +619,7 @@ class AITools(commands.Cog):
             )
 
     async def cog_unload(self):
+        self.bot.remove_dynamic_items(agent_commands.Accept)
         await self._background_tasks.close()
         self._retention_task = None
         self._policy_store.clear()
@@ -2821,6 +2827,23 @@ class AITools(commands.Cog):
                 mention_author=False, allowed_mentions=discord.AllowedMentions.none(),
             )
             return None
+        if decision.route in {"CUSTOM", "EDIT_CUSTOM", "CONTINUE_CUSTOM"}:
+            request = agent_brain.action_text(decision, prompt, pending, None, 1500)
+            await prime_ai_control.clear_pending_action_context(*key)
+            try:
+                if not request:
+                    raise agent_commands.Notice("وضّح الأمر في طلب واحد أقصر.")
+                await self.custom.draft(message, request, decision.route == "EDIT_CUSTOM")
+                return None
+            except agent_commands.Notice as exc:
+                result = str(exc)
+            except (prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan):
+                result = "سياسة السيرفر لا تسمح بهذا الأمر أو بهذه الرتبة."
+            except Exception:
+                LOGGER.exception("[P1] Custom command draft failed")
+                result = "تعذرت معاينة الأمر. لم أحفظ أي تغيير."
+            await message.reply(result, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return None
         if decision.route == "READ":
             request = agent_tools.read_request(
                 catalog[decision.tool], prompt, prime_ai_runtime.detect_skill_request(prompt),
@@ -2910,6 +2933,25 @@ class AITools(commands.Cog):
             LOGGER.exception("[P1] Security policy saved, audit unavailable")
             result += " تعذّر تسجيل التعديل في السجل."
         return result
+
+    @commands.command(name="p1commands")
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
+    async def p1_commands(self, ctx, mode: str = "list", name: str = ""):
+        """List or review changes to P1 dot commands."""
+        if mode == "list":
+            items = await self.custom.store.listing(ctx.guild.id)
+            lines = [("🟢" if row["enabled"] else "⏸️") + " `" + row["name"] + "`" for row in items]
+            return await ctx.send("\n".join(lines) or "ما فيه أوامر مخصصة محفوظة.")
+        actions = {"enable": "تفعيل", "disable": "تعطيل", "delete": "حذف"}
+        if mode not in actions or not agent_commands.key(name):
+            return await ctx.send("استخدم p1commands ثم list أو enable أو disable أو delete مع اسم الأمر.")
+        item = await self.custom.store.get(ctx.guild.id, name=agent_commands.key(name))
+        if not item:
+            return await ctx.send("الأمر غير موجود.")
+        item["enabled"] = mode == "enable"
+        item["owner"] = ctx.author.id
+        await self.custom.review(ctx.channel, ctx.author, item, actions[mode], item["revision"])
 
     @commands.command(name="p1security")
     @commands.guild_only()
@@ -3164,6 +3206,15 @@ class AITools(commands.Cog):
         pending_action = await prime_ai_control.get_pending_action_context(
             message.guild.id, message.channel.id, message.author.id
         )
+        if agent_mode and (dot_name := agent_commands.key(message.content)):
+            # Only a free name can answer a pending question. Existing commands
+            # belong to Utilities and the games router even during clarification.
+            if not pending_action or await self.custom.store.get(message.guild.id, name=dot_name):
+                return
+            try:
+                await self.custom.conflict(message.guild, dot_name)
+            except agent_commands.Notice:
+                return
         if pending_action and attached_media:
             await message.reply(
                 "أكمل أو ألغِ طلب الإجراء المعلّق أولاً، ثم أرسل المرفق للتحليل منفصلاً. لم يتم تنفيذ أي إجراء.",
