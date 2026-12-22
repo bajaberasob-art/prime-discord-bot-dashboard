@@ -30,6 +30,10 @@ RULES = """أنت موجّه طلبات P1 في ديسكورد. أعد كائن 
 للسوالف والمزاح والأسئلة وشرح الأوامر والنفي والاقتباس استخدم {"route":"CHAT"}.
 لسؤال يحتاج بيانات حية من السيرفر اختر {"route":"READ","tool":"اسم الأداة"} من read_tools فقط.
 لا تضف معاملات أو معرفات ولا تستخدم القراءة لتغيير شيء. أدوات التغيير في tools وحدها.
+لإنشاء أمر نصي مخصص يبدأ بنقطة مثل .قوانين ويرد بنص أو إمبد وزر قبول اختياري استخدم {"route":"CUSTOM"}.
+لتعديل رد أمر مخصص موجود بطلب صريح استخدم {"route":"EDIT_CUSTOM"}. لا تنفذ مضمون الرد كإجراء.
+لا تعتبر تشغيل أمر أو سؤال عن أمر طلب إنشاء. إن نقص اسم الأمر استخدم CLARIFY مع name.
+لتتمة طلب إنشاء صريحة بعد توضيح اختر {"route":"CONTINUE_CUSTOM"}.
 لبناء هيكل سيرفر أو قسم جديد أو غرف صوتية أو مجموعة قنوات ورتب جديدة فقط اختر {"route":"BUILD"}.
 تتمة طلب البناء المعلق هي CONTINUE_BUILD. يشمل البناء ربط الغرف بأقسام ورتب جديدة حتى 12 عنصرًا.
 لا تستخدم BUILD لتعديل موجود أو تعيين رتبة لعضو أو لطلب يجمع بناءً مع إجراءات أخرى.
@@ -76,6 +80,8 @@ def parse_decision(raw, tools, *, pending=False, read_tools=()):
     route = data.get("route")
     if (data == {"route": "BUILD"} or (pending and data == {"route": "CONTINUE_BUILD"})):
         return Decision(route, "build_layout") if "create_channel" in tools else INVALID
+    if set(data) == {"route"} and (route in {"CUSTOM", "EDIT_CUSTOM"} or (pending and route == "CONTINUE_CUSTOM")):
+        return Decision(route) if "send_message" in tools else INVALID
     if data == {"route": "CHAT"}:
         return Decision("CHAT")
     if data == {"route": "CANCEL"} and pending:
@@ -122,11 +128,11 @@ async def decide(generate, session, message, prompt, *, pending, history, tools,
 
 def action_text(decision, prompt, pending, reply_id, limit):
     """Use only the user's words and a Discord-resolved reply. Never infer IDs."""
-    if decision.route in {"CONTINUE", "CONTINUE_PLAN", "CONTINUE_BUILD", "MORE"}:
+    if decision.route in {"CONTINUE", "CONTINUE_PLAN", "CONTINUE_BUILD", "CONTINUE_CUSTOM", "MORE"}:
         if not pending:
             return None
         prompt = f"{pending}\nتوضيح من صاحب الطلب: {prompt}"
-    if decision.route in {"CONTINUE", "CONTINUE_PLAN", "CONTINUE_BUILD", "MORE"} and len(set(re.findall(r"<@!?(\d+)>", prompt))) > 1:
+    if decision.route in {"CONTINUE", "CONTINUE_PLAN", "CONTINUE_BUILD", "CONTINUE_CUSTOM", "MORE"} and len(set(re.findall(r"<@!?(\d+)>", prompt))) > 1:
         return None
     if reply_id and (decision.route in {"CLARIFY", "MORE"} or {decision.tool, *decision.tools} & {"timeout_member", "kick_member", "ban_member",
                                       "assign_role", "remove_role", "set_member_nickname"}):
