@@ -18,6 +18,7 @@ HELP = "اكتب مثل «سوي فعالية تحدي برايم | 2030-04-25 2
 REPORTS = {"wallet": "محفظتك في السيرفر", "upcoming": "الفعاليات القادمة",
            "tickets": "التذاكر غير المستلمة", "applications": "التقديمات المعلقة",
            "sales": "أكثر منتجات متجر البروفايل مبيعًا", "games": "الألعاب المفعلة",
+           "matches": "آخر مبارياتك المكتملة", "season": "ترتيب الموسم التنافسي",
            "products": "منتجات متجر البروفايل"}
 
 
@@ -46,6 +47,10 @@ def parse(prompt):
     if ticket := agent_tickets.parse(text):
         return ticket
     text = re.sub(r"^(?:ممكن |لو سمحت )?(?:طلع|اعرض|وريني|ورني|هات|جيب|عطني|اعطيني|وش|ايش|ابي|ابغى|ابغي|show)(?: لي)? ", "", text)
+    if text in {"مبارياتي", "نتايج مبارياتي", "نتائج مبارياتي", "سجل مبارياتي", "اخر مبارياتي", "game history"}:
+        return Request("matches")
+    if text in {"ترتيب الموسم", "صداره الموسم", "صدارة الموسم", "ترتيب الالعاب", "game season"}:
+        return Request("season")
     if text in {"رصيدي", "كم رصيدي", "كم معي", "محفظتي", "فلوسي", "wallet", "my balance"}:
         return Request("wallet")
     if text in {"الفعاليات", "الفعاليات القادمة", "الفعاليات القادمه", "جدول الفعاليات", "events"}:
@@ -151,7 +156,7 @@ class Services:
         # The CRM permission matrix authorizes ticket staff independently.
         turn, config = await self.cog.media.fresh(
             guild, channel, uid, write=write and kind not in agent_tickets.ACTIONS)
-        service = {"sales": "store", "products": "store", "game": "games",
+        service = {"season": "games", "matches": "games", "sales": "store", "products": "store", "game": "games",
                    "award": "events", "event": "events", "upcoming": "events",
                    "wallet": "economy"}.get(kind, kind)
         if kind in agent_tickets.ACTIONS:
@@ -172,8 +177,9 @@ class Services:
             if (safety.get("dry_run", True) or not safety.get("mass_action_protection", True)
                     or not safety.get("prompt_injection_protection", True)):
                 raise Notice("تنفيذ الطلبات متوقف في إعدادات الحماية.")
-        command = {"wallet":"wallet", "upcoming":"events", "applications":"applications_pending", "games":"game list", "products":"profile",
-                   "event":"event_create", "award":"event_reward"}.get(kind)
+        command = {"wallet": "wallet", "upcoming": "events", "applications": "applications_pending",
+                   "games": "game list", "matches": "game history", "season": "game season",
+                   "products": "profile", "event": "event_create", "award": "event_reward"}.get(kind)
         if command:
             await ensure_command_policy_binding(guild, actor, channel, command)
         return actor
@@ -183,6 +189,27 @@ class Services:
             user = await self.db.get_or_create_user(actor.id, guild.id)
             rows = [f"الكاش · {user['balance']:,}", f"البنك · {user['bank']:,}",
                     f"الإجمالي · {user['balance'] + user['bank']:,}"]
+        elif kind == "matches":
+            from prime_games.ranked import history
+            from prime_games.registry import registry
+
+            rows = []
+            for match in await history(guild.id, actor.id):
+                try:
+                    game = registry.get(match["game_key"]).name
+                except ValueError:
+                    game = match["game_key"]
+                outcome = ("فوز" if match["winner_id"] == actor.id else
+                           "تعادل" if match["result"] == "draw" else "خسارة")
+                rows.append(f"#{match['id']} · {clean(game)} · {outcome}")
+        elif kind == "season":
+            from prime_games.ranked import season, standings
+
+            period = season()
+            rows = [f"{i}. <@{r['user_id']}> · {r['rating']} · {clean(r['tier'])}"
+                    for i, r in enumerate(await standings(guild.id, period), 1)]
+            if rows:
+                rows.insert(0, period)
         elif kind == "upcoming":
             from cogs.community_events import list_events
             rows = [f"#{e['id']} · {clean(e['title'])} · {e['starts_at']} · الحضور {e['attendees'] or 0}"

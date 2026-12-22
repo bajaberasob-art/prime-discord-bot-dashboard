@@ -119,6 +119,62 @@ class TestCustom(unittest.IsolatedAsyncioTestCase):
         await self.service.accept(self.interaction, button.revision)
         self.user.add_roles.assert_awaited_once()
 
+    def test_reply_options_are_literal_and_bounded(self):
+        option = dict(label="الشروط", text="hello {user}")
+        self.assertEqual(cmd.reply_options("menu", [option]), [option])
+        for mode, options in [("other", []), ("buttons", [option] * 5), ("menu", [option, option]),
+                              ("menu", [dict(option, role_id=RID)]), ("buttons", [dict(option, text="@everyone")]),
+                              ("menu", [dict(option, label=" ")]), ("buttons", [dict(option, text="x"*1001)])]:
+            with self.subTest(mode=mode), self.assertRaises(cmd.Notice):
+                cmd.reply_options(mode, options)
+
+    async def test_reply_buttons_and_select_survive_reload_without_role_writes(self):
+        self.guild.fetch_member.side_effect = lambda uid: self.user if uid == self.user.id else self.owner
+        self.user.display_name = "عضو"
+        self.interaction.response = AsyncMock()
+        self.interaction.followup = AsyncMock()
+        self.interaction.client = NS(user=self.guild.me, get_cog=lambda name: NS(custom=self.service))
+        self.interaction.message = NS(author=self.guild.me)
+        self.interaction.data = {"values": ["1"]}
+        options = [dict(label="خيار", text="رقمك {id}"), dict(label="الاسم", text="أهلًا {user}")]
+        prev = None
+        for mode in ("buttons", "menu"):
+            await self.store.change(3, dict(self.spec, reply_mode=mode, replies=options), prev)
+            item = (await self.store.listing(3))[0]
+            prev = item["revision"]
+            view = cmd.command_view(item)
+            self.assertTrue(view.is_persistent())
+            self.assertIsInstance(view.children[0], cmd.Accept)
+            control = view.children[-1]
+            self.service.store = cmd.Store(self.connect)
+            restored = await type(control).from_custom_id(self.interaction, control.item,
+                                                           control.template.fullmatch(control.item.custom_id))
+            await restored.callback(self.interaction)
+            args, kwargs = self.interaction.followup.send.await_args
+            self.assertTrue(kwargs["ephemeral"])
+            self.assertEqual(args[0], "أهلًا عضو")
+            self.user.add_roles.assert_not_awaited()
+        self.interaction.data["values"] = ["-1"]
+        await restored.callback(self.interaction)
+        self.assertNotIn("عضو", self.interaction.followup.send.await_args.args[0])
+
+    async def test_reply_rejects_revoked_role_and_stale_revision(self):
+        self.guild.fetch_member.side_effect = lambda uid: self.user if uid == 2 else self.owner
+        await self.store.change(3, dict(self.spec, allowed_roles=[RID], reply_mode="buttons",
+                                        replies=[dict(label="رد", text="{id}")]), None)
+        item = (await self.store.listing(3))[0]
+        revision = item["revision"]
+        with self.assertRaises(AccessDenied):
+            await self.service.choice(self.interaction, revision, "buttons", 0)
+        self.user.roles = [self.role]
+        self.assertEqual(await self.service.choice(self.interaction, revision, "buttons", 0), "2")
+        for mode, index in [("buttons", -1), ("buttons", 1), ("menu", 0)]:
+            with self.assertRaises(cmd.Notice):
+                await self.service.choice(self.interaction, revision, mode, index)
+        await self.store.change(3, dict(item, enabled=False), revision)
+        with self.assertRaises(cmd.Notice):
+            await self.service.choice(self.interaction, revision, "buttons", 0)
+
     async def test_plain_and_exact(self):
         item = cmd.parse(json.dumps(dict(BODY, title="", icon=False, button="")), "أنشئ .Hi")
         self.assertEqual(item["name"], ".hi")

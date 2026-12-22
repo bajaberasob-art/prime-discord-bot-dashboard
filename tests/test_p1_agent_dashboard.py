@@ -157,7 +157,8 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         self.cog.custom.conflict = AsyncMock()
         self.cog.custom.authorize = AsyncMock()
         payload = dict(action="save", name=".test", text="أهلًا {user}", icon=False, title="", button="",
-                       cooldown=45, allowed_roles=[str(ROLES[2].id)], owner=42)
+                       cooldown=45, allowed_roles=[str(ROLES[2].id)], owner=42, reply_mode="menu",
+                       replies=[dict(label="الدعم", text="أهلًا {user}")])
         status, data = await self.post("commands", **payload)
         self.assertEqual(status, 200, data)
         self.cog.custom.authorize.assert_awaited_once()
@@ -165,6 +166,8 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         item = (await self.post("commands", action="list"))[1]["commands"][0]
         self.assertEqual(item["owner"], str(self.uid))
         self.assertEqual(item["cooldown"], 45)
+        self.assertEqual(item["reply_mode"], "menu")
+        self.assertEqual(item["replies"], payload["replies"])
         self.assertFalse(agent_commands.can_use(item, self.actor))
         self.actor.roles = [ROLES[2]]
         self.assertTrue(agent_commands.can_use(item, self.actor))

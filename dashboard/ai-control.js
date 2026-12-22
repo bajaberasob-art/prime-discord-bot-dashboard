@@ -2112,7 +2112,7 @@
       if (id === "integrations") {
         const box = card("ربط أنظمة برايم", "الخيارات تخص P1 فقط. تستعمل التقارير الإعدادات المحفوظة وصلاحياتك الحالية.");
         const grid = el("div", "prime-ai-control-grid");
-        grid.append(toggle("games", "الألعاب", "القائمة وفتح جولة"), toggle("tickets", "التذاكر", "التقارير والاستلام والترك والتصعيد ونقل القسم"),
+        grid.append(toggle("games", "الألعاب", "القائمة وفتح جولة ونتائج المباريات وترتيب الموسم"), toggle("tickets", "التذاكر", "التقارير والاستلام والترك والتصعيد ونقل القسم"),
           toggle("applications", "التقديمات", "طلبات تنتظر مراجعتك"), toggle("store", "المتجر", "المنتجات والمبيعات"),
           toggle("events", "الفعاليات", "القائمة وإنشاء فعالية وصرف جائزتها للمالك فقط"),
           toggle("economy", "الاقتصاد", "استعلام العضو عن رصيده فقط"));
@@ -2205,7 +2205,7 @@
           row.append(el("strong", "", item.name + (item.enabled ? " · مفعّل" : " · معطّل")), el("p", "p1-result", item.text));
           buttons.append(actionButton("تعديل", () => {
             if (forms.editor?.changed && !confirm("استبدال مسودة الأمر الحالية؟")) return;
-            forms.editor = {...item, channel: form.channel};
+            forms.editor = {...clone(item), channel: form.channel};
             delete results.editor;
             navigate("editor");
           }), item.enabled ? change("disable", "تعطيل") : change("enable", "تفعيل"), change("delete", "حذف الأمر"));
@@ -2219,9 +2219,25 @@
       const form = panelState("editor");
       const box = card(form.revision ? "تعديل " + form.name : "أمر جديد", "يحتاج نشر الأمر إلى صلاحية الإدارة. زر القبول اختياري ويمنح رتبة عضوية واحدة فقط.");
       const preview = el("article", "p1-item p1-preview");
+      form.replies ??= [];
       const refresh = () => {
         preview.replaceChildren(el("strong", "", form.title || form.name || "معاينة الرد"), el("p", "p1-result", form.text || ""));
         if (form.button) preview.append(el("span", "prime-ai-chip", form.button + " · " + (state.roles.find(r => r.id === form.role_id)?.name || "اختر رتبة")));
+        const response = el("p", "p1-result");
+        if (!form.replies.length) return;
+        const options = el("div", "prime-ai-actions");
+        if (form.reply_mode === "menu") {
+          const select = el("select", "prime-ai-control-input");
+          select.setAttribute("aria-label", "معاينة قائمة الردود");
+          select.append(new Option("اختر لعرض الرد", ""));
+          form.replies.forEach((r, i) => select.append(new Option(r.label || "خيار " + (i+1), String(i))));
+          select.onchange = () => { response.textContent = form.replies[select.value]?.text || ""; };
+          options.append(select);
+        } else {
+          form.replies.forEach((reply, i) => options.append(actionButton(reply.label || "خيار " + (i+1),
+            () => { response.textContent = reply.text; })));
+        }
+        preview.append(options, response);
       };
       const input = (key, label, opts) => field(form, key, label, {draft: true, oninput: refresh, ...opts});
       const grid = el("div", "prime-ai-control-grid");
@@ -2232,7 +2248,25 @@
         input("button", "نص زر القبول", {max: 50}), input("role_id", "رتبة الزر", {choices: [["", "بدون رتبة"], ...roleChoices()]}),
         input("allowed_roles", "رتب الاستخدام", {choices: roleChoices(), multiple: true, value: [], help:"اتركها فارغة للسماح لكل من يحق له استخدام P1."}));
       box.append(channelField(form, "editor"), input("text", "الرد", {rows: 4, max: 1500,
-        help: "المتغيرات المدعومة هي {user} لاسم العضو، {server} للسيرفر و{id} لمعرّف العضو."}), grid, preview);
+        help: "المتغيرات المدعومة هي {user} لاسم العضو، {server} للسيرفر و{id} لمعرّف العضو."}), grid);
+      const choices = el("div", "p1-item p1-options");
+      choices.append(el("strong", "", "ردود إضافية"), el("p", "prime-ai-help",
+        "تظهر الإجابة لمن اختارها داخل القناة فقط. لا تمنح هذه الخيارات رتبًا ولا تنفّذ أوامر."),
+        input("reply_mode", "طريقة العرض", {choices: [["buttons","أزرار"],["menu","قائمة منسدلة"]], onchange: refresh}));
+      const changed = () => { form.changed = true; refresh(); };
+      form.replies.forEach((reply, i) => {
+        const row = el("div", "p1-item");
+        row.append(field(reply, "label", "اسم الخيار " + (i+1), {max:50, oninput:changed}),
+          field(reply, "text", "نص الرد " + (i+1), {rows:3, max:1000, oninput:changed}),
+          actionButton("حذف الخيار " + (i+1), () => {
+            form.replies.splice(i,1); form.changed = true; render();
+          }));
+        choices.append(row);
+      });
+      if (form.replies.length < 4) choices.append(actionButton("إضافة رد", () => {
+        form.replies.push({label:"",text:""}); form.changed = true; render();
+      }));
+      box.append(choices, preview);
       refresh();
       box.append(actionButton("مراجعة ونشر", () => {
         const role = state.roles.find(r => r.id === form.role_id);

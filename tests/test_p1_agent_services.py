@@ -13,6 +13,39 @@ from prime_ai.errors import AccessDenied
 
 
 class ServicesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_competition_reports_use_original_reads_and_requester(self):
+        service = s.Services(N(), N())
+        self.assertEqual(s.parse("وريني آخر مبارياتي").kind, "matches")
+        self.assertEqual(s.parse("وش ترتيب الموسم؟").kind, "season")
+        self.assertIsNone(s.parse("وريني مباريات أحمد"))
+        guild, member = N(id=100), N(id=101)
+        with patch("prime_games.ranked.history", AsyncMock(return_value=[
+                dict(id=3, game_key="retired", winner_id=101, result="win"),
+                dict(id=4, game_key="xo", winner_id=None, result="draw")])) as history:
+            text = await service.report(guild, member, "matches")
+            self.assertIn("فوز", text)
+            self.assertIn("تعادل", text)
+            history.assert_awaited_once_with(100, 101)
+        with patch("prime_games.ranked.standings", AsyncMock(return_value=[
+                dict(user_id=101, rating=1501, tier="DIAMOND")])) as standings:
+            text = await service.report(guild, member, "season")
+            self.assertIn("1501", text)
+            self.assertEqual(standings.await_args.args[0], 100)
+
+    async def test_competition_reports_honor_policies_and_integration(self):
+        actor = N(id=101)
+        cfg = {"agent": {"games": True}}
+        cog = N(media=N(fresh=AsyncMock(return_value=(N(author=actor), cfg))))
+        service = s.Services(cog, N())
+        channel = N(id=3, permissions_for=lambda _: N(view_channel=True, send_messages=True))
+        for kind, name in [("matches", "game history"), ("season", "game season")]:
+            with patch("command_policy_service.get_command_policies", AsyncMock(return_value={name: {"enabled": False}})):
+                with self.assertRaises(AccessDenied):
+                    await service.authorize(N(id=100), channel, actor.id, kind)
+        cfg["agent"]["games"] = False
+        with self.assertRaises(s.Notice):
+            await service.authorize(N(id=100), channel, actor.id, "matches")
+
     def test_examples(self):
         for text, kind in [
             ("طلع لي التذاكر اللي محد استلمها", "tickets"),

@@ -612,7 +612,7 @@ class AITools(commands.Cog):
             await prime_ai_intelligence.ensure_schema()
             await self.custom.store.init()
             await self.scheduler.store.init()
-            self.bot.add_dynamic_items(agent_commands.Accept)
+            self.bot.add_dynamic_items(*agent_commands.DYNAMIC_ITEMS)
         except Exception as error:
             raise RuntimeError("PRIME AI profile storage is not ready") from error
         try:
@@ -626,7 +626,7 @@ class AITools(commands.Cog):
             )
 
     async def cog_unload(self):
-        self.bot.remove_dynamic_items(agent_commands.Accept)
+        self.bot.remove_dynamic_items(*agent_commands.DYNAMIC_ITEMS)
         await self._background_tasks.close()
         self._retention_task = None
         self._policy_store.clear()

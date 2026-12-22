@@ -35,6 +35,13 @@ def key(value):
     return value.casefold() if re.fullmatch(NAME, value) and any(c.isalnum() for c in value) else ""
 
 
+def safe_text(value, size):
+    if (not isinstance(value, str) or len(value) > size or
+            re.search(r"@everyone|@here|<[@#]|[\x00-\x08\u202a-\u202e\u2066-\u2069]", value, re.I)):
+        raise ValueError
+    return value.strip()
+
+
 def parse(raw, prompt):
     names = {key(n) for n in re.findall(r"(?<![\w.])(" + NAME + r")(?![\w-])", prompt)}
     roles = set(re.findall(r"<@&(\d{15,22})>", prompt))
@@ -52,10 +59,7 @@ def parse(raw, prompt):
             raise ValueError
         for field, size in (("title", 120), ("text", 1500), ("button", 50)):
             value = item[field]
-            if (not isinstance(value, str) or len(value) > size or
-                    re.search(r"@everyone|@here|<[@#]|[\x00-\x08\u202a-\u202e\u2066-\u2069]", value, re.I)):
-                raise ValueError
-            item[field] = value.strip()
+            item[field] = safe_text(value, size)
         if not item["text"] or (item["icon"] and not item["title"]):
             raise ValueError
     except (ValueError, RecursionError) as exc:
@@ -187,6 +191,93 @@ class Accept(discord.ui.DynamicItem[discord.ui.Button], template=r"p1:join:(?P<r
         await interaction.followup.send(result, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
+def reply_options(mode, options):
+    if mode not in ("buttons", "menu") or not isinstance(options, list) or len(options) > 4:
+        raise Notice("اختر حتى أربعة ردود باستخدام أزرار أو قائمة.")
+    result, labels = [], set()
+    for row in options:
+        if not isinstance(row, dict) or set(row) != {"label", "text"}:
+            raise Notice("كل خيار يحتاج اسمًا ونص رد فقط.")
+        try:
+            label = safe_text(row["label"], 50)
+            text = safe_text(row["text"], 1000)
+        except ValueError:
+            raise Notice("راجع طول النص واحذف المنشن من الخيارات.") from None
+        if not label or not text or not label.isprintable() or label.casefold() in labels:
+            raise Notice("اكتب اسمًا مختلفًا ونصًا لكل رد.")
+        labels.add(label.casefold())
+        result.append({"label": label, "text": text})
+    return result
+
+
+async def respond_to_choice(interaction, revision, mode, index):
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    try:
+        cog = interaction.client.get_cog("AITools")
+        if (not cog or not interaction.guild or not interaction.message
+                or interaction.message.author.id != interaction.client.user.id):
+            raise Notice("الخيار غير متاح.")
+        result = await cog.custom.choice(interaction, revision, mode, index)
+    except Notice as exc:
+        result = str(exc)
+    except (AccessDenied, InvalidToolPlan, discord.NotFound, discord.Forbidden):
+        result = "الصلاحيات الحالية لا تسمح بعرض الرد."
+    except Exception:
+        LOG.exception("P1 custom reply failed")
+        result = "تعذّر التحقق من الرد الآن."
+    await interaction.followup.send(result, ephemeral=True, suppress_embeds=True,
+                                    allowed_mentions=discord.AllowedMentions.none())
+
+
+class ReplyButton(discord.ui.DynamicItem[discord.ui.Button],
+                  template=r"p1:reply:(?P<revision>[0-9a-f]{32}):(?P<index>[0-3])"):
+    def __init__(self, revision, index, label):
+        self.revision, self.index = revision, index
+        super().__init__(discord.ui.Button(label=label, style=discord.ButtonStyle.secondary,
+                                          custom_id=f"p1:reply:{revision}:{index}"))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["revision"], int(match["index"]), item.label)
+
+    async def callback(self, interaction):
+        await respond_to_choice(interaction, self.revision, "buttons", self.index)
+
+
+class ReplyMenu(discord.ui.DynamicItem[discord.ui.Select], template=r"p1:menu:(?P<revision>[0-9a-f]{32})"):
+    def __init__(self, revision, options):
+        self.revision = revision
+        super().__init__(discord.ui.Select(placeholder="اختر لعرض الرد", options=options,
+                                          custom_id=f"p1:menu:{revision}"))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["revision"], item.options)
+
+    async def callback(self, interaction):
+        values = (interaction.data or {}).get("values")
+        index = int(values[0]) if isinstance(values, list) and len(values) == 1 and values[0] in ("0", "1", "2", "3") else -1
+        await respond_to_choice(interaction, self.revision, "menu", index)
+
+
+def command_view(item):
+    view = discord.ui.View(timeout=None)
+    revision = item["revision"]
+    if item["role_id"]:
+        view.add_item(Accept(revision, item["button"]))
+    options = item.get("replies", [])
+    if options and item["reply_mode"] == "menu":
+        view.add_item(ReplyMenu(revision, [discord.SelectOption(label=r["label"], value=str(i))
+                                           for i, r in enumerate(options)]))
+    else:
+        for i, option in enumerate(options):
+            view.add_item(ReplyButton(revision, i, option["label"]))
+    return view
+
+
+DYNAMIC_ITEMS = (Accept, ReplyButton, ReplyMenu)
+
+
 class Review(discord.ui.View):
     def __init__(self, service, actor, channel, item, expected, mode):
         super().__init__(timeout=120)
@@ -307,7 +398,7 @@ class Commands:
         if old:
             item["enabled"] = old["enabled"]
             # Editing the reply in Discord must retain dashboard usage restrictions.
-            for field in ("allowed_roles", "cooldown"):
+            for field in ("allowed_roles", "cooldown", "reply_mode", "replies"):
                 if field in old:
                     item[field] = old[field]
         await self.review(channel, actor, item, "تعديل" if replace else "إنشاء",
@@ -320,6 +411,8 @@ class Commands:
         if item["role_id"]:
             details += (f"\nزر **{discord.utils.escape_markdown(item['button'])}** يمنح من يضغطه "
                         f"<@&{item['role_id']}> · `{item['role_id']}` وقد يفتح له قنوات خاصة.")
+        if item.get("replies"):
+            details += f"\nعدد الردود المخفية المحفوظة مع الأمر · {len(item['replies'])}"
         if expected:
             details += "\nاعتماد التغيير يُبطل أزرار النسخة السابقة."
         if dry:
@@ -364,12 +457,29 @@ class Commands:
                     limit=1, window_seconds=item["cooldown"]):
                 return True
             kwargs = render(guild, item, message.author)
-            if item["role_id"]:
-                kwargs["view"] = discord.ui.View(timeout=None).add_item(Accept(item["revision"], item["button"]))
+            if item["role_id"] or item.get("replies"):
+                kwargs["view"] = command_view(item)
             await channel.send(**kwargs)
         except (Notice, AccessDenied, InvalidToolPlan, discord.NotFound, discord.Forbidden):
             return True
         return True
+
+    async def choice(self, interaction, revision, mode, index):
+        guild, channel, uid = interaction.guild, interaction.channel, interaction.user.id
+        if self.ai.allow_request(guild.id, uid, action="p1-reply", limit=6, window_seconds=15):
+            raise Notice("انتظر قليلًا ثم حاول مجددًا.")
+        item = await self.store.get(guild.id, revision=revision)
+        if (not item or not item["enabled"] or item.get("reply_mode") != mode
+                or type(index) is not int or not 0 <= index < len(item.get("replies", []))):
+            raise Notice("الخيار قديم أو غير متاح. اطلب النسخة الحالية.")
+        member = await guild.fetch_member(uid)
+        if member.id != uid or member.bot or member.pending or not can_use(item, member):
+            raise AccessDenied("command_role_required")
+        await self.config(guild, member, channel)
+        await self.authorize(guild, channel, item)
+        if not await self.store.get(guild.id, revision=revision):
+            raise Notice("تغيّر الأمر. اطلب النسخة الحالية.")
+        return render(guild, {"title": "", "text": item["replies"][index]["text"]}, member)["content"]
 
     async def accept(self, interaction, revision):
         guild, channel, member = interaction.guild, interaction.channel, interaction.user

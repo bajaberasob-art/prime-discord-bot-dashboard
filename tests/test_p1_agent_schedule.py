@@ -194,8 +194,17 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
             await self.service.fire(job())
         self.runtime.execute_tool.assert_not_awaited()
 
+    async def test_top_rechecks_command_before_reading(self):
+        with patch("command_policy_service.get_command_policies", AsyncMock(return_value={"top": {"enabled": False}})):
+            with self.assertRaisesRegex(AccessDenied, "command_disabled"):
+                await self.service.fire(job(id="deadbeef", kind="top", text=""))
+        self.db.get_level_periodic_top_leaderboard.assert_not_awaited()
+        self.runtime.execute_tool.assert_not_awaited()
+
     async def test_top_five_and_lock(self):
-        await self.service.fire(job(id="deadbeef", kind="top", text=""))
+        with patch("command_policy_service.get_command_policies", AsyncMock(return_value={})) as policies:
+            await self.service.fire(job(id="deadbeef", kind="top", text=""))
+            policies.assert_awaited_once_with(self.guild.id)
         self.runtime.skill_policy.assert_awaited_once()
         args = self.db.get_level_periodic_top_leaderboard.call_args.args
         self.assertEqual((args[1], args[2], args[-1]), ([5], "both", 5))

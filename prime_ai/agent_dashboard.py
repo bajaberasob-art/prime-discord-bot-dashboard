@@ -82,7 +82,10 @@ def command_from_form(guild, uid, body, old):
     allowed = {str(r.id) for r in guild.roles if not r.is_default()}
     if not isinstance(roles, list) or len(roles) > 250 or any(r not in allowed for r in roles):
         raise Notice("راجع رتب استخدام الأمر.")
-    item.update(owner=uid, cooldown=cooldown, allowed_roles=roles, enabled=old["enabled"] if old else True)
+    mode = body.get("reply_mode", (old or {}).get("reply_mode", "buttons"))
+    options = commands.reply_options(mode, body.get("replies", (old or {}).get("replies", [])))
+    item.update(owner=uid, cooldown=cooldown, allowed_roles=roles, enabled=old["enabled"] if old else True,
+                reply_mode=mode, replies=options)
     return item
 
 
