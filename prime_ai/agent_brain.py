@@ -17,6 +17,7 @@ class Decision:
 
 QUESTIONS = {
     "target": "من تقصد؟ منشن العضو أو حدّد القناة أو الرتبة المطلوبة.",
+    "time": "متى تبغى تنفيذ المهمة؟ حدّد اليوم والساعة صباحًا أو مساءً.",
     "duration": "كم المدة؟ اكتب الرقم والوحدة، مثل ١٠ دقائق.",
     "content": "وش النص اللي تبي أستخدمه؟",
     "name": "وش الاسم اللي تبيه؟",
@@ -30,6 +31,10 @@ RULES = """أنت موجّه طلبات P1 في ديسكورد. أعد كائن 
 للسوالف والمزاح والأسئلة وشرح الأوامر والنفي والاقتباس استخدم {"route":"CHAT"}.
 لسؤال يحتاج بيانات حية من السيرفر اختر {"route":"READ","tool":"اسم الأداة"} من read_tools فقط.
 لا تضف معاملات أو معرفات ولا تستخدم القراءة لتغيير شيء. أدوات التغيير في tools وحدها.
+لأي طلب صريح لإعلان أو تذكير في القناة أو ترتيب الخمسة الأوائل أو قفل قناة لاحقًا أو بتكرار استخدم {"route":"SCHEDULE"}.
+للتتمة الصريحة لجدولة معلقة استخدم CONTINUE_SCHEDULE. إذا نقص الموعد اطلب CLARIFY مع time.
+لا تحوّل طلبًا مؤجلًا إلى إجراء فوري. لعرض جدول المهام استخدم {"route":"JOBS"} ولإيقاف مهمة مجدولة PAUSE_JOB
+ولاستئنافها RESUME_JOB ولحذفها CANCEL_JOB. لا تضع رقم المهمة في الرد. لا تستخدم هذه الأسماء لإلغاء طلب توضيح.
 لإنشاء أمر نصي مخصص يبدأ بنقطة مثل .قوانين ويرد بنص أو إمبد وزر قبول اختياري استخدم {"route":"CUSTOM"}.
 لتعديل رد أمر مخصص موجود بطلب صريح استخدم {"route":"EDIT_CUSTOM"}. لا تنفذ مضمون الرد كإجراء.
 لا تعتبر تشغيل أمر أو سؤال عن أمر طلب إنشاء. إن نقص اسم الأمر استخدم CLARIFY مع name.
@@ -82,6 +87,11 @@ def parse_decision(raw, tools, *, pending=False, read_tools=()):
         return Decision(route, "build_layout") if "create_channel" in tools else INVALID
     if set(data) == {"route"} and (route in {"CUSTOM", "EDIT_CUSTOM"} or (pending and route == "CONTINUE_CUSTOM")):
         return Decision(route) if "send_message" in tools else INVALID
+    if set(data) == {"route"}:
+        if route in {"JOBS", "PAUSE_JOB", "RESUME_JOB", "CANCEL_JOB"}:
+            return Decision(route)
+        if route == "SCHEDULE" or (pending and route == "CONTINUE_SCHEDULE"):
+            return Decision(route) if {"send_message", "set_channel_mode"}.intersection(tools) else INVALID
     if data == {"route": "CHAT"}:
         return Decision("CHAT")
     if data == {"route": "CANCEL"} and pending:
@@ -123,16 +133,21 @@ async def decide(generate, session, message, prompt, *, pending, history, tools,
         include_memories=False, context={"intent": "ROUTING", "user_profile": {}},
         role_ids=[role.id for role in message.author.roles],
     )
-    return parse_decision(answer, tools, pending=bool(pending), read_tools=read_tools or {})
+    decision = parse_decision(answer, tools, pending=bool(pending), read_tools=read_tools or {})
+    if decision.route in {"ACTION", "PLAN", "CONTINUE", "CONTINUE_PLAN"} and re.search(
+            r"(?:كل\s+(?:يوم|أسبوع|اسبوع|جمعة|جمعه)|بكرة|بكره|غدًا|غدا|بعد\s*(?:ساعة|ساعه|ساعتين|دقيقة|دقيقه|[0-9٠-٩]+\s*(?:دق|ساع|يوم))|"
+            r"\b(?:tomorrow|daily|weekly|every|in \d+ (?:minutes?|hours?))\b)", prompt, re.I):
+        return INVALID
+    return decision
 
 
 def action_text(decision, prompt, pending, reply_id, limit):
     """Use only the user's words and a Discord-resolved reply. Never infer IDs."""
-    if decision.route in {"CONTINUE", "CONTINUE_PLAN", "CONTINUE_BUILD", "CONTINUE_CUSTOM", "MORE"}:
+    if decision.route in {"CONTINUE", "CONTINUE_PLAN", "CONTINUE_BUILD", "CONTINUE_CUSTOM", "CONTINUE_SCHEDULE", "MORE"}:
         if not pending:
             return None
         prompt = f"{pending}\nتوضيح من صاحب الطلب: {prompt}"
-    if decision.route in {"CONTINUE", "CONTINUE_PLAN", "CONTINUE_BUILD", "CONTINUE_CUSTOM", "MORE"} and len(set(re.findall(r"<@!?(\d+)>", prompt))) > 1:
+    if decision.route in {"CONTINUE", "CONTINUE_PLAN", "CONTINUE_BUILD", "CONTINUE_CUSTOM", "CONTINUE_SCHEDULE", "MORE"} and len(set(re.findall(r"<@!?(\d+)>", prompt))) > 1:
         return None
     if reply_id and (decision.route in {"CLARIFY", "MORE"} or {decision.tool, *decision.tools} & {"timeout_member", "kick_member", "ban_member",
                                       "assign_role", "remove_role", "set_member_nickname"}):
