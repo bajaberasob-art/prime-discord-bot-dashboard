@@ -2113,8 +2113,8 @@
         const box = card("ربط أنظمة برايم", "الخيارات تخص P1 فقط. تستعمل التقارير الإعدادات المحفوظة وصلاحياتك الحالية.");
         const grid = el("div", "prime-ai-control-grid");
         grid.append(toggle("games", "الألعاب", "القائمة وفتح جولة ونتائج المباريات وترتيب الموسم"), toggle("tickets", "التذاكر", "التقارير والاستلام والترك والتصعيد ونقل القسم"),
-          toggle("applications", "التقديمات", "طلبات تنتظر مراجعتك"), toggle("store", "المتجر", "المنتجات والمبيعات"),
-          toggle("events", "الفعاليات", "القائمة وإنشاء فعالية وصرف جائزتها للمالك فقط"),
+          toggle("applications", "التقديمات", "عرض الطلبات ومراجعتها وتفعيل النماذج وإيقافها"), toggle("store", "المتجر", "المنتجات والمبيعات"),
+          toggle("events", "الفعاليات", "العرض والإلغاء للإدارة، والإنشاء وصرف الجائزة للمالك فقط"),
           toggle("economy", "الاقتصاد", "استعلام العضو عن رصيده فقط"));
         box.append(grid, channelField(form, id), field(form, "kind", "تقرير من البوت", {choices: Object.entries(state.agent.reports)}),
           actionButton("عرض التقرير", () => run(id, "report", {...form}), true, result.busy), outcome(id));

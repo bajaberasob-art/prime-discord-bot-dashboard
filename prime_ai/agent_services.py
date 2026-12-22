@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 import discord
 
-from . import agent_tickets
+from interaction_runtime import mark_manual_response
+from . import agent_operations, agent_tickets
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
@@ -19,7 +20,8 @@ REPORTS = {"wallet": "محفظتك في السيرفر", "upcoming": "الفعا
            "tickets": "التذاكر غير المستلمة", "applications": "التقديمات المعلقة",
            "sales": "أكثر منتجات متجر البروفايل مبيعًا", "games": "الألعاب المفعلة",
            "matches": "آخر مبارياتك المكتملة", "season": "ترتيب الموسم التنافسي",
-           "products": "منتجات متجر البروفايل"}
+           "forms": "نماذج التقديم وحالتها", "products": "منتجات متجر البروفايل"}
+READS = {*REPORTS, "review_application"}
 
 
 class Notice(Exception):
@@ -44,9 +46,13 @@ def clean(value):
 
 def parse(prompt):
     text = norm(prompt).strip(" ؟?!،.")
+    if operation := agent_operations.parse(text):
+        return operation
     if ticket := agent_tickets.parse(text):
         return ticket
     text = re.sub(r"^(?:ممكن |لو سمحت )?(?:طلع|اعرض|وريني|ورني|هات|جيب|عطني|اعطيني|وش|ايش|ابي|ابغى|ابغي|show)(?: لي)? ", "", text)
+    if text in {"نماذج التقديم", "نماذج التقديمات", "قائمه النماذج", "قائمة النماذج", "استمارات التقديم"}:
+        return Request("forms")
     if text in {"مبارياتي", "نتايج مبارياتي", "نتائج مبارياتي", "سجل مبارياتي", "اخر مبارياتي", "game history"}:
         return Request("matches")
     if text in {"ترتيب الموسم", "صداره الموسم", "صدارة الموسم", "ترتيب الالعاب", "game season"}:
@@ -152,11 +158,12 @@ class Services:
 
     async def authorize(self, guild, channel, uid, kind):
         from .linked_commands import ensure_command_policy_binding
-        write = kind not in REPORTS
+        write = kind not in READS
         # The CRM permission matrix authorizes ticket staff independently.
         turn, config = await self.cog.media.fresh(
             guild, channel, uid, write=write and kind not in agent_tickets.ACTIONS)
-        service = {"season": "games", "matches": "games", "sales": "store", "products": "store", "game": "games",
+        service = {"forms": "applications", "form_toggle": "applications", "review_application": "applications",
+                   "cancel_event": "events", "season": "games", "matches": "games", "sales": "store", "products": "store", "game": "games",
                    "award": "events", "event": "events", "upcoming": "events",
                    "wallet": "economy"}.get(kind, kind)
         if kind in agent_tickets.ACTIONS:
@@ -167,7 +174,7 @@ class Services:
         perms = channel.permissions_for(actor)
         if not perms.view_channel or not perms.send_messages:
             raise AccessDenied()
-        if kind in ("applications", "sales") and not perms.manage_guild:
+        if kind in ("applications", "sales", "forms", "form_toggle", "cancel_event") and not perms.manage_guild:
             raise AccessDenied()
         if kind in ("event", "award") and (uid != guild.owner_id or not self.cog.bot.get_cog("CommunityEvents")):
             raise AccessDenied()
@@ -177,7 +184,9 @@ class Services:
             if (safety.get("dry_run", True) or not safety.get("mass_action_protection", True)
                     or not safety.get("prompt_injection_protection", True)):
                 raise Notice("تنفيذ الطلبات متوقف في إعدادات الحماية.")
-        command = {"wallet": "wallet", "upcoming": "events", "applications": "applications_pending",
+        command = {"forms": "application_forms", "form_toggle": "application_form_toggle",
+                   "review_application": "application_view", "cancel_event": "event_cancel",
+                   "wallet": "wallet", "upcoming": "events", "applications": "applications_pending",
                    "games": "game list", "matches": "game history", "season": "game season",
                    "products": "profile", "event": "event_create", "award": "event_reward"}.get(kind)
         if command:
@@ -189,6 +198,10 @@ class Services:
             user = await self.db.get_or_create_user(actor.id, guild.id)
             rows = [f"الكاش · {user['balance']:,}", f"البنك · {user['bank']:,}",
                     f"الإجمالي · {user['balance'] + user['bank']:,}"]
+        elif kind == "forms":
+            from community_applications_store import get_application_forms
+            rows = [f"#{r['id']} · {clean(r['name'])} · {'مفعّل' if r['enabled'] else 'متوقف'} · {len(r['questions'])} أسئلة"
+                    for r in (await get_application_forms(guild.id))[:20]]
         elif kind == "matches":
             from prime_games.ranked import history
             from prime_games.registry import registry
@@ -264,8 +277,14 @@ class Services:
                 snapshot = await self.snapshot(guild, req)
             if req.kind in agent_tickets.ACTIONS:
                 _, snapshot, _ = await agent_tickets.context(self, guild, actor, channel, req)
+            if req.kind in agent_operations.WRITES:
+                snapshot = await agent_operations.snapshot(self, guild, actor, channel, req)
             view = Review(self, message, req, snapshot)
-            if req.kind in REPORTS:
+            if req.kind == "form_toggle":
+                text = f"{'تفعيل' if req.args[1] else 'إيقاف'} نموذج التقديم #{req.args[0]} في هذا السيرفر."
+            elif req.kind == "cancel_event":
+                text = f"إلغاء الفعالية #{req.args[0]} · {clean(snapshot['title'])}. لا يمكن التراجع هنا."
+            elif req.kind in READS:
                 text = "افتح التقرير هنا. النتيجة تظهر لك وحدك."
             elif req.kind in agent_tickets.ACTIONS:
                 text = f"{agent_tickets.ACTIONS[req.kind][1]} · #{snapshot[0]}"
@@ -289,7 +308,7 @@ class Services:
         except (AccessDenied, PermissionError, discord.Forbidden):
             text = "ما عندك صلاحية لهذا الطلب في القناة."
         except (ValueError, discord.NotFound):
-            text = "راجع رقم المنتج وتوفره أو موعد الفعالية وتسجيل الفائز."
+            text = "تعذّر التحقق من البيانات. راجع الهدف وإعدادات الخدمة."
         except Exception:
             LOG.exception("P1 service unavailable")
             text = "تعذّر فتح الخدمة الآن."
@@ -301,6 +320,10 @@ class Services:
         if req.kind in agent_tickets.ACTIONS:
             return await agent_tickets.execute(self, it, req, snapshot)
         actor = await self.authorize(guild, channel, it.user.id, req.kind)
+        if req.kind == "review_application":
+            return await agent_operations.review_application(it, actor, req.args[0])
+        if req.kind in agent_operations.WRITES:
+            return await agent_operations.execute(self, it, actor, req, snapshot)
         if req.kind in REPORTS:
             return await self.report(guild, actor, req.kind)
         if snapshot != await self.snapshot(guild, req):
@@ -345,7 +368,7 @@ class Review(discord.ui.View):
         self.binding = message.guild.id, message.channel.id, message.author.id
         self.service, self.req, self.snapshot = service, req, snapshot
         self.used = False
-        if req.kind in REPORTS:
+        if req.kind in READS:
             self.confirm.label = "عرض التقرير"
             self.remove_item(self.cancel)
 
@@ -363,11 +386,11 @@ class Review(discord.ui.View):
             text = "الصلاحيات الحالية لا تسمح بالطلب."
         except ValueError:
             text = ("تعذّر التحقق من حالة التذكرة أو إعدادات القسم." if self.req.kind in agent_tickets.ACTIONS
-                    else "راجع توفر المنتج وملكية الفائز له وحالة الفعالية.")
+                    else "راجع حالة الطلب وإعدادات الخدمة قبل إعادة المحاولة.")
         except Exception:
             LOG.exception("P1 service action failed")
             text = "تعذّر تأكيد النتيجة. راجع حالة الخدمة قبل إعادة الطلب."
-        if text is not None:  # Native ticket handlers provide their own result.
+        if text is not None:  # Native handlers can send their own ephemeral result.
             await it.followup.send(text, ephemeral=True, allowed_mentions=NONE)
         try:
             await it.message.edit(view=None)
@@ -375,9 +398,11 @@ class Review(discord.ui.View):
             pass
 
     @discord.ui.button(label="تأكيد", style=discord.ButtonStyle.primary)
+    @mark_manual_response
     async def confirm(self, it, button):
         await self.respond(it)
 
     @discord.ui.button(label="إلغاء", style=discord.ButtonStyle.secondary)
+    @mark_manual_response
     async def cancel(self, it, button):
         await self.respond(it, True)

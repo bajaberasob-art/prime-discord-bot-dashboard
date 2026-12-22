@@ -262,6 +262,34 @@ def inspect_agent(config, roles, channels, me, commands=(), jobs=(), skills=()):
     return issues
 
 
+def inspect_forms(guild, forms, channels, roles):
+    """Check configuration only. Never retrieve submitted answers."""
+    by_id = {c.id: c for c in channels}
+    by_role = {r.id: r for r in roles}
+    for form in forms:
+        ref = f"نموذج #{form['id']}"
+        channel = by_id.get(ident(form.get("review_channel_id")))
+        if not isinstance(channel, discord.TextChannel):
+            yield Finding(1, "قناة مراجعة التقديم مفقودة", ref)
+        else:
+            if channel.permissions_for(guild.default_role).view_channel:
+                yield Finding(0, "قناة التقديم مكشوفة للجميع", ref + " · " + label(channel))
+            needed = missing(channel, guild.me, ("view_channel", "send_messages", "embed_links"))
+            if needed:
+                yield Finding(1, "صلاحيات مراجعة التقديم ناقصة", ref + " · " + "، ".join(needed))
+        for rid in form.get("service", {}).get("reviewer_roles", []):
+            if ident(rid) not in by_role:
+                yield Finding(1, "رتبة مراجعة التقديم مفقودة", ref + f" · {ident(rid)}")
+        if form.get("accepted_role_id"):
+            role = by_role.get(ident(form["accepted_role_id"]))
+            if not role:
+                yield Finding(1, "رتبة قبول التقديم مفقودة", ref)
+            elif role.is_default() or dangers(role):
+                yield Finding(0, "رتبة قبول تحتاج مراجعة أمنية", ref + " · " + label(role))
+            elif role.managed or role >= guild.me.top_role or not guild.me.guild_permissions.manage_roles:
+                yield Finding(1, "لا يستطيع البوت منح رتبة القبول", ref + " · " + label(role))
+
+
 async def scan_authorized(service, guild, cfg):
     """Load the same persisted P1 records for the dashboard and p1check."""
     from prime_ai_control import get_skills
@@ -295,6 +323,16 @@ async def scan(guild, db, *, messages=True, agent=None):
     if agent is not None:
         cfg, commands, jobs, skills = agent
         issues.extend(inspect_agent(cfg, roles, channels, guild.me, commands, jobs, skills))
+        if cfg.get("agent", {}).get("applications", False):
+            from community_applications_store import get_application_forms
+            try:
+                forms = await get_application_forms(gid)
+                issues.extend(inspect_forms(guild, forms, channels, roles))
+                if len(forms) == 100:
+                    issues.append(Finding(2, "حد فحص التقديمات", "اقتصر الفحص على أول 100 نموذج."))
+            except Exception:
+                LOG.warning("Could not audit application settings for guild %s", gid, exc_info=True)
+                issues.append(Finding(2, "فحص التقديمات غير مكتمل", "تعذّر تحميل إعدادات النماذج."))
     if messages:
         by_id = {ch.id: ch for ch in channels}
         # Sequential reads respect Discord rate limits. Bound wall time and

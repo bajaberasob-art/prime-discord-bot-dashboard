@@ -23,6 +23,9 @@ GROUPED_COMMANDS = {
     "roles": "tools roles",
     "userinfo": "tools userinfo",
     "applications_pending": "services applications_pending",
+    "application_view": "services application_view",
+    "application_forms": "services application_forms",
+    "application_form_toggle": "services application_form_toggle",
 }
 
 _LINKED_COMMANDS = {
