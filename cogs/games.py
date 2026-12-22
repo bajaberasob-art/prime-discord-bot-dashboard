@@ -1395,7 +1395,11 @@ class Games(commands.Cog):
             logger.exception('Could not resolve arcade shortcut')
             return False
         if target is None:return False
-        group,key=target
+        return await self.launch_selected(message, *target)
+
+    async def launch_selected(self, message, group, key, *, capacity=None):
+        if capacity is not None and (group,key)!=("live","mafia"):
+            raise ValueError("unsupported_capacity")
         context=LaunchContext(message=message)
         # The shortcut is an alternate entry point, not a policy bypass.
         policy_names=([key] if group=="live" else
@@ -1419,7 +1423,7 @@ class Games(commands.Cog):
                 if cog is None:
                     await context.notify("هذه اللعبة غير محملة حالياً.")
                 else:
-                    await cog.launch_arcade(context)
+                    await cog.launch_arcade(context, **({"capacity":capacity} if capacity is not None else {}))
             elif group=="room":
                 await self._open_room(context,key)
             elif group=="party":
