@@ -5,6 +5,7 @@ import logging
 import asyncio
 import re
 from pathlib import PurePosixPath
+from types import SimpleNamespace
 from datetime import datetime, timezone
 
 import aiohttp
@@ -25,7 +26,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import agent_brain, agent_tools, dialogue
+from prime_ai import agent_brain, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -139,6 +140,42 @@ def _split_discord_answer(answer: str, limit: int = 1900) -> list[str]:
     return chunks
 
 
+class AgentApproval(discord.ui.View):
+    """Short-lived final review visible only to the original requester."""
+
+    def __init__(self, cog, operation, original):
+        super().__init__(timeout=90)
+        self.cog = cog
+        self.operation_id = operation["operation_id"]
+        self.reviewed = agent_security.binding(operation)
+        self.original = original
+        self.actor_id = int(operation["user_id"])
+
+    @discord.ui.button(label="تأكيد هذا الإجراء", style=discord.ButtonStyle.danger)
+    async def approve(self, interaction, button):
+        if interaction.user.id != self.actor_id:
+            return await interaction.response.send_message("هذا الطلب ليس لك.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        await self.cog.confirm_action(interaction, self.operation_id, review=self)
+        self.stop()
+
+
+class AgentStop(discord.ui.View):
+    def __init__(self, cog, guild_id):
+        super().__init__(timeout=180)
+        self.cog = cog
+        self.guild_id = guild_id
+
+    @discord.ui.button(label="إيقاف طارئ لإجراءات P1", style=discord.ButtonStyle.danger)
+    async def pause(self, interaction, button):
+        if (interaction.guild_id != self.guild_id or not interaction.user.guild_permissions.administrator):
+            return await interaction.response.send_message("يتطلب صلاحية مسؤول.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        result = await self.cog._change_agent_security(interaction.guild, interaction.user, "stop", "")
+        await interaction.followup.send(result, ephemeral=True)
+        self.stop()
+
+
 class PrimeAIActionView(discord.ui.View):
     """Persistent, requester-only confirmation for a stored AI action plan."""
 
@@ -180,6 +217,43 @@ class PrimeAIActionView(discord.ui.View):
 
     @discord.ui.button(label="تأكيد التنفيذ", style=discord.ButtonStyle.danger, row=0)
     async def confirm_button(self, interaction: discord.Interaction, _button):
+        op = await prime_ai_control.get_operation(self.operation_id)
+        if op and str(op.get("request", "")).startswith("p1_agent:"):
+            if (op["status"] != "PENDING" or op["expires_at"] <= prime_ai_control.timestamp()
+                    or str(interaction.channel_id) != str(op["channel_id"])
+                    or str(interaction.guild_id) != str(op["guild_id"])
+                    or len(op["steps"]) != 1):
+                return await interaction.response.send_message("الطلب غير متاح أو انتهت صلاحيته.", ephemeral=True)
+            step = op["steps"][0]
+            meta = prime_ai_control.ACTION_REGISTRY.get(step["tool"])
+            if not meta:
+                return await interaction.response.send_message("الأداة غير متاحة.", ephemeral=True)
+            labels = {
+                "user_id": "العضو", "role_id": "الرتبة", "channel_id": "القناة",
+                "message_id": "معرّف الرسالة", "category_id": "القسم", "name": "الاسم",
+                "minutes": "المدة بالدقائق", "reason": "السبب", "content": "النص",
+                "emoji": "التفاعل", "topic": "الوصف", "color": "اللون",
+                "nickname": "اللقب", "mode": "وضع الكتابة",
+            }
+            lines = []
+            for key, value in step["arguments"].items():
+                text = discord.utils.escape_markdown(str(value)).replace("\n", "\n> ")
+                if key in {"user_id", "role_id", "channel_id"} and text.isdecimal():
+                    prefix = {"user_id": "@", "role_id": "@&", "channel_id": "#"}[key]
+                    text = f"<{prefix}{text}> (`{text}`)"
+                if key == "mode":
+                    text = {"open": "فتح", "read_only": "قراءة فقط"}.get(text, text)
+                lines.append(f"**{labels.get(key, key)}** · {text}")
+            risk = {"CRITICAL": "حرجة", "HIGH": "عالية", "MEDIUM": "متوسطة", "LOW": "منخفضة"}
+            embed = discord.Embed(title=meta["name"], color=0xED4245)
+            embed.description = "\n".join(lines)
+            embed.set_footer(text=f"الخطورة {risk.get(meta['risk'], meta['risk'])} · مهلة الزر 90 ثانية ضمن صلاحية الطلب")
+            if len(embed.description) > 4096:
+                return await interaction.response.send_message("اختصر الطلب لمراجعة التفاصيل كاملة.", ephemeral=True)
+            return await interaction.response.send_message(
+                embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none(),
+                view=AgentApproval(self.cog, op, interaction.message),
+            )
         await self.cog.confirm_action(interaction, self.operation_id)
 
     @discord.ui.button(label="إلغاء الطلب", style=discord.ButtonStyle.secondary, row=0)
@@ -192,7 +266,8 @@ class PrimeAIActionView(discord.ui.View):
             "CANCELLED",
             result="Cancelled by requester.",
         )
-        self.disable_all_items()
+        for child in self.children:
+            child.disabled = True
         if interaction.message:
             await interaction.message.edit(view=self)
         await send_interaction_message(
@@ -1879,6 +1954,8 @@ class AITools(commands.Cog):
             inline=False,
         )
         view = PrimeAIActionView(self, operation["operation_id"])
+        if source == "p1_agent":
+            view.confirm_button.label = "مراجعة وتأكيد"
         try:
             # The view verifies the requester before accepting an action.
             # Do not expose the raw request or target details in a shared channel.
@@ -1928,6 +2005,8 @@ class AITools(commands.Cog):
             audit_details = {
                 "operation_id": operation_id,
                 "action": metadata.get("action_id", tool),
+                "risk": metadata.get("risk"),
+                "channel_id": str(channel.id),
                 "target": target,
                 "confirmation": confirmation_status,
                 "source": source,
@@ -1954,6 +2033,14 @@ class AITools(commands.Cog):
                     ) from error
                 if int(current_actor.id) != int(operation.get("user_id", -1)):
                     raise prime_ai_runtime.AccessDenied("requester_mismatch")
+                if source == "p1_agent":
+                    if (not agent_enabled(live_config) or confirmation_status != "confirmed"
+                            or not live_config.get("natural_commands", {}).get("enabled", True)
+                            or (settings.get("allowed_channel_ids") and str(channel.id) not in settings["allowed_channel_ids"])):
+                        raise prime_ai_runtime.AccessDenied("global_access_denied")
+                    turn = SimpleNamespace(guild=guild, author=current_actor, channel=channel)
+                    if not should_listen(live_config, turn, addressed=True):
+                        raise prime_ai_runtime.AccessDenied("global_access_denied")
                 await prime_ai_runtime.validate_action_policy(
                     self.bot, guild, current_actor, channel, step, live_config
                 )
@@ -2044,6 +2131,7 @@ class AITools(commands.Cog):
                             json.dumps({
                                 **audit_details,
                                 "error": type(error).__name__,
+                                "policy": str(error)[:80] if isinstance(error, prime_ai_runtime.AccessDenied) else None,
                             }, ensure_ascii=False)[:700],
                         )
                 except Exception:
@@ -2166,8 +2254,15 @@ class AITools(commands.Cog):
             "لم تُنفّذ الخطوات اللاحقة."
         )
 
-    async def confirm_action(self, interaction: discord.Interaction, operation_id: str):
+    async def confirm_action(self, interaction: discord.Interaction, operation_id: str, *, review=None):
         operation = await prime_ai_control.get_operation(operation_id)
+        original = review.original if review else interaction.message
+        is_agent = bool(operation and str(operation.get("request", "")).startswith("p1_agent:"))
+        if is_agent or review is not None:
+            if (not is_agent or review is None
+                    or str(interaction.channel_id) != str(operation["channel_id"])
+                    or review.reviewed != agent_security.binding(operation)):
+                return await send_interaction_message(interaction, "تغيّر الطلب أو انتهت صلاحيته. لم يُنفّذ.", ephemeral=True)
         if not operation:
             return await send_interaction_message(interaction, "لم يعد الطلب متاحاً.", ephemeral=True)
         if str(interaction.user.id) != str(operation["user_id"]):
@@ -2175,8 +2270,8 @@ class AITools(commands.Cog):
         if (
             interaction.guild_id is None
             or int(interaction.guild_id) != int(operation["guild_id"])
-            or not interaction.message
-            or int(getattr(interaction.message, "id", 0))
+            or not original
+            or int(getattr(original, "id", 0))
             != int(operation.get("message_id") or 0)
         ):
             return await send_interaction_message(
@@ -2204,7 +2299,8 @@ class AITools(commands.Cog):
                 actor = None
         if actor is None or int(actor.id) != int(operation["user_id"]):
             return await send_interaction_message(interaction, "تعذر التحقق من عضويتك أو هوية منشئ الطلب.", ephemeral=True)
-        channel = guild.get_channel(int(operation["channel_id"])) if operation.get("channel_id") else None
+        lookup = getattr(guild, "get_channel_or_thread", guild.get_channel)
+        channel = lookup(int(operation["channel_id"])) if operation.get("channel_id") else None
         if channel is None:
             await prime_ai_control.set_operation_status(operation_id, "CANCELLED", error="Original channel no longer exists.")
             return await send_interaction_message(interaction, "القناة الأصلية غير متاحة؛ لم يُنفّذ الإجراء.", ephemeral=True)
@@ -2222,7 +2318,17 @@ class AITools(commands.Cog):
         if not allowed:
             await prime_ai_control.set_operation_status(operation_id, "CANCELLED", error="Requester no longer meets access policy.")
             return await send_interaction_message(interaction, "لم تعد سياسة الوصول تسمح بهذا الإجراء؛ أُلغي الطلب.", ephemeral=True)
-        if not await prime_ai_control.claim_operation(operation_id, actor.id):
+        if is_agent:
+            if not agent_enabled(config) or config["safety"].get("p1_paused"):
+                return await send_interaction_message(interaction, "تنفيذ P1 متوقف.", ephemeral=True)
+            if not await prime_ai_control.claim_agent_operation(operation):
+                await prime_ai_service.record_audit(
+                    guild.id, actor.id, "P1 confirmation", "رفض حجز مكرر أو منتهي", operation_id
+                )
+                return await send_interaction_message(
+                    interaction, "لم يُنفّذ الطلب. قد يكون منتهيًا أو مكررًا خلال 30 ثانية.", ephemeral=True
+                )
+        elif not await prime_ai_control.claim_operation(operation_id, actor.id):
             return await send_interaction_message(interaction, "تعذر حجز الطلب؛ ربما انتهت صلاحيته أو عولج بالفعل.", ephemeral=True)
         message = await self._execute_operation(
             operation,
@@ -2238,9 +2344,9 @@ class AITools(commands.Cog):
             ),
         )
         self.disable_action_view(interaction)
-        if interaction.message:
+        if original:
             try:
-                await interaction.message.edit(view=None)
+                await original.edit(view=None)
             except discord.HTTPException:
                 LOGGER.debug("[AI] Could not remove completed confirmation controls.")
         await send_interaction_message(interaction, message, ephemeral=True)
@@ -2249,7 +2355,8 @@ class AITools(commands.Cog):
     def disable_action_view(interaction):
         view = getattr(interaction, "view", None)
         if view is not None:
-            view.disable_all_items()
+            for child in view.children:
+                child.disabled = True
 
     async def review_moderation_finding(
         self, interaction: discord.Interaction, event_id: int
@@ -2688,6 +2795,71 @@ class AITools(commands.Cog):
             prime_ai_control.ACTION_REGISTRY, prime_ai_runtime.TOOL_SCHEMAS,
             await prime_ai_control.get_skills(guild_id), config,
         )
+
+    async def _change_agent_security(self, guild, actor, mode, target):
+        if not actor.guild_permissions.administrator:
+            return "يتطلب صلاحية مسؤول."
+        snapshot = await prime_ai_control.get_control_settings(guild.id)
+        config = snapshot["config"]
+        safety = config["safety"]
+        detail = ""
+        if mode in {"stop", "resume"}:
+            safety["p1_paused"] = mode == "stop"
+            result = ("أوقفت إجراءات P1 وألغيت طلباته المعلّقة. قد يكتمل إجراء أُرسل لديسكورد من قبل."
+                      if mode == "stop" else "رفعت الإيقاف الطارئ. بقيت قيود الأدوات والصلاحيات سارية.")
+        elif mode in {"protect", "unprotect"}:
+            match = re.fullmatch(r"<(#|@&)([0-9]{15,22})>", target)
+            if not match:
+                return "منشن قناة أو رتبة واحدة."
+            kind, target_id = match.groups()
+            field = "protected_role_ids" if kind == "@&" else "protected_channel_ids"
+            obj = (guild.get_role if kind == "@&" else guild.get_channel)(int(target_id))
+            ids = safety[field]
+            if mode == "protect":
+                if obj is None or str(guild.id) == target_id:
+                    return "اختر قناة أو رتبة صالحة داخل السيرفر غير رتبة الجميع."
+                if target_id not in ids:
+                    if len(ids) >= 500:
+                        return "بلغت قائمة الحماية حدها."
+                    ids.append(target_id)
+                result = "أضفت الحماية."
+            else:
+                if target_id not in ids:
+                    return "الهدف غير مدرج في قائمة الحماية اليدوية."
+                ids.remove(target_id)
+                result = "أزلت الحماية اليدوية. الحماية الأساسية تبقى سارية."
+            detail = f"{field}={target_id}"
+        else:
+            return "استخدم status أو stop أو resume أو protect أو unprotect."
+        try:
+            await prime_ai_control.save_control_settings(
+                guild.id, actor.id, config, snapshot["revision"], security_change=True
+            )
+        except prime_ai_control.ControlSettingsConflict:
+            return "تغيّرت الإعدادات بالتزامن مع طلبك. لم يُحفظ التعديل، حاول مجددًا."
+        self._runtime_policy_cache.pop(guild.id, None)
+        try:
+            await prime_ai_service.record_audit(guild.id, actor.id, "P1 security", mode, detail)
+        except Exception:
+            LOGGER.exception("[P1] Security policy saved, audit unavailable")
+            result += " تعذّر تسجيل التعديل في السجل."
+        return result
+
+    @commands.command(name="p1security")
+    @commands.guild_only()
+    @commands.has_guild_permissions(administrator=True)
+    async def p1_security(self, ctx, mode: str = "status", target: str = ""):
+        """Control the write pause and protected roles/channels for this guild."""
+        if mode == "status":
+            safety = (await prime_ai_control.get_control_settings(ctx.guild.id))["config"]["safety"]
+            state = "مفعّل" if safety["p1_paused"] else "غير مفعّل"
+            await ctx.send(
+                f"الإيقاف الطارئ {state} · القنوات المحمية يدويًا {len(safety['protected_channel_ids'])}"
+                f" · الرتب المحمية يدويًا {len(safety['protected_role_ids'])}",
+                view=AgentStop(self, ctx.guild.id),
+            )
+            return
+        await ctx.send(await self._change_agent_security(ctx.guild, ctx.author, mode, target))
 
     @commands.command(name="p1tools")
     @commands.guild_only()
