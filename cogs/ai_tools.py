@@ -26,7 +26,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import agent_audit, agent_brain, agent_builder, agent_commands, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -568,6 +568,8 @@ class AITools(commands.Cog):
         self._runtime_policy_cache = self._policy_store.entries
         self._runtime_policy_locks = self._policy_store.locks
         self._background_tasks = TaskSupervisor(LOGGER)
+        self.media = agent_media.Media(self, prime_ai_service, prime_ai_runtime,
+                                       prime_ai_control, _provider_failure_message)
         self.server_audit = agent_audit.Audit(self, database, prime_ai_service, prime_ai_runtime)
         self.scheduler = agent_schedule.Scheduler(self, database, prime_ai_service, prime_ai_runtime)
         self.custom = agent_commands.Commands(
@@ -1795,6 +1797,7 @@ class AITools(commands.Cog):
         conversation: list[dict] | None = None,
         forced_tool: str | None = None,
         agent_plan: tuple[str, ...] = (),
+        layout_items: list | None = None,
         normalized_request: str | None = None,
     ) -> str:
         """Plan, authorize, and execute a natural-language action server-side."""
@@ -1834,10 +1837,14 @@ class AITools(commands.Cog):
             if building:
                 if actor.id != guild.owner_id and not actor.guild_permissions.administrator:
                     return "بناء الهيكل متاح لمالك السيرفر والأدمن فقط."
-                plan = await agent_builder.propose(
-                    prime_ai_service.generate_response, self._current_http_session(),
-                    guild, actor, channel, action_prompt
-                )
+                if layout_items is not None:
+                    # Image proposals are creation-only. No second model may reinterpret them.
+                    plan = {"steps": agent_builder.compile_layout(layout_items)}
+                else:
+                    plan = await agent_builder.propose(
+                        prime_ai_service.generate_response, self._current_http_session(),
+                        guild, actor, channel, action_prompt
+                    )
             else:
                 plan = await prime_ai_runtime.plan_action(
                     self._current_http_session(),
@@ -3268,7 +3275,8 @@ class AITools(commands.Cog):
                 await self.custom.conflict(message.guild, dot_name)
             except agent_commands.Notice:
                 return
-        if pending_action and attached_media:
+        media_source = agent_media.source_for(message, referenced, config) if agent_mode else None
+        if pending_action and (attached_media or media_source is not None):
             await message.reply(
                 "أكمل أو ألغِ طلب الإجراء المعلّق أولاً، ثم أرسل المرفق للتحليل منفصلاً. لم يتم تنفيذ أي إجراء.",
                 mention_author=False,
@@ -3286,6 +3294,10 @@ class AITools(commands.Cog):
         if agent_mode:
             if len(prompt) > prime_ai_service.MAX_CHAT_PROMPT:
                 await message.reply("اختصر طلبك عشان ما ينقص منه شيء.", mention_author=False)
+                return
+            if media_source is not None:
+                if not await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
+                    await self.media.handle(message, media_source, prompt, mode)
                 return
             if not prompt and not attached_media:
                 prompt = "هلا"
