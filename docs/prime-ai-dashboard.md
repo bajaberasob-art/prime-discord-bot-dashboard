@@ -31,8 +31,10 @@ to opt in. Configuring a provider does not test its connectivity.
   requires the requester to approve each batch in the Discord channel.
 - The editor permits literal {user}, {id}, {server} substitutions. The optional
   cooldown is per user and command revision and resets on process restart.
-  Allowed roles are checked on invocation and on button use. No scripting
-  language or dynamic code evaluation is involved.
+  A command may offer up to four private replies as buttons or a select,
+  alongside the existing membership button. Dynamic component IDs bind the
+  guild-local revision. The server rechecks current member roles and command
+  policy on use. Replies are literal data and cannot launch actions.
 - The diagnostics adapter re-identifies an existing finding server-side and
   reuses P1's authorized repair path. Issue descriptions and proposed targets
   from the browser cannot define a repair.
@@ -92,4 +94,6 @@ captures. The test starts a loopback server with simulated Discord and a
 temporary database. It exercises all 16 pages and their subpages, compares
 the mobile navigation and save dock bounds, saves channel settings and
 previews a build at 1450, 390 and 320 CSS pixels. This does not validate any
-live bot or provider behavior.
+live bot or provider behavior. It also exercises both interactive reply
+previews. The [P1 verification notes](p1-agent-v2-validation.md) include
+the upgrade rehearsal, local command inventory and activity-log measurements.
