@@ -340,6 +340,7 @@ async def prepare_inputs(
     stickers=(),
     message_content: str = "",
     session=None,
+    media_policy: dict | None = None,
 ) -> PreparedInput:
     """Prepare bounded Gemini parts from user attachments, stickers and custom emoji."""
     result = PreparedInput()
@@ -348,12 +349,19 @@ async def prepare_inputs(
 
     attachment_items = list(attachments or ())
     sticker_items = list(stickers or ())
+    policy = media_policy or {}
+    if sticker_items and not policy.get("images", True):
+        result.warnings.append("تحليل الصور معطّل.")
+        return result
     for attachment in attachment_items[:MAX_ATTACHMENTS]:
         name = _safe_filename(getattr(attachment, "filename", "attachment"))
         mime = _mime_for(name, getattr(attachment, "content_type", None))
         if mime is None:
             result.warnings.append(f"نوع الملف {name} غير مدعوم.")
             continue
+        group = "images" if mime.startswith("image/") else "audio" if mime.startswith("audio/") else "files"
+        if not policy.get(group, True):
+            return PreparedInput(warnings=["نوع المرفق معطّل في إعدادات P1. لم يُرسل إلى المزوّد."])
         try:
             data = await _read_attachment(attachment)
         except (ValueError, OSError, aiohttp.ClientError):

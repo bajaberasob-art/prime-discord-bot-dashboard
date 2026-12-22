@@ -296,6 +296,12 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "clarification_behavior": "ask",
         "unknown_command_behavior": "respond",
     },
+    "agent": {
+        "groq": True, "openrouter": True, "gemini": True,
+        "images": True, "files": True, "audio": True,
+        "games": True, "tickets": True, "applications": True, "store": True,
+        "events": True,
+    },
     "talk_channel": {
         "agent_routing": False,
         "enabled": False,
@@ -727,6 +733,8 @@ def normalize_control_settings(
     validate_local_aliases(natural.get("local_aliases", ""))
     from prime_p1_registry import validate_read_aliases
     validate_read_aliases(natural.get("local_read_aliases", ""))
+    if not isinstance(value["agent"], dict) or any(type(v) is not bool for v in value["agent"].values()):
+        raise ValueError("invalid_agent_policy")
     talk_channel = value["talk_channel"]
     if (
         not isinstance(talk_channel, dict)
@@ -1212,6 +1220,9 @@ async def save_control_settings(
             )
             if current["revision"] != expected_revision:
                 raise ControlSettingsConflict(current)
+            # Clients predating P1 must not reactivate disabled integrations or providers.
+            if "agent" not in config:
+                normalized["agent"] = current["config"]["agent"]
             if not security_change:
                 # Older dashboard clients must never silently clear server guards.
                 for key in ("p1_paused", "protected_role_ids", "protected_channel_ids"):
@@ -1996,8 +2007,10 @@ async def get_operation(operation_id: str) -> dict | None:
             (str(operation_id),),
         ) as cur:
             row = await cur.fetchone()
-    if row is None:
-        return None
+    return _operation_record(row) if row is not None else None
+
+
+def _operation_record(row):
     item = dict(row)
     for key, source in (("tools", "tools_json"), ("target", "target_json"), ("permissions", "permissions_json"), ("steps", "steps_json")):
         try:
@@ -2163,16 +2176,10 @@ async def update_operation_steps(operation_id: str, steps: list[dict]) -> None:
 async def list_operations(guild_id: int, limit: int = 50) -> list[dict]:
     async with database.connect(aiosqlite.Row) as db:
         async with db.execute(
-            "SELECT operation_id FROM prime_ai_operations WHERE guild_id=? ORDER BY created_at DESC LIMIT ?",
+            "SELECT * FROM prime_ai_operations WHERE guild_id=? ORDER BY created_at DESC LIMIT ?",
             (int(guild_id), max(1, min(int(limit), 100))),
         ) as cur:
-            ids = [row["operation_id"] for row in await cur.fetchall()]
-    items = []
-    for operation_id in ids:
-        item = await get_operation(operation_id)
-        if item:
-            items.append(item)
-    return items
+            return [_operation_record(row) for row in await cur.fetchall()]
 
 
 async def _ensure_usage_schema(db) -> None:

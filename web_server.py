@@ -23,6 +23,7 @@ import prime_ai_service
 import prime_ai_control
 import prime_ai_knowledge
 import prime_ai_runtime
+from prime_ai import agent_dashboard as p1_dashboard
 import guild_backup
 from database import (
     AUTO_RESPONSE_MAX_LENGTH,
@@ -1025,11 +1026,11 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v89";
+    return """const CACHE = "prime-dashboard-shell-v90";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
-  "./static/ai-control.css?v=prime-ai-usage-1",
+  "./static/ai-control.css?v=p1-agent-v2-14",
   "./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2",
   "./static/subscriptions.css?v=subs-1",
   "./static/announcement-space.css?v=announcements-3",
@@ -1046,13 +1047,13 @@ const STATIC = [
   "./static/admin-center.js?v=prime-control-center-8",
   "./static/member-reputation.js?v=prime-reputation-3",
   "./static/leveling-card-assets.css?v=phase7",
-  "./static/ai-control.js?v=prime-ai-free-provider-1",
-  "./static/ai-magic-island.js?v=prime-ai-usage-1",
+  "./static/ai-control.js?v=p1-agent-v2-14",
+  "./static/ai-magic-island.js?v=p1-agent-v2-14",
   "./static/arcade-workspace.css?v=eclipse-1",
   "./static/control-v3.css?v=control-v3-10",
   "./static/community-os.js?v=1",
   "./static/community-os.css?v=1",
-  "./static/app.js?v=control-v3-12",
+  "./static/app.js?v=control-v3-13",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -5780,6 +5781,8 @@ def _validate_prime_ai_references(guild, config: dict) -> dict:
         if any(str(value) not in role_ids for value in access.get(key, [])):
             raise ValueError(f"invalid_{key}")
     for action_id, policy in config.get("actions", {}).items():
+        if policy.get("minimum_role_id") and policy["minimum_role_id"] not in role_ids:
+            raise ValueError("invalid_minimum_role")
         for key, allowed_ids in policy.items():
             if key == "allowed_channels" and any(
                 str(value) not in channel_ids for value in allowed_ids
@@ -5872,17 +5875,14 @@ async def api_get_prime_ai_control(req):
     session, guild = await authorize(req)
     try:
         snapshot = await prime_ai_control.get_control_settings(guild.id)
-        skills = await prime_ai_control.get_public_skills(guild.id)
+        registered = await prime_ai_control.get_skills(guild.id)
+        skills = [prime_ai_control.public_skill(skill) for skill in registered]
         is_bot_owner = await _is_prime_ai_bot_owner(int(session["id"]), guild)
         memories = await prime_ai_service.list_memories(
-            guild.id,
-            include_disabled=True,
-            limit=500,
+            guild.id, include_disabled=True, limit=500,
         )
         if is_bot_owner:
-            memories = await prime_ai_service.list_memories(
-                guild.id, include_disabled=True, limit=500
-            ) + await prime_ai_service.list_memories(
+            memories += await prime_ai_service.list_memories(
                 0, scope="GLOBAL", include_disabled=True, limit=500
             )
         operations = await prime_ai_control.list_operations(guild.id)
@@ -5905,6 +5905,7 @@ async def api_get_prime_ai_control(req):
         ]
         return web.json_response({
             "control": snapshot,
+            "agent": p1_dashboard.metadata(bot_ref, snapshot["config"], registered),
             "skills": skills,
             "action_registry": [
                 {
@@ -5963,12 +5964,31 @@ async def api_save_prime_ai_control(req):
     try:
         normalized = prime_ai_control.normalize_control_settings(body["config"])
         _validate_prime_ai_references(guild, normalized)
+        security_change = body.get("security_change") is True
+        if security_change:
+            await p1_dashboard.administrator(guild, int(session["id"]))
+            safety = normalized["safety"]
+            if not {"p1_paused", "protected_channel_ids", "protected_role_ids"} <= body["config"].get("safety", {}).keys():
+                raise ValueError("incomplete_security_change")
+            if (any(not guild.get_channel(int(cid)) for cid in safety["protected_channel_ids"])
+                    or any(int(rid) == guild.id or not guild.get_role(int(rid)) for rid in safety["protected_role_ids"])):
+                raise ValueError("invalid_protection_target")
+        talk = normalized["talk_channel"]
+        if talk["agent_routing"] and talk["enabled"]:
+            channel = guild.get_channel(int(talk["channel_id"]))
+            actor = await p1_dashboard.administrator(guild, int(session["id"]))
+            if not isinstance(channel, discord.TextChannel) or not prime_ai_runtime.access_allowed(
+                    normalized, actor, channel)[0]:
+                raise ValueError("invalid_staff_channel")
         saved = await prime_ai_control.save_control_settings(
-            guild.id,
-            int(session["id"]),
-            normalized,
-            revision,
+            guild.id, int(session["id"]), body["config"], revision,
+            security_change=security_change,
         )
+        cog = getattr(bot_ref, "get_cog", lambda _: None)("AITools")
+        if cog:
+            cog._runtime_policy_cache.pop(guild.id, None)
+    except (prime_ai_runtime.AccessDenied, discord.Forbidden, discord.NotFound):
+        return json_error(403, "forbidden")
     except prime_ai_control.ControlSettingsConflict as conflict:
         return json_error(409, "conflict", control=conflict.current)
     except ValueError as error:
@@ -5978,6 +5998,34 @@ async def api_save_prime_ai_control(req):
         return json_error(503, "ai_storage_unavailable")
     return web.json_response({"ok": True, "control": saved})
 
+
+
+@routes.post('/api/guild/{guild_id}/ai/agent/{operation}')
+async def api_p1_agent(req):
+    session, guild = await authorize(req, write=True)
+    uid, op = int(session["id"]), req.match_info["operation"]
+    body = await read_json_body(req, max_bytes=16384)
+    if op not in {"inventory", "commands", "jobs", "diagnostics", "forget", "report", "build", "preview"}:
+        return json_error(404, "not_found")
+    if op in {"preview", "diagnostics", "build", "report"} and prime_ai_service.allow_request(
+            guild.id, uid, action="dashboard_" + op, limit=5, window_seconds=60):
+        return json_error(429, "rate_limited")
+    try:
+        result = await p1_dashboard.run(bot_ref, guild, uid, op, body)
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
+    except (p1_dashboard.Notice, p1_dashboard.commands.Notice, p1_dashboard.schedule.Notice,
+            p1_dashboard.audit.Changed, p1_dashboard.services.Notice) as error:
+        return json_error(400, "validation", message=str(error))
+    except (prime_ai_runtime.AccessDenied, PermissionError, discord.Forbidden, discord.NotFound,
+            prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
+        return json_error(403, "forbidden", message="تحقق من الصلاحيات وقناة الإدارة وتفعيل P1.")
+    except (prime_ai_service.AIProviderUnavailable, asyncio.TimeoutError):
+        return json_error(503, "provider_unavailable", message="تعذّر الاتصال بالمزوّد أو انتهت المهلة.")
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return json_error(400, "validation", message="راجع الحقول والأسماء والروابط بين عناصر المخطط.")
+    except Exception:
+        logger.exception("P1 dashboard %s failed for guild %s", op, guild.id)
+        return json_error(503, "agent_unavailable", message="تعذّر التحقق من النتيجة. حدّث البيانات قبل المحاولة مجددًا.")
 
 
 @routes.get('/api/guild/{guild_id}/ai/knowledge')

@@ -149,6 +149,8 @@ class Media:
 
     async def voice_plan(self, it, text):
         turn, cfg = await self.fresh(it.guild, it.channel, it.user.id, write=True)
+        if not cfg.get("agent", {}).get("audio", True):
+            raise AccessDenied("audio_disabled")
         if await self.control.get_pending_action_context(it.guild_id, it.channel_id, it.user.id):
             return "أكمل أو ألغِ الطلب المعلّق أولًا."
         catalog = await self.cog._agent_catalog(it.guild_id, cfg)
@@ -176,6 +178,9 @@ class Media:
         try:
             async with self.slots:
                 turn, cfg = await self.fresh(message.guild, message.channel, message.author.id)
+                policy = cfg.get("agent", {})
+                if not any(policy.get(k, True) for k in ("images", "audio", "files")):
+                    return await reply("تحليل المرفقات متوقف في إعدادات P1.")
                 if source is not message:
                     if (source_for(message, source, cfg) is not source
                             or not message.channel.permissions_for(turn.author).read_message_history):
@@ -183,7 +188,7 @@ class Media:
                 session = self.cog._current_http_session()
                 async with asyncio.timeout(30):
                     prepared = await media.prepare_inputs(attachments=getattr(source, "attachments", ()),
-                        stickers=getattr(source, "stickers", ()), session=session)
+                        stickers=getattr(source, "stickers", ()), session=session, media_policy=policy)
                 warnings = " ".join(discord.utils.escape_markdown(w) for w in prepared.warnings[:3])
                 if not prepared.parts or not prepared.media_count:
                     return await reply(warnings or "تعذّرت قراءة المرفق. أرسله بصيغة مدعومة.")

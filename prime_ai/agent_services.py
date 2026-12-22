@@ -140,6 +140,10 @@ class Services:
         from command_policy_service import ensure_command_policy
         write = kind not in REPORTS
         turn, config = await self.cog.media.fresh(guild, channel, uid, write=write)
+        service = {"sales": "store", "products": "store", "game": "games",
+                   "award": "events", "event": "events"}.get(kind, kind)
+        if not config.get("agent", {}).get(service, True):
+            raise Notice("هذا الربط متوقف في إعدادات P1.")
         actor = turn.author
         perms = channel.permissions_for(actor)
         if not perms.view_channel or not perms.send_messages:

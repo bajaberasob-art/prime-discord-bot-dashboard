@@ -34,7 +34,9 @@ def guard_targets(guild, actor, bot_member, tool, targets, channel, safety):
                     raise AccessDenied("role_permission_escalation")
     member = targets.get("member")
     if member is not None:
-        if member.id in (guild.owner_id, actor.id, bot_member.id):
+        if member.id == guild.owner_id:
+            raise AccessDenied("server_owner_protected")
+        if member.id in (actor.id, bot_member.id):
             raise AccessDenied("protected_member")
         if getattr(getattr(member, "guild_permissions", None), "administrator", False):
             raise AccessDenied("protected_member")

@@ -796,6 +796,9 @@
       const card = el("section", "prime-ai-card prime-ai-control-panel");
       const controlSections = [];
       const controlTitles = {
+        channels: ["التوجيه والاستدعاء", "يستجيب P1 للإدارة في قناتها دون نداء، وفي القنوات العامة المسموحة عند استدعائه فقط."],
+        writes: ["سياسة كل أداة", "لا تتجاوز الأدوات صلاحيات Discord أو ترتيب الرتب."],
+        security: ["حماية التنفيذ", "تعتمد تغييرات الوكيل على تأكيد صاحب الطلب داخل القناة. يعاد فحص الصلاحيات قبل التنفيذ."],
         talk: ["قناة Talk وسلوكها", "حدد أين يتحدث PRIME ومن يستطيع مخاطبته وكيف تُضبط حدود الرسائل."],
         context: ["السياق والمراجع", "ما يراه PRIME من الرسائل المقتبسة والسياق المؤقت قبل أن يرد."],
         personality: ["شخصية PRIME", "اضبط النبرة والطول ومستوى الرسمية؛ التغييرات تُحفظ ضمن مراجعة واحدة."],
@@ -882,7 +885,7 @@
         ["administrator", "مسؤول"], ["owner", "مالك البوت"],
       ].map(([value, label]) => ({ value, label }));
       const actionSection = controlDisclosure(
-        "صلاحيات الإجراءات عبر Talk",
+        "سياسات الإجراءات",
         "حدد إجراءات Discord المتاحة عبر المحادثة والقنوات والرتب المسموحة لكل إجراء. يعاد فحص الصلاحيات الحقيقية عند التنفيذ، وتبقى الحمايات الإلزامية فعالة.",
         false,
       );
@@ -922,13 +925,23 @@
         const input = safetyGrid.querySelector(`[data-control-path="${path}"]`);
         if (input) input.disabled = true;
       });
-      actionSection.content.append(safetyGrid);
+      const security = controlDisclosure("حدود التنفيذ", "الإيقاف الطارئ يلغي طلبات P1 المعلقة. قد تكتمل إجراءات وصلت إلى Discord بالفعل.", true);
+      safetyGrid.prepend(controlToggle("safety.p1_paused", "الإيقاف الطارئ", safety.p1_paused, "يوقف إجراءات P1 عند الحفظ."));
+      safetyGrid.append(
+        controlSelect("safety.protected_channel_ids", "قنوات وأقسام محمية", safety.protected_channel_ids,
+          state.controlChannels.map(c => ({value:c.id,label:c.name})), true, "تشمل الحماية القنوات التابعة للقسم."),
+        controlSelect("safety.protected_role_ids", "رتب محمية", safety.protected_role_ids,
+          roles.filter(r => r.value !== String(config.guildId)), true, "تحمي الرتبة والأعضاء الحاملين لها من الإجراءات المستهدفة."));
+      if (destination === "talk") actionSection.content.append(safetyGrid);
+      else security.content.append(safetyGrid);
+      addControlSection("security", security);
       const actionCards = el("div", "prime-ai-audit-list");
-      (state.actionRegistry || []).forEach((entry) => {
+      // Hundreds of channels may exist. Build the large policy editors only here.
+      if (["writes","talk"].includes(destination)) state.actionRegistry.forEach((entry) => {
         const id = String(entry.id || "");
         const policy = (cfg.actions || {})[id] || {};
         if (!id) return;
-        const item = el("article", "prime-ai-skill-card");
+        const item = el("details", "prime-ai-skill-card p1-policy");
         const categoryLabel = {
           MESSAGE: "رسائل",
           CHANNEL: "قنوات",
@@ -950,7 +963,7 @@
           (permission) => permission.value === (cfg.access && cfg.access.minimum_permission),
         );
         const primePermissionLabel = primePermission ? primePermission.label : "الجميع";
-        item.append(el("strong", "prime-ai-skill-title", entry.name || id));
+        item.append(el("summary", "prime-ai-skill-title", entry.name || id));
         item.append(el("p", "prime-ai-help", entry.description || ""));
         item.append(el(
           "small",
@@ -960,7 +973,7 @@
         item.append(el(
           "small",
           "prime-ai-help",
-          `قيد الوصول في PRIME: ${primePermissionLabel} · تأكيد إضافي: ${entry.confirmation_required ? "إلزامي بسبب الخطورة" : "غير مطلوب للإجراء المفرد"} · تدقيق التنفيذ: ${entry.audit_required ? "إلزامي" : "غير مطلوب"}`,
+          `قيد الوصول في PRIME · ${primePermissionLabel} · يتطلب تنفيذ الوكيل تأكيد صاحب الطلب وتسجيل العملية.`,
         ));
         const grid = el("div", "prime-ai-control-grid");
         const minimumRoleChoices = [
@@ -1042,8 +1055,9 @@
       actionSection.content.append(el(
         "p",
         "prime-ai-help",
-        "PRIME لا يمنح أي صلاحية بنفسه. تُفحص صلاحيات Discord الحقيقية، وتُفحص رتبة المستخدم والـbot وتسلسل الرتب والقيود لكل طلب. الطلب الملتبس فقط يتوقف ويطلب توضيحاً؛ الإجراءات الخطرة تبقى خلف تأكيد واحد فقط.",
+        "تُفحص صلاحيات المنفّذ والبوت وتسلسل الرتب والأهداف وقت التنفيذ.",
       ));
+      addControlSection("writes", actionSection);
       addControlSection("talk", actionSection);
 
       const moderation = cfg.moderation || {};
@@ -1126,7 +1140,7 @@
 
       const natural = cfg.natural_commands || {};
       const naturalSection = controlDisclosure(
-        "التفعيل وقناة Talk",
+        "قناة الإدارة والنداء",
         "تحكم بمتى يرد PRIME وأين يرد تلقائياً. تُحفظ محادثات PRIME المختارة لاستعادة السياق مع فصلها حسب الخادم والقناة والعضو والموضوع؛ مدة الحفظ قابلة للضبط أدناه.",
         true,
       );
@@ -1142,17 +1156,12 @@
           "الاستجابة عند النداء P1 / p1 / PRIME / برايم",
           !cfg.activation || cfg.activation.wake_word !== false,
         ),
-        controlToggle(
-          "talk_channel.enabled",
-          "الرد تلقائياً في قناة Talk المحددة فقط",
-          talkChannel.enabled,
-        ),
-        controlSelect(
-          "talk_channel.channel_id",
-          "قناة Talk",
-          talkChannel.channel_id || "",
-          channels,
-        ),
+        controlToggle("talk_channel.enabled", "تفعيل القناة المحددة", talkChannel.enabled,
+          "فعّل هذا الخيار مع توجيه الوكيل وحدّد قناة لتشغيل P1 V2."),
+        controlToggle("talk_channel.agent_routing", "توجيه الوكيل P1 V2", talkChannel.agent_routing,
+          "عند إيقاف التوجيه مع تفعيل القناة يُستخدم وضع Talk القديم."),
+        controlSelect("talk_channel.channel_id", "قناة الإدارة", talkChannel.channel_id || "",
+          [{value:"", label:"اختر قناة نصية"}, ...channels]),
         controlSelect("natural_commands.clarification_behavior", "التعامل مع الأسماء المتشابهة", natural.clarification_behavior, [
           { value: "ask", label: "اطلب التحديد" },
           { value: "show_matches", label: "اعرض النتائج واطلب الاختيار" },
@@ -1261,13 +1270,14 @@
       naturalSection.content.append(el(
         "p",
         "prime-ai-help",
-        "قناة Talk تقيّد رسائل المحادثة الطبيعية بها فقط؛ لا تفعّل الرد على الرسائل غير الموجّهة إلى PRIME، وتبقى أوامر Slash خاضعة لقائمة قنوات PRIME AI.",
+        "الردود تبقى في قناة الطلب. لا تمنح قناة الإدارة صلاحيات للأعضاء.",
       ));
+      addControlSection("channels", naturalSection);
       addControlSection("talk", naturalSection);
 
       const accessSection = controlDisclosure(
         "الصلاحيات والوصول",
-        "حدد من يستطيع استخدام Talk: الصلاحية المطلوبة، القنوات والرتب المسموحة أو المحظورة.",
+        "حدد من يستطيع استخدام P1 عبر الصلاحية المطلوبة، القنوات والرتب المسموحة أو المحظورة.",
         true,
       );
       accessSection.content.append(controlSelect("access.minimum_permission", "أقل صلاحية مطلوبة", cfg.access && cfg.access.minimum_permission, permissions));
@@ -1351,34 +1361,13 @@
         "يستخدم PRIME Groq مع Qwen كمزوّد أساسي، ثم OpenRouter Free، ثم Gemini كاحتياطي ثالث اختياري. لا تحفظ اللوحة مفاتيح المزوّد.",
         false,
       );
-      providerSection.content.append(el(
-        "p",
-        "prime-ai-help",
-        `المزوّد الأساسي: Groq / Qwen؛ الاحتياطي الأول: OpenRouter Free؛ Gemini احتياطي ثالث بعد تفعيله؛ الحالة: ${
-          state.providerStatus === "configured"
-            ? "مهيّأ"
-            : state.providerStatus === "invalid_model"
-              ? "معرّف النموذج غير مجاني أو غير صالح"
-              : "غير مهيّأ"
-        }. أضف GROQ_API_KEY للمسار الأساسي وOPENROUTER_API_KEY للاحتياطي في متغيرات Discloud. Gemini لا يعمل تلقائياً لتجنب أي تكلفة غير مقصودة.`,
-      ));
-      providerSection.content.append(el(
-        "p",
-        "prime-ai-help",
-        "يستخدم PRIME النموذج المجاني المثبّت qwen/qwen3.8-27b عبر Groq. OpenRouter Free يدعم النص فقط؛ الصور يمكن أن تمر عبر Groq، والملفات الصوتية/المتعددة الوسائط تحتاج تفعيل Gemini يدوياً عبر PRIME_AI_ALLOW_GEMINI_FALLBACK=1 وقد تخضع لرسوم.",
-      ));
       const providerGrid = el("div", "prime-ai-control-grid");
-      providerGrid.append(
-        el("p", "prime-ai-help", `النموذج الأساسي المثبّت: ${provider.model || "qwen/qwen3.8-27b"}؛ لا يمكن تغييره من اللوحة حتى لا يتم اختيار نموذج غير معتمد أو مدفوع.`),
-        controlInput("provider.max_tokens", "حد الرموز", provider.max_tokens, { type: "number", min: 64, max: 1600, step: 1 }),
-        controlInput("provider.timeout_seconds", "المهلة القصوى للطلب (ثانية)", provider.timeout_seconds, { type: "number", min: 3, max: 45, step: 1 }),
-      );
-      const fallbackStatus = state.providerFallbacks || {};
-      providerSection.content.append(el(
-        "p",
-        "prime-ai-help",
-        `حالة المسارات: Groq ${fallbackStatus.groq_primary ? "مهيّأ" : "غير مهيّأ"}؛ OpenRouter Free ${fallbackStatus.openrouter_free ? "مهيّأ" : "غير مهيّأ"}؛ Gemini ${fallbackStatus.gemini_enabled ? "مفعّل" : "معطّل لحماية الميزانية"}.`,
-      ));
+      for (const [key,label,min,max,step,help] of [
+        ["max_tokens","حد الرموز",64,1600,1,"أقصى حجم للإجابة التي يطلبها المحرك."],
+        ["timeout_seconds","المهلة بالثواني",3,45,1,"الوقت الإجمالي لمحاولات الاتصال."],
+        ["temperature","التنوّع",0,1.5,0.1,"قيمة أقل تجعل الصياغة أكثر ثباتًا."],
+        ["retry_count","إعادة المحاولة",0,2,1,"عدد المحاولات الإضافية عند خطأ مؤقت."],
+      ]) providerGrid.append(controlInput("provider."+key,label,provider[key],{type:"number", min,max,step,help}));
       providerSection.content.append(providerGrid);
       addControlSection("providers", providerSection);
 
@@ -1475,6 +1464,7 @@
         { type: "number", min: 0, max: 3650, step: 1 },
       );
       talkLimitsSection.content.append(talkRateGrid, conversationRetention);
+      addControlSection("limits", talkLimitsSection);
       addControlSection("talk", talkLimitsSection);
 
       const personaSection = controlDisclosure(
@@ -1576,7 +1566,7 @@
 
     function renderSkillCards() {
       const card = el("section", "prime-ai-card");
-      card.append(sectionHeader("AI → Skills", "إدارة المهارات المسجلة للقراءة فقط حسب الفئة والصلاحيات وحدود الاستخدام.", "prime-ai-skills-title"));
+      card.append(sectionHeader("مهارات القراءة", "إدارة المهارات المسجلة للقراءة فقط حسب الفئة والصلاحيات وحدود الاستخدام.", "prime-ai-skills-title"));
       if (state.controlLoading && !state.controlLoaded) {
         card.append(loadingCard("جارٍ تحميل المهارات"));
         return card;
@@ -1674,7 +1664,11 @@
       if (state.analyticsError) {
         stats.append(loadError(state.analyticsError, "reload-analytics"));
       }
-      const totals = (state.analytics && state.analytics.totals) || {};
+      if (!state.analytics || state.analyticsError) {
+        if (!state.analyticsError) stats.append(loadingCard("تحميل البيانات"));
+        return stats;
+      }
+      const totals = state.analytics.totals;
       const statGrid = el("div", "prime-ai-stat-grid");
       [
         ["الطلبات", totals.requests || 0],
@@ -1834,177 +1828,516 @@
       return wrapper;
     }
 
-    function renderOverviewCard() {
-      const card = el("section", "prime-ai-card");
-      const heading = sectionHeader(
-        "لوحة حالة PRIME AI",
-        "من هنا تبدأ إعداد المساعد وتتابع أهم حالاته من مكان واحد.",
-        "prime-ai-overview-title",
-      );
-      const primaryActions = el("div", "prime-ai-actions prime-ai-overview-actions");
-      [
-        ["إعداد Talk", "talk"],
-        ["اختبار آمن", "sandbox"],
-      ].forEach(([label, destination], index) => {
-        const action = button(
-          label,
-          "navigate-destination",
-          `prime-ai-button ${index === 0 ? "prime-ai-button-primary" : "prime-ai-button-secondary"}`,
-        );
-        action.dataset.destination = destination;
-        primaryActions.append(action);
-      });
-      heading.append(primaryActions);
-      card.append(heading);
-      const overviewLayout = el("div", "prime-ai-overview-layout");
-      const setupCol = el("div", "prime-ai-overview-setup");
-      const boardCol = el("div", "prime-ai-overview-side");
-      overviewLayout.append(setupCol, boardCol);
-      card.append(overviewLayout);
-      const cfg = state.controlSnapshot && state.controlSnapshot.config
-        ? state.controlSnapshot.config
-        : {};
-      const memory = cfg.memory || {};
-      const safety = cfg.safety || {};
-      const actions = Object.values(cfg.actions || {});
-      const talkChannel = cfg.talk_channel || {};
-      const analytics = state.analytics;
-      const analyticsText = state.analyticsError
-        ? "تعذر تحميل المؤشرات"
-        : state.analyticsLoading
-          ? "جارٍ التحميل"
-          : `${analytics && analytics.totals ? analytics.totals.requests || 0 : 0} طلب خلال 30 يوماً`;
-      const values = [
-        ["حالة المساعد", state.settingsLoading ? "جارٍ التحميل" : state.settings ? state.enabled ? "مفعّل" : "متوقف" : "غير معروف"],
-        ["مزوّد الذكاء", state.controlLoaded ? state.providerStatus === "configured" ? "متصل بالإعداد" : "غير مهيّأ" : "جارٍ التحقق"],
-        ["Talk", state.controlLoaded
-          ? talkChannel.enabled && talkChannel.channel_id ? "مفعّل" : "غير مفعّل"
-          : "جارٍ التحقق"],
-        ["المهارات", state.controlLoaded
-          ? `${state.skills.filter((item) => item.available && item.enabled).length} مفعّلة`
-          : "جارٍ التحميل"],
-        ["إجراءات Discord", state.controlLoaded
-          ? `${actions.filter((item) => item.enabled).length} مسموح بها`
-          : "جارٍ التحميل"],
-        ["حماية التنفيذ", state.controlLoaded
-          ? safety.dry_run ? "معاينة آمنة" : "تنفيذ بعد فحوص السياسة"
-          : "جارٍ التحميل"],
-        ["الذاكرة", state.controlLoaded ? memory.enabled ? "مفعّلة" : "متوقفة" : "جارٍ التحميل"],
-        ["نشاط آخر 30 يوماً", analyticsText],
-      ];
-      const grid = el("div", "prime-ai-board");
-      values.forEach(([label, value]) => {
-        const item = el("div", "prime-ai-stat");
-        item.append(el("span", "", label), el("strong", "", value));
-        grid.append(item);
-      });
-      boardCol.append(grid);
-
-      const readiness = el("section", "prime-ai-readiness");
-      readiness.append(el("h3", "", "الإعداد الأساسي"));
-      readiness.append(el("p", "prime-ai-help", "تحقق من هذه النقاط قبل تفعيل PRIME AI في خادمك."));
-      const meterWrap = el("div", "prime-ai-meter");
-      const meterBar = el("span", "prime-ai-meter-bar");
-      meterWrap.append(meterBar);
-      readiness.append(meterWrap);
-      const readinessItems = [
-        {
-          label: "المساعد",
-          detail: state.settingsLoading ? "جارٍ التحقق" : state.enabled ? "مفعّل" : "متوقف",
-          ready: Boolean(state.settings && state.enabled),
-          destination: "general",
-          action: "مراجعة الإعداد",
-        },
-        {
-          label: "مزود الخدمة",
-          detail: !state.controlLoaded ? "جارٍ التحقق" : state.providerStatus === "configured" ? "مهيّأ" : "يحتاج إعداداً",
-          ready: state.controlLoaded && state.providerStatus === "configured",
-          destination: "providers",
-          action: "عرض المزوّد",
-        },
-        {
-          label: "قناة Talk",
-          detail: !state.controlLoaded
-            ? "جارٍ التحقق"
-            : talkChannel.enabled && talkChannel.channel_id ? "مهيّأة" : "اختيارية — غير مفعّلة",
-          ready: state.controlLoaded && Boolean(talkChannel.enabled && talkChannel.channel_id),
-          destination: "talk",
-          action: "إعداد Talk",
-        },
-        {
-          label: "المهارات",
-          detail: !state.controlLoaded
-            ? "جارٍ التحقق"
-            : state.skills.some((item) => item.available && item.enabled) ? "متاحة" : "لا توجد مهارات مفعّلة",
-          ready: state.controlLoaded && state.skills.some((item) => item.available && item.enabled),
-          destination: "skills",
-          action: "إدارة المهارات",
-        },
-      ];
-      const readinessList = el("div", "prime-ai-readiness-list");
-      readinessItems.forEach((item) => {
-        const row = el("article", `prime-ai-readiness-item${item.ready ? " is-ready" : ""}`);
-        const status = el("span", "prime-ai-readiness-status", item.detail);
-        status.setAttribute("role", "status");
-        const text = el("div", "prime-ai-readiness-copy");
-        text.append(el("strong", "", item.label), status);
-        const link = button(item.action, "navigate-destination", "prime-ai-button prime-ai-button-secondary");
-        link.dataset.destination = item.destination;
-        row.append(text, link);
-        readinessList.append(row);
-      });
-      readiness.append(readinessList);
-      const readyCount = readinessItems.filter((item) => item.ready).length;
-      meterWrap.setAttribute("role", "progressbar");
-      meterWrap.setAttribute("aria-label", "جاهزية الإعداد");
-      meterWrap.setAttribute("aria-valuemin", "0");
-      meterWrap.setAttribute("aria-valuemax", String(readinessItems.length));
-      meterWrap.setAttribute("aria-valuenow", String(readyCount));
-      meterBar.style.setProperty("--share", `${Math.round((readyCount / readinessItems.length) * 100)}%`);
-      setupCol.append(readiness);
-
-      const quick = el("section", "prime-ai-quick-config");
-      quick.append(el("h3", "", "إدارة PRIME AI"));
-      quick.append(el("p", "prime-ai-help", "انتقل إلى المحادثة أو القدرات أو سياسات الحماية."));
-      const shortcuts = el("div", "prime-ai-quick-links");
-      [
-        ["Talk والسياق", "talk"],
-        ["الشخصية والردود", "personality"],
-        ["الوصول والصلاحيات", "permissions"],
-        ["المهارات", "skills"],
-        ["الإشراف", "moderation"],
-        ["سجل الطلبات", "actions"],
-      ].forEach(([label, destination]) => {
-        const link = button(label, "navigate-destination", "prime-ai-button prime-ai-quick-link");
-        link.dataset.destination = destination;
-        shortcuts.append(link);
-      });
-      quick.append(shortcuts);
-      card.append(quick);
-
-      const recent = el("div", "prime-ai-overview-recent");
-      const recentHeader = el("div", "prime-ai-overview-recent-head");
-      recentHeader.append(el("strong", "", "آخر نشاط مسجل"));
-      const auditLink = button("سجل التدقيق", "navigate-destination", "prime-ai-button prime-ai-button-secondary");
-      auditLink.dataset.destination = "audit";
-      recentHeader.append(auditLink);
-      recent.append(recentHeader);
-      if (state.auditError) {
-        recent.append(el("p", "prime-ai-error-text", "تعذر تحميل سجل النشاط."));
-      } else if (state.auditLoading) {
-        recent.append(el("p", "prime-ai-muted", "جارٍ تحميل سجل النشاط."));
-      } else if (state.events.length) {
-        const event = state.events[0];
-        recent.append(el(
-          "p",
-          "",
-          `${event.action || "نشاط"} · ${event.result || "غير محدد"} · ${readableDate(event.created_at)}`,
-        ));
-      } else {
-        recent.append(el("p", "prime-ai-muted", "لا توجد أحداث مسجلة."));
+    // A single navigation map keeps restored URLs, the compact selector and
+    // the desktop rail in sync. Only the selected pane is attached to the DOM.
+    const sections = [
+      ["التشغيل", [
+        ["overview", "نظرة عامة", "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z", [
+          { id: "overview", label: "الحالة" }, { id: "general", label: "التشغيل والتعليمات" },
+          { id: "analytics", label: "الاستهلاك والميزانية" }]],
+        ["providers", "محرك الذكاء", "M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3", [
+          { id: "providers", label: "المزوّدون" }, { id: "modes", label: "الأنماط" },
+          { id: "limits", label: "الحدود" }, { id: "p1-neural", label: "المحرك المحلي" }]],
+        ["personality", "الشخصية", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M8 14q4 5 8 0M9 9h.1M15 9h.1", [
+          { id: "personality", label: "النبرة واللهجة" }, { id: "responses", label: "الردود" },
+          { id: "personas", label: "الاستثناءات" }, { id: "p1-persona", label: "الهوية المحلية" },
+          { id: "p1-dialect", label: "قاموس محلي" }]],
+        ["channels", "القنوات", "M10 3 6 21M18 3l-4 18M3 9h18M3 15h18"],
+        ["memory", "الذاكرة", "M4 5q0-3 8-3t8 3v14q0 3-8 3t-8-3z M4 5q0 3 8 3t8-3M4 12q0 3 8 3t8-3", [
+          { id: "memory", label: "الذكريات" }, { id: "context", label: "سياق المحادثات" },
+          { id: "knowledge", label: "قاعدة المعرفة" }, { id: "p1-feedback", label: "تصحيحات محلية" }]],
+      ]],
+      ["التحكم", [
+        ["tools", "الأدوات", "M14 6a5 5 0 0 0-6 6l-6 6 4 4 6-6a7 7 0 0 0 9-9l-5 5-4-4 4-4z", [
+          { id: "tools", label: "أدوات الوكيل" }, { id: "writes", label: "سياسات التنفيذ" },
+          { id: "skills", label: "مهارات القراءة" }, { id: "inventory", label: "جرد الأوامر" }]],
+        ["permissions", "الصلاحيات", "M15 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M3 21v-2q0-4 8-4t8 4v2M17 11l2 2 4-5"],
+        ["security", "الحماية", "M12 2 3 6v5q1 8 9 11 8-3 9-11V6zM8 12l3 3 5-6", [
+          { id: "security", label: "ضوابط التنفيذ" }, { id: "moderation", label: "الإشراف" }]],
+      ]],
+      ["أنظمة PRIME", [
+        ["jobs", "الأتمتة", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l4 2", [
+          { id: "jobs", label: "المهام" }, { id: "schedule", label: "مهمة جديدة" }, { id: "p1-actions", label: "الإعدادات المحلية" }]],
+        ["commands", "أوامر مخصصة", "M3 4h18v16H3z M7 9l3 3-3 3m6 0h4", [
+          { id: "commands", label: "الأوامر" }, { id: "editor", label: "محرر الأوامر" }]],
+        ["build", "بناء السيرفر", "M12 2 2 7l10 5 10-5z M2 12l10 5 10-5M2 17l10 5 10-5"],
+        ["integrations", "التكاملات", "M8 12l4-4a5 5 0 1 1 7 7l-3 3M16 12l-4 4a5 5 0 1 1-7-7l3-3"],
+        ["media", "الوسائط", "M3 4h18v16H3z M4 18l6-6 4 4 3-3 4 4M15 9h.1"],
+      ]],
+      ["المتابعة", [
+        ["diagnostics", "الفحص والإصلاح", "M2 12h5l4-9 4 18 3-9h4", [
+          { id: "diagnostics", label: "فحص السيرفر" }, { id: "p1-monitor", label: "صحة المحرك المحلي" }]],
+        ["actions", "سجل النشاط", "M5 3h14v18H5z M9 8h6M9 12h6M9 16h3", [
+          { id: "actions", label: "العمليات والموافقات" }, { id: "audit", label: "التدقيق" }]],
+        ["playground", "مختبر P1", "M9 3h6M10 3v6L3 20q0 1 2 1h14q2 0 2-1L14 9V3M7 14h10", [
+          { id: "playground", label: "تجربة الرد" }, { id: "sandbox", label: "محاكاة الإجراءات" },
+          { id: "testing", label: "الاتصال" }, { id: "p1-lab", label: "اختبارات محلية" }]],
+      ]],
+    ];
+    const destinations = sections.flatMap(([, rows]) => rows);
+    const standalone = { id: "talk", label: "Talk" };
+    function icon(path) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("aria-hidden", "true");
+      const shape = document.createElementNS(svg.namespaceURI, "path");
+      shape.setAttribute("d", path);
+      svg.append(shape);
+      return svg;
+    }
+    function link(id, label, current, path) {
+      const b = button(label, "navigate-destination", path ? "p1-link" : "p1-tab");
+      b.dataset.destination = id;
+      if (current) b.setAttribute("aria-current", "page");
+      if (path) b.prepend(icon(path));
+      return b;
+    }
+    function navigation(current) {
+      const rail = el("nav", "p1-rail");
+      rail.setAttribute("aria-label", "أقسام P1");
+      const picker = el("select", "prime-ai-control-input p1-picker");
+      picker.setAttribute("aria-label", "انتقل إلى قسم");
+      picker.onchange = () => navigate(picker.value);
+      rail.append(picker);
+      for (const [title, rows] of sections) {
+        const group = el("optgroup");
+        group.label = title;
+        picker.append(group);
+        rail.append(el("span", "", title));
+        for (const [id, label, path] of rows) {
+          const selected = id === current;
+          group.append(new Option(label, id, selected, selected));
+          rail.append(link(id, label, selected, path));
+        }
       }
-      boardCol.append(recent);
-      return card;
+      return rail;
+    }
+    function card(title, help) {
+      const box = el("section", "prime-ai-card p1-card");
+      box.append(sectionHeader(title, help));
+      return box;
+    }
+    function agentStatus() {
+      if (state.controlError || state.settingsError) return "الحالة غير متاحة";
+      if (!state.controlLoaded || !state.settings) return "جارٍ التحقق";
+      const cfg = state.controlSnapshot.config;
+      if (!state.agent.loaded) return "الوحدة غير محمّلة";
+      if (!state.settings.enabled) return "الذكاء متوقف";
+      if (!cfg.talk_channel.enabled || !cfg.talk_channel.agent_routing) return "الوكيل غير مفعّل";
+      if (cfg.safety.p1_paused) return "الإجراءات متوقفة";
+      if (!providers().some(p => p.ready && cfg.agent[p.key])) return "لا يوجد مزوّد متاح";
+      if (!cfg.natural_commands.enabled || !cfg.safety.enabled) return "إجراءات محدودة";
+      return cfg.safety.dry_run ? "وضع المعاينة" : "الوكيل مفعّل";
+    }
+    function providers() {
+      const paths = state.providerFallbacks;
+      return [["groq", "Groq", paths.groq_primary], ["openrouter", "OpenRouter Free", paths.openrouter_free],
+        ["gemini", "Gemini", paths.gemini_enabled]].map(([key, name, ready]) =>
+        ({ key, name, model: state.agent.models[key], ready: ready && Boolean(state.agent.models[key]) }));
+    }
+    function renderOverviewCard() {
+      const grid = el("div", "p1-overview");
+      const cfg = state.controlSnapshot.config;
+      const totals = state.analytics?.totals;
+      const stats = card("آخر 30 يومًا", "طلبات الذكاء المسجّلة في هذا السيرفر");
+      stats.firstChild.append(button("تحديث", "reload-analytics", "p1-tab", state.analyticsLoading));
+      if (state.analyticsError) stats.append(loadError(state.analyticsError, "reload-analytics"));
+      else if (!totals || state.analyticsLoading) stats.append(loadingCard("تحميل المؤشرات"));
+      else {
+        const values = [
+          {id: "requests", label: "إجمالي الطلبات", value: totals.requests},
+          {id: "success", label: "طلبات ناجحة", value: totals.successful ?? 0},
+          {id: "failed", label: "طلبات فاشلة", value: totals.failed ?? 0},
+          {id: "tokens", label: "الرموز المستهلكة", value: totals.tokens ?? 0},
+        ];
+        const strip = el("div", "prime-ai-island-host");
+        strip.dataset.islandStats = JSON.stringify(values);
+        strip.dataset.islandActive = state.settings?.enabled ? "1" : "0";
+        for (const metric of values) {
+          const tile = el("div", "prime-ai-island-tile");
+          tile.append(el("span", "prime-ai-island-label", metric.label), el("strong", "prime-ai-island-value", metric.value));
+          strip.append(tile);
+        }
+        stats.append(strip);
+        const latency = !totals.requests || totals.avg_latency_ms == null ? "لا توجد قياسات" : Math.round(totals.avg_latency_ms) + " مللي ثانية";
+        stats.append(el("p", "prime-ai-help", "متوسط زمن الاستجابة · " + latency));
+      }
+      grid.append(stats);
+      const routing = card("مسار الاستجابة", "الإعدادات المحفوظة في السيرفر");
+      const channel = state.controlChannels.find(c => c.id === cfg.talk_channel.channel_id);
+      const writes = state.agent.tools.filter(t => !t.skill && cfg.actions[t.key].enabled);
+      for (const [label, value, id] of [
+        ["تفعيل الذكاء", state.settings ? state.settings.enabled ? "مفعّل" : "متوقف" : "غير معروف", "general"],
+        ["قناة الإدارة", cfg.talk_channel.agent_routing && cfg.talk_channel.enabled ? channel ? "#" + channel.name : "غير متاحة" : "غير محددة", "channels"],
+        ["أدوات التنفيذ المسموحة", writes.length, "tools"],
+        ["مراجعة تغييرات الوكيل", cfg.safety.p1_paused ? "إيقاف طارئ" : cfg.safety.dry_run ? "معاينة فقط" : "تأكيد في القناة", "security"],
+      ]) {
+        const row = link(id, label);
+        row.className = "p1-row";
+        row.append(el("strong", "", value));
+        routing.append(row);
+      }
+      grid.append(routing);
+      const engines = card("المزوّدون", "التهيئة حسب ترتيب المحاولة. يمكن اختبار الاتصال في المختبر.");
+      for (const { key, name, ready, model } of providers()) {
+        const row = el("div", "p1-row");
+        row.append(el("bdi", "", name), el("span", "prime-ai-chip" + (ready && cfg.agent[key] ? " is-ok" : ""),
+          !cfg.agent[key] ? "متوقف" : !model ? "نموذج غير صالح" : ready ? "مهيّأ" : "غير مهيّأ"));
+        engines.append(row);
+      }
+      engines.append(link("providers", "ضبط المحرك ←"));
+      grid.append(engines);
+      const last = state.events[0];
+      const activity = card("آخر نشاط", last ? readableDate(last.created_at) : "");
+      if (state.auditError) activity.append(loadError(state.auditError, "reload-audit"));
+      else activity.append(el("p", "", state.auditLoading ? "جارٍ التحميل…" : last?.action || "لا توجد أحداث مسجّلة."));
+      activity.append(link("audit", "عرض سجل التدقيق ←"));
+      grid.append(activity);
+      return grid;
+    }
+    const forms = {};
+    const results = {};
+    function panelState(id) {
+      return forms[id] ||= {};
+    }
+    function actionButton(label, callback, primary = false, disabled = false) {
+      const btn = button(label, "p1", "prime-ai-button prime-ai-button-" + (primary ? "primary" : "secondary"), disabled);
+      btn.onclick = callback;
+      return btn;
+    }
+    function field(form, key, label, options = {}) {
+      const input = el(options.choices ? "select" : options.rows ? "textarea" : "input", "prime-ai-control-input");
+      let value = form[key] ?? options.value ?? "";
+      if (options.multiple && Array.isArray(value)) {
+        const known = new Set(options.choices.map(([id]) => id));
+        for (const id of value) if (!known.has(id)) options.choices.push([id,"غير متاح · " + id]);
+      }
+      if (options.choices) {
+        input.multiple = Boolean(options.multiple);
+        for (const [id, title] of options.choices) {
+          const selected = options.multiple ? value.includes(id) : id === value;
+          input.append(new Option(title, id, selected, selected));
+        }
+      } else if (options.rows) {
+        input.rows = options.rows;
+        input.value = value;
+      } else {
+        input.type = options.type || "text";
+        if (input.type === "checkbox") input.checked = Boolean(value);
+        else input.value = value;
+      }
+      if (options.max) input.maxLength = options.max;
+      input.disabled = Boolean(options.disabled);
+      if (options.dir) input.dir = options.dir;
+      form[key] = fieldValue(input);
+      input.oninput = () => {
+        form[key] = fieldValue(input);
+        if (options.draft) form.changed = true;
+        options.oninput?.();
+      };
+      input.onchange = () => {
+        form[key] = fieldValue(input);
+        options.onchange?.();
+      };
+      return controlField(label, input, options.help);
+    }
+    const textChannels = () => state.controlChannels.filter(c => c.text_based).map(c => [c.id, "#" + c.name]);
+    const roleChoices = () => state.roles.filter(r => r.id !== String(config.guildId)).map(r => [r.id, r.name]);
+    function channelField(form, id, label = "قناة الطلب") {
+      return field(form, "channel", label, {
+        choices: [["", "اختر قناة"], ...textChannels()],
+        value: state.controlSnapshot.config.talk_channel.channel_id,
+        onchange: () => { delete results[id]; render(); },
+      });
+    }
+    async function run(id, endpoint, payload, after) {
+      if (results[id]?.busy || state.disposed) return;
+      const requestState = { busy: true };
+      results[id] = requestState;
+      render();
+      try {
+        const response = await request("POST", guildPath + "/agent/" + endpoint, payload);
+        const data = await responseJson(response);
+        if (state.disposed || results[id] !== requestState) return;
+        if (!response.ok) {
+          const fallback = response.status === 429 ? "طلبات كثيرة. انتظر قليلًا قبل المحاولة." : errorText();
+          results[id] = { error: data.message || fallback };
+        } else {
+          results[id] = data;
+          if (after) after(data);
+        }
+      } catch (_) {
+        if (results[id] === requestState) results[id] = { error: errorText() };
+      } finally {
+        if (!state.disposed) render();
+      }
+    }
+    function outcome(id) {
+      const output = el("div", "p1-result");
+      output.setAttribute("role", "status");
+      const data = results[id];
+      if (data?.error) output.classList.add("prime-ai-error");
+      output.textContent = data?.busy ? "جارٍ معالجة الطلب…" : data?.error || data?.message || "";
+      output.hidden = !output.textContent;
+      return output;
+    }
+    function previewPanel(id) {
+      const form = panelState(id);
+      const box = card("تجربة رد حقيقي", "تُرسل رسالتك إلى مزوّد مهيّأ بأسلوب مسودة الشخصية. لا تُنشر في Discord ولا تُنفّذ أدوات. تُحتسب ضمن الاستهلاك.");
+      box.append(channelField(form, id), field(form, "prompt", "رسالتك", { rows: 3, max: 1200 }),
+        actionButton("توليد الرد", () => run(id, "preview", {channel: form.channel, prompt: form.prompt,
+          personality: clone(controlConfig().personality)}), true, results[id]?.busy), outcome(id));
+      return box;
+    }
+    function agentPanel(id) {
+      const cfg = controlConfig(), form = panelState(id), result = results[id] || {};
+      const toggle = (key, title, detail) => controlToggle("agent." + key, title, cfg.agent[key], detail);
+      if (id === "providers") {
+        const box = card("ترتيب المزوّدين", "يجرّب P1 المسارات المسموحة والمهيّأة بالترتيب. تحدد الاستضافة النماذج المعتمدة ومفاتيحها.");
+        providers().forEach(({key, name, ready, model}, i) => box.append(toggle(key, (i+1) + " · " + name,
+          (model || "نموذج غير معتمد") + " · " + (ready ? "مهيّأ" : "غير متاح في الاستضافة") +
+          (key === "gemini" ? " · قد يترتب على استخدامه رسوم" : ""))));
+        return box;
+      }
+      if (id === "media") {
+        const box = card("تحليل المرفقات", "يشمل مرفقات الرسالة والرد. تتطلب الخطة المستخرجة من صورة والتسجيل الإداري مراجعة مستقلة.");
+        const limits = state.agent.media;
+        box.append(toggle("images", "الصور والملصقات", "التحليل واستخراج مخطط من صورة واحدة"),
+          toggle("files", "الملفات والمستندات", "نصوص وملفات Office وPDF"),
+          toggle("audio", "الصوت", "التفريغ ثم مراجعة طلب الإدارة قبل التخطيط"),
+          el("p", "prime-ai-help", "يحتاج الصوت وPDF إلى Gemini. الحد " + limits.count + " مرفقات، " +
+            limits.each / 1048576 + " MiB للملف و" + limits.total / 1048576 + " MiB إجمالًا."), link("providers", "حالة المزوّدين"));
+        return box;
+      }
+      if (id === "integrations") {
+        const box = card("ربط أنظمة برايم", "الخيارات تخص P1 فقط. تستعمل التقارير الإعدادات المحفوظة وصلاحياتك الحالية.");
+        const grid = el("div", "prime-ai-control-grid");
+        grid.append(toggle("games", "الألعاب", "القائمة وفتح جولة"), toggle("tickets", "التذاكر", "التذاكر المتاحة لفريق الدعم"),
+          toggle("applications", "التقديمات", "طلبات تنتظر مراجعتك"), toggle("store", "المتجر", "المنتجات والمبيعات"),
+          toggle("events", "الفعاليات", "إنشاء فعالية وصرف جائزتها للمالك فقط"));
+        box.append(grid, channelField(form, id), field(form, "kind", "تقرير من البوت", {choices: Object.entries(state.agent.reports)}),
+          actionButton("عرض التقرير", () => run(id, "report", {...form}), true, result.busy), outcome(id));
+        return box;
+      }
+      if (id === "tools") {
+        const box = card("سجل الأدوات", "تتطلب كل عملية اجتياز فحوص Discord وسياسات برايم وقت التنفيذ. يعكس العرض المسودة الحالية.");
+        for (const t of state.agent.tools) {
+          const skill = state.skills.find(s => s.key === t.skill);
+          const enabled = skill ? skill.enabled && skill.available : cfg.actions[t.key]?.enabled;
+          const row = el("div", "p1-row");
+          const copy = el("div");
+          copy.append(el("strong", "", t.label), el("p", "prime-ai-help", [t.key, ...t.permissions].join(" · ")));
+          row.append(copy, link(t.skill ? "skills" : "writes", (enabled ? "مسموح" : "معطّل") + (t.skill ? " · قراءة" : " · تنفيذ")));
+          box.append(row);
+        }
+        return box;
+      }
+      if (id === "inventory") {
+        const box = card("الأوامر المحمّلة", "أوامر البادئة وأسماؤها البديلة والسلاش والاختصارات المفعّلة. يبيّن السهم وجهة الربط، وقد تكون اختصارًا لأمر آخر.");
+        const list = el("div", "p1-result p1-scroll");
+        const refresh = () => {
+          const rows = result.commands?.filter(r => r.toLowerCase().includes((form.search || "").toLowerCase()));
+          if (rows) list.textContent = rows.length + " نتيجة\n" + rows.join("\n");
+        };
+        list.dir = "auto";
+        box.append(actionButton("جرد الأوامر", () => run(id, "inventory", {}), true, result.busy), outcome(id),
+          field(form, "search", "بحث في الجرد", { oninput: refresh }), list);
+        refresh();
+        return box;
+      }
+      if (id === "context") {
+        const box = card("حذف سياقي في قناة", "يمسح محادثتك وطلب التوضيح المعلّق في القناة المحددة فقط. تبقى رسائل Discord.");
+        box.append(channelField(form, id), actionButton("حذف سياقي", () => {
+          if (confirm("حذف سياقك من هذه القناة نهائيًا؟")) run(id, "forget", {channel: form.channel});
+        }, false, result.busy), outcome(id));
+        return box;
+      }
+      if (id === "diagnostics") {
+        const box = card("فحص السيرفر", "يراجع القنوات والرتب والتذاكر والترحيب وإعدادات P1. لا يضغط أزرار اللوحات. تتطلب الإصلاحات موافقة منفصلة.");
+        const scan = () => run(id, id, {channel: form.channel, action: "scan"});
+        box.append(channelField(form, id), actionButton("تشغيل الفحص", scan, true, result.busy), outcome(id));
+        if (result.counts) {
+          const [channels, roles, tickets] = result.counts;
+          box.append(el("p", "", channels + " قناة · " + roles + " رتبة · " + tickets + " تذكرة · " + result.issues.length + " ملاحظة"));
+          for (const issue of result.issues) {
+            const row = el("article", "p1-item");
+            row.append(el("strong", "", issue.level + " · " + issue.title), el("p", "prime-ai-help", issue.detail));
+            const choice = {};
+            if (issue.welcome) row.append(field(choice, "value", "وجهة الترحيب الجديدة", {choices: [["", "اختر قناة"], ...textChannels()]}));
+            if (issue.change) row.append(actionButton("مراجعة الإصلاح", () => {
+              const change = issue.welcome ? "نقل الترحيب إلى <#" + choice.value + ">" : issue.change;
+              if (issue.welcome && !choice.value) return setToast("حدّد وجهة الترحيب.", "error");
+              if (confirm(change + "\nتنفيذ هذا الإصلاح الآن؟")) run(id, id,
+                {channel: form.channel, action: "repair", id: issue.id, choice: choice.value},
+                data => { setToast(data.message, "success"); scan(); });
+            }));
+            box.append(row);
+          }
+        }
+        return box;
+      }
+      return null;
+    }
+    function operationsPanel(id) {
+      const form = panelState(id), data = results[id] || {};
+      const isJobs = id === "jobs";
+      const box = card(isJobs ? "جدول المهام" : "أوامر السيرفر", isJobs ? "التوقيت UTC+3. يُعاد فحص صلاحيات منشئ المهمة قبل التنفيذ." : "تبدأ الأوامر بنقطة. يُبطل تغيير الأمر أزرار النسخة السابقة.");
+      const reload = () => run(id, id, {action: "list"});
+      box.append(actionButton("تحديث القائمة", reload, false, data.busy), outcome(id));
+      if (!isJobs) box.append(channelField(form, "command-action", "قناة مراجعة الصلاحيات"));
+      const rows = data[id];
+      if (rows?.length === 0) box.append(el("p", "prime-ai-help", "القائمة فارغة في هذا السيرفر."));
+      for (const item of rows || []) {
+        const row = el("article", "p1-item");
+        const buttons = el("div", "prime-ai-actions");
+        const change = (action, label) => actionButton(label, () => {
+          if (!confirm(label + " " + (item.name || item.id) + "؟")) return;
+          run(id, id, {action, id: item.id, name: item.name, revision: item.revision,
+            channel: item.source || form.channel}, response => {setToast(response.message, "success"); reload();});
+        });
+        if (isJobs) {
+          row.append(el("strong", "", item.label + " · " + item.id), el("p", "p1-result", item.description), el("small", "", item.last));
+          if (item.state === "active") buttons.append(change("pause", "إيقاف مؤقت"));
+          if (["paused", "uncertain"].includes(item.state)) buttons.append(change("resume", "استئناف"));
+          if (item.state !== "running") buttons.append(change("cancel", "حذف المهمة"));
+        } else {
+          row.append(el("strong", "", item.name + (item.enabled ? " · مفعّل" : " · معطّل")), el("p", "p1-result", item.text));
+          buttons.append(actionButton("تعديل", () => {
+            if (forms.editor?.changed && !confirm("استبدال مسودة الأمر الحالية؟")) return;
+            forms.editor = {...item, channel: form.channel};
+            delete results.editor;
+            navigate("editor");
+          }), item.enabled ? change("disable", "تعطيل") : change("enable", "تفعيل"), change("delete", "حذف الأمر"));
+        }
+        row.append(buttons);
+        box.append(row);
+      }
+      return box;
+    }
+    function editorPanel() {
+      const form = panelState("editor");
+      const box = card(form.revision ? "تعديل " + form.name : "أمر جديد", "يحتاج نشر الأمر إلى صلاحية الإدارة. زر القبول اختياري ويمنح رتبة عضوية واحدة فقط.");
+      const preview = el("article", "p1-item p1-preview");
+      const refresh = () => {
+        preview.replaceChildren(el("strong", "", form.title || form.name || "معاينة الرد"), el("p", "p1-result", form.text || ""));
+        if (form.button) preview.append(el("span", "prime-ai-chip", form.button + " · " + (state.roles.find(r => r.id === form.role_id)?.name || "اختر رتبة")));
+      };
+      const input = (key, label, opts) => field(form, key, label, {draft: true, oninput: refresh, ...opts});
+      const grid = el("div", "prime-ai-control-grid");
+      grid.append(input("name", "اسم الأمر مثل .قوانين", {max: 29, disabled: !!form.revision, dir: "ltr"}),
+        input("title", "عنوان الإمبد · اختياري", {max: 120}),
+        input("icon", "أيقونة السيرفر داخل الإمبد", {type: "checkbox"}),
+        input("cooldown", "الانتظار لكل عضو بالثواني", {type:"number", value: 0, help:"صفر يعطّل الانتظار الإضافي."}),
+        input("button", "نص زر القبول", {max: 50}), input("role_id", "رتبة الزر", {choices: [["", "بدون رتبة"], ...roleChoices()]}),
+        input("allowed_roles", "رتب الاستخدام", {choices: roleChoices(), multiple: true, value: [], help:"اتركها فارغة للسماح لكل من يحق له استخدام P1."}));
+      box.append(channelField(form, "editor"), input("text", "الرد", {rows: 4, max: 1500,
+        help: "المتغيرات المدعومة هي {user} لاسم العضو، {server} للسيرفر و{id} لمعرّف العضو."}), grid, preview);
+      refresh();
+      box.append(actionButton("مراجعة ونشر", () => {
+        const role = state.roles.find(r => r.id === form.role_id);
+        const notice = role ? "\nالزر يمنح رتبة " + role.name + " وقد يفتح قنوات خاصة." : "";
+        if (confirm("حفظ " + form.name + "؟" + notice)) run("editor", "commands",
+          {...form, role_name: role?.name, action: "save"}, saved => {
+            forms.editor = {}; setToast(saved.message, "success"); navigate("commands");
+          });
+      }, true, results.editor?.busy), actionButton("مسودة جديدة", () => {
+        if (!form.changed || confirm("تجاهل مسودة الأمر؟")) { forms.editor = {}; delete results.editor; render(); }
+      }), outcome("editor"));
+      return box;
+    }
+    function schedulePanel() {
+      const form = panelState("schedule");
+      const box = card("جدولة مهمة", "توقيت الرياض وعدن UTC+3. تُطبّق حدود P1 حتى 30 مهمة نشطة أو معلّقة.");
+      const grid = el("div", "prime-ai-control-grid");
+      grid.append(channelField(form, "schedule", "قناة التنفيذ"), field(form, "kind", "المهمة", {
+        choices: [["post","إعلان"],["remind","تذكير"],["lock","قفل الكتابة للجميع"],["top","ترتيب أعلى خمسة"]], onchange: render, draft:true}),
+        field(form, "repeat", "التكرار", {choices: [["once","مرة واحدة"],["daily","يوميًا"],["weekly","أسبوعيًا"]],
+          onchange: () => { form.time = ""; render(); }, draft:true}));
+      if (form.repeat === "weekly") grid.append(field(form, "day", "اليوم", {choices:
+        ["الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت","الأحد"].map((day,i) => [String(i),day]), draft:true}));
+      grid.append(field(form, "time", "الموعد", {type: form.repeat === "once" ? "datetime-local" : "time", draft:true}));
+      box.append(grid);
+      const needsText = ["post", "remind"].includes(form.kind);
+      if (needsText) box.append(field(form, "text", "نص الرسالة دون منشن", {rows: 4, max:1200, draft:true}));
+      box.append(actionButton("اعتماد المهمة", () => {
+        const when = (form.repeat === "weekly" ? form.day + " " : "") + form.time;
+        const summary = Array.from(box.querySelectorAll("select"), s => s.selectedOptions[0]?.text).join(" · ");
+        if (confirm("جدولة " + summary + " · " + form.time + "؟")) run("schedule", "jobs",
+          {...form, when, action:"add", text: needsText ? form.text : ""}, saved => {
+            forms.schedule = {}; setToast(saved.message,"success"); navigate("jobs");
+          });
+      }, true, results.schedule?.busy), outcome("schedule"));
+      return box;
+    }
+    function builderPanel() {
+      const form = panelState("build");
+      const items = form.items ||= [["category", "", 0, 0]];
+      const box = card("مخطط جديد", "حتى 12 عنصرًا جديدًا. أضف الرتبة والقسم قبل ربط الغرف بهما. لا تُنشأ عناصر حتى تؤكد كل دفعة من داخل Discord.");
+      const invalidate = () => {
+        form.changed = true;
+        delete results.build;
+        box.querySelector(".p1-result")?.remove();
+        const review = box.querySelector("[data-review]");
+        if (review) review.disabled = true;
+      };
+      box.append(channelField(form, "build", "قناة إرسال طلب المراجعة"));
+      items.forEach((row, i) => {
+        const group = el("div", "p1-layout-row");
+        const refs = kind => [["0", "بدون"], ...items.slice(0, i).flatMap((r,n) =>
+          r[0] === kind ? [[String(n+1), "رقم " + (n+1) + " · " + r[1]]] : [])];
+        const draft = {kind: row[0], name: row[1], parent: String(row[2]), role: String(row[3])};
+        group.append(field(draft, "kind", "العنصر " + (i+1), {choices: [["category","قسم"],["role","رتبة"],["text","نصية"],["voice","صوتية"]],
+          onchange: () => {
+            items[i] = [draft.kind, row[1], 0, 0];
+            for (const next of items.slice(i+1)) {
+              if (next[2] === i+1) next[2] = 0;
+              if (next[3] === i+1) next[3] = 0;
+            }
+            invalidate(); render();
+          }}), field(draft, "name", "الاسم", {max:64, oninput: () => {row[1] = draft.name; invalidate();}}));
+        if (["text","voice"].includes(row[0])) group.append(field(draft, "parent", "القسم", {choices:refs("category"),
+          onchange: () => {row[2] = Number(draft.parent); invalidate();}}));
+        if (row[0] !== "role") group.append(field(draft, "role", "رتبة خاصة", {choices:refs("role"),
+          onchange: () => {row[3] = Number(draft.role); invalidate();}}));
+        box.append(group);
+      });
+      const buttons = el("div", "prime-ai-actions");
+      const make = action => run("build", "build", {channel:form.channel, items:clone(items), action}, data => {
+        data.preview = action === "preview";
+      });
+      buttons.append(actionButton("إضافة عنصر", () => {items.push(["text","",0,0]); invalidate(); render();}, false, items.length >= 12),
+        actionButton("إزالة الأخير", () => {items.pop(); invalidate(); render();}, false, items.length <= 1),
+        actionButton("معاينة المخطط", () => make("preview"), true, results.build?.busy));
+      box.append(buttons, outcome("build"));
+      if (results.build?.preview) {
+        const review = actionButton("إرسال للمراجعة في القناة", () => {
+          if (confirm("إرسال طلب مراجعة المخطط إلى القناة المحددة؟")) make("review");
+        }, true);
+        review.dataset.review = "1";
+        box.append(review);
+      }
+      return box;
+    }
+
+    function navigate(id) {
+      if (state.disposed) return;
+      state.activeDestination = id;
+      if (!config.standalone) {
+        try { sessionStorage.setItem(navigationStorageKey, id); } catch (_) {}
+      }
+      if (id === "knowledge" && !state.knowledgeRequested) {
+        state.knowledgeRequested = true;
+        loadKnowledge();
+      }
+      if (["commands", "jobs"].includes(id) && state.agent?.loaded && !results[id]?.busy) {
+        run(id, id, {action:"list"});
+      } else render();
+      const heading = container.querySelector(".prime-ai-page-title h2");
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll:true });
+        if (heading.getBoundingClientRect().top < 60) container.scrollIntoView({block:"start"});
+      }
     }
 
     function renderSandboxCard() {
@@ -2143,7 +2476,7 @@
 
     function renderOperationCard() {
       const card = el("section", "prime-ai-card");
-      const heading = sectionHeader("طلبات الإجراءات", "طلبات موثقة؛ تنفذ إجراءات PRIME المفعّلة مباشرة بعد إعادة فحص صلاحية Administrator والهدف وصلاحيات البوت.", "prime-ai-operations-title");
+      const heading = sectionHeader("طلبات الإجراءات", "تشمل طلبات المراجعة والتنفيذ والأخطاء المسجّلة. تظل الموافقة داخل Discord.", "prime-ai-operations-title");
       heading.append(button(
         state.operationsLoading ? "جارٍ التحديث..." : "تحديث الطلبات",
         "reload-operations",
@@ -2166,6 +2499,7 @@
         const opTop = el("div", "prime-ai-audit-top");
         opTop.append(el("strong", "", item.skill || "PRIME AI"), el("span", "prime-ai-chip", item.status));
         row.append(opTop);
+        if (item.confirmation) row.append(el("small", "prime-ai-help", "التأكيد · " + item.confirmation));
         row.append(el("p", "", item.request || "طلب بلا نص."));
         row.append(el("small", "prime-ai-help", `${(item.tools || []).join("، ")} · ${readableDate(item.created_at)}`));
         if (item.execution_result) row.append(el("p", "", `النتيجة: ${item.execution_result}`));
@@ -2213,195 +2547,53 @@
 
     function render() {
       if (state.disposed) return;
-      const page = el("div", "prime-ai-control");
+      const page = el("div", "prime-ai-control prime-ai-page p1-shell");
       page.dir = "rtl";
-      const groups = config.standalone
-        ? [
-          {
-            id: "talk",
-            label: "Talk",
-            destinations: [
-              { id: "talk", label: "إعدادات Talk", description: "القناة والصلاحيات وسلوك محادثة PRIME." },
-            ],
-          },
-        ]
-        : [
-        {
-          id: "home",
-          label: "الرئيسية",
-          destinations: [
-            { id: "overview", label: "لوحة الحالة", description: "حالة النظام، أساسيات الإعداد، وآخر نشاط." },
-            { id: "general", label: "التشغيل الأساسي", description: "تفعيل المساعد وتعليمات الخادم." },
-          ],
-        },
-        {
-          id: "conversation",
-          label: "المحادثة",
-          destinations: [
-            { id: "talk", label: "Talk", description: "القناة والصلاحيات وسلوك محادثة PRIME." },
-            { id: "context", label: "السياق", description: "السياق المؤقت والرسائل المقتبسة." },
-            { id: "personality", label: "الشخصية", description: "طابع PRIME ولغته وطول ردوده." },
-            { id: "personas", label: "استثناءات القنوات والرتب", description: "شخصيات مخصصة لقناة أو رتبة." },
-            { id: "responses", label: "تنسيق الردود", description: "الذكر والتنسيق والحذف التلقائي." },
-          ],
-        },
-        {
-          id: "p1",
-          label: "P1 المحلي",
-          destinations: [
-            { id: "p1-neural", label: "المحرك الهجين", description: "النموذج المحلي، البحث الموسع، وفحص هامش الذاكرة." },
-            { id: "p1-monitor", label: "المراقبة والتشخيص", description: "صحة النموذج والطابور والقدرات المكتشفة وGuardian." },
-            { id: "p1-lab", label: "مختبر الذكاء", description: "اختبارات حقيقية للفهم اللغوي دون تنفيذ." },
-            { id: "p1-feedback", label: "مراجعة التصحيحات", description: "اعتماد تصحيح المعرفة أو رفضه." },
-            { id: "p1-persona", label: "الشخصية والتصميم", description: "هوية P1 ومعاينة البطاقات المحلية." },
-            { id: "p1-dialect", label: "تعليم اللهجات", description: "قاموس المفردات المخصصة." },
-            { id: "p1-actions", label: "الإجراءات والجدولة", description: "التحكم بالمجموعات والتنبيهات والتذكيرات." },
-            { id: "p1-teaching", label: "مركز التعليم", description: "المصادر المعتمدة وتاريخ الإصدارات والاستيراد." },
-          ],
-        },
-        {
-          id: "capabilities",
-          label: "القدرات",
-          destinations: [
-            { id: "skills", label: "المهارات", description: "تفعيل المهارات وصلاحياتها." },
-            { id: "modes", label: "الأنماط", description: "أنماط PRIME AI والتفعيل." },
-            { id: "memory", label: "الذاكرة", description: "سياسة الذاكرة وملاحظات الخادم." },
-            { id: "knowledge", label: "قاعدة المعرفة", description: "مصادر الخادم التي يستخدمها PRIME مع الاستشهادات." },
-          ],
-        },
-        {
-          id: "safety",
-          label: "السلامة",
-          destinations: [
-            { id: "permissions", label: "الوصول والصلاحيات", description: "القنوات والرتب المسموح بها." },
-            { id: "moderation", label: "الإشراف", description: "تصنيف التنبيهات ومراجعتها." },
-            { id: "sandbox", label: "Sandbox", description: "معاينة الإجراءات دون تنفيذها." },
-          ],
-        },
-        {
-          id: "engine",
-          label: "محرك الذكاء الاصطناعي",
-          destinations: [
-            { id: "providers", label: "المزوّد", description: "حالة Gemini الأساسي وOpenRouter Free الاحتياطي." },
-            { id: "limits", label: "الحدود والاحتفاظ", description: "حدود الاستخدام ومدد الاحتفاظ." },
-          ],
-        },
-        {
-          id: "activity",
-          label: "النشاط",
-          destinations: [
-            { id: "actions", label: "سجل الطلبات", description: "طلبات PRIME ونتائج الإجراءات المسجلة." },
-            { id: "audit", label: "سجل التدقيق", description: "الأحداث الإدارية المسجلة." },
-            { id: "analytics", label: "التحليلات", description: "ملخص الاستخدام خلال 30 يوماً." },
-            { id: "testing", label: "اختبار PRIME AI", description: "اختبار الاتصال والرد على رسالة لمرة واحدة." },
-          ],
-        },
-      ];
-      const destinations = groups.flatMap((group) => group.destinations);
-      const active = destinations.find((item) => item.id === state.activeDestination) ||
-        destinations[0];
+      const current = destinations.find(([key,,,tabs]) =>
+        key === state.activeDestination || tabs?.some(t => t.id === state.activeDestination)) || destinations[0];
+      const [mainId, title, path, tabs] = current;
+      const active = config.standalone ? standalone :
+        tabs?.find(t => t.id === state.activeDestination) || tabs?.[0] || {id:mainId, label:title};
       state.activeDestination = active.id;
-      const activeGroup = groups.find((group) => group.destinations.some((item) => item.id === active.id));
-      page.dataset.group = activeGroup.id;
       page.dataset.destination = active.id;
-      const intro = el("header", "prime-ai-masthead");
-      const identity = el("div", "prime-ai-identity");
-      identity.append(el("span", "prime-ai-eyebrow", "PRIME AI"));
-      identity.append(el("h1", "", config.standalone ? "Talk" : "مساحة تشغيل الذكاء الاصطناعي"));
-      identity.append(el("p", "", "الشخصية والمعرفة والإجراءات تحت صلاحيات واضحة، في مكان واحد."));
-      const badgeStatus = state.settingsLoading
-        ? "جارٍ التحقق"
-        : state.settings
-          ? state.enabled ? "مفعّل" : "متوقف"
-          : "الحالة غير معروفة";
-      const badge = el(
-        "span",
-        `prime-ai-status-badge ${state.settings && state.enabled ? "is-enabled" : "is-disabled"}`,
-      );
-      badge.append(el("span", "prime-ai-status-dot"));
-      badge.append(document.createTextNode(badgeStatus));
-      const mastTop = el("div", "prime-ai-masthead-top");
-      mastTop.append(identity, badge);
-      intro.append(mastTop);
-      if (!config.standalone) {
-        const islandStats = [
-          { id: "skills", label: "مهارات مفعّلة", value: state.skills.filter((s) => s.available && s.enabled).length },
-          { id: "memories", label: "ذكريات محفوظة", value: state.memories.length },
-          { id: "channels", label: "قنوات مسموحة", value: state.allowedChannels.length },
-          { id: "events", label: "أحداث مسجلة", value: state.events.length },
-        ];
-        const strip = el("div", "prime-ai-island-host");
-        strip.setAttribute("role", "list");
-        islandStats.forEach((stat) => {
-          const tile = el("div", "prime-ai-island-tile");
-          tile.setAttribute("role", "listitem");
-          tile.append(el("span", "prime-ai-island-label", stat.label), el("strong", "prime-ai-island-value", String(stat.value)));
-          strip.append(tile);
-        });
-        strip.dataset.islandStats = JSON.stringify(islandStats);
-        strip.dataset.islandActive = state.settings && state.enabled ? "1" : "0";
-        intro.append(strip);
+      const hero = el("header", "p1-hero");
+      const badge = el("span", "p1-badge", agentStatus());
+      const brand = el("div", "p1-brand");
+      brand.append(el("span", "", "PRIME  /  P1 AGENT"), el("h1", "", config.standalone ? "Talk" : "مركز تحكم P1"), badge);
+      const mark = el("div", "p1-mark");
+      mark.setAttribute("aria-hidden", "true");
+      mark.append(el("i"), el("i"), el("i"), el("b", "", "P1"));
+      hero.append(brand, mark);
+      page.append(hero);
+      const workspace = el("div", config.standalone ? "prime-ai-workspace" : "p1-workspace");
+      if (!config.standalone) workspace.append(navigation(mainId));
+      const content = el("div", "prime-ai-content");
+      const heading = el("header", "prime-ai-page-title");
+      const name = el("h2", "", config.standalone ? "إعدادات Talk" : title);
+      name.prepend(icon(path));
+      heading.append(name);
+      content.append(heading);
+      if (!config.standalone && tabs) {
+        const subnav = el("nav", "p1-tabs");
+        subnav.setAttribute("aria-label", title);
+        for (const tab of tabs) subnav.append(link(tab.id, tab.label, active.id === tab.id));
+        content.append(subnav);
       }
-      page.append(intro);
-
-      const notice = el("aside", "prime-ai-notice");
-      notice.append(el("strong", "", "مساعد محادثاتي ضمن أنظمة PRIME"));
-      const conversationDays = state.controlSnapshot?.config?.retention?.conversation_days;
-      const retentionCopy = Number.isInteger(conversationDays)
-        ? conversationDays === 0
-          ? "حفظ سياق المحادثات متوقف."
-          : `مدة حفظ سياق المحادثات الموجّهة: ${conversationDays} ${conversationDays === 1 ? "يوم" : "أيام"}.`
-        : "مدة حفظ سياق المحادثات قابلة للضبط من قسم الحدود والاحتفاظ.";
-      notice.append(el(
-        "p",
-        "",
-        `يعمل المساعد بجانب أنظمة PRIME الأخرى. تُرسل الرسائل الموجّهة إلى PRIME والسياق المحدود المسموح به إلى OpenRouter عبر مسار مجاني للنص. لا ترسل بيانات سرية ما لم تسمح سياسة الخادم بذلك. ${retentionCopy} لا يجمع PRIME سجل القناة بالكامل، والذاكرة المنفصلة تخضع لإعداداتها الخاصة.`,
-      ));
-
-      const workspace = el(
-        "div",
-        `prime-ai-workspace${config.standalone ? " prime-ai-workspace-standalone" : ""}`,
-      );
-      const nav = el("nav", "prime-ai-nav");
-      nav.setAttribute("aria-label", "أقسام PRIME AI");
-      const tabs = el("div", "prime-ai-tabs");
-      groups.forEach((group, index) => {
-        const tab = button(
-          group.label,
-          "navigate-destination",
-          `prime-ai-tab${group.id === activeGroup.id ? " is-active" : ""}`,
-        );
-        tab.dataset.destination = group.id === activeGroup.id ? active.id : group.destinations[0].id;
-        tab.dataset.group = group.id;
-        tab.setAttribute("aria-current", group.id === activeGroup.id ? "true" : "false");
-        tab.prepend(el("span", "prime-ai-tab-index", String(index + 1)));
-        tabs.append(tab);
-      });
-      const chips = el("div", "prime-ai-chips");
-      activeGroup.destinations.forEach((destination) => {
-        const link = button(
-          destination.label,
-          "navigate-destination",
-          `prime-ai-nav-button${destination.id === active.id ? " is-active" : ""}`,
-        );
-        link.dataset.destination = destination.id;
-        link.setAttribute("aria-current", destination.id === active.id ? "page" : "false");
-        chips.append(link);
-      });
-      if (groups.length > 1) nav.append(tabs);
-      if (activeGroup.destinations.length > 1) nav.append(chips);
-      const content = el("main", "prime-ai-content");
-      const pageHeading = el("header", "prime-ai-page-title");
-      pageHeading.append(el("h2", "", active.label));
-      pageHeading.append(el("p", "", active.description));
-      content.append(pageHeading);
-      switch (active.id) {
-        case "overview":
-          content.append(renderOverviewCard());
-          break;
-        case "general":
-          content.append(renderSettingsCard());
-          break;
+      if (!state.controlLoaded) {
+        content.append(state.controlError ? loadError(state.controlError, "reload-control") : loadingCard("تحميل إعدادات P1"));
+      } else {
+        const extra = agentPanel(active.id);
+        if (extra) content.append(extra);
+        switch (active.id) {
+          case "overview": content.append(renderOverviewCard()); break;
+          case "build": content.append(builderPanel()); break;
+          case "playground": content.append(previewPanel(active.id)); break;
+          case "jobs": case "commands": content.append(operationsPanel(active.id)); break;
+          case "schedule": content.append(schedulePanel()); break;
+          case "editor": content.append(editorPanel()); break;
+          case "channels": case "security": case "writes": content.append(renderControlCard(active.id)); break;
+          case "general": content.append(renderSettingsCard()); break;
+          case "personality": content.append(previewPanel(active.id), renderControlCard(active.id)); break;
         case "p1-monitor":
         case "p1-lab":
         case "p1-feedback":
@@ -2413,7 +2605,6 @@
         case "p1-actions":
         case "context":
         case "permissions":
-        case "personality":
         case "personas":
         case "talk":
         case "moderation":
@@ -2448,13 +2639,20 @@
         case "testing":
           content.append(renderTestCard());
           break;
-        default:
-          content.append(renderOverviewCard());
+        }
+        const defaults = {
+          personality:["personality"], responses:["response"], providers:["provider","agent.groq","agent.gemini","agent.openrouter"],
+          memory:["memory"], context:["context"], modes:["modes"], limits:["rate_limits","retention"],
+          media:["agent.images","agent.audio","agent.files"], channels:["talk_channel","activation"],
+          permissions:["access"], security:["safety"], writes:["actions"], moderation:["moderation"],
+          integrations:["agent.games","agent.tickets","agent.applications","agent.events","agent.store"],
+        }[active.id];
+        if (defaults) content.append(actionButton("استعادة افتراضيات هذه الصفحة", () => {
+          if (!confirm("استبدال إعدادات الصفحة بالقيم الافتراضية في المسودة؟ راجع التغييرات قبل الحفظ.")) return;
+          for (const key of defaults) writePath(state.controlDraft,key,clone(readPath(state.agent.defaults,key)));
+          render();
+        },false,state.controlSaving));
       }
-      const rail = el("aside", "prime-ai-rail");
-      rail.append(notice);
-      content.append(rail);
-      if (!config.standalone) page.append(nav);
       workspace.append(content);
       page.append(workspace);
       const saveDock = el("aside", "prime-ai-save-dock");
@@ -2564,7 +2762,12 @@
         state.isBotOwner = Boolean(data.is_bot_owner);
         state.providerStatus = String(data.provider_status || "unknown");
         state.providerFallbacks = data.provider_fallbacks && typeof data.provider_fallbacks === "object" ? data.provider_fallbacks : {};
+        state.agent = data.agent;
+        if (!state.agent?.models || !state.agent?.defaults) throw new Error("invalid_agent");
         state.controlLoaded = true;
+        if (["commands","jobs"].includes(state.activeDestination) && state.agent.loaded) {
+          run(state.activeDestination, state.activeDestination, {action:"list"});
+        }
         if (Array.isArray(data.operations)) {
           state.operations = data.operations;
           state.operationsError = "";
@@ -3227,12 +3430,20 @@
 
     async function saveControl() {
       if (state.controlSaving || !state.controlSnapshot || !state.controlDraft) return;
+      const talk = state.controlDraft.talk_channel;
+      if (talk.enabled && !talk.channel_id) {
+        setToast("اختر قناة الإدارة أولًا.", "error"); navigate("channels"); return;
+      }
       state.controlSaving = true;
       state.controlSaveError = "";
       state.controlConflict = null;
       render();
       try {
+        const guards = ["p1_paused","protected_channel_ids","protected_role_ids"];
+        const changed = guards.some(k => JSON.stringify(state.controlDraft.safety[k]) !== JSON.stringify(state.controlSnapshot.config.safety[k]));
+        if (changed && !confirm("تأكيد تغيير الإيقاف أو الحماية اليدوية؟ عند الإيقاف ستُلغى طلبات P1 المعلّقة.")) return;
         const response = await request("POST", `${guildPath}/control`, {
+          security_change: changed,
           config: clone(state.controlDraft),
           revision: state.controlSnapshot.revision,
         });
@@ -3247,6 +3458,10 @@
         }
         applyControlSnapshot(data.control, false);
         state.controlConflict = null;
+        for (const form of Object.values(forms)) {
+          if (form.channel === "") delete form.channel;
+        }
+        await loadSettings(generalDirty());
         setToast("تم حفظ إعدادات مركز التحكم.", "success");
       } catch (_) {
         if (!state.disposed) {
@@ -3517,6 +3732,11 @@
       const dataset = target && target.dataset ? target.dataset : {};
       if (dataset.controlPath) {
         updateDraft(dataset.controlPath, fieldValue(target));
+        if (dataset.controlPath.startsWith("personality.")) {
+          delete results.personality;
+          const preview = container.querySelector(".p1-result");
+          if (preview) preview.hidden = true;
+        }
       } else if (dataset.localField === "memory-scope-id") {
         state.memoryScopeId = target.value;
       } else if (dataset.localField === "memory-expiry") {
@@ -3600,22 +3820,7 @@
       if (!target || !container.contains(target)) return;
       const action = target.dataset.action;
       if (action === "navigate-destination") {
-        const destination = target.dataset.destination;
-        if (!destination) return;
-        state.activeDestination = destination;
-        if (!config.standalone) {
-          try {
-            sessionStorage.setItem(navigationStorageKey, destination);
-          } catch (_) {
-            // The selected section still changes for this page session.
-          }
-        }
-        render();
-        const heading = container.querySelector(".prime-ai-page-title h2");
-        if (heading) {
-          heading.tabIndex = -1;
-          heading.focus({ preventScroll: true });
-        }
+        navigate(target.dataset.destination);
       } else if (action === "save-settings") saveSettings();
       else if (action === "reload-knowledge") loadKnowledge();
       else if (action === "export-knowledge") exportKnowledge();
@@ -3720,6 +3925,15 @@
       else if (form.dataset.form === "usage-budget") saveUsageBudget(form);
     };
 
+    const generalDirty = () => Boolean(state.settings && (state.enabled !== state.settings.enabled ||
+      state.systemPrompt !== (state.settings.system_prompt || "")));
+    const pending = () => controlHasChanges() || generalDirty() || Boolean(state.memoryContent || state.knowledgeContent || state.knowledgeTitle) || Object.values(forms).some(form => form.changed)
+      || state.skills.some(s => JSON.stringify(state.skillDrafts[s.key]) !== JSON.stringify(s));
+    const beforeUnload = e => {
+      if (pending()) { e.preventDefault(); e.returnValue = ""; }
+    };
+    config.guardNavigation?.(() => !pending() || confirm("هناك تغييرات غير محفوظة في P1. مغادرة الصفحة وتجاهلها؟"));
+    window.addEventListener("beforeunload", beforeUnload);
     container.addEventListener("input", onInput);
     container.addEventListener("change", onChange);
     container.addEventListener("click", onClick);
@@ -3728,11 +3942,16 @@
     loadIslandScript();
     loadSettings();
     loadControl();
-    loadKnowledge();
-    loadAudit();
+    if (state.activeDestination === "knowledge") {
+      state.knowledgeRequested = true;
+      loadKnowledge();
+    }
+    if (!config.standalone) loadAudit();
 
     return function cleanup() {
       state.disposed = true;
+      window.removeEventListener("beforeunload", beforeUnload);
+      config.guardNavigation?.(null);
       if (p1MonitorTimer !== null) clearInterval(p1MonitorTimer);
       disposeIslands();
       container.removeEventListener("input", onInput);

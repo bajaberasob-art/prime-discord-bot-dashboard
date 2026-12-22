@@ -1510,6 +1510,7 @@ async def generate_response(
     include_memories: bool = True,
     skill: str = "conversation",
     agent_routing: bool = False,
+    preview_personality: dict | None = None,
     media_parts: list[dict] | None = None,
 ) -> str:
     value = str(prompt).strip()
@@ -1541,6 +1542,10 @@ async def generate_response(
         "config": prime_ai_control.DEFAULT_CONTROL_SETTINGS
     }
     config = control.get("config", {})
+    if preview_personality is not None:
+        # Preview changes style only. All limits and access checks use the saved policy.
+        style = prime_ai_control.normalize_control_settings({"personality": preview_personality})
+        control = dict(control, config=dict(config, personality=style["personality"]))
     if (
         context
         and not config.get("context", {}).get("include_reply_context", True)
@@ -1802,11 +1807,14 @@ async def generate_response(
                     session, payload, timeout_seconds=timeout_seconds,
                     retry_count=int(provider.get("retry_count", 0)), logger=LOGGER,
                     primary_provider=GROQ_PROVIDER,
+                    allow_groq=config.get("agent", {}).get("groq", True),
                     allow_fallback=(
+                        config.get("agent", {}).get("openrouter", True) and
                         bool(os.getenv("OPENROUTER_API_KEY", "").strip())
                         and str(mode or "CHAT").upper() in {"CHAT", "ASSISTANT", "ACTION"}
                     ),
                     allow_gemini_fallback=(
+                        config.get("agent", {}).get("gemini", True) and
                         os.getenv("PRIME_AI_ALLOW_GEMINI_FALLBACK", "").strip() == "1"
                     ),
                 )

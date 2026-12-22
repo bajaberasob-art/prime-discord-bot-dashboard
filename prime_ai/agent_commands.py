@@ -121,7 +121,20 @@ class Store:
                 raise
 
 
-def render(guild, item):
+def can_use(item, member):
+    allowed = item.get("allowed_roles", [])
+    return not allowed or any(str(role.id) in allowed for role in member.roles)
+
+
+def render(guild, item, member=None):
+    # Only literal substitutions. No template language, lookups or expressions.
+    if member is not None:
+        values = {"user": member.display_name if hasattr(member, "display_name") else str(member.id),
+                  "server": getattr(guild, "name", ""), "id": str(member.id)}
+        def expand(match):
+            return discord.utils.escape_markdown(discord.utils.escape_mentions(values[match[1]]))
+        item = dict(item, text=re.sub(r"\{(user|server|id)\}", expand, item["text"])[:1500])
+
     kwargs = {"allowed_mentions": discord.AllowedMentions.none()}
     if item["title"]:
         embed = discord.Embed(title=item["title"], description=item["text"], color=0x5865F2)
@@ -293,6 +306,10 @@ class Commands:
             item["role_name"] = role.name
         if old:
             item["enabled"] = old["enabled"]
+            # Editing the reply in Discord must retain dashboard usage restrictions.
+            for field in ("allowed_roles", "cooldown"):
+                if field in old:
+                    item[field] = old[field]
         await self.review(channel, actor, item, "تعديل" if replace else "إنشاء",
                           old["revision"] if old else None, cfg["safety"].get("dry_run", True))
 
@@ -333,6 +350,8 @@ class Commands:
             return False
         if not claim(message) or await resolve_guild_shortcut(guild.id, message.content):
             return True
+        if not can_use(item, message.author):
+            return True
         if self.ai.allow_request(guild.id, message.author.id, action="p1-custom", limit=3, window_seconds=15):
             return True
         try:
@@ -340,7 +359,11 @@ class Commands:
             await self.authorize(guild, channel, item)
             if not await self.store.get(guild.id, revision=item["revision"]):
                 return True
-            kwargs = render(guild, item)
+            if item.get("cooldown") and self.ai.allow_request(
+                    guild.id, message.author.id, action="p1-command:" + item["revision"],
+                    limit=1, window_seconds=item["cooldown"]):
+                return True
+            kwargs = render(guild, item, message.author)
             if item["role_id"]:
                 kwargs["view"] = discord.ui.View(timeout=None).add_item(Accept(item["revision"], item["button"]))
             await channel.send(**kwargs)
@@ -355,6 +378,8 @@ class Commands:
         item = await self.store.get(guild.id, revision=revision)
         if not item or not item["enabled"] or not item["role_id"]:
             raise Notice("هذا الزر قديم أو معطّل. اطلب النسخة الحالية.")
+        if not can_use(item, member):
+            raise AccessDenied("command_role_required")
         await self.config(guild, member, channel)
         actor, cfg, role = await self.authorize(guild, channel, item)
         if member.pending:
@@ -364,7 +389,7 @@ class Commands:
         step = {"tool": "assign_role", "arguments": {"user_id": str(member.id), "role_id": str(role.id)}}
         checked = await self.runtime.validate_action_policy(self.cog.bot, guild, actor, channel, step, cfg)
         target = checked["targets"]["member"]
-        if target.id != member.id or target.pending or target.bot:
+        if target.id != member.id or target.pending or target.bot or not can_use(item, target):
             raise AccessDenied("target_changed")
         if role in target.roles:
             return "الرتبة معك من قبل."

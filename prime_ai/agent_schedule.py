@@ -298,6 +298,13 @@ class Scheduler:
         job = matches[0]
         if job["source"] != channel.id:
             raise Notice(f"راجع المهمة في قناة إنشائها <#{job['source']}>.")
+        self.prepare_change(job, action)
+        await self.review(channel, actor, job, action)
+
+    @staticmethod
+    def prepare_change(job, action):
+        if action not in ("pause", "cancel", "resume"):
+            raise Notice("الإجراء غير متاح.")
         if job["state"] == "running":
             raise Notice("بدأ التنفيذ بالفعل. راجع الجدول بعد انتهاء المحاولة.")
         if action == "pause" and job["state"] != "active":
@@ -310,7 +317,6 @@ class Scheduler:
                 if not job["period"]:
                     raise Notice("فات الموعد. تحقق من النتيجة وأنشئ موعدًا جديدًا.")
                 job["due"] = next_time(job["due"], job["period"], now)
-        await self.review(channel, actor, job, action)
 
     async def commit(self, guild, uid, job, action):
         actor = await guild.fetch_member(uid)

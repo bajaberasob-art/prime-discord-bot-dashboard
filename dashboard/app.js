@@ -539,11 +539,11 @@
     state.session = data.session;
     return true;
   }
-  async function writeApi(url, body, retry = true) {
+  async function writeApi(url, body, retry = true, method = "POST") {
     try {
       const multipart = body instanceof FormData;
       const options = {
-        method: "POST",
+        method,
         headers: {
           ...(multipart ? {} : {"Content-Type": "application/json"}),
           "X-CSRF-Token": state.session.csrf,
@@ -552,7 +552,7 @@
       };
       let response = await api(url, options);
       if (response.status === 403 && retry) {
-        const data = await readJson(response, {});
+        const data = await readJson(response.clone(), {});
         if (data.error === "csrf" && await refreshSession()) {
           options.headers["X-CSRF-Token"] = state.session.csrf;
           response = await api(url, options);
@@ -568,7 +568,7 @@
   }
   function primeAIRequest(method, url, body) {
     if (method === "GET") return api(url, { cache: "no-store" });
-    if (method === "POST") return writeApi(url, body || {});
+    if (["POST", "PUT", "DELETE"].includes(method)) return writeApi(url, body || {}, true, method);
     return Promise.reject(new Error("unsupported_method"));
   }
   const THEME_PRESET_SOURCES = [
@@ -1294,7 +1294,7 @@
     });
   }
   function navigateView(view) {
-    if (!viewLabels[view]) return;
+    if (!viewLabels[view] || (state.aiGuard && !state.aiGuard())) return;
     // Tear down every live overlay before changing the page. This must happen
     // before renderPage so a stale scrim cannot capture the next tap/back gesture.
     closeNavigationOverlays();
@@ -12181,6 +12181,7 @@
         state.aiControlCleanup = window.PrimeAIControl.mount(panel, {
           guildId: state.guild.id,
           request: primeAIRequest,
+          guardNavigation: guard => { state.aiGuard = guard; },
           toast,
           initialDestination: view === "talk" ? "talk" : "overview",
           standalone: view === "talk",

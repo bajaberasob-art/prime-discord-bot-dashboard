@@ -1,0 +1,233 @@
+"""Guild-scoped dashboard adapters. Discord handlers retain final authority."""
+import hashlib
+import json
+import os
+import re
+import time
+from dataclasses import asdict
+from types import SimpleNamespace
+
+import discord
+
+import database
+from command_policy_service import ensure_command_policy
+import prime_ai_control as control
+import prime_ai_multimodal as media
+import prime_ai_persistence as persistence
+import prime_ai_runtime as runtime
+import prime_ai_service as ai
+from . import agent_audit as audit, agent_builder as builder, agent_commands as commands
+from . import agent_schedule as schedule, agent_services as services, agent_tools as tools
+from . import command_catalog, providers
+from .errors import AccessDenied
+
+
+class Notice(ValueError):
+    pass
+
+
+def metadata(bot, config, skills):
+    catalog = tools.catalog(control.ACTION_REGISTRY, runtime.TOOL_SCHEMAS, skills, config)
+    # Only show approved IDs, never credentials, URLs or arbitrary environment strings.
+    router = os.getenv("OPENROUTER_FREE_MODEL", "").strip() or "openrouter/free"
+    gemini = os.getenv("PRIME_GEMINI_FALLBACK_MODEL", "").strip() or providers.GEMINI_FALLBACK_MODEL
+    groq = os.getenv("PRIME_GROQ_MODEL", "").strip() or providers.PROVIDER_MODEL
+    return {
+        "loaded": bool(getattr(bot, "get_cog", lambda _: None)("AITools")),
+        "tools": [dict(key=t.key, label=t.label, skill=t.skill, enabled=t.enabled,
+                       risk=t.risk, permissions=t.permissions) for t in catalog.values()],
+        "models": {
+            "groq": providers.PROVIDER_MODEL if groq == providers.PROVIDER_MODEL else None,
+            "openrouter": router if re.fullmatch(r"openrouter/free|[\w./-]{1,75}:free", router) else None,
+            "gemini": gemini if re.fullmatch(r"gemini-[\w.-]{1,93}", gemini) else None,
+        },
+        "media": {"count": media.MAX_ATTACHMENTS, "each": media.MAX_ATTACHMENT_BYTES,
+                  "total": media.MAX_TOTAL_BYTES},
+        "reports": services.REPORTS,
+        "defaults": control.DEFAULT_CONTROL_SETTINGS,
+    }
+
+
+async def administrator(guild, uid):
+    actor = await guild.fetch_member(uid)
+    if actor.id != uid or (uid != guild.owner_id and not actor.guild_permissions.administrator):
+        raise AccessDenied("administrator_required")
+    return actor
+
+
+def source_channel(guild, actor, cid):
+    if not isinstance(cid, str) or not re.fullmatch(r"[0-9]{15,22}", cid):
+        raise Notice("اختر قناة نصية في هذا السيرفر.")
+    channel = guild.get_channel(int(cid))
+    if not isinstance(channel, discord.TextChannel):
+        raise Notice("القناة النصية غير متاحة.")
+    permissions = channel.permissions_for(actor)
+    if not permissions.view_channel or not permissions.send_messages:
+        raise AccessDenied("channel_denied")
+    return channel
+
+
+def command_from_form(guild, uid, body, old):
+    name = body["name"]
+    if not isinstance(name, str) or not commands.key(name):
+        raise Notice("اسم الأمر غير صالح.")
+    rid = body.get("role_id", "")
+    if not isinstance(rid, str) or (rid and not re.fullmatch(r"[0-9]{15,22}", rid)):
+        raise Notice("اختر رتبة العضوية.")
+    payload = {key: body[key] for key in ("title", "text", "icon", "button")}
+    item = commands.parse(json.dumps(payload, ensure_ascii=False), name + (f" زر <@&{rid}>" if rid else ""))
+    cooldown, roles = body["cooldown"], body["allowed_roles"]
+    if type(cooldown) is not int or not 0 <= cooldown <= 86400:
+        raise Notice("فترة الانتظار من صفر إلى 86400 ثانية.")
+    allowed = {str(r.id) for r in guild.roles if not r.is_default()}
+    if not isinstance(roles, list) or len(roles) > 250 or any(r not in allowed for r in roles):
+        raise Notice("راجع رتب استخدام الأمر.")
+    item.update(owner=uid, cooldown=cooldown, allowed_roles=roles, enabled=old["enabled"] if old else True)
+    return item
+
+
+async def command_change(custom, guild, actor, channel, body):
+    name = commands.key(body["name"]) if isinstance(body.get("name"), str) else ""
+    if not name:
+        raise Notice("اكتب اسم أمر صالح يبدأ بنقطة.")
+    old = await custom.store.get(guild.id, name=name)
+    expected = body.get("revision")
+    if (old["revision"] if old else None) != expected:
+        raise Notice("تغيّر الأمر. حدّث قائمة الأوامر ثم راجع النسخة المحفوظة.")
+    action = body["action"]
+    if action == "save":
+        item = command_from_form(guild, actor.id, body, old)
+        mode = "تعديل" if old else "إنشاء"
+    elif old and action in ("enable", "disable", "delete"):
+        item = dict(old, enabled=action == "enable", owner=actor.id)
+        mode = {"enable": "تفعيل", "disable": "تعطيل", "delete": "حذف"}[action]
+    else:
+        raise Notice("لم أجد الأمر المطلوب.")
+    if item["role_id"] and action == "save":
+        role = guild.get_role(int(item["role_id"]))
+        if not role or body.get("role_name") != role.name:
+            raise Notice("تغيّرت رتبة الزر. أعد تحميل الرتب.")
+        item["role_name"] = role.name
+    await custom.commit(SimpleNamespace(channel=channel, actor=actor.id, item=item,
+                                        mode=mode, expected=expected))
+    return {"message": f"تم {mode} الأمر {name}."}
+
+
+def job_from_form(guild, uid, channel, body, now):
+    when = body["when"]
+    if not isinstance(when, str):
+        raise Notice("حدّد الموعد.")
+    if body["repeat"] == "once":
+        when = when.replace("T", " ")
+    raw = dict(kind=body["kind"], text=body["text"], repeat=body["repeat"], when=when, target="here")
+    job = schedule.parse(json.dumps(raw, ensure_ascii=False), "هنا", channel.id, now)
+    return dict(job, owner=uid, source=channel.id, guild=guild.id, created=now)
+
+
+async def jobs(scheduler, guild, actor, body, channel=None):
+    action = body["action"]
+    if action == "add":
+        job = job_from_form(guild, actor.id, channel, body, int(time.time()))
+    else:
+        rows = await scheduler.store.listing(guild.id)
+        if action == "list":
+            return {"jobs": [dict(id=j["id"], revision=j["revision"], source=str(j["source"]),
+                                  description=schedule.describe(j), state=j["state"],
+                                  label=schedule.STATES[j["state"]], last=j["last"]) for j in rows]}
+        job = next((j for j in rows if j["id"] == body["id"] and j["source"] == channel.id), None)
+        if not job or type(body["revision"]) is not int or job["revision"] != body["revision"]:
+            raise Notice("تغيّرت المهمة. حدّث الجدول.")
+        scheduler.prepare_change(job, action)
+    return {"message": await scheduler.commit(guild, actor.id, job, action)}
+
+
+def finding_id(issue):
+    return hashlib.sha256(json.dumps(asdict(issue), sort_keys=True).encode()).hexdigest()
+
+
+async def diagnostics(service, guild, uid, channel, body):
+    await service.authorize(guild, uid, channel)
+    repair = body.get("action") == "repair"
+    issues, counts = await audit.scan(guild, service.db, messages=not repair)
+    if repair:
+        # Never deserialize a fix or target from the browser. The existing repair
+        # path reauthorizes, rescans and checks the finding again before mutation.
+        issue = next((i for i in issues if i.fix and finding_id(i) == body["id"]), None)
+        if not issue:
+            raise Notice("تغيّرت المشكلة. أعد الفحص قبل الإصلاح.")
+        choice = int(body["choice"]) if issue.fix == "welcome" else 0
+        return {"message": await service.repair(guild, uid, channel, issue, choice)}
+    return {"counts": counts, "issues": [
+        dict(id=finding_id(i), level=audit.LEVELS[i.level], title=i.title, detail=i.detail,
+             welcome=i.fix == "welcome", change=audit.change_text(i) if i.fix else "")
+        for i in issues
+    ]}
+
+
+async def run(bot, guild, uid, operation, body):
+    actor = await administrator(guild, uid)
+    if operation == "inventory":
+        reviewed = command_catalog.build_reviewed_command_catalog(bot)
+        rows = tools.inventory(bot, guild, reviewed)
+        shortcuts = await database.get_shortcuts(guild.id)
+        return {"commands": rows + [f"shortcut {s['trigger']} → {s['target_type']} {s['target']}"
+                                     for s in shortcuts]}
+    if operation == "build" and body.get("action") == "preview":
+        cfg = (await control.get_control_settings(guild.id))["config"]
+        steps = builder.compile_layout(body["items"])
+        return {"message": builder.preview(builder.page(steps, [], cfg))}
+    cog = bot.get_cog("AITools")
+    if not cog:
+        raise Notice("وحدة P1 غير محمّلة على البوت.")
+    if operation == "commands" and body.get("action") == "list":
+        items = await cog.custom.store.listing(guild.id)
+        return {"commands": [dict(item, owner=str(item["owner"])) for item in items]}
+    if operation == "jobs" and body.get("action") == "list":
+        return await jobs(cog.scheduler, guild, actor, body)
+    channel = source_channel(guild, actor, body["channel"])
+    policy = {"jobs": "p1jobs", "commands": "p1commands", "diagnostics": "p1check",
+              "forget": "p1memory"}.get(operation)
+    if policy:
+        await ensure_command_policy(guild.id, policy, actor, channel.id)
+    if operation == "commands":
+        return await command_change(cog.custom, guild, actor, channel, body)
+    if operation == "jobs":
+        return await jobs(cog.scheduler, guild, actor, body, channel)
+    if operation == "forget":
+        key = (guild.id, channel.id, uid)
+        store = runtime.CONVERSATION_STATE
+        async with store.lock_for(key):
+            async with store.mutation_lock_for(guild.id, uid):
+                store.clear_channel(key)
+                await control.clear_pending_action_context(*key)
+                await persistence.forget_conversation_user(guild.id, uid, channel_id=channel.id)
+        return {"message": "مُسح سياق محادثتك وطلب التوضيح من القناة المحددة."}
+    if operation == "diagnostics":
+        return await diagnostics(cog.server_audit, guild, uid, channel, body)
+    if operation == "report" and body["kind"] in services.REPORTS:
+        actor = await cog.services.authorize(guild, channel, uid, body["kind"])
+        return {"message": await cog.services.report(guild, actor, body["kind"])}
+    if operation == "build":
+        if body.get("action") == "review":
+            builder.compile_layout(body["items"])
+            turn, cfg = await cog.media.fresh(guild, channel, uid, write=True)
+            if await control.get_pending_action_context(guild.id, channel.id, uid):
+                raise Notice("أكمل طلب التوضيح في القناة قبل إرسال مخطط جديد.")
+            return {"message": await cog._run_action_request(
+                guild, turn.author, channel, "مخطط لوحة P1", cfg, source="p1_agent",
+                forced_tool="build_layout", layout_items=body["items"])}
+    if operation == "preview":
+        prompt = body["prompt"]
+        if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= ai.MAX_TEST_PROMPT:
+            raise Notice("اكتب رسالة من حرف إلى 1200 حرف.")
+        cfg = (await control.get_control_settings(guild.id))["config"]
+        if not runtime.access_allowed(cfg, actor, channel)[0]:
+            raise AccessDenied("channel_denied")
+        # Pure generation. Never call Discord dispatch, plan or execute tools.
+        answer = await ai.generate_response(
+            cog._current_http_session(), guild.id, uid, channel.id, prompt,
+            audit_action="P1 dashboard preview", include_memories=False,
+            preview_personality=body.get("personality"), role_ids=[r.id for r in actor.roles],
+            context={"channel": {"id": str(channel.id)}, "user_profile": {}})
+        return {"message": answer}
+    raise Notice("طلب غير مدعوم.")
