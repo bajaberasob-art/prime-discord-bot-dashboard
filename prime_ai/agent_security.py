@@ -56,6 +56,9 @@ def dedup_key(steps):
         args = dict(step["arguments"])
         if step["tool"] in {"ban_member", "unban_member", "kick_member", "timeout_member"}:
             args = {"user_id": str(int(args["user_id"]))}
+        if step["tool"] in {"create_channel", "create_role"}:
+            kind = step.get("layout", {}).get("kind", "text" if step["tool"] == "create_channel" else "role")
+            args = {"kind": kind, "name": str(args["name"]).strip().casefold()}
         identities.append([step["tool"], args])
     return hashlib.sha256(json.dumps(identities, sort_keys=True).encode()).hexdigest()
 
