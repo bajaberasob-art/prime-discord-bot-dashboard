@@ -82,7 +82,9 @@ def offers(tools, config, member):
         allowed = config["actions"][key].get("allowed_roles")
         if allowed and not roles.intersection(allowed):
             continue
-        if safety.get("enabled") and safety.get("prompt_injection_protection", True) and safety.get("mass_action_protection", True):
+        if (safety.get("enabled") and not safety.get("p1_paused")
+                and safety.get("prompt_injection_protection", True)
+                and safety.get("mass_action_protection", True)):
             writes[key] = tool.summary()
     return writes, reads
 
