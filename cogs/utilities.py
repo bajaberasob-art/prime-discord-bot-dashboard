@@ -1110,6 +1110,10 @@ class Utilities(commands.Cog):
             return
         if await self._dispatch_shortcut(message):
             return
+        if content.strip().startswith(".") and not getattr(message, "webhook_id", None):
+            custom = getattr(self.bot.get_cog("AITools"), "custom", None)
+            if custom and await custom.dispatch(message, self._claim_message_dispatch):
+                return
         responder = self._select_priority_responder(
             self._responder_candidates(message, content), message
         )
@@ -1983,6 +1987,30 @@ class Utilities(commands.Cog):
                     "target": shortcut.get("target", ""),
                 })
         return conflicts
+
+    async def p1_command_conflict(self, guild_id: int, name: str) -> bool:
+        from prime_games.game_catalog import resolve_guild_shortcut
+
+        trigger = _normalize_route_text(name)
+        if not trigger or self._text_command_for_trigger(trigger) or self.bot.get_command(name[1:]):
+            return True
+        if await resolve_guild_shortcut(guild_id, name):
+            return True
+        await self._load_command_controls(guild_id, refresh=True)
+        if _match_leading_key(trigger, self.command_aliases.get(guild_id, {})):
+            return True
+        if await self.find_shortcut_responder_conflicts(guild_id, name):
+            return True
+        if any(_normalize_route_text(row.get("trigger", "")) == trigger
+               for row in self.shortcuts.get(guild_id, [])):
+            return True
+        settings = await get_guild_settings(guild_id)
+        prefix = str(settings.get("settings", {}).get("prefix") or "!").strip()
+        if prefix == ".":
+            for meta in MASTER_COMMANDS_REGISTRY.values():
+                if any(_normalize_route_text(a) == trigger for a in meta.get("default_aliases", ())):
+                    return True
+        return False
 
     async def find_shortcut_responder_conflicts(
         self, guild_id: int, trigger: str
