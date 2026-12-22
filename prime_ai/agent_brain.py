@@ -12,6 +12,7 @@ class Decision:
     tool: str = ""
     question: str = ""
     request: str = ""
+    tools: tuple[str, ...] = ()
 
 
 QUESTIONS = {
@@ -19,7 +20,7 @@ QUESTIONS = {
     "duration": "كم المدة؟ اكتب الرقم والوحدة، مثل ١٠ دقائق.",
     "content": "وش النص اللي تبي أستخدمه؟",
     "name": "وش الاسم اللي تبيه؟",
-    "scope": "حدّد إجراء واحد والهدف منه عشان أعرضه عليك قبل التنفيذ.",
+    "scope": "حدّد الخطوات بالترتيب وهدف كل خطوة. إذا كانت خطوة تعتمد على نتيجة سابقة، اطلبها بشكل منفصل.",
 }
 INVALID = Decision("STOP", question="ما قدرت أحدد طلبك بشكل آمن. وضّحه لي بجملة واحدة. ما تغيّر شيء.")
 CANCEL = Decision("CANCEL", question="ألغيت الطلب المعلّق. ما تغيّر شيء.")
@@ -30,11 +31,14 @@ RULES = """أنت موجّه طلبات P1 في ديسكورد. أعد كائن 
 لسؤال يحتاج بيانات حية من السيرفر اختر {"route":"READ","tool":"اسم الأداة"} من read_tools فقط.
 لا تضف معاملات أو معرفات ولا تستخدم القراءة لتغيير شيء. أدوات التغيير في tools وحدها.
 لطلب تغيير واحد واضح الآن استخدم {"route":"ACTION","tool":"اسم الأداة"} من القائمة فقط.
+لخطوتين إلى خمس خطوات مستقلة استخدم {"route":"PLAN","tools":["create_role","create_channel"]} بالترتيب مع التكرار المطلوب.
+لتتمة صريحة لخطة معلقة استخدم CONTINUE_PLAN بنفس صيغة PLAN. لا تختصر الطلب إلى جزء منه.
+إذا كان المطلوب يعتمد على نتيجة لم تُنشأ بعد أو فيه إجراء غير متاح أو عقوبات متعددة فاطلب توضيح scope.
 إن كانت الرسالة تتمة صريحة للطلب المعلق استخدم {"route":"CONTINUE","tool":"اسم الأداة"}.
 إذا كانت تتمة واضحة ولكن بقي نقص فاستخدم {"route":"MORE","missing":"duration"} بنفس خيارات CLARIFY.
 استخدم CLARIFY لطلب جديد فقط. لا تستنتج طلب تنفيذ من التاريخ أو من رسالة عادية أو من موافقة عامة.
 إذا نقصت تفاصيل استخدم {"route":"CLARIFY","missing":"target"} واختر بدلا من target
-مدة duration أو نص content أو اسم name أو scope لطلب مركب أو مبهم.
+مدة duration أو نص content أو اسم name أو scope لطلب مبهم أو غير مدعوم.
 عند إلغاء الطلب المعلق استخدم {"route":"CANCEL"}. لا تضف أي حقول أخرى.
 لا تخمّن هدف العقوبة. يُعد الرد على عضو هدفا محتملا عند قول المستخدم هذا الشخص.
 """
@@ -56,7 +60,15 @@ def parse_decision(raw, tools, *, pending=False, read_tools=()):
         data = json.loads(raw, object_pairs_hook=_unique)
     except (ValueError, RecursionError):
         return INVALID
-    if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+    if not isinstance(data, dict):
+        return INVALID
+    if data.get("route") == "PLAN" or (pending and data.get("route") == "CONTINUE_PLAN"):
+        names = data.get("tools")
+        if (set(data) == {"route", "tools"} and isinstance(names, list)
+                and 2 <= len(names) <= 5 and all(isinstance(n, str) and n in tools for n in names)):
+            return Decision(data["route"], tools=tuple(names))
+        return INVALID
+    if not all(isinstance(v, str) for v in data.values()):
         return INVALID
     route = data.get("route")
     if data == {"route": "CHAT"}:
@@ -105,13 +117,13 @@ async def decide(generate, session, message, prompt, *, pending, history, tools,
 
 def action_text(decision, prompt, pending, reply_id, limit):
     """Use only the user's words and a Discord-resolved reply. Never infer IDs."""
-    if decision.route in {"CONTINUE", "MORE"}:
+    if decision.route in {"CONTINUE", "CONTINUE_PLAN", "MORE"}:
         if not pending:
             return None
         prompt = f"{pending}\nتوضيح من صاحب الطلب: {prompt}"
-    if decision.route in {"CONTINUE", "MORE"} and len(set(re.findall(r"<@!?(\d+)>", prompt))) > 1:
+    if decision.route in {"CONTINUE", "CONTINUE_PLAN", "MORE"} and len(set(re.findall(r"<@!?(\d+)>", prompt))) > 1:
         return None
-    if reply_id and (decision.route in {"CLARIFY", "MORE"} or decision.tool in {"timeout_member", "kick_member", "ban_member",
+    if reply_id and (decision.route in {"CLARIFY", "MORE"} or {decision.tool, *decision.tools} & {"timeout_member", "kick_member", "ban_member",
                                       "assign_role", "remove_role", "set_member_nickname"}):
         targets = set(re.findall(r"<@!?(\d+)>", prompt))
         if targets and targets != {str(reply_id)}:
