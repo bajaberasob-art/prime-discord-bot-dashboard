@@ -62,11 +62,66 @@ async def ensure_community_events_schema() -> None:
                 FOREIGN KEY(event_id) REFERENCES prime_community_events(id) ON DELETE CASCADE
             )
         """)
+        await db.execute("""CREATE TABLE IF NOT EXISTS prime_event_items (
+            event_id INTEGER PRIMARY KEY REFERENCES prime_community_events(id) ON DELETE CASCADE,
+            guild_id INTEGER NOT NULL, item_id INTEGER NOT NULL, item_name TEXT NOT NULL,
+            winner INTEGER, paid_by INTEGER, paid_at TIMESTAMP)""")
         await db.commit()
 
 
+async def prize_item(db, item_id):
+    async with db.execute("""SELECT name,currency FROM profile_store_items
+        WHERE item_id=? AND is_active=1 AND deleted_at IS NULL
+        AND EXISTS(SELECT 1 FROM profile_store_settings WHERE settings_id=1 AND enabled=1)""",
+        (item_id,)) as cursor:
+        row = await cursor.fetchone()
+    if not row:
+        raise ValueError("المنتج غير متاح في المتجر.")
+    return tuple(row)
+
+
+async def event_prize(db, guild_id, event_id, winner):
+    async with db.execute("""SELECT p.item_id,e.starts_at,p.item_name FROM prime_event_items p
+        JOIN prime_community_events e ON e.id=p.event_id AND e.guild_id=p.guild_id
+        JOIN prime_community_event_rsvps r ON r.guild_id=e.guild_id AND r.event_id=e.id
+        WHERE e.guild_id=? AND e.id=? AND e.status='scheduled' AND e.message_id IS NOT NULL
+        AND p.winner IS NULL AND r.user_id=? AND r.status='going'""",
+        (guild_id, event_id, winner)) as cursor:
+        row = await cursor.fetchone()
+    if not row or datetime.fromisoformat(row[1]) > datetime.now(timezone.utc):
+        raise ValueError("تأكد من موعد الفعالية وتسجيل الفائز وعدم صرف الجائزة سابقًا.")
+    name, currency = await prize_item(db, row[0])
+    if name != row[2]:
+        raise ValueError("تغيّر اسم المنتج المرتبط بالفعالية.")
+    return row[0], name, currency
+
+
+async def award_item(guild_id, event_id, winner, actor_id, expected):
+    async with connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            actual = await event_prize(db, guild_id, event_id, winner)
+            if actual != expected:
+                raise ValueError("تغيّرت الجائزة.")
+            item_id, _, currency = actual
+            async with db.execute("""INSERT INTO user_profile_inventory
+                (guild_id,user_id,item_id,currency,acquisition_source) VALUES(?,?,?,?,'event')
+                ON CONFLICT(guild_id,user_id,item_id) DO NOTHING""",
+                (guild_id, winner, item_id, currency)) as cursor:
+                if cursor.rowcount != 1:
+                    raise ValueError("الفائز يمتلك المنتج بالفعل.")
+            await db.execute("UPDATE prime_event_items SET winner=?,paid_by=?,paid_at=CURRENT_TIMESTAMP WHERE event_id=? AND guild_id=?",
+                             (winner, actor_id, event_id, guild_id))
+            await db.execute("UPDATE prime_community_events SET status='completed' WHERE id=? AND guild_id=?",
+                             (event_id, guild_id))
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
+
+
 async def create_event(guild_id: int, title: str, description: str, starts_at: str,
-                       location: str, capacity: int, created_by: int) -> dict[str, Any]:
+                       location: str, capacity: int, created_by: int, *, prize=None) -> dict[str, Any]:
     title = str(title or "").strip()
     description = str(description or "").strip()
     location = str(location or "").strip()
@@ -92,6 +147,13 @@ async def create_event(guild_id: int, title: str, description: str, starts_at: s
         )
         event_id = int(cursor.lastrowid)
         await cursor.close()
+        if prize is not None:
+            item_id, name = prize
+            if moment <= datetime.now(timezone.utc) or (await prize_item(db, item_id))[0] != name:
+                await db.rollback()
+                raise ValueError("راجع الموعد والمنتج.")
+            await db.execute("INSERT INTO prime_event_items(event_id,guild_id,item_id,item_name) VALUES(?,?,?,?)",
+                             (event_id, guild_id, item_id, name))
         await db.commit()
     return await get_event(guild_id, event_id)
 
@@ -237,7 +299,8 @@ async def payout_event_rewards(guild_id: int, event_id: int, amount: int, actor_
         await db.execute("BEGIN IMMEDIATE")
         try:
             async with db.execute(
-                "SELECT status, starts_at FROM prime_community_events WHERE guild_id = ? AND id = ?",
+                """SELECT status, starts_at FROM prime_community_events WHERE guild_id = ? AND id = ?
+                   AND NOT EXISTS(SELECT 1 FROM prime_event_items WHERE event_id=prime_community_events.id)""",
                 (int(guild_id), int(event_id)),
             ) as cursor:
                 event = await cursor.fetchone()
