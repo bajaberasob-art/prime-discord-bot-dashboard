@@ -310,6 +310,8 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
     "actions": ACTION_POLICY_DEFAULTS,
     "safety": {
         "p1_paused": False,
+        "instant_owner": False,
+        "instant_role_ids": [],
         "protected_role_ids": [],
         "protected_channel_ids": [],
         "enabled": True,
@@ -780,6 +782,9 @@ def normalize_control_settings(
     safety = value["safety"]
     if not isinstance(safety["p1_paused"], bool):
         raise ValueError("invalid_pause")
+    if not isinstance(safety["instant_owner"], bool):
+        raise ValueError("invalid_instant_owner")
+    safety["instant_role_ids"] = _ids(safety["instant_role_ids"], "instant_role_ids", maximum=25)
     for key in ("protected_role_ids", "protected_channel_ids"):
         safety[key] = _ids(safety[key], key)
     for key in (
@@ -1189,7 +1194,7 @@ async def save_control_settings(
     actor_id: int,
     config: dict,
     expected_revision: int,
-    *, security_change: bool = False,
+    *, security_change: bool = False, instant_owner_id: int | None = None,
 ) -> dict:
     if isinstance(expected_revision, bool) or not isinstance(expected_revision, int) or expected_revision < 0:
         raise ValueError("invalid_revision")
@@ -1223,6 +1228,12 @@ async def save_control_settings(
             # Clients predating P1 must not reactivate disabled integrations or providers.
             if "agent" not in config:
                 normalized["agent"] = current["config"]["agent"]
+            for field in ("instant_role_ids", "instant_owner"):
+                previous = current["config"]["safety"][field]
+                if not security_change or field not in config.get("safety", {}):
+                    normalized["safety"][field] = previous
+                elif normalized["safety"][field] != previous and actor != instant_owner_id:
+                    raise ValueError("owner_only_instant")
             if not security_change:
                 # Older dashboard clients must never silently clear server guards.
                 for key in ("p1_paused", "protected_role_ids", "protected_channel_ids"):
@@ -2122,7 +2133,7 @@ async def set_operation_status(
     return cur.rowcount == 1
 
 
-async def claim_agent_operation(operation: dict) -> bool:
+async def claim_agent_operation(operation: dict, *, instant=False) -> bool:
     """Compare the exact reviewed plan, then reserve once across workers."""
     from prime_ai.agent_security import reserve
 
@@ -2133,12 +2144,12 @@ async def claim_agent_operation(operation: dict) -> bool:
             cur = await db.execute(
                 "UPDATE prime_ai_operations SET status='RUNNING', updated_at=? "
                 "WHERE operation_id=? AND guild_id=? AND channel_id=? AND user_id=? "
-                "AND message_id=? AND request=? AND steps_json=? AND confirmation='required' "
+                "AND message_id=? AND request=? AND steps_json=? AND confirmation=? "
                 "AND status='PENDING' AND expires_at=? AND expires_at>?",
                 (timestamp(now), operation["operation_id"], int(operation["guild_id"]),
                  int(operation["channel_id"]), int(operation["user_id"]), int(operation["message_id"]),
                  operation["request"], json.dumps(operation["steps"], ensure_ascii=False),
-                 operation["expires_at"], timestamp(now)),
+                 "not_required" if instant else "required", operation["expires_at"], timestamp(now)),
             )
             if cur.rowcount != 1 or not await reserve(db, operation, now):
                 await db.rollback()

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import discord
 
 from interaction_runtime import mark_manual_response
-from . import agent_operations, agent_tickets
+from . import agent_member, agent_operations, agent_tickets
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
@@ -17,6 +17,8 @@ LOG = logging.getLogger(__name__)
 NONE = discord.AllowedMentions.none()
 HELP = "اكتب مثل «سوي فعالية تحدي برايم | 2030-04-25 20:00 | منتج 12». التوقيت بتوقيت اليمن."
 SERVICE_LINKS = {
+    "warnings": "عدد التحذيرات للمشرف المخوّل",
+    "admin dossier": "ملخص العقوبات دون الملاحظات الخاصة",
     "tournament bracket": "شجرة مواجهات بطولة حسب رقمها",
     "leaderboard": "متصدرو الاقتصاد",
     "standings": "ترتيب فرق البطولات",
@@ -42,6 +44,7 @@ REPORTS = {"wealth": "متصدرو الاقتصاد", "standings": "ترتيب �
            "matches": "آخر مبارياتك المكتملة", "season": "ترتيب الموسم التنافسي",
            "forms": "نماذج التقديم وحالتها", "products": "منتجات متجر البروفايل"}
 LOCAL_READS = {
+    "member_profile": ("fetch_member", "ملف العضو"),
     "channel_list": ("fetch_channels", "القنوات المتاحة لك"),
     "roles": ("fetch_roles", "رتب السيرفر"),
     "member_count": ("fetch_server_data", "عدد أعضاء السيرفر"),
@@ -84,7 +87,13 @@ def local_read(prompt):
     return None
 
 
+def profile_target(prompt):
+    return agent_member.target(norm(prompt).strip(" ؟?!،."))
+
+
 def parse(prompt):
+    if target := profile_target(prompt):
+        return Request("member_profile", (target,))
     if kind := local_read(prompt):
         return Request(kind)
     text = norm(prompt).strip(" ؟?!،.")
@@ -334,12 +343,25 @@ class Services:
                 return await events.event_prize(db, guild.id, event, uid)
         return ()
 
-    async def handle(self, message, prompt):
+    async def handle(self, message, prompt, *, referenced=None):
         try:
             req = parse(prompt)
             if not req:
                 return False
             guild, channel = message.guild, message.channel
+            if req.kind == "member_profile":
+                uid = req.args[0]
+                if uid == "self":
+                    uid = message.author.id
+                elif uid == "reply":
+                    reference = getattr(message, "reference", None)
+                    original = referenced or getattr(reference, "resolved", None)
+                    if (not original or not reference or not getattr(original, "author", None)
+                            or original.id != reference.message_id or original.guild != guild
+                            or original.channel != channel or not channel.permissions_for(message.author).read_message_history):
+                        raise Notice("منشن العضو المقصود أو رد على رسالته في نفس القناة.")
+                    uid = original.author.id
+                req = Request(req.kind, (int(uid) if str(uid).isdigit() else uid,))
             snapshot = await self.snapshot(guild, req) if req.kind == "game" else ()
             if snapshot is None:
                 return False
@@ -396,6 +418,15 @@ class Services:
         if req.kind in LOCAL_READS:
             from guild_directory import Directory, member_breakdown, page
             title = LOCAL_READS[req.kind][1]
+            if req.kind == "member_profile":
+                uid = req.args[0]
+                if isinstance(uid, str) and uid.startswith("name:"):
+                    from prime_ai_runtime import resolve_guild_entity
+                    match = await resolve_guild_entity(guild, "member", query=uid[5:])
+                    if match["status"] != "found":
+                        raise Notice("ما قدرت أحدد عضو واحد بهذا الاسم. اكتب منشن العضو أو رقمه.")
+                    uid = match["entity"].id
+                return await agent_member.summary(self.db, guild, channel, actor, uid)
             if req.kind == "member_count":
                 return title + " · " + member_breakdown(guild)
 

@@ -142,7 +142,7 @@
         const data=await api("GET","/control");
         if (state.disposed) return;
         if (!data.agent?.defaults || !data.settings) throw new Error(errorText());
-        Object.assign(state,{settings:data.settings,controlSnapshot:data.control,agent:data.agent,
+        Object.assign(state,{settings:data.settings,controlSnapshot:data.control,isGuildOwner:data.is_guild_owner,agent:data.agent,
           controlChannels:data.channels,roles:data.roles,savedSkills:data.skills,analytics:data.analytics,
           providerFallbacks:data.provider_fallbacks,memories:data.memories,operations:data.operations,registry:data.action_registry});
         reset();
@@ -191,7 +191,7 @@
       if (state.busy || !changed()) return;
       for (const input of root.querySelectorAll("input,select,textarea")) if (!input.reportValidity()) return;
       const cfg=controlConfig();
-      const security_change=["p1_paused","protected_channel_ids","protected_role_ids"].some(
+      const security_change=["p1_paused","protected_channel_ids","protected_role_ids","instant_owner","instant_role_ids"].some(
         k=>different(cfg.safety[k],state.controlSnapshot.config.safety[k]));
       if (security_change && !confirm("تأكيد تغيير الحماية؟ إيقاف الإجراءات يلغي الطلبات المعلّقة.")) return;
       if (cfg.talk_channel.agent_routing && !cfg.talk_channel.channel_id) return setToast("اختر قناة الإدارة أولًا.","error");
@@ -294,7 +294,7 @@
       return controlField(label, input, options.help);
     }
     const textChannels = () => state.controlChannels.filter(c => c.text_based).map(c => [c.id, "#" + c.name]);
-    const roleChoices = () => state.roles.filter(r => r.id !== String(config.guildId)).map(r => [r.id, r.name]);
+    const roleChoices = (manualOnly=false) => state.roles.filter(r => r.id !== String(config.guildId) && (!manualOnly || !r.managed)).map(r => [r.id, r.name]);
     function channelField(form, id, label = "قناة الطلب") {
       return field(form, "channel", label, {
         choices: [["", "اختر قناة"], ...textChannels()],
@@ -707,8 +707,11 @@
       if (id==="permissions") grid.append(setting("access.minimum_permission","أدنى صلاحية","",{choices:perms}),
         setting("access.allowed_roles","الرتب المسموحة","",multi(roleChoices())),setting("access.blocked_roles","الرتب المحظورة","",multi(roleChoices())),
         setting("access.allowed_channels","القنوات المسموحة","",multi(textChannels())),setting("access.blocked_channels","القنوات المحظورة","",multi(textChannels())));
+      if (id==="security" && state.isGuildOwner) grid.append(
+        toggle("safety.instant_owner","تنفيذ فوري للمالك","للطلبات النصية الصريحة فقط مع منشن واحد. مثال «احظر @عضو» أو «تايم اوت @عضو 10 دقائق»."),
+        setting("safety.instant_role_ids","رتب التنفيذ الفوري","حتى 25 رتبة. الحظر والطرد والتايم أوت تنفّذ دون تأكيد مع فحص صلاحيات الأمر. اتركها فارغة لإلزام الرتب بالمراجعة.",multi(roleChoices(true))));
       if (id==="security") grid.append(toggle("safety.p1_paused","إيقاف الإجراءات فور الحفظ"),toggle("safety.enabled","السماح بتنفيذ الإجراءات"),
-        toggle("safety.dry_run","المعاينة دون تنفيذ"),el("p","p1-help","يتطلب تنفيذ خطوات P1 مراجعة داخل Discord."),
+        toggle("safety.dry_run","المعاينة دون تنفيذ"),el("p","p1-help","المراجعة مطلوبة افتراضيًا. المعاينة تمنع التنفيذ حتى للمالك."),
         number("safety.max_action_count","خطوات الطلب",1,5),setting("safety.protected_role_ids","رتب محمية","",multi(roleChoices())),
         setting("safety.protected_channel_ids","قنوات محمية","",multi(state.controlChannels.map(c=>[c.id,c.name]))));
       if (id==="moderation") {

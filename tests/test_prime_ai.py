@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 import time
 import asyncio
 import unittest
@@ -227,23 +228,16 @@ def enable_agent(config):
 class PrimeAIDiscordResponseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.original_db_name = database.DB_NAME
-        database.DB_NAME = "/tmp/test_prime_ai_discord_response.db"
+        database.DB_NAME = os.path.join(self.enterContext(tempfile.TemporaryDirectory()), "prime.db")
         # This test swaps/deletes the SQLite file; invalidate schema memoization
         # so a recycled inode cannot make a freshly created test DB look initialized.
         prime_ai_intelligence._SCHEMA_READY_DB = None
         prime_ai_runtime.CONVERSATION_STATE.clear()
-        if os.path.exists(database.DB_NAME):
-            os.remove(database.DB_NAME)
         await database.init_db()
 
     async def asyncTearDown(self):
         database.DB_NAME = self.original_db_name
         prime_ai_runtime.CONVERSATION_STATE.clear()
-        for suffix in ("", "-wal", "-shm"):
-            try:
-                os.remove("/tmp/test_prime_ai_discord_response.db" + suffix)
-            except FileNotFoundError:
-                pass
 
     async def test_long_embed_reply_uses_multiple_complete_discord_embeds(self):
         answer = "\n\n".join(
@@ -1757,12 +1751,10 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         os.environ["GEMINI_API_KEY"] = "prime-ai-test-key"
         os.environ["OPENROUTER_API_KEY"] = "prime-ai-test-key"
         os.environ["OPENROUTER_FREE_MODEL"] = "openrouter/free"
-        database.DB_NAME = "/tmp/test_prime_ai_service.db"
+        database.DB_NAME = os.path.join(self.enterContext(tempfile.TemporaryDirectory()), "prime.db")
         # Reset schema memoization when recreating the test database file.
         prime_ai_intelligence._SCHEMA_READY_DB = None
         prime_ai_knowledge._SCHEMA_DATABASE = None
-        if os.path.exists(database.DB_NAME):
-            os.remove(database.DB_NAME)
         await database.init_db()
         ai._RATE_BUCKETS.clear()
 
@@ -1786,7 +1778,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
             os.environ["OPENROUTER_FREE_MODEL"] = self.original_openrouter_model
 
     def test_knowledge_schema_cache_key_tracks_recreated_database_file(self):
-        database_path = "/tmp/test_prime_ai_service.db"
+        database_path = database.DB_NAME
         with patch(
             "prime_ai_knowledge.os.stat",
             side_effect=[
@@ -3636,9 +3628,7 @@ class PrimeAIApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.original_db_name = database.DB_NAME
         self.original_bot = ws.bot_ref
-        database.DB_NAME = "/tmp/test_prime_ai_api.db"
-        if os.path.exists(database.DB_NAME):
-            os.remove(database.DB_NAME)
+        database.DB_NAME = os.path.join(self.enterContext(tempfile.TemporaryDirectory()), "prime.db")
         await database.init_db()
         ws.bot_ref = FakeBot()
         ws.SESSIONS.clear()
@@ -4161,19 +4151,12 @@ class PrimeAIApiTests(unittest.IsolatedAsyncioTestCase):
 class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.original_db_name = database.DB_NAME
-        database.DB_NAME = "/tmp/test_prime_ai_action_engine.db"
-        if os.path.exists(database.DB_NAME):
-            os.remove(database.DB_NAME)
+        database.DB_NAME = os.path.join(self.enterContext(tempfile.TemporaryDirectory()), "prime.db")
         await database.init_db()
         ai._RATE_BUCKETS.clear()
 
     async def asyncTearDown(self):
         database.DB_NAME = self.original_db_name
-        for suffix in ("", "-wal", "-shm"):
-            try:
-                os.remove("/tmp/test_prime_ai_action_engine.db" + suffix)
-            except FileNotFoundError:
-                pass
 
     def _runtime_context(self):
         guild_id = 100000000000000901

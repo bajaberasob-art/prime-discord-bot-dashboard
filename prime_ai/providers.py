@@ -9,6 +9,7 @@ import binascii
 import json
 import os
 import re
+from weakref import WeakKeyDictionary
 from urllib.parse import quote
 
 import aiohttp
@@ -380,6 +381,28 @@ class GeminiProvider:
         return answer.strip(), tokens_used
 
 
+def trim_history(messages, budget=6000):
+    """Retain the system instructions, current input and complete recent turns."""
+    if len(messages) < 3 or any(m.get("media_parts") or not isinstance(m.get("content"), str)
+                               for m in messages):
+        return messages
+    start = 1 if messages[0].get("role") == "system" else 0
+    cut = len(messages) - 1
+    for i in range(cut - 1, start - 1, -1):
+        item = messages[i]
+        if item.get("role") not in ("assistant", "user"):
+            return messages
+        budget -= len(item.get("content", ""))
+        if budget < 0:
+            break
+        cut = i
+    if cut == start:
+        return messages
+    while cut < len(messages) - 1 and messages[cut].get("role") == "assistant":
+        cut += 1
+    return messages[:start] + messages[cut:]
+
+
 class GroqProvider:
     """Groq OpenAI-compatible adapter for PRIME text and image requests.
 
@@ -389,6 +412,9 @@ class GroqProvider:
 
     api_endpoint = GROQ_API_ENDPOINT
     default_model = PROVIDER_MODEL
+
+    # Bound to the running bot loop, shared across requests but not restarts.
+    retry_at = WeakKeyDictionary()
 
     async def complete(self, session, payload: dict, *, timeout_seconds: int):
         api_key = os.getenv("GROQ_API_KEY", "").strip()
@@ -445,7 +471,7 @@ class GroqProvider:
         if payload.get("response_format") == "json_object":
             body["response_format"] = {"type": "json_object"}
         effort = str(payload.get("thinking_level") or "medium").lower()
-        if effort in {"low", "medium", "high"}:
+        if effort in {"low", "medium", "high"} and not payload.get("_omit_effort"):
             body["reasoning_effort"] = effort
         async with session.post(
             self.api_endpoint,
@@ -459,9 +485,18 @@ class GroqProvider:
             ),
         ) as response:
             if response.status != 200:
+                if response.status == 429:
+                    header = getattr(response, "headers", {}).get("Retry-After", "")
+                    try:
+                        delay = float(header)
+                    except (ValueError, TypeError):
+                        delay = 30
+                    loop = asyncio.get_running_loop()
+                    deadline = loop.time() + min(3600, max(1, delay))
+                    self.retry_at[loop] = max(deadline, self.retry_at.get(loop, 0))
                 raise AIProviderUnavailable(
                     f"groq_status_{response.status}",
-                    retryable=response.status in FALLBACK_PROVIDER_STATUSES,
+                    retryable=response.status in RETRYABLE_PROVIDER_STATUSES,
                     status_code=response.status,
                 )
             try:
@@ -657,6 +692,14 @@ async def request_with_gemini_openrouter_fallback(
         for part in binary_media
     )
     attempts = []
+    loop = asyncio.get_running_loop()
+    if (allow_groq and groq_media_supported and os.getenv("GROQ_API_KEY", "").strip()
+            and (primary_provider is None or type(primary_provider) is GroqProvider)
+            and loop.time() < GroqProvider.retry_at.get(loop, 0)):
+        allow_groq = False
+        if not ((allow_fallback and os.getenv("OPENROUTER_API_KEY", "").strip() and not binary_media)
+                or (allow_gemini_fallback and os.getenv("GEMINI_API_KEY", "").strip())):
+            raise AIProviderUnavailable("groq_status_429", status_code=429)
     if allow_groq and os.getenv("GROQ_API_KEY", "").strip() and groq_media_supported:
         attempts.append(("Groq", PROVIDER_MODEL, primary_provider or GroqProvider()))
     if (
@@ -684,7 +727,6 @@ async def request_with_gemini_openrouter_fallback(
         raise AIProviderUnavailable("no_free_provider_configured")
 
     total_budget = max(3.0, min(float(timeout_seconds), 90.0))
-    loop = asyncio.get_running_loop()
     deadline = loop.time() + total_budget
     last_error = None
     async with asyncio.timeout(total_budget):
@@ -704,11 +746,28 @@ async def request_with_gemini_openrouter_fallback(
                             timeout_seconds=max(3, int(provider_budget)),
                         )
                     else:
-                        answer, tokens = await complete_with_retries(
-                            session, provider_payload, provider=adapter,
-                            timeout_seconds=max(3, int(provider_budget)),
-                            retry_count=(max(0, min(int(retry_count), 1)) if name == "Groq" else 0),
-                        )
+                        try:
+                            answer, tokens = await complete_with_retries(
+                                session, provider_payload, provider=adapter,
+                                timeout_seconds=max(3, int(provider_budget)),
+                                retry_count=0 if len(attempts) > 1 else min(1, retry_count),
+                            )
+                        except AIProviderUnavailable as exc:
+                            if name != "Groq" or binary_media:
+                                raise
+                            if exc.status_code == 400:
+                                # Preserve JSON mode, safety instructions and the model pin.
+                                provider_payload["_omit_effort"] = True
+                            elif exc.status_code == 413 and not provider_payload.get("response_format"):
+                                reduced = trim_history(messages, 800)
+                                if len(reduced) == len(messages):
+                                    raise
+                                provider_payload["messages"] = reduced
+                            else:
+                                raise
+                            answer, tokens = await adapter.complete(
+                                session, provider_payload, timeout_seconds=max(3, int(provider_budget))
+                            )
                 if not isinstance(answer, str) or not answer.strip():
                     raise AIProviderUnavailable(f"{name.lower().replace(' ', '_')}_empty_response")
                 return answer.strip(), tokens, name, model
@@ -721,7 +780,7 @@ async def request_with_gemini_openrouter_fallback(
                     pass
                 logger.warning(
                     "[AI] Provider %s/%s unavailable (%s); checking next configured route.",
-                    name, model, str(error)[:100],
+                    name, model, str(error)[:100] if isinstance(error, AIProviderUnavailable) else type(error).__name__,
                 )
                 continue
     if last_error is not None:

@@ -30,6 +30,8 @@ class Bot(harness.FakeBot):
 
 
 async def check_viewport(browser, server, output, width):
+    owner = width != 390
+    harness.FakeGuild.owner_id = 100000000000000010 if owner else 99
     ws.RATE_BUCKETS.clear()
     page = await browser.new_page(viewport={"width": width, "height": 900}, service_workers="block")
     page.set_default_timeout(6000)
@@ -64,6 +66,16 @@ async def check_viewport(browser, server, output, width):
             extra = await page.evaluate("document.documentElement.scrollWidth-window.innerWidth")
             assert extra <= 1, (width, tab, extra)
 
+    await navigate("security")
+    instant = page.locator('[data-control-path="safety.instant_owner"]')
+    assert await instant.count() == int(owner)
+    if owner:
+        before = await instant.is_checked()
+        await instant.set_checked(not before)
+        page.once("dialog", lambda dialog: dialog.accept())
+        await page.locator('[data-action="save-control"]').click()
+        await page.locator(".p1-dock").wait_for(state="hidden")
+        assert await instant.is_checked() != before
     await navigate("overview")
     await page.locator('[data-destination="general"]').click()
     await page.locator('[data-control-path="enabled"]').wait_for()

@@ -14,6 +14,32 @@ from prime_ai.linked_commands import read_command_links
 
 
 class LocalReads(unittest.IsolatedAsyncioTestCase):
+    async def test_profile_name_must_be_unique(self):
+        self.guild.members = [NS(id=i, display_name="أحمد") for i in (28, 29)]
+        req = services.parse("عطني تفاصيل عن العضو أحمد")
+        with self.assertRaises(services.Notice):
+            await self.service.execute(self.it, req, ())
+        self.guild.members.pop()
+        with patch.object(services.agent_member, "summary", AsyncMock(return_value="ok")) as summary:
+            await self.service.execute(self.it, req, ())
+        self.assertEqual(summary.await_args.args[-1], 28)
+
+    async def test_private_profile_from_fetched_reply(self):
+        msg = NS(guild=self.guild, channel=self.channel, author=self.actor, reply=AsyncMock(),
+                 reference=NS(resolved=None, message_id=66))
+        original = NS(id=66, channel=self.channel, guild=self.guild, author=NS(id=123456789012345678))
+        await self.service.handle(msg, "تفاصيل عن هذا الشخص", referenced=original)
+        review = msg.reply.await_args.kwargs["view"]
+        self.it.message = AsyncMock()
+        with patch.object(services.agent_member, "summary", AsyncMock(return_value="private")) as summary:
+            await review.respond(self.it)
+        self.assertEqual(summary.await_args.args[-1], original.author.id)
+        self.assertTrue(self.it.followup.send.await_args.kwargs["ephemeral"])
+        self.assertNotIn("private", msg.reply.await_args.args[0])
+        self.policies["tools userinfo"] = {"enabled": False}
+        with self.assertRaises(AccessDenied):
+            await self.service.authorize(self.guild, self.channel, 2, "member_profile")
+
     def setUp(self):
         self.actor = NS(id=2, roles=[], guild_permissions=discord.Permissions.all())
         self.guild = NS(id=3, owner_id=1, roles=[], members=[], member_count=42, chunked=False)

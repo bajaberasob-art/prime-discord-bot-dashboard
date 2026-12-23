@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import math
 from member_insights import assets_view
-from guild_directory import Directory, member_breakdown, page
+from guild_directory import Directory, member_breakdown, member_fields, page
 import base64
 import binascii
 import contextlib
@@ -247,11 +247,8 @@ class ToolsChannelsCog(commands.Cog):
     @app_commands.check(tools_policy_check)
     async def userinfo(self, interaction: discord.Interaction, member: discord.Member | None = None):
         user = member or interaction.user
-        assigned = [r.mention for r in reversed(user.roles) if not r.is_default()]
-        roles = " · ".join(assigned[:15]) or "لا توجد"
-        if len(assigned)>15:
-            roles += f" وأيضاً {len(assigned)-15} رتبة"
-        return await self._reply(interaction, "userinfo", f"👤 معلومات {user.display_name}", user.mention, fields=[("المعرف", str(user.id), True), ("الحساب", f"<t:{int(user.created_at.timestamp())}:F>", True), ("انضم", f"<t:{int(user.joined_at.timestamp())}:F>" if user.joined_at else "غير معروف", True), (f"الرتب • {len(assigned)}", roles, False)])
+        return await self._reply(interaction, "userinfo", f"👤 معلومات {user.display_name}", user.mention,
+                                 fields=member_fields(user))
 
     @app_commands.command(name="serverinfo", description="معلومات السيرفر")
     @app_commands.check(tools_policy_check)

@@ -9,6 +9,7 @@ from .errors import AccessDenied
 # Canonical Discord paths for reviewed leaves. Keep leaf policies too, since
 # existing guilds and the original cog checks may still use the short names.
 GROUPED_COMMANDS = {
+    "dossier": "admin dossier",
     "bracket": "tournament bracket",
     "create_channel": "channels create_channel",
     "rename_channel": "channels rename_channel",

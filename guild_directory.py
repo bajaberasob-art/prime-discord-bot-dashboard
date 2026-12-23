@@ -5,6 +5,14 @@ from interaction_runtime import mark_manual_response, mark_modal_callback
 from member_insights import permitted, deny, SAFE
 
 
+def member_fields(user):
+    assigned = [r.mention for r in reversed(user.roles) if not r.is_default()]
+    roles = " · ".join(assigned[:15]) or "لا توجد"
+    if len(assigned)>15:
+        roles += f" وأيضاً {len(assigned)-15} رتبة"
+    return [("المعرف", str(user.id), True), ("الحساب", f"<t:{int(user.created_at.timestamp())}:F>", True), ("انضم", f"<t:{int(user.joined_at.timestamp())}:F>" if user.joined_at else "غير معروف", True), (f"الرتب • {len(assigned)}", roles, False)]
+
+
 def member_breakdown(guild):
     total = guild.member_count if guild.member_count is not None else len(guild.members)
     result = f"{total:,} إجمالاً"

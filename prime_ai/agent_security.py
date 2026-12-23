@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import timedelta
 
 from .errors import AccessDenied
@@ -18,7 +19,7 @@ def guard_targets(guild, actor, bot_member, tool, targets, channel, safety):
             raise AccessDenied("protected_channel")
     role = targets.get("role")
     if role is not None:
-        if str(role.id) in protected_roles:
+        if str(role.id) in protected_roles or str(role.id) in safety.get("instant_role_ids", []):
             raise AccessDenied("protected_role")
         perms = getattr(role, "permissions", None)
         if any(getattr(perms, bit, False) for bit in
@@ -95,3 +96,34 @@ async def cancel_pending(db, guild_id, now):
         "updated_at=?, steps_json='[]' WHERE guild_id=? AND status='PENDING' "
         "AND request LIKE 'p1_agent:%'", (now, guild_id)
     )
+
+
+def explicit_moderation(prompt):
+    """Exact, single-target text only. Never infer a ban from 'احضر' or a reply."""
+    text = prompt.strip().casefold()
+    hit = re.fullmatch(r"(احظر|أحظر|بند|ban|اطرد|kick|تايم اوت|تايم أوت|timeout) +<@!?([0-9]{15,22})>"
+                       r"(?: +([0-9٠-٩]{1,5}) *(دقيقة|دقائق|دقايق|د|m|min))?", text)
+    if not hit:
+        return None
+    verb, uid, minutes, _ = hit.groups()
+    args = {"user_id": uid}
+    if verb in {"timeout", "تايم اوت", "تايم أوت"}:
+        if not minutes or not 1 <= int(minutes) <= 10080:
+            return None
+        tool = "timeout_member"
+        args["minutes"] = int(minutes)
+    elif minutes:
+        return None
+    else:
+        tool = "kick_member" if verb in {"اطرد", "kick"} else "ban_member"
+    return {"tool": tool, "arguments": args}
+
+
+def instant_allowed(guild, actor, safety, steps):
+    if (not safety.get("enabled") or safety.get("dry_run", True) or safety.get("p1_paused")
+            or len(steps) != 1 or steps[0]["tool"] not in {"ban_member", "kick_member", "timeout_member"}):
+        return False
+    if actor.id == guild.owner_id:
+        return safety.get("instant_owner") is True
+    roles = set(safety.get("instant_role_ids", []))
+    return any(role.id != guild.id and str(role.id) in roles and not getattr(role, "managed", True) for role in actor.roles)

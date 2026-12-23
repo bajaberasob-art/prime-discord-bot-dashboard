@@ -364,6 +364,7 @@ class Commands:
             settings = (await get_guild_settings(guild.id))["settings"]
             policies = await get_command_policies(guild.id, refresh=True)
             reserved = set(management_role_ids(settings).values())
+            reserved.update(cfg.get("safety", {}).get("instant_role_ids", []))
             for row in [*policies.values(), *cfg["actions"].values(), cfg.get("access", {})]:
                 reserved.update(str(x) for x in row.get("allowed_roles", []))
                 reserved.add(str(row.get("minimum_role_id", "")))
