@@ -76,6 +76,9 @@ async def check_viewport(browser, server, output, width):
         await page.locator('[data-action="save-control"]').click()
         await page.locator(".p1-dock").wait_for(state="hidden")
         assert await instant.is_checked() != before
+        # Keep this extra write separate from the scripted burst of channel,
+        # budget and build requests. Exercise the production limiter unchanged.
+        await asyncio.sleep(ws.SAVE_LIMIT[1])
     await navigate("overview")
     await page.locator('[data-destination="general"]').click()
     await page.locator('[data-control-path="enabled"]').wait_for()
