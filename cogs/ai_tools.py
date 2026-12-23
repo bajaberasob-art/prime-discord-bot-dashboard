@@ -13,6 +13,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from prime_ai import agent_progress
 import prime_ai_service
 import prime_ai_multimodal
 import prime_ai_control
@@ -277,8 +278,12 @@ class PrimeAIActionView(discord.ui.View):
         )
         for child in self.children:
             child.disabled = True
-        if interaction.message:
-            await interaction.message.edit(view=self)
+        if interaction.message and changed:
+            if str(operation.get("request", "")).startswith("p1_agent:") and interaction.message.embeds:
+                await interaction.message.edit(view=None, embed=discord.Embed(
+                    title="⛔ أُلغي الطلب", description="لم يبدأ التنفيذ.", color=0x85889B))
+            else:
+                await interaction.message.edit(view=self)
         await send_interaction_message(
             interaction,
             "تم إلغاء الطلب." if changed else "تمت معالجة الطلب مسبقاً.",
@@ -1493,6 +1498,7 @@ class AITools(commands.Cog):
         agent_plan: tuple[str, ...] = (),
         layout_items: list | None = None,
         normalized_request: str | None = None,
+        receipt=None,
     ) -> str:
         """Accept only a routed V2 decision. Writes always go through channel review."""
         if (source != "p1_agent" or not agent_enabled(config)
@@ -1629,7 +1635,7 @@ class AITools(commands.Cog):
             )
 
         if building:
-            return await self._offer_build(guild, actor, channel, plan["steps"], [], config)
+            return await self._offer_build(guild, actor, channel, plan["steps"], [], config, receipt=receipt)
         operation = await prime_ai_control.create_operation(
             guild_id=guild.id,
             user_id=actor.id,
@@ -1642,9 +1648,9 @@ class AITools(commands.Cog):
             expires_in=600,
             confirmation="required",
         )
-        return await self._post_approval(guild, actor, channel, operation, source)
+        return await self._post_approval(guild, actor, channel, operation, source, receipt=receipt)
 
-    async def _offer_build(self, guild, actor, channel, remaining, done, config):
+    async def _offer_build(self, guild, actor, channel, remaining, done, config, *, receipt=None):
         steps = agent_builder.page(remaining, done, config)
         wait = agent_builder.wait_seconds(steps)
         permissions = {s["tool"]: prime_ai_control.ACTION_REGISTRY[s["tool"]]["discord_permission"]
@@ -1655,19 +1661,26 @@ class AITools(commands.Cog):
             expires_in=600 + wait, confirmation="required",
         )
         notice = f" مراجعة الدفعة التالية بعد {wait} ثانية." if wait else " راجع مخطط البناء."
-        return await self._post_approval(guild, actor, channel, operation, "p1_agent", notice)
+        return await self._post_approval(guild, actor, channel, operation, "p1_agent", notice, receipt=receipt)
 
-    async def _post_approval(self, guild, actor, channel, operation, source, notice=""):
+    async def _post_approval(self, guild, actor, channel, operation, source, notice="", receipt=None):
         view = PrimeAIActionView(self, operation["operation_id"])
         if source == "p1_agent":
             view.confirm_button.label = "مراجعة وتأكيد"
         try:
             # The view verifies the requester before accepting an action.
             # Do not expose the raw request or target details in a shared channel.
-            approval_message = await channel.send(
-                f"<@{actor.id}> — PRIME يحتاج تأكيدك للإجراء المطلوب.{notice}",
-                view=view, allowed_mentions=discord.AllowedMentions(users=[actor], roles=False, everyone=False),
-            )
+            if receipt is not None:
+                approval_message = await receipt.finish(
+                    "✋ بانتظار موافقتك",
+                    "راجِع التفاصيل قبل التأكيد. لم يبدأ التنفيذ." + notice,
+                    color=0xEEAD54, view=view,
+                )
+            else:
+                approval_message = await channel.send(
+                    f"<@{actor.id}> — PRIME يحتاج تأكيدك للإجراء المطلوب.{notice}",
+                    view=view, allowed_mentions=discord.AllowedMentions(users=[actor], roles=False, everyone=False),
+                )
         except discord.HTTPException:
             await prime_ai_control.set_operation_status(
                 operation["operation_id"],
@@ -2093,17 +2106,16 @@ class AITools(commands.Cog):
                 )
         elif not await prime_ai_control.claim_operation(operation_id, actor.id):
             return await send_interaction_message(interaction, "تعذر حجز الطلب؛ ربما انتهت صلاحيته أو عولج بالفعل.", ephemeral=True)
-        message = await self._execute_operation(
-            operation,
-            guild,
-            actor,
-            channel,
-            config,
-            confirmation_status="confirmed",
-            source="p1_agent" if is_agent else "moderation_review",
-        )
+        staff = is_agent and str(channel.id) == str(config["talk_channel"]["channel_id"])
+        async with agent_progress.executing(
+            original if staff else None, operation["steps"], prime_ai_control.ACTION_REGISTRY
+        ):
+            message = await self._execute_operation(
+                operation, guild, actor, channel, config, confirmation_status="confirmed",
+                source="p1_agent" if is_agent else "moderation_review",
+            )
         self.disable_action_view(interaction)
-        if original:
+        if original and not staff:
             try:
                 await original.edit(view=None)
             except discord.HTTPException:
@@ -2489,8 +2501,13 @@ class AITools(commands.Cog):
         except Exception:
             LOGGER.exception("[AI] Moderation classification failed; no action was taken.")
 
-    async def _agent_decision(self, message, prompt, pending, history, config, referenced):
+    async def _agent_decision(self, message, prompt, pending, history, config, referenced, *, receipt=None):
         """Route one authorized turn. Return None once a notice was sent."""
+        async def notice(text, title="💬 ردّ P1"):
+            if receipt:
+                return await receipt.finish(title, text)
+            return await message.reply(text, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+
         reply_id = None
         author = getattr(referenced, "author", None)
         if (author and not author.bot and getattr(referenced, "channel", None) == message.channel
@@ -2510,10 +2527,7 @@ class AITools(commands.Cog):
             return None
         except Exception as error:
             LOGGER.warning("[P1] Agent routing stopped (%s)", type(error).__name__)
-            await message.reply(
-                "تعذّر الاتصال بمحرك P1. ما نفّذت أي إجراء. جرّب بعد قليل أو استخدم أمر السلاش.",
-                mention_author=False, allowed_mentions=discord.AllowedMentions.none(),
-            )
+            await notice("تعذّر الاتصال بمحرك P1. ما نفّذت أي إجراء. جرّب بعد قليل.", "⚠️ تعذّر الرد")
             return None
         if decision.route == "AUDIT":
             await self.server_audit.invite(message.guild, message.author, message.channel)
@@ -2545,7 +2559,7 @@ class AITools(commands.Cog):
             except Exception:
                 LOGGER.exception("[P1] Could not prepare schedule")
                 result = "تعذّر تجهيز الجدول. راجع قائمة المهام."
-            await message.reply(result, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            await notice(result)
             return None
         if decision.route in {"CUSTOM", "EDIT_CUSTOM", "CONTINUE_CUSTOM"}:
             request = agent_brain.action_text(decision, prompt, pending, None, 1500)
@@ -2562,7 +2576,7 @@ class AITools(commands.Cog):
             except Exception:
                 LOGGER.exception("[P1] Custom command draft failed")
                 result = "تعذرت معاينة الأمر. لم أحفظ أي تغيير."
-            await message.reply(result, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            await notice(result)
             return None
         if decision.route == "READ":
             request = agent_tools.read_request(
@@ -2570,7 +2584,7 @@ class AITools(commands.Cog):
                 reply_id=reply_id,
             )
             if request is None:
-                await message.reply(agent_brain.QUESTIONS["target"], mention_author=False)
+                await notice(agent_brain.QUESTIONS["target"], "❔ أحتاج توضيح")
                 return None
             return request
         if decision.route == "CHAT":
@@ -2594,9 +2608,7 @@ class AITools(commands.Cog):
             else:
                 await prime_ai_control.clear_pending_action_context(*key)
                 decision = agent_brain.INVALID
-        await message.reply(
-            decision.question, mention_author=False, allowed_mentions=discord.AllowedMentions.none()
-        )
+        await notice(decision.question, "❔ أحتاج توضيح" if decision.route in {"MORE", "CLARIFY"} else "💬 ردّ P1")
         return None
 
     async def _agent_catalog(self, guild_id, config):
@@ -2848,8 +2860,6 @@ class AITools(commands.Cog):
             or getattr(message, "webhook_id", None) is not None
         ):
             return
-        turn_message_id = getattr(message, "id", None)
-        turn_key = str(turn_message_id or "")
         try:
             settings, snapshot = await self._runtime_policies(message.guild.id)
             config = snapshot["config"]
@@ -2982,7 +2992,6 @@ class AITools(commands.Cog):
             return
         if not pending_action and await self.services.handle(message, prompt):
             return
-        turn_prompt = prompt
         history_limit = max(
             0, min(int(config.get("context", {}).get("max_messages", 12)), 30)
         )
@@ -3014,6 +3023,19 @@ class AITools(commands.Cog):
             if pending_action or conversation_reference_id or prime_ai_persistence.is_follow_up(prompt):
                 await message.reply("تعذّر استرجاع السياق. اكتب الطلب كاملًا من جديد.", mention_author=False)
                 return
+        staff = not explicit and str(message.channel.id) == str(config["talk_channel"]["channel_id"])
+        async with agent_progress.StaffProgress(message if staff else None) as progress:
+            await self._reply_to_turn(
+                message, prompt, config, pending_action, conversation, referenced,
+                bot_id, replied_to_bot, addressed, mode, progress if progress.message else None,
+            )
+
+    async def _reply_to_turn(self, message, prompt, config, pending_action, conversation,
+                             referenced, bot_id, replied_to_bot, addressed, mode, receipt):
+        turn_prompt = prompt
+        turn_message_id = getattr(message, "id", None)
+        turn_key = str(turn_message_id or "")
+        natural_settings = config.get("natural_commands", {})
         agent_read = None
         current_is_action = False
         forced_tool = None
@@ -3021,7 +3043,8 @@ class AITools(commands.Cog):
         normalized_action_request = None
 
         decision = await self._agent_decision(
-            message, prompt, pending_action, conversation, config, referenced
+            message, prompt, pending_action, conversation, config, referenced,
+            **({"receipt": receipt} if receipt else {}),
         )
         if decision is None:
             return
@@ -3035,26 +3058,30 @@ class AITools(commands.Cog):
         if current_is_action:
             response_config = config.get("response", {})
             reply_behavior = response_config.get("reply_behavior", True)
-            status_message = None
-            initial_status = (
-                f"⏳ استلمت طلب تنفيذ: «{str(prompt).strip()[:180]}»\n"
-                "جاري تحديد الأمر والتحقق من الصلاحيات؛ سأحدّث هذه الرسالة بالنتيجة المؤكدة."
-            )
-            try:
-                status_message = (
-                    await message.reply(
-                        initial_status,
-                        mention_author=False,
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    )
-                    if reply_behavior
-                    else await message.channel.send(
-                        initial_status,
-                        allowed_mentions=discord.AllowedMentions.none(),
-                    )
+            if receipt:
+                receipt.phase = "أجهّز الخطة وأراجع الصلاحيات…"
+                status_message = receipt.message
+            else:
+                status_message = None
+                initial_status = (
+                    f"⏳ استلمت طلب تنفيذ: «{str(prompt).strip()[:180]}»\n"
+                    "جاري تحديد الأمر والتحقق من الصلاحيات؛ سأحدّث هذه الرسالة بالنتيجة المؤكدة."
                 )
-            except discord.HTTPException:
-                LOGGER.debug("[AI] Could not post natural action progress message.", exc_info=True)
+                try:
+                    status_message = (
+                        await message.reply(
+                            initial_status,
+                            mention_author=False,
+                            allowed_mentions=discord.AllowedMentions.none(),
+                        )
+                        if reply_behavior
+                        else await message.channel.send(
+                            initial_status,
+                            allowed_mentions=discord.AllowedMentions.none(),
+                        )
+                    )
+                except discord.HTTPException:
+                    LOGGER.debug("[AI] Could not post natural action progress message.", exc_info=True)
 
             try:
                 action_response = await self._run_action_request(
@@ -3067,7 +3094,7 @@ class AITools(commands.Cog):
                     conversation=conversation,
                     forced_tool=forced_tool,
                     agent_plan=agent_plan,
-                    normalized_request=normalized_action_request,
+                    normalized_request=normalized_action_request, receipt=receipt,
                 )
             except Exception:
                 LOGGER.exception("[AI] Natural action request failed before returning a result.")
@@ -3077,7 +3104,12 @@ class AITools(commands.Cog):
                 )
 
             delivered = False
-            if status_message is not None:
+            if receipt:
+                if not receipt.finished:
+                    await receipt.finish("📋 نتيجة المراجعة", action_response)
+                status_message = receipt.message
+                delivered = True
+            elif status_message is not None:
                 try:
                     await status_message.edit(
                         content=action_response,
@@ -3161,7 +3193,9 @@ class AITools(commands.Cog):
                     skill_result,
                     natural_settings.get("clarification_behavior", "ask"),
                 )
-                if config.get("response", {}).get("reply_behavior", True):
+                if receipt:
+                    await receipt.finish("⚠️ تعذّر الاستعلام", notice, color=0xEEAD54)
+                elif config.get("response", {}).get("reply_behavior", True):
                     await message.reply(notice, allowed_mentions=discord.AllowedMentions.none())
                 else:
                     await message.channel.send(notice, allowed_mentions=discord.AllowedMentions.none())
@@ -3186,6 +3220,8 @@ class AITools(commands.Cog):
             turn_prompt, message.mentions, bot_id
         )
 
+        if receipt:
+            receipt.phase = "أجهّز الرد…"
         response_config = config.get("response", {})
         try:
             if response_config.get("typing_indicator", True) and hasattr(message.channel, "typing"):
@@ -3244,7 +3280,14 @@ class AITools(commands.Cog):
                 allowed_mentions = discord.AllowedMentions(roles=list(message.author.roles))
             reply = bool(response_config.get("reply_behavior", True))
             sent = []
-            if response_config.get("embed_behavior", True):
+            if receipt:
+                chunks = _split_discord_answer(answer, limit=4000)
+                sent.append(await receipt.finish("✅ تم الرد", chunks[0], color=0x39C99B))
+                for chunk in chunks[1:]:
+                    sent.append(await message.channel.send(
+                        embed=discord.Embed(description=chunk, color=0x39C99B),
+                        allowed_mentions=discord.AllowedMentions.none()))
+            elif response_config.get("embed_behavior", True):
                 chunks = _split_discord_answer(answer, limit=4000)
                 for index, chunk in enumerate(chunks):
                     embed = discord.Embed(
@@ -3286,6 +3329,9 @@ class AITools(commands.Cog):
                 str(error)[:80] or "unknown",
             )
             failure_message = _provider_failure_message(error)
+            if receipt:
+                await receipt.finish("⚠️ تعذّر الرد", failure_message, color=0xEEAD54)
+                return
             await message.reply(
                 failure_message,
                 mention_author=False,
@@ -3295,6 +3341,8 @@ class AITools(commands.Cog):
             LOGGER.exception("[AI] Discord rejected the PRIME AI response.")
         except Exception:
             LOGGER.exception("[AI] Mention/reply response failed.")
+            if receipt and not receipt.finished:
+                await receipt.finish("⚠️ تعذّر الرد", "حاول مرة ثانية بعد قليل.", color=0xEEAD54)
 
     @staticmethod
     async def _delete_later(messages, delay: int):
