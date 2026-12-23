@@ -98,6 +98,10 @@ class ConversationStateStore:
     def user_epoch(self, guild_id: Any, user_id: Any) -> int:
         return self._epochs.get((str(guild_id), str(user_id)), 0)
 
+    def clear_channel(self, key):
+        """Called under this channel's turn lock and the user's mutation lock."""
+        self._entries.pop(self._clean_key(key), None)
+
     def clear_user(self, guild_id: Any, user_id: Any) -> None:
         guild_key, user_key = str(guild_id), str(user_id)
         epoch_key = (guild_key, user_key)

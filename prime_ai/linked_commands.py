@@ -6,6 +6,29 @@ import discord
 
 from .errors import AccessDenied
 
+# Canonical Discord paths for reviewed leaves. Keep leaf policies too, since
+# existing guilds and the original cog checks may still use the short names.
+GROUPED_COMMANDS = {
+    "bracket": "tournament bracket",
+    "create_channel": "channels create_channel",
+    "rename_channel": "channels rename_channel",
+    "delete_channel": "channels delete_channel",
+    "give_role": "admin give_role",
+    "take_role": "admin take_role",
+    "setnick": "admin setnick",
+    "lock": "chat lock",
+    "unlock": "chat unlock",
+    "channelinfo": "tools channelinfo",
+    "serverinfo": "tools serverinfo",
+    "roleinfo": "tools roleinfo",
+    "roles": "tools roles",
+    "userinfo": "tools userinfo",
+    "applications_pending": "services applications_pending",
+    "application_view": "services application_view",
+    "application_forms": "services application_forms",
+    "application_form_toggle": "services application_form_toggle",
+}
+
 _LINKED_COMMANDS = {
     "timeout_member": ("timeout", "Moderation"),
     "kick_member": ("kick", "SanctionsVoiceCog"),
@@ -37,6 +60,11 @@ _READ_SKILL_POLICY_BINDINGS = {
 }
 
 
+def read_command_links():
+    links = {GROUPED_COMMANDS.get(leaf, leaf): tool for tool, leaf in _READ_SKILL_POLICY_BINDINGS.items()}
+    return {**links, "rank": "query_leveling", "top": "query_leveling"}
+
+
 async def ensure_command_policy_binding(
     guild: Any, actor: Any, channel: Any, command_name: str,
 ) -> None:
@@ -44,9 +72,11 @@ async def ensure_command_policy_binding(
     from command_policy_service import CommandPolicyDenied, ensure_command_policy
 
     try:
-        await ensure_command_policy(
-            guild.id, command_name, actor, getattr(channel, "id", None),
-        )
+        channel_id = getattr(channel, "id", None)
+        await ensure_command_policy(guild.id, command_name, actor, channel_id)
+        qualified = GROUPED_COMMANDS.get(command_name)
+        if qualified:
+            await ensure_command_policy(guild.id, qualified, actor, channel_id)
     except CommandPolicyDenied as error:
         raise AccessDenied(str(error)) from error
 

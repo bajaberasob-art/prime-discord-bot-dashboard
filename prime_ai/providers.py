@@ -634,7 +634,7 @@ async def complete_with_retries(
 async def request_with_gemini_openrouter_fallback(
     session, payload: dict, *, timeout_seconds: float, retry_count: int,
     logger, allow_fallback: bool = False, primary_provider=None,
-    allow_gemini_fallback: bool = False,
+    allow_gemini_fallback: bool = False, allow_groq: bool = True,
 ) -> tuple[str, int | None, str, str]:
     """Try Groq, then OpenRouter Free, then explicitly enabled Gemini.
 
@@ -657,7 +657,7 @@ async def request_with_gemini_openrouter_fallback(
         for part in binary_media
     )
     attempts = []
-    if os.getenv("GROQ_API_KEY", "").strip() and groq_media_supported:
+    if allow_groq and os.getenv("GROQ_API_KEY", "").strip() and groq_media_supported:
         attempts.append(("Groq", PROVIDER_MODEL, primary_provider or GroqProvider()))
     if (
         allow_fallback

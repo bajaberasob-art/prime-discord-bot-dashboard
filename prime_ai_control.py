@@ -296,12 +296,22 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "clarification_behavior": "ask",
         "unknown_command_behavior": "respond",
     },
+    "agent": {
+        "groq": True, "openrouter": True, "gemini": True,
+        "images": True, "files": True, "audio": True,
+        "games": True, "tickets": True, "applications": True, "store": True,
+        "events": True, "economy": True,
+    },
     "talk_channel": {
+        "agent_routing": False,
         "enabled": False,
         "channel_id": "",
     },
     "actions": ACTION_POLICY_DEFAULTS,
     "safety": {
+        "p1_paused": False,
+        "protected_role_ids": [],
+        "protected_channel_ids": [],
         "enabled": True,
         "dry_run": False,
         "confirmation_enabled": False,
@@ -723,9 +733,12 @@ def normalize_control_settings(
     validate_local_aliases(natural.get("local_aliases", ""))
     from prime_p1_registry import validate_read_aliases
     validate_read_aliases(natural.get("local_read_aliases", ""))
+    if not isinstance(value["agent"], dict) or any(type(v) is not bool for v in value["agent"].values()):
+        raise ValueError("invalid_agent_policy")
     talk_channel = value["talk_channel"]
     if (
         not isinstance(talk_channel, dict)
+        or not isinstance(talk_channel.get("agent_routing"), bool)
         or not isinstance(talk_channel.get("enabled"), bool)
     ):
         raise ValueError("invalid_talk_channel")
@@ -765,6 +778,10 @@ def normalize_control_settings(
         policy["minimum_role_id"] = minimum_role_id
 
     safety = value["safety"]
+    if not isinstance(safety["p1_paused"], bool):
+        raise ValueError("invalid_pause")
+    for key in ("protected_role_ids", "protected_channel_ids"):
+        safety[key] = _ids(safety[key], key)
     for key in (
         "enabled", "dry_run", "confirmation_enabled",
         "prompt_injection_protection", "mass_action_protection",
@@ -1172,6 +1189,7 @@ async def save_control_settings(
     actor_id: int,
     config: dict,
     expected_revision: int,
+    *, security_change: bool = False,
 ) -> dict:
     if isinstance(expected_revision, bool) or not isinstance(expected_revision, int) or expected_revision < 0:
         raise ValueError("invalid_revision")
@@ -1202,6 +1220,16 @@ async def save_control_settings(
             )
             if current["revision"] != expected_revision:
                 raise ControlSettingsConflict(current)
+            # Clients predating P1 must not reactivate disabled integrations or providers.
+            if "agent" not in config:
+                normalized["agent"] = current["config"]["agent"]
+            if not security_change:
+                # Older dashboard clients must never silently clear server guards.
+                for key in ("p1_paused", "protected_role_ids", "protected_channel_ids"):
+                    normalized["safety"][key] = current["config"]["safety"][key]
+            elif normalized["safety"]["p1_paused"]:
+                from prime_ai.agent_security import cancel_pending
+                await cancel_pending(db, gid, updated_at)
             current_access = current["config"]["access"]
             next_access = normalized["access"]
             if current_access["legacy_allowlist_conflict"]:
@@ -1979,8 +2007,10 @@ async def get_operation(operation_id: str) -> dict | None:
             (str(operation_id),),
         ) as cur:
             row = await cur.fetchone()
-    if row is None:
-        return None
+    return _operation_record(row) if row is not None else None
+
+
+def _operation_record(row):
     item = dict(row)
     for key, source in (("tools", "tools_json"), ("target", "target_json"), ("permissions", "permissions_json"), ("steps", "steps_json")):
         try:
@@ -2092,12 +2122,41 @@ async def set_operation_status(
     return cur.rowcount == 1
 
 
+async def claim_agent_operation(operation: dict) -> bool:
+    """Compare the exact reviewed plan, then reserve once across workers."""
+    from prime_ai.agent_security import reserve
+
+    async with database.connect() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        try:
+            now = now_utc()
+            cur = await db.execute(
+                "UPDATE prime_ai_operations SET status='RUNNING', updated_at=? "
+                "WHERE operation_id=? AND guild_id=? AND channel_id=? AND user_id=? "
+                "AND message_id=? AND request=? AND steps_json=? AND confirmation='required' "
+                "AND status='PENDING' AND expires_at=? AND expires_at>?",
+                (timestamp(now), operation["operation_id"], int(operation["guild_id"]),
+                 int(operation["channel_id"]), int(operation["user_id"]), int(operation["message_id"]),
+                 operation["request"], json.dumps(operation["steps"], ensure_ascii=False),
+                 operation["expires_at"], timestamp(now)),
+            )
+            if cur.rowcount != 1 or not await reserve(db, operation, now):
+                await db.rollback()
+                return False
+            await db.commit()
+            return True
+        except BaseException:
+            await db.rollback()
+            raise
+
+
 async def claim_operation(operation_id: str, user_id: int) -> bool:
     """Atomically reserve a pending request for its requester before Discord calls."""
     async with database.connect() as db:
         cur = await db.execute(
             "UPDATE prime_ai_operations SET status='RUNNING', updated_at=? "
-            "WHERE operation_id=? AND user_id=? AND status='PENDING' AND expires_at>?",
+            "WHERE operation_id=? AND user_id=? AND status='PENDING' AND expires_at>? "
+            "AND request NOT LIKE 'p1_agent:%'",
             (timestamp(), str(operation_id), int(user_id), timestamp()),
         )
         await db.commit()
@@ -2117,16 +2176,10 @@ async def update_operation_steps(operation_id: str, steps: list[dict]) -> None:
 async def list_operations(guild_id: int, limit: int = 50) -> list[dict]:
     async with database.connect(aiosqlite.Row) as db:
         async with db.execute(
-            "SELECT operation_id FROM prime_ai_operations WHERE guild_id=? ORDER BY created_at DESC LIMIT ?",
+            "SELECT * FROM prime_ai_operations WHERE guild_id=? ORDER BY created_at DESC LIMIT ?",
             (int(guild_id), max(1, min(int(limit), 100))),
         ) as cur:
-            ids = [row["operation_id"] for row in await cur.fetchall()]
-    items = []
-    for operation_id in ids:
-        item = await get_operation(operation_id)
-        if item:
-            items.append(item)
-    return items
+            return [_operation_record(row) for row in await cur.fetchall()]
 
 
 async def _ensure_usage_schema(db) -> None:

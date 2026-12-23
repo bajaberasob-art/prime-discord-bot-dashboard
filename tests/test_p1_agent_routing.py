@@ -1,0 +1,57 @@
+import unittest
+from types import SimpleNamespace as NS
+
+from prime_ai.agent_routing import agent_enabled, should_listen
+
+
+class TestAgentRouting(unittest.TestCase):
+    def setUp(self):
+        self.config = {"talk_channel": {
+            "enabled": True, "channel_id": "123", "agent_routing": True,
+        }}
+        self.permissions = NS()
+        self.msg = NS(guild=NS(owner_id=1), author=NS(id=2, bot=False),
+                      channel=NS(id=123, permissions_for=lambda _: self.permissions))
+
+    def listen(self, addressed=False):
+        return should_listen(self.config, self.msg, addressed=addressed)
+
+    def test_staff_and_owner_hands_free(self):
+        self.permissions.ban_members = True
+        self.assertTrue(self.listen())
+        self.permissions.ban_members = False
+        self.msg.author.id = 1
+        self.assertTrue(self.listen())
+
+    def test_channel_does_not_make_members_staff(self):
+        self.assertFalse(self.listen())
+        self.assertFalse(self.listen(True))
+
+    def test_public_requires_direct_call_for_every_turn(self):
+        self.msg.channel.id = 456
+        for staff in (True, False):
+            self.permissions.manage_guild = staff
+            self.assertTrue(self.listen(True))
+            self.assertFalse(self.listen())
+
+    def test_no_webhook_bot_or_dm(self):
+        self.msg.channel.id = 456
+        self.msg.webhook_id = 80
+        self.assertFalse(self.listen(True))
+        self.msg.webhook_id = None
+        self.msg.author.bot = True
+        self.assertFalse(self.listen(True))
+        self.msg.author.bot = False
+        self.msg.guild = None
+        self.assertFalse(self.listen(True))
+
+    def test_old_settings_do_not_opt_in(self):
+        talk = self.config["talk_channel"]
+        talk.pop("agent_routing")
+        self.assertFalse(agent_enabled(self.config))
+        talk.update(agent_routing=True, enabled=False)
+        self.assertFalse(agent_enabled(self.config))
+
+    def test_thread_or_other_channel_does_not_inherit(self):
+        self.msg.channel = NS(id=888, parent_id=123)
+        self.assertFalse(self.listen())

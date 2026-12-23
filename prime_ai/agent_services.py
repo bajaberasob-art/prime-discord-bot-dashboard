@@ -1,0 +1,455 @@
+"""Local, requester-bound PRIME integrations. No provider sees operational records."""
+import logging
+import re
+import unicodedata
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import discord
+
+from interaction_runtime import mark_manual_response
+from . import agent_operations, agent_tickets
+from .agent_security import guard_targets
+from .errors import AccessDenied
+
+LOG = logging.getLogger(__name__)
+NONE = discord.AllowedMentions.none()
+HELP = "اكتب مثل «سوي فعالية تحدي برايم | 2030-04-25 20:00 | منتج 12». التوقيت بتوقيت اليمن."
+SERVICE_LINKS = {
+    "tournament bracket": "شجرة مواجهات بطولة حسب رقمها",
+    "leaderboard": "متصدرو الاقتصاد",
+    "standings": "ترتيب فرق البطولات",
+    "wallet": "عرض رصيد صاحب الطلب",
+    "profile": "منتجات متجر البروفايل فقط",
+    "game list": "الألعاب المفعلة",
+    "game season": "ترتيب الموسم",
+    "game history": "آخر مباريات صاحب الطلب",
+    "events": "الفعاليات القادمة",
+    "event_create": "فعالية مرتبطة بمنتج",
+    "event_reward": "جائزة منتج لفائز مسجل",
+    "event_cancel": "إلغاء من قناة الإعلان",
+    "services applications_pending": "التقديمات المعلقة المصرح بها",
+    "services application_view": "عرض للمراجع فقط",
+    "services application_forms": "النماذج وحالتها",
+    "services application_form_toggle": "تفعيل أو إيقاف بعد التأكيد",
+}
+
+REPORTS = {"wealth": "متصدرو الاقتصاد", "standings": "ترتيب فرق البطولات",
+           "wallet": "محفظتك في السيرفر", "upcoming": "الفعاليات القادمة",
+           "tickets": "التذاكر غير المستلمة", "applications": "التقديمات المعلقة",
+           "sales": "أكثر منتجات متجر البروفايل مبيعًا", "games": "الألعاب المفعلة",
+           "matches": "آخر مبارياتك المكتملة", "season": "ترتيب الموسم التنافسي",
+           "forms": "نماذج التقديم وحالتها", "products": "منتجات متجر البروفايل"}
+READS = {*REPORTS, "review_application", "bracket"}
+
+
+class Notice(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Request:
+    kind: str
+    args: tuple = ()
+
+
+def norm(value):
+    text = unicodedata.normalize("NFKC", value).casefold()
+    text = "".join(c for c in text if unicodedata.category(c) != "Mn" and c != "ـ")
+    return " ".join(text.translate(str.maketrans("أإآى٠١٢٣٤٥٦٧٨٩", "اااي0123456789")).split())
+
+
+def clean(value):
+    return discord.utils.escape_mentions(discord.utils.escape_markdown(" ".join(str(value).split())[:45]))
+
+
+def parse(prompt):
+    text = norm(prompt).strip(" ؟?!،.")
+    if operation := agent_operations.parse(text):
+        return operation
+    if ticket := agent_tickets.parse(text):
+        return ticket
+    text = re.sub(r"^(?:ممكن |لو سمحت )?(?:طلع|اعرض|وريني|ورني|هات|جيب|عطني|اعطيني|وش|ايش|ابي|ابغى|ابغي|show)(?: لي)? ", "", text)
+    if text in {"نماذج التقديم", "نماذج التقديمات", "قائمه النماذج", "قائمة النماذج", "استمارات التقديم"}:
+        return Request("forms")
+    if text in {"مبارياتي", "نتايج مبارياتي", "نتائج مبارياتي", "سجل مبارياتي", "اخر مبارياتي", "game history"}:
+        return Request("matches")
+    if re.fullmatch(r"(?:ترتيب|صدارة|صداره|نقاط) (?:فرق )?البطول(?:ات|ة|ه)|tournament standings", text):
+        return Request("standings")
+    if re.fullmatch(r"(?:ترتيب|متصدرو|متصدرين) الاقتصاد|(?:مين |من )?اغني (?:اعضاء |ناس في )?السيرفر|economy leaderboard", text):
+        return Request("wealth")
+    bracket = re.fullmatch(r"(?:شجر[هة] (?:مواجهات )?البطول[هة]|مواجهات البطول[هة]|tournament bracket) (?:رقم )?#?([1-9][0-9]{0,17})", text)
+    if bracket:
+        return Request("bracket", (int(bracket[1]),))
+    if text in {"ترتيب الموسم", "صداره الموسم", "صدارة الموسم", "ترتيب الالعاب", "game season"}:
+        return Request("season")
+    if text in {"رصيدي", "كم رصيدي", "كم معي", "محفظتي", "فلوسي", "wallet", "my balance"}:
+        return Request("wallet")
+    if text in {"الفعاليات", "الفعاليات القادمة", "الفعاليات القادمه", "جدول الفعاليات", "events"}:
+        return Request("upcoming")
+    if re.fullmatch(r"(?:ال)?(?:تذاكر|تكتات|تيكتات|تكت) (?:غير (?:ال)?مستلم[هة]|(?:اللي )?(?:محد|ما احد|ما حد) (?:استلمها|مسكها)|(?:اللي |الي )?(?:ما|لسه ما|باقي ما) (?:انمسكت|انستلمت|استلموها)|بدون مستلم)|unclaimed tickets", text):
+        return Request("tickets")
+    if re.fullmatch(r"(?:ال)?(?:تقديمات|طلبات التقديم|طلبات) (?:(?:ال)?معلق[هة]|(?:اللي )?(?:تنتظر المراجع[هة]|ما (?:راجعناها|انراجعت)))|pending applications", text):
+        return Request("applications")
+    if re.fullmatch(r"(?:اكثر (?:منتج|المنتجات) (?:انشري|انباع|مبيعا|مبيعات)(?: (?:في المتجر|بالمتجر))?|مبيعات المتجر|top sales)", text):
+        return Request("sales")
+    if text in ("منتجات المتجر", "قائمة منتجات المتجر", "منتجات متجر البروفايل", "في المتجر", "store items"):
+        return Request("products")
+    if text in ("الالعاب", "العاب", "قائمة الالعاب", "الالعاب المتاحة", "الالعاب المفعلة", "الالعاب المتاحه", "الالعاب اللي نقدر نلعبها", "games"):
+        return Request("games")
+    match = re.fullmatch(r"(?:شغل|افتح|ابدا|start|play)(?: لي)? (?:لعبة |لعبه )?(.{1,64}?)(?: (?:ل ?)?(\d{1,3})(?: (?:اشخاص|لاعبين|لاعب|players))?)?", text)
+    if match:
+        name, count = match.groups()
+        return Request("game", (name, int(count) if count else None))
+    match = re.fullmatch(r"(?:سوي|سو|انشئ|جهز)(?: لي)? فعالي[هة] (.+)", text)
+    if match and ("|" in text or "جائز" in text or "متجر" in text):
+        parts = prompt.split("|")
+        if len(parts) == 3:
+            title = re.sub(r"^.*?فعالي[هة]\s+", "", parts[0].strip()).strip()
+            item = re.fullmatch(r"(?:منتج *#?)?([1-9]\d{0,8})", norm(parts[2]))
+            if item and re.fullmatch(r"[\w -]{3,100}", title) and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", norm(parts[1])):
+                try:
+                    when = datetime.fromisoformat(norm(parts[1]) + "+03:00")
+                    return Request("event", (title, when, int(item[1])))
+                except ValueError:
+                    pass
+        raise Notice(HELP)
+    match = re.fullmatch(r"(?:سلم|اصرف|امنح) جائز[هة] (?:ال)?فعالي[هة] #?([1-9]\d{0,8}) (?:ل ?)?<@!?(\d{15,20})>", text)
+    if match:
+        return Request("award", tuple(map(int, match.groups())))
+    return None
+
+
+def resolve(rows, name, capacity):
+    choices = [r for r in rows if name in {norm(v.replace("_", " ")) for v in
+               [r["name"], *r["aliases"]]} or name in {norm(v) for v in r["aliases"]}]
+    if not choices:
+        return None
+    if len(choices) != 1:
+        raise Notice("الاسم يطابق أكثر من لعبة. استخدم اختصارًا محددًا.")
+    row = choices[0]
+    if not row["enabled"]:
+        raise Notice("هذه اللعبة معطلة في السيرفر.")
+    if capacity is not None and (row["key"] != "mafia" or not 5 <= capacity <= 15):
+        raise Notice("تحديد السعة متاح للمافيا فقط من 5 إلى 15 لاعبًا.")
+    return row["family"], row["key"], row["name"], capacity
+
+
+async def store_rows(db, gid, sales):
+    if sales:
+        sql = """SELECT i.item_id,i.name,COUNT(*) FROM profile_store_transactions t
+                 JOIN profile_store_items i ON i.item_id=t.item_id
+                 WHERE t.guild_id=? AND t.transaction_type='purchase' AND t.delta<0
+                 GROUP BY i.item_id,i.name ORDER BY COUNT(*) DESC,i.item_id LIMIT 10"""
+        params = (gid,)
+    else:
+        sql = """SELECT item_id,name,NULL FROM profile_store_items WHERE is_active=1
+                 AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM profile_store_settings
+                 WHERE settings_id=1 AND enabled=1) ORDER BY sort_order,item_id LIMIT 20"""
+        params = ()
+    async with db.execute(sql, params) as cursor:
+        return [f"#{i} · {clean(name)}" + (f" · {count} عملية شراء" if sales else "")
+                for i, name, count in await cursor.fetchall()]
+
+
+async def tickets(guild, actor, community, rows):
+    lines = []
+    for row in rows:
+        if row["guild_id"] != guild.id or row["status"] == "closed" or row.get("claimed_by"):
+            continue
+        channel = guild.get_channel(int(row["channel_id"]))
+        if channel and channel.permissions_for(actor).view_channel and community._is_ticket_staff(actor, row):
+            lines.append(f"#{row['id']} · <#{channel.id}>")
+            if len(lines) == 15:
+                break
+    return lines
+
+
+async def applications(guild, actor):
+    from application_review_permissions import may_review_application
+    from community_applications_store import list_community_applications, get_community_application
+    lines = []
+    for row in await list_community_applications(guild.id, "pending", 15):
+        app = await get_community_application(guild.id, row["id"])
+        if (app and app["status"] == "pending" and not app.get("cancelled_at")
+                and await may_review_application(guild, app, actor)):
+            lines.append(f"#{row['id']} · {clean(row['form_name'])} · {clean(row['username'])}")
+    return lines
+
+
+class Services:
+    def __init__(self, cog, db):
+        self.cog, self.db = cog, db
+        self.ticket_busy = set()
+
+    async def authorize(self, guild, channel, uid, kind):
+        from .linked_commands import ensure_command_policy_binding
+        write = kind not in READS
+        # The CRM permission matrix authorizes ticket staff independently.
+        turn, config = await self.cog.media.fresh(
+            guild, channel, uid, write=write and kind not in agent_tickets.ACTIONS)
+        service = {"forms": "applications", "form_toggle": "applications", "review_application": "applications",
+                   "cancel_event": "events", "season": "games", "matches": "games", "sales": "store", "products": "store", "game": "games",
+                   "award": "events", "event": "events", "upcoming": "events",
+                   "bracket": "games", "standings": "games", "wealth": "economy", "wallet": "economy"}.get(kind, kind)
+        if kind in agent_tickets.ACTIONS:
+            service = "tickets"
+        if not config.get("agent", {}).get(service, True):
+            raise Notice("هذا الربط متوقف في إعدادات P1.")
+        actor = turn.author
+        perms = channel.permissions_for(actor)
+        if not perms.view_channel or not perms.send_messages:
+            raise AccessDenied()
+        if kind in ("applications", "sales", "forms", "form_toggle", "cancel_event") and not perms.manage_guild:
+            raise AccessDenied()
+        if kind in ("event", "award") and (uid != guild.owner_id or not self.cog.bot.get_cog("CommunityEvents")):
+            raise AccessDenied()
+        if write:
+            safety = config["safety"]
+            guard_targets(guild, actor, guild.me, kind, {}, channel, safety)
+            if (safety.get("dry_run", True) or not safety.get("mass_action_protection", True)
+                    or not safety.get("prompt_injection_protection", True)):
+                raise Notice("تنفيذ الطلبات متوقف في إعدادات الحماية.")
+        command = {"bracket": "bracket", "standings": "standings", "wealth": "leaderboard",
+                   "forms": "application_forms", "form_toggle": "application_form_toggle",
+                   "review_application": "application_view", "cancel_event": "event_cancel",
+                   "wallet": "wallet", "upcoming": "events", "applications": "applications_pending",
+                   "games": "game list", "matches": "game history", "season": "game season",
+                   "products": "profile", "event": "event_create", "award": "event_reward"}.get(kind)
+        if command:
+            await ensure_command_policy_binding(guild, actor, channel, command)
+        return actor
+
+    async def report(self, guild, actor, kind):
+        if kind == "wealth":
+            rows = []
+            for index, entry in enumerate(await self.db.get_economy_leaderboard(guild.id, 10), 1):
+                member = guild.get_member(int(entry["user_id"]))
+                name = clean(member.display_name) if member else f"عضو {entry['user_id']}"
+                rows.append(f"{index}. {name} · {int(entry['total']):,} عملة")
+        elif kind == "standings":
+            rows = [f"{index}. {clean(r['team_name'])} · {r['points']} نقطة · {r['wins']} فوز · {r['losses']} خسارة"
+                    for index, r in enumerate(await self.db.get_tournament_scores(guild.id, 10), 1)]
+        elif kind == "wallet":
+            user = await self.db.get_or_create_user(actor.id, guild.id)
+            rows = [f"الكاش · {user['balance']:,}", f"البنك · {user['bank']:,}",
+                    f"الإجمالي · {user['balance'] + user['bank']:,}"]
+        elif kind == "forms":
+            from community_applications_store import get_application_forms
+            rows = [f"#{r['id']} · {clean(r['name'])} · {'مفعّل' if r['enabled'] else 'متوقف'} · {len(r['questions'])} أسئلة"
+                    for r in (await get_application_forms(guild.id))[:20]]
+        elif kind == "matches":
+            from prime_games.ranked import history
+            from prime_games.registry import registry
+
+            rows = []
+            for match in await history(guild.id, actor.id):
+                try:
+                    game = registry.get(match["game_key"]).name
+                except ValueError:
+                    game = match["game_key"]
+                outcome = ("فوز" if match["winner_id"] == actor.id else
+                           "تعادل" if match["result"] == "draw" else "خسارة")
+                rows.append(f"#{match['id']} · {clean(game)} · {outcome}")
+        elif kind == "season":
+            from prime_games.ranked import season, standings
+
+            period = season()
+            rows = [f"{i}. <@{r['user_id']}> · {r['rating']} · {clean(r['tier'])}"
+                    for i, r in enumerate(await standings(guild.id, period), 1)]
+            if rows:
+                rows.insert(0, period)
+        elif kind == "upcoming":
+            from cogs.community_events import list_events
+            rows = [f"#{e['id']} · {clean(e['title'])} · {e['starts_at']} · الحضور {e['attendees'] or 0}"
+                    for e in await list_events(guild.id)]
+        elif kind == "tickets":
+            community = self.cog.bot.get_cog("Community")
+            if not community:
+                raise Notice("نظام التذاكر غير متاح.")
+            rows = await tickets(guild, actor, community, await self.db.get_active_tickets(guild.id))
+        elif kind == "applications":
+            rows = await applications(guild, actor)
+        elif kind == "games":
+            from prime_games.game_catalog import catalog
+            rows = [clean(r["name"]) for r in await catalog(guild.id) if r["enabled"]]
+        else:
+            async with self.db.connect() as db:
+                rows = await store_rows(db, guild.id, kind == "sales")
+        subtitle = {"wealth": "أول 10 حسب إجمالي الرصيد", "standings": "أول 10 فرق حسب النقاط",
+                    "applications":"ضمن أول 15 طلبًا حسب الأولوية", "sales":"أول 10 حسب عدد المشتريات المدفوعة في السيرفر",
+                    "tickets":"حتى 15 تذكرة حسب الأولوية", "products":"أول 20 منتجًا"}.get(kind, "")
+        return ("**" + REPORTS[kind] + "**\n" + subtitle + "\n" + ("\n".join(rows) or "ما فيه نتائج متاحة لك."))[:1950]
+
+    async def snapshot(self, guild, request):
+        if request.kind == "game":
+            from prime_games.game_catalog import catalog
+            return resolve(await catalog(guild.id), *request.args)
+        if request.kind in ("event", "award"):
+            from cogs import community_events as events
+            async with self.db.connect() as db:
+                if request.kind == "event":
+                    title, when, item = request.args
+                    if when <= datetime.now(timezone.utc):
+                        raise Notice("اختر موعدًا في المستقبل.")
+                    return await events.prize_item(db, item)
+                event, uid = request.args
+                member = await guild.fetch_member(uid)
+                if member.bot:
+                    raise Notice("اختر عضوًا مسجلًا في الفعالية.")
+                return await events.event_prize(db, guild.id, event, uid)
+        return ()
+
+    async def handle(self, message, prompt):
+        try:
+            req = parse(prompt)
+            if not req:
+                return False
+            guild, channel = message.guild, message.channel
+            snapshot = await self.snapshot(guild, req) if req.kind == "game" else ()
+            if snapshot is None:
+                return False
+            actor = await self.authorize(guild, channel, message.author.id, req.kind)
+            if req.kind in ("event", "award"):
+                snapshot = await self.snapshot(guild, req)
+            if req.kind in agent_tickets.ACTIONS:
+                _, snapshot, _ = await agent_tickets.context(self, guild, actor, channel, req)
+            if req.kind in agent_operations.WRITES:
+                snapshot = await agent_operations.snapshot(self, guild, actor, channel, req)
+            view = Review(self, message, req, snapshot)
+            if req.kind == "form_toggle":
+                text = f"{'تفعيل' if req.args[1] else 'إيقاف'} نموذج التقديم #{req.args[0]} في هذا السيرفر."
+            elif req.kind == "cancel_event":
+                text = f"إلغاء الفعالية #{req.args[0]} · {clean(snapshot['title'])}. لا يمكن التراجع هنا."
+            elif req.kind in READS:
+                text = "افتح التقرير هنا. النتيجة تظهر لك وحدك."
+            elif req.kind in agent_tickets.ACTIONS:
+                text = f"{agent_tickets.ACTIONS[req.kind][1]} · #{snapshot[0]}"
+                if req.kind == "transfer":
+                    text += " · " + clean(snapshot[-1]["label"])
+            elif req.kind == "game":
+                text = "تشغيل **" + clean(snapshot[2]) + "** في هذه القناة"
+                if snapshot[3]:
+                    text += f" · السعة القصوى {snapshot[3]} لاعبين"
+            elif req.kind == "event":
+                title, when, item = req.args
+                text = f"نشر فعالية **{clean(title)}** هنا · <t:{int(when.timestamp())}:F>\nجائزة لفائز واحد · #{item} {clean(snapshot[0])}"
+            else:
+                event, uid = req.args
+                text = (f"إنهاء الفعالية #{event} ومنح <@{uid}> المنتج #{snapshot[0]} "
+                        f"**{clean(snapshot[1])}** مجانًا. لا يمكن التراجع من هنا.")
+            await message.reply(text, view=view, mention_author=False, allowed_mentions=NONE)
+            return True
+        except Notice as exc:
+            text = str(exc)
+        except (AccessDenied, PermissionError, discord.Forbidden):
+            text = "ما عندك صلاحية لهذا الطلب في القناة."
+        except (ValueError, discord.NotFound):
+            text = "تعذّر التحقق من البيانات. راجع الهدف وإعدادات الخدمة."
+        except Exception:
+            LOG.exception("P1 service unavailable")
+            text = "تعذّر فتح الخدمة الآن."
+        await message.reply(text, mention_author=False, allowed_mentions=NONE)
+        return True
+
+    async def execute(self, it, req, snapshot):
+        guild, channel = it.guild, it.channel
+        if req.kind in agent_tickets.ACTIONS:
+            return await agent_tickets.execute(self, it, req, snapshot)
+        actor = await self.authorize(guild, channel, it.user.id, req.kind)
+        if req.kind == "bracket":
+            from cogs.tournaments import _bracket_embed
+            tournament_id, = req.args
+            matches = await self.db.get_tournament_bracket(guild.id, tournament_id)
+            if not matches:
+                return "لا توجد شجرة مواجهات محفوظة لهذه البطولة في هذا السيرفر."
+            embed = _bracket_embed(guild, f"بطولة {tournament_id}", matches, tournament_id=tournament_id)
+            await it.followup.send(embed=embed, ephemeral=True, allowed_mentions=NONE)
+            return None
+        if req.kind == "review_application":
+            return await agent_operations.review_application(it, actor, req.args[0])
+        if req.kind in agent_operations.WRITES:
+            return await agent_operations.execute(self, it, actor, req, snapshot)
+        if req.kind in REPORTS:
+            return await self.report(guild, actor, req.kind)
+        if snapshot != await self.snapshot(guild, req):
+            raise Notice("تغيّرت التفاصيل. أعد الطلب للمراجعة.")
+        if req.kind == "game":
+            games = self.cog.bot.get_cog("Games")
+            if not games:
+                raise Notice("نظام الألعاب غير متاح.")
+            family, key, _, cap = snapshot
+            origin = SimpleNamespace(guild=guild, channel=channel, author=actor)
+            await games.launch_selected(origin, family, key, capacity=cap)
+            return "مرّرت الطلب لنظام الألعاب. راجع نتيجة التشغيل في القناة."
+        from cogs import community_events as events
+        if req.kind == "award":
+            event, winner = req.args
+            await events.award_item(guild.id, event, winner, actor.id, snapshot)
+            return f"تمت إضافة الجائزة لمخزون الفائز وإنهاء الفعالية #{event}."
+        if req.kind != "event":
+            raise AccessDenied()
+        title, when, item = req.args
+        description = f"جائزة لفائز واحد من متجر البروفايل · #{item} {clean(snapshot[0])}"
+        row = await events.create_event(guild.id, title, description, when.isoformat(),
+                                        "", 0, actor.id, prize=(item, snapshot[0]))
+        eid = row["id"]
+        sent = None
+        try:
+            sent = await channel.send(embed=events.event_embed(row), view=events.EventRSVPView(eid),
+                                      allowed_mentions=NONE)
+            if not await events.attach_event_message(guild.id, eid, channel.id, sent.id):
+                raise RuntimeError("event_attach_failed")
+        except Exception:
+            await events.cancel_event(guild.id, eid)
+            if sent:
+                await sent.edit(view=None, content="تم إلغاء الفعالية.")
+            raise
+        return f"نُشرت الفعالية #{eid}. بعد موعدها اكتب «سلم جائزة الفعالية {eid} @الفائز»."
+
+
+class Review(discord.ui.View):
+    def __init__(self, service, message, req, snapshot):
+        super().__init__(timeout=120)
+        self.binding = message.guild.id, message.channel.id, message.author.id
+        self.service, self.req, self.snapshot = service, req, snapshot
+        self.used = False
+        if req.kind in READS:
+            self.confirm.label = "عرض التقرير"
+            self.remove_item(self.cancel)
+
+    async def respond(self, it, cancel=False):
+        if self.used or (it.guild_id, it.channel_id, it.user.id) != self.binding:
+            return await it.response.send_message("الطلب لصاحبه فقط أو انتهت صلاحيته.", ephemeral=True)
+        self.used = True
+        self.stop()
+        await it.response.defer(thinking=True, ephemeral=True)
+        try:
+            text = "تم إلغاء الطلب." if cancel else await self.service.execute(it, self.req, self.snapshot)
+        except Notice as exc:
+            text = str(exc)
+        except (AccessDenied, PermissionError, discord.Forbidden):
+            text = "الصلاحيات الحالية لا تسمح بالطلب."
+        except ValueError:
+            text = ("تعذّر التحقق من حالة التذكرة أو إعدادات القسم." if self.req.kind in agent_tickets.ACTIONS
+                    else "راجع حالة الطلب وإعدادات الخدمة قبل إعادة المحاولة.")
+        except Exception:
+            LOG.exception("P1 service action failed")
+            text = "تعذّر تأكيد النتيجة. راجع حالة الخدمة قبل إعادة الطلب."
+        if text is not None:  # Native handlers can send their own ephemeral result.
+            await it.followup.send(text, ephemeral=True, allowed_mentions=NONE)
+        try:
+            await it.message.edit(view=None)
+        except discord.HTTPException:
+            pass
+
+    @discord.ui.button(label="تأكيد", style=discord.ButtonStyle.primary)
+    @mark_manual_response
+    async def confirm(self, it, button):
+        await self.respond(it)
+
+    @discord.ui.button(label="إلغاء", style=discord.ButtonStyle.secondary)
+    @mark_manual_response
+    async def cancel(self, it, button):
+        await self.respond(it, True)

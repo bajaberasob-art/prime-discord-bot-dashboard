@@ -1,4 +1,6 @@
-# PRIME AI command and action map — Phase 1
+# PRIME AI command and action map — Phase 1 archive
+
+This historical inventory describes the baseline below. See [P1 Agent V2](prime-ai-dashboard.md) for active routing and [verification](p1-agent-v2-validation.md) for current inventory counts. Both slash aliases now use the V2 dispatcher. All V2 write plans require review even when the historical table lists a lower minimum.
 
 Audit baseline: main at 8efa9e26eca41954bc69e54561e01fd184c86b60 (2026-10-17).
 Scope: source-level inventory only. This report does not claim to have queried a live Discord guild's synchronized command tree or its per-guild settings.
@@ -21,7 +23,7 @@ The current source contains 19 registered write/action tools and 11 read-intent 
 | Mention, reply, or wake word in a server channel | Conversational AI and natural-language actions | AITools.on_message; respects AI enabled/mode, activation, talk-channel, access and rate-limit settings |
 | Exact command name / configured shortcut in a message | Run an existing command through a guarded local route | Utilities.dispatch_assistant_prompt / Utilities._dispatch_command_shortcut; prefers local routing before calling a model |
 | Slash or prefix command itself | Normal command behavior | Discord.py command callback and its own checks, plus Utilities' global interceptors and saved command policy |
-| Dashboard AI controls | Enable/disable AI tools and configure their per-server policy | dashboard/ai-control.js and web_server.py; these edit the registered AI action/skill policy, not every COG's behavior automatically |
+| Dashboard AI controls | Enable/disable AI tools and configure their per-server policy | the former dashboard controller and web_server.py; these edit the registered AI action/skill policy, not every COG's behavior automatically |
 
 Natural action routing uses local intent patterns and optionally prime_ai_intelligence.infer_natural_action for colloquial phrasing. The model is asked to select from registered actions only; it cannot invent an arbitrary COG command. Action schemas require concrete valid arguments and target IDs resolved from the request/current context. Ambiguous targets should cause a clarification instead of an execution.
 

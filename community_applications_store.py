@@ -783,9 +783,21 @@ async def get_application_forms(guild_id: int, enabled_only: bool = False) -> li
     return sorted(forms, key=lambda item: not item["service"]["featured"])
 
 
-async def set_application_form_enabled(guild_id: int, form_id: int, enabled: bool, *, actor_id: int | None = None) -> bool:
-    async with connect() as db:
+async def set_application_form_enabled(
+    guild_id: int, form_id: int, enabled: bool, *, actor_id: int | None = None,
+    expected_form: dict[str, Any] | None = None,
+) -> bool:
+    async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
+        if expected_form is not None:
+            # Bind the confirmation to the reviewed definition under the same
+            # write lock as the native update and settings audit.
+            async with db.execute("SELECT * FROM community_application_forms WHERE guild_id=? AND id=?",
+                                  (guild_id, form_id)) as cur:
+                current = _decode_form(await cur.fetchone())
+            if current != expected_form:
+                await db.rollback()
+                return False
         before = await _settings_snapshot(db,guild_id,form_id)
         cursor = await db.execute(
             """

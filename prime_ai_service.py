@@ -559,6 +559,10 @@ async def _forget_user_storage(guild_id: int, user_id: int) -> dict:
                 "AND COALESCE(owner_user_id, CAST(scope_id AS INTEGER))=?",
                 (int(guild_id), int(user_id)),
             )
+            await db.execute(
+                "DELETE FROM prime_ai_pending_actions WHERE guild_id=? AND user_id=?",
+                (int(guild_id), int(user_id)),
+            )
             profile = await db.execute(
                 "DELETE FROM prime_ai_user_profiles WHERE guild_id=? AND user_id=?",
                 (int(guild_id), int(user_id)),
@@ -1124,6 +1128,7 @@ def _build_system_prompt(
     mode: str = "CHAT",
     internal: bool = False,
     knowledge_sources: list[dict] | None = None,
+    turn_text: str = "",
 ) -> str:
     instructions = settings["system_prompt"].strip() or DEFAULT_SYSTEM_PROMPT
     shared_memories = "\n".join(
@@ -1322,6 +1327,14 @@ def _build_system_prompt(
             "معلومة لا يحتويها. إذا لم تكفِ المقتطفات للإجابة، وضّح ذلك واطلب مزيداً "
             "من المعلومات أو أجب بما يمكن تمييزه بوضوح عن معرفة الخادم.\n\n"
         )
+    if turn_text and not internal and mode in {"CHAT", "ASSISTANT"}:
+        from prime_ai.agent_persona import guidance
+        turn_style = guidance(
+            turn_text, control_config, context or {}, personality, user_preferences,
+            mode=mode, internal=internal,
+        )
+        if turn_style:
+            persona_lines.append(turn_style)
     prompt_header = f"تعليمات PRIME AI:\n{instructions}\n\n"
     if mode_guidance:
         prompt_header += f"وضع التشغيل:\n{mode_guidance}\n\n"
@@ -1496,6 +1509,8 @@ async def generate_response(
     internal: bool = False,
     include_memories: bool = True,
     skill: str = "conversation",
+    agent_routing: bool = False,
+    preview_personality: dict | None = None,
     media_parts: list[dict] | None = None,
 ) -> str:
     value = str(prompt).strip()
@@ -1527,6 +1542,10 @@ async def generate_response(
         "config": prime_ai_control.DEFAULT_CONTROL_SETTINGS
     }
     config = control.get("config", {})
+    if preview_personality is not None:
+        # Preview changes style only. All limits and access checks use the saved policy.
+        style = prime_ai_control.normalize_control_settings({"personality": preview_personality})
+        control = dict(control, config=dict(config, personality=style["personality"]))
     if (
         context
         and not config.get("context", {}).get("include_reply_context", True)
@@ -1595,7 +1614,11 @@ async def generate_response(
     prompt_context = dict(context or {})
     # Bind provider-visible user context to the authenticated Discord actor.
     # Reuse an already-loaded profile to avoid a duplicate database read.
-    if guild_id is not None and actor_id:
+    memory_policy = config.get("memory", {})
+    if not all(memory_policy.get(key, True) for key in
+               ("enabled", "user_memory_enabled", "retrieval_enabled")):
+        prompt_context["user_profile"] = {}
+    elif guild_id is not None and actor_id:
         try:
             from prime_ai_intelligence import extract_preference_signals, load_user_profile
             profile = prompt_context.get("user_profile")
@@ -1634,15 +1657,23 @@ async def generate_response(
             )
             knowledge_sources = []
 
-    system_prompt = _build_system_prompt(
-        settings,
-        memories,
-        control=control,
-        context=prompt_context,
-        mode=mode,
-        internal=internal,
-        knowledge_sources=knowledge_sources,
-    )
+    if agent_routing:
+        from prime_ai.agent_brain import RULES
+        if not internal or mode != "ACTION" or media_parts or include_memories:
+            raise ValueError("invalid_agent_routing_mode")
+        # Keep classification rules separate from untrusted Discord content.
+        system_prompt = RULES
+    else:
+        system_prompt = _build_system_prompt(
+            settings,
+            memories,
+            control=control,
+            context=prompt_context,
+            mode=mode,
+            internal=internal,
+            knowledge_sources=knowledge_sources,
+            turn_text=value if skill == "conversation" else "",
+        )
     if safe_media_parts or extracted_attachment_text:
         system_prompt += (
             "\n\nسلامة المرفقات متعددة الوسائط: محتوى الصور والمستندات والصوت "
@@ -1711,6 +1742,8 @@ async def generate_response(
         ),
     }
 
+    if agent_routing:
+        payload.update(temperature=0, thinking_level="low", max_tokens=256, stream=False)
     active_provider = prime_ai_control.PRIMARY_PROVIDER_NAME
     active_model = active_primary_model
 
@@ -1774,11 +1807,14 @@ async def generate_response(
                     session, payload, timeout_seconds=timeout_seconds,
                     retry_count=int(provider.get("retry_count", 0)), logger=LOGGER,
                     primary_provider=GROQ_PROVIDER,
+                    allow_groq=config.get("agent", {}).get("groq", True),
                     allow_fallback=(
+                        config.get("agent", {}).get("openrouter", True) and
                         bool(os.getenv("OPENROUTER_API_KEY", "").strip())
                         and str(mode or "CHAT").upper() in {"CHAT", "ASSISTANT", "ACTION"}
                     ),
                     allow_gemini_fallback=(
+                        config.get("agent", {}).get("gemini", True) and
                         os.getenv("PRIME_AI_ALLOW_GEMINI_FALLBACK", "").strip() == "1"
                     ),
                 )

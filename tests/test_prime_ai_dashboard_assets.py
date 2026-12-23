@@ -14,7 +14,7 @@ class PrimeAIDashboardAssetContracts(unittest.TestCase):
         html = (web_server.DASHBOARD_DIR / "index.html").read_text("utf-8")
         worker = web_server.service_worker_source()
         paths = re.findall(
-            r'(?:src|href)="(static/ai-control\.(?:js|css)\?[^"]+)"', html,
+            r'(?:src|href)="(static/p1-agent\.(?:js|css)\?[^"]+)"', html,
         )
         self.assertEqual(len(paths), 2)
         for path in paths:
@@ -24,27 +24,17 @@ class PrimeAIDashboardAssetContracts(unittest.TestCase):
             r'"\./static/ai-magic-island\.js\?v=[^"]+"',
         )
 
-    def test_magic_ui_is_optional_and_is_disposed_with_its_dashboard(self):
-        source = (web_server.DASHBOARD_DIR / "ai-control.js").read_text("utf-8")
-        self.assertIn("function disposeIslands()", source)
-        self.assertIn("function cleanup()", source)
-        cleanup = source.split("return function cleanup()", 1)[1]
-        self.assertIn("disposeIslands()", cleanup)
-        self.assertIn("state.disposed = true", cleanup)
-        self.assertIn("function loadIslandScript()", source)
+    def test_replaced_dashboard_cannot_load_the_old_controller(self):
+        for file in ("app.js", "index.html", "announcement-space.js", "p1-agent.js"):
+            source = (web_server.DASHBOARD_DIR / file).read_text("utf-8")
+            for token in ("PrimeAIControl", "ai-control.js", "ai-control.css", 'view === "talk"'):
+                self.assertNotIn(token, source)
+        self.assertNotIn("ai-control.", web_server.service_worker_source())
 
-    def test_dedicated_conversation_pages_reuse_the_working_talk_controls(self):
-        source = (web_server.DASHBOARD_DIR / "ai-control.js").read_text("utf-8")
-        for destination, section in (
-            ("permissions", "accessSection"),
-            ("context", "contextSection"),
-            ("personality", "personalitySection"),
-            ("personas", "personaSection"),
-            ("responses", "responseSection"),
-        ):
-            with self.subTest(destination=destination):
-                self.assertIn(f'["{destination}", {section}]', source)
-                self.assertIn(f'addControlSection("talk", {section})', source)
+    def test_mount_releases_drafts_and_navigation_guards(self):
+        source = (web_server.DASHBOARD_DIR / "p1-agent.js").read_text()
+        for token in ("guardNavigation(null)", "removeEventListener", "state.disposed=true", "root.remove()"):
+            self.assertIn(token, source)
 
 
 class PrimeAIDashboardStaticAssets(unittest.IsolatedAsyncioTestCase):
@@ -70,3 +60,12 @@ class PrimeAIDashboardStaticAssets(unittest.IsolatedAsyncioTestCase):
     async def test_static_allowlist_still_rejects_other_files(self):
         response = await self.client.get("/static/nonexistent-private-file.py")
         self.assertEqual(response.status, 404)
+
+    async def test_new_assets_and_removed_local_engine_routes(self):
+        for suffix in ("js", "css"):
+            self.assertEqual((await self.client.get("/static/p1-agent." + suffix)).status, 200)
+            self.assertEqual((await self.client.get("/static/ai-control." + suffix)).status, 404)
+        for endpoint in ("sandbox", "test", "p1-neural-status", "p1-lab", "p1-feedback-dismiss", "p1-card-preview"):
+            for method in ("GET", "POST"):
+                response = await self.client.request(method, "/api/guild/123/ai/" + endpoint)
+                self.assertEqual(response.status, 404)

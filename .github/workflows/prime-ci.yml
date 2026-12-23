@@ -34,7 +34,7 @@ jobs:
           node tests/control_v3_ui_smoke.cjs
           node --check dashboard/static/community-applications.js
           node --check dashboard/welcome-editor.js
-          node --check dashboard/ai-control.js
+          node --check dashboard/p1-agent.js
           node --check dashboard/profile-store.js
           node --check dashboard/profile-store-admin.js
 
@@ -43,6 +43,9 @@ jobs:
 
       - name: Compile Python sources
         run: python -m compileall -q .
+
+      - name: Check offline P1 upgrade and restart
+        run: python tests/check_p1_upgrade.py
 
       - name: Run tests
         env:

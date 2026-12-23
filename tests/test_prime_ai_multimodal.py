@@ -60,7 +60,7 @@ class PrimeAIMultimodalTests(unittest.IsolatedAsyncioTestCase):
     async def test_images_audio_and_pdf_become_bounded_gemini_parts(self):
         attachments = [
             FakeAttachment("diagram.png", b"fake-png-bytes", "image/png"),
-            FakeAttachment("voice.ogg", b"fake-audio-bytes", "audio/ogg; codecs=opus"),
+            FakeAttachment("voice.ogg", b"OggS-fake-audio-bytes", "audio/ogg; codecs=opus"),
             FakeAttachment("rules.pdf", b"%PDF-fake-content", "application/pdf"),
         ]
         prepared = await multimodal.prepare_inputs(attachments=attachments)
@@ -72,6 +72,12 @@ class PrimeAIMultimodalTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("استمع للمحتوى مباشرة" in part.get("text", "") for part in prepared.parts))
         self.assertTrue(any("مستند PDF" in part.get("text", "") for part in prepared.parts))
         self.assertFalse(prepared.warnings)
+
+    async def test_ogg_without_signature_is_rejected(self):
+        result = await multimodal.prepare_inputs(
+            attachments=[FakeAttachment("voice.ogg", b"fake-audio-bytes", "audio/ogg")])
+        self.assertEqual(result.media_count, 0)
+        self.assertTrue(result.warnings)
 
     async def test_gif_attachment_is_converted_to_gemini_supported_png(self):
         source = io.BytesIO()

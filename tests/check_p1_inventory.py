@@ -1,0 +1,89 @@
+"""Exercise the real local command tree with no Discord login or command sync."""
+import argparse
+import ast
+import csv
+import asyncio
+import os
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+
+def extension_names():
+    tree = ast.parse((Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8"))
+    setup = next(node for node in ast.walk(tree)
+                 if isinstance(node, ast.AsyncFunctionDef) and node.name == "setup_hook")
+    return next(ast.literal_eval(node.value) for node in setup.body
+                if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "modules"
+                                                        for t in node.targets))
+
+
+def write_inventory(path, bot, reviewed):
+    """Report exact global bridges separately from bounded PRIME service calls."""
+    from prime_ai.linked_commands import read_command_links
+
+    writes = {entry["qualified_name"]: entry["tool"] for entry in reviewed}
+    reads = read_command_links()
+    from prime_ai.agent_services import SERVICE_LINKS as services
+    with path.open("w", encoding="utf-8-sig", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow(["نوع الأمر", "الاسم المسجل محليًا", "الأسماء البديلة الثابتة", "مسار P1 المراجع", "الأداة أو حدود الخدمة"])
+        for command in sorted(bot.tree.walk_commands(), key=lambda c: c.qualified_name):
+            if hasattr(command, "commands"):
+                continue
+            name = command.qualified_name
+            if name in writes:
+                status, detail = "تنفيذ", writes[name]
+            elif name in reads:
+                status, detail = "قراءة", reads[name]
+            elif name in services:
+                status, detail = "خدمة محددة", services[name]
+            else:
+                status, detail = "لم يُحدّد ربط مباشر", ""
+            writer.writerow(["سلاش", "/" + name, "", status, detail])
+        for command in sorted(bot.walk_commands(), key=lambda c: c.qualified_name):
+            name = command.qualified_name
+            status = "إدارة P1 بالبادئة" if name.startswith("p1") else "لم يُحدّد ربط مباشر للبادئة"
+            writer.writerow(["بادئة", name, "، ".join(command.aliases), status, ""])
+
+
+async def run(csv_path=None):
+    import aiohttp
+    import discord
+    import database
+    import main
+    from prime_ai import agent_tools, command_catalog
+    from prime_games.engine import ensure_game_schema
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(database, "DB_NAME", str(Path(tmp) / "bot.db")), \
+            patch.object(aiohttp.ClientSession, "_request", side_effect=AssertionError("unexpected network I/O")):
+        await database.init_db()
+        await main.ensure_profile_store_schema()
+        await main.ensure_community_application_schema()
+        await ensure_game_schema()
+        await main.prime_ai_intelligence.ensure_schema()
+        async with main.bot as bot:
+            bot.session = aiohttp.ClientSession()
+            # Loading the extensions registers commands and groups. Do not call
+            # setup_hook, login, sync, or any callback from a command.
+            for module in extension_names():
+                await bot.load_extension(module)
+            reviewed = command_catalog.build_reviewed_command_catalog(bot)
+            rows = agent_tools.inventory(bot, discord.Object(id=111111111111111111), reviewed)
+            print("extensions", len(bot.extensions), "slash", sum(r.startswith("global /") for r in rows),
+                  "prefix", len(list(bot.walk_commands())), "aliases", sum(len(c.aliases) for c in bot.walk_commands()),
+                  "reviewed writes", len(reviewed))
+            if csv_path:
+                write_inventory(csv_path, bot, reviewed)
+            else:
+                print("\n".join(rows))
+            assert len(reviewed) == 12, "missing reviewed write commands"
+            for entry in reviewed:
+                assert f"global /{entry['qualified_name']} → {entry['tool']}" in rows
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--csv", type=Path, help="Write an offline inventory of global and prefix commands")
+    with patch.dict(os.environ, DISCORD_TOKEN="offline-local-test", PRIME_AI_DISABLE_DURABLE_STORE="1"):
+        asyncio.run(run(parser.parse_args().csv))

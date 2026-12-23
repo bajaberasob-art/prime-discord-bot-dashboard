@@ -21,6 +21,8 @@ LOGGER = logging.getLogger("AITools")
 class ConversationPolicy:
     messages: int
     retention_days: int
+    read_profile: bool = True
+    write_profile: bool = True
 
     @classmethod
     def from_config(cls, config: dict):
@@ -34,7 +36,11 @@ class ConversationPolicy:
             days = int(config.get("retention", {}).get("conversation_days", 7))
         except (TypeError, ValueError):
             days = 7
-        return cls(messages, max(0, min(days, 3650)))
+        memory = config.get("memory", {})
+        personal = memory.get("enabled", True) and memory.get("user_memory_enabled", True)
+        return cls(messages, max(0, min(days, 3650)),
+                   personal and memory.get("retrieval_enabled", True),
+                   personal and memory.get("creation_enabled", True))
 
 
 async def _persist_turn(
@@ -48,11 +54,13 @@ async def _persist_turn(
     async with store.mutation_lock_for(guild.id, actor.id):
         if store.user_epoch(guild.id, actor.id) != epoch:
             return
-        store.record_turn(
-            (guild.id, channel_id, actor.id), user_text, answer,
-            max_messages=policy.messages, expected_epoch=epoch,
-        )
         if policy.retention_days > 0 and policy.messages:
+            store.record_turn(
+                (guild.id, channel_id, actor.id),
+                persistence._redact_context_text(user_text),
+                persistence._redact_context_text(answer),
+                max_messages=policy.messages, expected_epoch=epoch,
+            )
             await persistence.record_turn(
                 turn_key=turn_key, guild_id=int(guild.id),
                 channel_id=int(channel_id), user_id=int(actor.id),
@@ -63,6 +71,8 @@ async def _persist_turn(
                 reference_message_id=reference_message_id,
                 mentioned_user_ids=mentioned_user_ids,
             )
+        if not policy.write_profile:
+            return
         try:
             await intelligence.update_user_profile(
                 guild.id, actor.id, channel_id=channel_id, intent=intent,
@@ -87,7 +97,8 @@ async def generate_user_response(
     if guild is not None:
         context = dict(context or {})
         try:
-            profile = await intelligence.load_user_profile(int(guild.id), int(actor.id))
+            profile = (await intelligence.load_user_profile(int(guild.id), int(actor.id))
+                       if policy.read_profile else {})
         except Exception:
             # A preferences/profile read is optional: a transient database problem
             # must not prevent the user from getting an otherwise valid AI answer.
@@ -137,7 +148,7 @@ async def generate_user_response(
                 LOGGER.exception(
                     "[AI] Could not load durable conversation history; using in-memory context."
                 )
-                conversation = store.get(key)
+                conversation = [] if reference_message_id else store.get(key)[-policy.messages:]
         answer = await generate(conversation)
         if intelligence.response_repeats_recent(answer, conversation):
             rewrite_request = (

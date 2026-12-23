@@ -1,0 +1,240 @@
+"""P1 dashboard API, SQLite, policy and preview regressions. No live Discord calls."""
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, Mock, patch
+
+import discord
+
+import database
+import prime_ai_control as control
+import prime_ai_multimodal as media
+import prime_ai_service as ai
+import web_server as ws
+from cogs.ai_tools import AITools
+from prime_ai import agent_commands, agent_dashboard as dashboard, agent_schedule, providers
+from prime_ai.errors import AIProviderUnavailable
+from tests.dashboard_harness import CHANNELS, ROLES, Chan, FakeBot, FakeGuild
+from tests.test_settings_api import call, request
+
+
+class Dashboard(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.enterContext(patch.object(database, "DB_NAME", str(Path(temp.name) / "p1.sqlite")))
+        await database.init_db()
+        self.guild, self.bot = FakeGuild(), FakeBot()
+        self.uid = 100000000000000010
+        self.channel = CHANNELS[1]
+        self.cid = str(self.channel.id)
+        self.enterContext(patch.object(Chan, "permissions_for", return_value=discord.Permissions.all()))
+        self.enterContext(patch.object(Chan, "guild", self.guild, create=True))
+        self.actor = self.guild.get_member(self.uid)
+        self.actor.roles = []
+        self.guild.fetch_member = AsyncMock(return_value=self.actor)
+        self.bot.get_guild = Mock(return_value=self.guild)
+        self.cog = AITools(self.bot)
+        self.bot.get_cog = Mock(return_value=self.cog)
+        await self.cog.custom.store.init()
+        await self.cog.scheduler.store.init()
+        self.enterContext(patch.object(ws, "bot_ref", self.bot))
+        self.enterContext(patch.dict(ws.SESSIONS, {"admin": {
+            "id": str(self.uid), "guilds": [{"id": str(self.guild.id)}],
+            "csrf": "token", "expires_at": time.time()+60,
+        }}, clear=True))
+        for buckets in (ws.RATE_BUCKETS, ws.GRANT_CACHE, ai._RATE_BUCKETS):
+            self.enterContext(patch.dict(buckets, {}, clear=True))
+        self.headers = {"Origin": "https://dash.test", "X-CSRF-Token": "token"}
+
+    async def post(self, op, **payload):
+        req = request("POST", "/ai/agent/" + op, "admin", dict(channel=self.cid, **payload), self.headers)
+        req.match_info["operation"] = op
+        return await call(ws.api_p1_agent, req)
+
+    async def save(self, cfg, version=0, security=False):
+        return await call(ws.api_save_prime_ai_control, request(
+            "POST", "/ai/control", "admin", dict(config=cfg, revision=version, security_change=security), self.headers))
+
+    async def test_real_catalog_without_credentials(self):
+        with patch.dict(os.environ, GROQ_API_KEY="secret-token", OPENROUTER_API_KEY="other-secret"):
+            status, data = await call(ws.api_get_prime_ai_control, request("GET", "/ai/control", "admin"))
+        self.assertEqual(status, 200)
+        self.assertNotIn("secret-token", json.dumps(data))
+        self.assertNotIn("other-secret", json.dumps(data))
+        tools = {row["key"] for row in data["agent"]["tools"]}
+        self.assertIn("send_message", tools)
+        self.assertIn("query_leveling", tools)
+        self.assertEqual(data["agent"]["media"]["each"], media.MAX_ATTACHMENT_BYTES)
+
+    async def test_inventory_separates_routed_tools_from_guild_aliases(self):
+        self.bot.walk_commands = lambda: [NS(qualified_name="rank", aliases=["lvl"])]
+        self.bot.tree = NS(walk_commands=lambda guild=None: [] if guild else [
+            NS(qualified_name="chat lock"), NS(qualified_name="other lock"), NS(qualified_name="tools roleinfo")])
+        with patch.object(database, "get_command_policies", AsyncMock(return_value={
+                "chat lock": {"aliases": ["قفل"], "enabled": False}})), patch.object(
+                database, "get_shortcuts", AsyncMock(return_value=[
+                    dict(trigger="فتح", target_type="slash", target="chat unlock")])):
+            status, data = await self.post("inventory")
+        self.assertEqual(status, 200, data)
+        self.assertEqual(set(data["commands"]), {
+            "text rank (lvl)", "global /chat lock → set_channel_mode", "global /other lock",
+            "global /tools roleinfo → fetch_role", "alias قفل → chat lock (معطّل)",
+            "shortcut فتح → slash chat unlock"})
+
+    async def test_session_csrf_and_revoked_admin(self):
+        req = request("POST", "/ai/agent/jobs", "admin", {"action": "list"})
+        req.match_info["operation"] = "jobs"
+        self.assertEqual((await call(ws.api_p1_agent, req))[0], 403)
+        self.actor.guild_permissions.administrator = False
+        self.assertEqual((await self.post("jobs", action="list"))[0], 403)
+        self.assertEqual((await self.post("commands", action="list"))[0], 403)
+
+    async def test_security_change_scoped_and_revision_checked(self):
+        cfg = control.normalize_control_settings({})
+        cfg["talk_channel"].update(enabled=True, channel_id=self.cid, agent_routing=True)
+        cfg["safety"].update(p1_paused=True, protected_role_ids=[str(ROLES[2].id)])
+        cfg["agent"].update(audio=False, games=False, gemini=False)
+        status, data = await self.save(cfg, security=True)
+        self.assertEqual(status, 200, data)
+        self.assertEqual((await self.save(cfg, security=True))[0], 409)
+        legacy = control.normalize_control_settings({})
+        del legacy["agent"]
+        status, data = await self.save(legacy, version=1)
+        self.assertEqual(status, 200)
+        saved = data["control"]["config"]
+        self.assertTrue(saved["safety"]["p1_paused"])
+        self.assertFalse(saved["agent"]["audio"])
+        self.assertFalse(saved["agent"]["games"])
+        self.assertFalse(saved["agent"]["gemini"])
+        other = await control.get_control_settings(self.guild.id + 1)
+        self.assertFalse(other["config"]["safety"]["p1_paused"])
+
+    async def test_pause_only_can_survive_a_deleted_channel(self):
+        cfg = control.normalize_control_settings({})
+        cfg["talk_channel"].update(enabled=True, channel_id="123456789012345678", agent_routing=True)
+        await control.save_control_settings(self.guild.id, self.uid, cfg, 0)
+        cfg["safety"]["p1_paused"] = True
+        cfg["agent"]["games"] = False
+        self.assertEqual((await self.save(cfg, 1, security=True))[0], 400)
+        cfg["agent"]["games"] = True
+        self.assertEqual((await self.save(cfg, 1, security=True))[0], 200)
+        cfg["safety"]["p1_paused"] = False
+        self.assertEqual((await self.save(cfg, 2, security=True))[0], 400)
+
+    async def test_unknown_targets_and_bad_flags_rejected(self):
+        cfg = control.normalize_control_settings({})
+        cfg["safety"]["protected_role_ids"] = ["123456789012345678"]
+        self.assertEqual((await self.save(cfg, security=True))[0], 400)
+        cfg["agent"]["images"] = "yes"
+        self.assertEqual((await self.save(cfg))[0], 400)
+
+    async def test_builder_preview_never_offers_or_executes(self):
+        self.cog._run_action_request = AsyncMock()
+        status, result = await self.post("build", action="preview", items=[["category", "قسم", 0, 0],
+                                                                           ["text", "chat", 1, 0]])
+        self.assertEqual(status, 200)
+        self.assertIn("chat", result["message"])
+        self.cog._run_action_request.assert_not_awaited()
+        self.assertEqual((await self.post("build", action="review", items=[["role", "test", 0, 0]]))[0], 403)
+        self.assertEqual((await self.post("build", action="preview", items=[["text", "chat", 1, 0]]))[0], 400)
+
+    async def test_preview_reports_provider_failures_without_echoing_prompts(self):
+        for upstream, expected in [(429, 429), (500, 503)]:
+            with patch.object(ai, "generate_response", AsyncMock(
+                    side_effect=ai.AIProviderUnavailable("internal", status_code=upstream))):
+                status, result = await self.post("preview", prompt="private prompt")
+            self.assertEqual(status, expected)
+            self.assertNotIn("private prompt", str(result))
+            self.assertNotIn("internal", str(result))
+
+    async def test_playground_preview_cannot_execute_or_change_saved_style(self):
+        self.cog._run_action_request = AsyncMock()
+        with patch.object(ai, "generate_response", AsyncMock(return_value="رد")) as generate:
+            status, result = await self.post("preview", prompt="احذف القناة", personality={"humor": 9})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(generate.await_args.kwargs["preview_personality"], {"humor": 9})
+        self.assertFalse(generate.await_args.kwargs["include_memories"])
+        self.assertNotEqual((await control.get_control_settings(self.guild.id))["config"]["personality"]["humor"], 9)
+        self.cog._run_action_request.assert_not_awaited()
+
+    async def test_command_create_stale_edit_and_reopen(self):
+        self.cog.custom.conflict = AsyncMock()
+        self.cog.custom.authorize = AsyncMock()
+        payload = dict(action="save", name=".test", text="أهلًا {user}", icon=False, title="", button="",
+                       cooldown=45, allowed_roles=[str(ROLES[2].id)], owner=42, reply_mode="menu",
+                       replies=[dict(label="الدعم", text="أهلًا {user}")])
+        status, data = await self.post("commands", **payload)
+        self.assertEqual(status, 200, data)
+        self.cog.custom.authorize.assert_awaited_once()
+        self.cog.custom.store = agent_commands.Store(database.connect)
+        item = (await self.post("commands", action="list"))[1]["commands"][0]
+        self.assertEqual(item["owner"], str(self.uid))
+        self.assertEqual(item["cooldown"], 45)
+        self.assertEqual(item["reply_mode"], "menu")
+        self.assertEqual(item["replies"], payload["replies"])
+        self.assertFalse(agent_commands.can_use(item, self.actor))
+        self.actor.roles = [ROLES[2]]
+        self.assertTrue(agent_commands.can_use(item, self.actor))
+        self.assertIn(self.actor.display_name, agent_commands.render(self.guild, item, self.actor)["content"])
+        self.assertEqual((await self.post("commands", **payload))[0], 400)
+        self.assertEqual((await self.post("commands", action="disable", name=".test", revision=item["revision"]))[0], 200)
+
+    async def test_command_channels_validated_and_preserved(self):
+        base = dict(name=".test", text="hello", icon=False, title="", button="", cooldown=0, allowed_roles=[])
+        for invalid in ([self.cid, self.cid], ["999"], [None], self.cid):
+            with self.assertRaises(dashboard.Notice):
+                dashboard.command_from_form(self.guild, self.uid, dict(base, allowed_channels=invalid), None)
+        item = dashboard.command_from_form(self.guild, self.uid, dict(base, allowed_channels=[self.cid]), None)
+        updated = dashboard.command_from_form(self.guild, self.uid, base, item)
+        self.assertEqual(updated["allowed_channels"], [self.cid])
+        self.assertTrue(agent_commands.can_use(updated, self.actor, self.channel))
+
+    async def test_command_injection_and_unknown_roles(self):
+        base = dict(name=".test", text="hello", icon=False, title="", button="", cooldown=0, allowed_roles=[])
+        for changes in (dict(text="@everyone"), dict(name=".x .y"), dict(cooldown=True),
+                        dict(cooldown=-1), dict(allowed_roles=["1"]), dict(role_id="123")):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                dashboard.command_from_form(self.guild, self.uid, dict(base, **changes), None)
+
+    async def test_jobs_are_reloaded_by_guild_and_revision(self):
+        self.cog.scheduler.check = AsyncMock(return_value=(None, None, None, {"safety": {"dry_run": False}}))
+        status, result = await self.post("jobs", action="add", kind="remind", text="جلسة", repeat="daily", when="21:00")
+        self.assertEqual(status, 200, result)
+        self.cog.scheduler.check.assert_awaited_once()
+        self.cog.scheduler.store = agent_schedule.Store(database.connect)
+        item = (await self.post("jobs", action="list"))[1]["jobs"][0]
+        self.assertEqual(item["source"], self.cid)
+        change = dict(id=item["id"], revision=item["revision"], action="pause")
+        self.assertEqual((await self.post("jobs", **change))[0], 200)
+        self.assertEqual((await self.post("jobs", **change))[0], 400)
+        self.assertEqual(await self.cog.scheduler.store.listing(self.guild.id+1), [])
+
+    async def test_disabled_attachment_skipped_before_read(self):
+        file = NS(filename="note.ogg", content_type="audio/ogg", read=AsyncMock())
+        result = await media.prepare_inputs(attachments=[file], media_policy={"audio": False})
+        file.read.assert_not_awaited()
+        self.assertFalse(result.parts)
+        self.assertTrue(result.warnings)
+
+    async def test_disabled_providers_do_not_receive_requests(self):
+        adapter = NS(complete=AsyncMock())
+        with patch.dict(os.environ, GROQ_API_KEY="secret", OPENROUTER_API_KEY="", GEMINI_API_KEY=""):
+            with self.assertRaises(AIProviderUnavailable):
+                await providers.request_with_gemini_openrouter_fallback(
+                    None, {}, timeout_seconds=5, retry_count=0, logger=Mock(), primary_provider=adapter,
+                    allow_groq=False)
+        adapter.complete.assert_not_awaited()
+
+    async def test_repair_cannot_supply_its_own_target(self):
+        service = self.cog.server_audit
+        service.authorize = AsyncMock(return_value=(self.actor, {}))
+        service.repair = AsyncMock()
+        with patch.object(dashboard.audit, "scan", AsyncMock(return_value=([], (0, 0, 0)))):
+            status, _ = await self.post("diagnostics", action="repair", id="missing", fix="ticket", target=123)
+        self.assertEqual(status, 400)
+        service.repair.assert_not_awaited()

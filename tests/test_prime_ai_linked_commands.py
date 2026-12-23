@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 from prime_ai.errors import AccessDenied
 import prime_ai_runtime
@@ -40,9 +40,35 @@ class AICommandPolicyBridgeTests(unittest.IsolatedAsyncioTestCase):
                         {},
                     )
                 self.assertIsNone(result)
-                ensure.assert_awaited_once_with(
-                    guild.id, command_name, actor, channel.id,
-                )
+                group = "channels" if command_name.endswith("_channel") else "admin"
+                self.assertEqual(ensure.await_args_list, [
+                    call(guild.id, command_name, actor, channel.id),
+                    call(guild.id, f"{group} {command_name}", actor, channel.id),
+                ])
+
+    async def test_group_policy_blocks_even_when_leaf_enabled(self):
+        guild, actor, channel = SimpleNamespace(id=1), SimpleNamespace(id=2), SimpleNamespace(id=3)
+        for qualified, tool in [("channels create_channel", "create_channel"),
+                                ("admin give_role", "assign_role"), ("chat lock", "set_channel_mode")]:
+            name = qualified.split()[1]
+            policies = {name: {"enabled": True}, qualified: {"enabled": False}}
+            with self.subTest(qualified=qualified), patch(
+                    "command_policy_service.get_command_policies", AsyncMock(return_value=policies)):
+                with self.assertRaisesRegex(AccessDenied, "command_disabled"):
+                    await execute_linked_command(None, guild, actor, channel,
+                        {"tool": tool, "arguments": {"mode": "read_only"}}, {})
+
+    async def test_rank_and_top_have_distinct_policies(self):
+        guild, actor, channel = SimpleNamespace(id=1), SimpleNamespace(id=2), SimpleNamespace(id=3)
+        skill = {"key": "leveling", "skill_id": "CHECK_LEVEL", "enabled": True}
+        for name, args in [("rank", {"scope": "self"}), ("rank", {"target_query": "Sam"}), ("top", {"top": 5})]:
+            with self.subTest(name=name), patch.object(
+                    prime_ai_runtime.control, "get_skills", AsyncMock(return_value=[skill])), patch.object(
+                    prime_ai_runtime, "skill_policy", AsyncMock()), patch(
+                    "command_policy_service.get_command_policies", AsyncMock(return_value={name: {"enabled": False}})):
+                result = await prime_ai_runtime.route_skill_request(guild, actor, channel, {
+                    "skill_key": "leveling", "tool": "query_leveling", "arguments": args})
+                self.assertEqual(result["error"], "command_disabled")
 
     async def test_disabled_slash_policy_blocks_matching_ai_action(self):
         guild = SimpleNamespace(id=100000000000000001)
@@ -77,9 +103,10 @@ class AICommandPolicyBridgeTests(unittest.IsolatedAsyncioTestCase):
             await ensure_read_skill_command_policy(
                 guild, actor, channel, "fetch_channel",
             )
-        ensure.assert_awaited_once_with(
-            guild.id, "channelinfo", actor, channel.id,
-        )
+        self.assertEqual(ensure.await_args_list, [
+            call(guild.id, "channelinfo", actor, channel.id),
+            call(guild.id, "tools channelinfo", actor, channel.id),
+        ])
 
     async def test_other_information_read_skills_honor_equivalent_slash_command_policies(self):
         guild = SimpleNamespace(id=100000000000000001)
@@ -101,9 +128,10 @@ class AICommandPolicyBridgeTests(unittest.IsolatedAsyncioTestCase):
                     await ensure_read_skill_command_policy(
                         guild, actor, channel, tool,
                     )
-                ensure.assert_awaited_once_with(
-                    guild.id, command_name, actor, channel.id,
-                )
+                self.assertEqual(ensure.await_args_list, [
+                    call(guild.id, command_name, actor, channel.id),
+                    call(guild.id, f"tools {command_name}", actor, channel.id),
+                ])
 
     async def test_disabled_channelinfo_policy_blocks_ai_channel_read(self):
         guild = SimpleNamespace(id=100000000000000001)

@@ -12,3 +12,12 @@
 **/*.key
 **/*.log
 **/level_card_uploads
+
+# Inactive P1 local engine. Keep shared configuration validators.
+prime_p1_router.py
+prime_p1_install.py
+prime_p1_neural.py
+prime_p1_studio.py
+prime_p1_digest.py
+prime_p1_reminders.py
+scripts/p1_preflight.py
