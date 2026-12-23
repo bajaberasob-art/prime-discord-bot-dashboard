@@ -175,6 +175,21 @@ class TestCustom(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(cmd.Notice):
             await self.service.choice(self.interaction, revision, "buttons", 0)
 
+    async def test_restricted_channel_blocks_dispatch_and_components(self):
+        await self.store.change(3, dict(self.spec, allowed_channels=["7"], reply_mode="menu",
+                                        replies=[dict(label="رد", text="نص")]), None)
+        item = (await self.store.listing(3))[0]
+        self.guild.fetch_member.return_value = self.user
+        self.assertTrue(await self.service.dispatch(self.message, lambda msg: True))
+        self.channel.send.assert_not_awaited()
+        with self.assertRaises(AccessDenied):
+            await self.service.choice(self.interaction, item["revision"], "menu", 0)
+        with self.assertRaises(AccessDenied):
+            await self.service.accept(self.interaction, item["revision"])
+        self.user.add_roles.assert_not_awaited()
+        self.assertTrue(cmd.can_use(item, self.user, NS(id=7)))
+        self.assertFalse(cmd.can_use(item, self.user))
+
     async def test_plain_and_exact(self):
         item = cmd.parse(json.dumps(dict(BODY, title="", icon=False, button="")), "أنشئ .Hi")
         self.assertEqual(item["name"], ".hi")

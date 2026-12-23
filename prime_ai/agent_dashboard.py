@@ -82,6 +82,13 @@ def command_from_form(guild, uid, body, old):
     allowed = {str(r.id) for r in guild.roles if not r.is_default()}
     if not isinstance(roles, list) or len(roles) > 250 or any(r not in allowed for r in roles):
         raise Notice("راجع رتب استخدام الأمر.")
+    channels = body.get("allowed_channels", (old or {}).get("allowed_channels", []))
+    if (not isinstance(channels, list) or len(channels) > 100
+            or any(not isinstance(cid, str) for cid in channels)
+            or len(set(channels)) != len(channels)
+            or (channels and not set(channels).issubset({str(c.id) for c in guild.text_channels}))):
+        raise Notice("اختر حتى 100 قناة نصية من هذا السيرفر دون تكرار.")
+    item["allowed_channels"] = channels
     mode = body.get("reply_mode", (old or {}).get("reply_mode", "buttons"))
     options = commands.reply_options(mode, body.get("replies", (old or {}).get("replies", [])))
     item.update(owner=uid, cooldown=cooldown, allowed_roles=roles, enabled=old["enabled"] if old else True,
@@ -179,7 +186,7 @@ async def run(bot, guild, uid, operation, body):
         shortcuts = await database.get_shortcuts(guild.id)
         entries = [f"shortcut {s['trigger']} → {s['target_type']} {s['target']}" for s in shortcuts]
         return {"commands": rows + sorted(aliases) + entries,
-                "message": (f"{len(rows)} أمرًا محمّلًا · {links} ارتباطًا مباشرًا بأدوات P1"
+                "message": (f"{len(rows)} أمرًا محمّلًا · {links} ارتباطًا بأدوات وخدمات P1"
                             f" · {len(aliases)} اسمًا من إعدادات السيرفر · {len(entries)} اختصارًا مفعّلًا")}
     if operation == "build" and body.get("action") == "preview":
         cfg = (await control.get_control_settings(guild.id))["config"]

@@ -365,10 +365,10 @@
       if (id === "integrations") {
         const box = card("ربط أنظمة برايم", "الخيارات تخص P1 فقط. تستعمل التقارير الإعدادات المحفوظة وصلاحياتك الحالية.");
         const grid = el("div", "p1-control-grid");
-        grid.append(toggle("games", "الألعاب", "القائمة وفتح جولة ونتائج المباريات وترتيب الموسم"), toggle("tickets", "التذاكر", "التقارير والاستلام والترك والتصعيد ونقل القسم"),
+        grid.append(toggle("games", "الألعاب", "القائمة وفتح جولة ونتائج المباريات وترتيب الموسم وفرق البطولات. في ديسكورد اكتب «شجرة البطولة 12» مع رقم بطولتك"), toggle("tickets", "التذاكر", "التقارير والاستلام والترك والتصعيد ونقل القسم"),
           toggle("applications", "التقديمات", "عرض الطلبات ومراجعتها وتفعيل النماذج وإيقافها"), toggle("store", "المتجر", "المنتجات والمبيعات"),
           toggle("events", "الفعاليات", "العرض والإلغاء للإدارة، والإنشاء وصرف الجائزة للمالك فقط"),
-          toggle("economy", "الاقتصاد", "استعلام العضو عن رصيده فقط"));
+          toggle("economy", "الاقتصاد", "رصيد العضو وترتيب أغنى عشرة أعضاء"));
         box.append(grid, channelField(form, id), field(form, "kind", "تقرير من البوت", {choices: Object.entries(state.agent.reports)}),
           actionButton("عرض التقرير", () => run(id, "report", {...form}), true, result.busy), outcome(id));
         return box;
@@ -387,14 +387,22 @@
         return box;
       }
       if (id === "inventory") {
-        const box = card("الأوامر المحمّلة", "السهم بجوار السلاش يحدّد أداة P1 المرتبطة به، وتخضع لصلاحيات الطلب. تظهر الأسماء البديلة والاختصارات مع وجهاتها. لا يشمل العدّ الخدمات المستقلة.");
+        const box = card("الأوامر المحمّلة", "السهم بجوار السلاش يحدّد أداة P1 المرتبطة به، وتخضع لصلاحيات الطلب. تظهر الأسماء البديلة والاختصارات مع وجهاتها. تظهر الخدمات المحدودة مع وصف نطاقها.");
         const list = el("div", "p1-result p1-scroll");
         const refresh = () => {
-          const rows = result.commands?.filter(r => r.toLowerCase().includes((form.search || "").toLowerCase()));
+          const rows = result.commands?.filter(r => {
+            if (!r.toLowerCase().includes((form.search || "").toLowerCase())) return false;
+            if (!form.scope) return true;
+            const alias = /^(alias|shortcut) /.test(r);
+            if (form.scope === "alias") return alias;
+            return !alias && r.includes(" → ") === (form.scope === "linked");
+          });
           if (rows) list.textContent = rows.length + " نتيجة\n" + rows.join("\n");
         };
         list.dir = "auto";
         box.append(actionButton("جرد الأوامر", () => run(id, "inventory", {}), true, result.busy), outcome(id),
+          field(form, "scope", "نوع الارتباط", {choices: [["", "الكل"], ["linked", "مرتبط بأداة أو خدمة"],
+            ["other", "بلا ارتباط مباشر"], ["alias", "الأسماء والاختصارات"]], oninput: refresh}),
           field(form, "search", "بحث في الجرد", { oninput: refresh }), list);
         refresh();
         return box;
@@ -499,6 +507,8 @@
         input("icon", "أيقونة السيرفر داخل الإمبد", {type: "checkbox"}),
         input("cooldown", "الانتظار لكل عضو بالثواني", {type:"number", value: 0, help:"صفر يعطّل الانتظار الإضافي."}),
         input("button", "نص زر القبول", {max: 50}), input("role_id", "رتبة الزر", {choices: [["", "بدون رتبة"], ...roleChoices()]}),
+        input("allowed_channels", "قنوات الاستخدام", {choices: textChannels(), multiple: true, value: [],
+          help:"اتركها فارغة لاستخدام قنوات P1 المسموحة. يسري القيد على الأمر وأزراره وقوائمه مع شرط الرتب."}),
         input("allowed_roles", "رتب الاستخدام", {choices: roleChoices(), multiple: true, value: [], help:"اتركها فارغة للسماح لكل من يحق له استخدام P1."}));
       box.append(channelField(form, "editor"), input("text", "الرد", {rows: 4, max: 1500,
         help: "المتغيرات المدعومة هي {user} لاسم العضو، {server} للسيرفر و{id} لمعرّف العضو."}), grid);

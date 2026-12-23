@@ -16,12 +16,32 @@ from .errors import AccessDenied
 LOG = logging.getLogger(__name__)
 NONE = discord.AllowedMentions.none()
 HELP = "اكتب مثل «سوي فعالية تحدي برايم | 2030-04-25 20:00 | منتج 12». التوقيت بتوقيت اليمن."
-REPORTS = {"wallet": "محفظتك في السيرفر", "upcoming": "الفعاليات القادمة",
+SERVICE_LINKS = {
+    "tournament bracket": "شجرة مواجهات بطولة حسب رقمها",
+    "leaderboard": "متصدرو الاقتصاد",
+    "standings": "ترتيب فرق البطولات",
+    "wallet": "عرض رصيد صاحب الطلب",
+    "profile": "منتجات متجر البروفايل فقط",
+    "game list": "الألعاب المفعلة",
+    "game season": "ترتيب الموسم",
+    "game history": "آخر مباريات صاحب الطلب",
+    "events": "الفعاليات القادمة",
+    "event_create": "فعالية مرتبطة بمنتج",
+    "event_reward": "جائزة منتج لفائز مسجل",
+    "event_cancel": "إلغاء من قناة الإعلان",
+    "services applications_pending": "التقديمات المعلقة المصرح بها",
+    "services application_view": "عرض للمراجع فقط",
+    "services application_forms": "النماذج وحالتها",
+    "services application_form_toggle": "تفعيل أو إيقاف بعد التأكيد",
+}
+
+REPORTS = {"wealth": "متصدرو الاقتصاد", "standings": "ترتيب فرق البطولات",
+           "wallet": "محفظتك في السيرفر", "upcoming": "الفعاليات القادمة",
            "tickets": "التذاكر غير المستلمة", "applications": "التقديمات المعلقة",
            "sales": "أكثر منتجات متجر البروفايل مبيعًا", "games": "الألعاب المفعلة",
            "matches": "آخر مبارياتك المكتملة", "season": "ترتيب الموسم التنافسي",
            "forms": "نماذج التقديم وحالتها", "products": "منتجات متجر البروفايل"}
-READS = {*REPORTS, "review_application"}
+READS = {*REPORTS, "review_application", "bracket"}
 
 
 class Notice(Exception):
@@ -55,6 +75,13 @@ def parse(prompt):
         return Request("forms")
     if text in {"مبارياتي", "نتايج مبارياتي", "نتائج مبارياتي", "سجل مبارياتي", "اخر مبارياتي", "game history"}:
         return Request("matches")
+    if re.fullmatch(r"(?:ترتيب|صدارة|صداره|نقاط) (?:فرق )?البطول(?:ات|ة|ه)|tournament standings", text):
+        return Request("standings")
+    if re.fullmatch(r"(?:ترتيب|متصدرو|متصدرين) الاقتصاد|(?:مين |من )?اغني (?:اعضاء |ناس في )?السيرفر|economy leaderboard", text):
+        return Request("wealth")
+    bracket = re.fullmatch(r"(?:شجر[هة] (?:مواجهات )?البطول[هة]|مواجهات البطول[هة]|tournament bracket) (?:رقم )?#?([1-9][0-9]{0,17})", text)
+    if bracket:
+        return Request("bracket", (int(bracket[1]),))
     if text in {"ترتيب الموسم", "صداره الموسم", "صدارة الموسم", "ترتيب الالعاب", "game season"}:
         return Request("season")
     if text in {"رصيدي", "كم رصيدي", "كم معي", "محفظتي", "فلوسي", "wallet", "my balance"}:
@@ -165,7 +192,7 @@ class Services:
         service = {"forms": "applications", "form_toggle": "applications", "review_application": "applications",
                    "cancel_event": "events", "season": "games", "matches": "games", "sales": "store", "products": "store", "game": "games",
                    "award": "events", "event": "events", "upcoming": "events",
-                   "wallet": "economy"}.get(kind, kind)
+                   "bracket": "games", "standings": "games", "wealth": "economy", "wallet": "economy"}.get(kind, kind)
         if kind in agent_tickets.ACTIONS:
             service = "tickets"
         if not config.get("agent", {}).get(service, True):
@@ -184,7 +211,8 @@ class Services:
             if (safety.get("dry_run", True) or not safety.get("mass_action_protection", True)
                     or not safety.get("prompt_injection_protection", True)):
                 raise Notice("تنفيذ الطلبات متوقف في إعدادات الحماية.")
-        command = {"forms": "application_forms", "form_toggle": "application_form_toggle",
+        command = {"bracket": "bracket", "standings": "standings", "wealth": "leaderboard",
+                   "forms": "application_forms", "form_toggle": "application_form_toggle",
                    "review_application": "application_view", "cancel_event": "event_cancel",
                    "wallet": "wallet", "upcoming": "events", "applications": "applications_pending",
                    "games": "game list", "matches": "game history", "season": "game season",
@@ -194,7 +222,16 @@ class Services:
         return actor
 
     async def report(self, guild, actor, kind):
-        if kind == "wallet":
+        if kind == "wealth":
+            rows = []
+            for index, entry in enumerate(await self.db.get_economy_leaderboard(guild.id, 10), 1):
+                member = guild.get_member(int(entry["user_id"]))
+                name = clean(member.display_name) if member else f"عضو {entry['user_id']}"
+                rows.append(f"{index}. {name} · {int(entry['total']):,} عملة")
+        elif kind == "standings":
+            rows = [f"{index}. {clean(r['team_name'])} · {r['points']} نقطة · {r['wins']} فوز · {r['losses']} خسارة"
+                    for index, r in enumerate(await self.db.get_tournament_scores(guild.id, 10), 1)]
+        elif kind == "wallet":
             user = await self.db.get_or_create_user(actor.id, guild.id)
             rows = [f"الكاش · {user['balance']:,}", f"البنك · {user['bank']:,}",
                     f"الإجمالي · {user['balance'] + user['bank']:,}"]
@@ -240,7 +277,8 @@ class Services:
         else:
             async with self.db.connect() as db:
                 rows = await store_rows(db, guild.id, kind == "sales")
-        subtitle = {"applications":"ضمن أول 15 طلبًا حسب الأولوية", "sales":"أول 10 حسب عدد المشتريات المدفوعة في السيرفر",
+        subtitle = {"wealth": "أول 10 حسب إجمالي الرصيد", "standings": "أول 10 فرق حسب النقاط",
+                    "applications":"ضمن أول 15 طلبًا حسب الأولوية", "sales":"أول 10 حسب عدد المشتريات المدفوعة في السيرفر",
                     "tickets":"حتى 15 تذكرة حسب الأولوية", "products":"أول 20 منتجًا"}.get(kind, "")
         return ("**" + REPORTS[kind] + "**\n" + subtitle + "\n" + ("\n".join(rows) or "ما فيه نتائج متاحة لك."))[:1950]
 
@@ -320,6 +358,15 @@ class Services:
         if req.kind in agent_tickets.ACTIONS:
             return await agent_tickets.execute(self, it, req, snapshot)
         actor = await self.authorize(guild, channel, it.user.id, req.kind)
+        if req.kind == "bracket":
+            from cogs.tournaments import _bracket_embed
+            tournament_id, = req.args
+            matches = await self.db.get_tournament_bracket(guild.id, tournament_id)
+            if not matches:
+                return "لا توجد شجرة مواجهات محفوظة لهذه البطولة في هذا السيرفر."
+            embed = _bracket_embed(guild, f"بطولة {tournament_id}", matches, tournament_id=tournament_id)
+            await it.followup.send(embed=embed, ephemeral=True, allowed_mentions=NONE)
+            return None
         if req.kind == "review_application":
             return await agent_operations.review_application(it, actor, req.args[0])
         if req.kind in agent_operations.WRITES:

@@ -116,6 +116,16 @@ class TestAudit(unittest.IsolatedAsyncioTestCase):
             self.assertIn(value, text)
         self.assertFalse(any(i.fix for i in issues))
 
+    async def test_restricted_command_reports_channel_conflicts_and_missing_embed(self):
+        channels = [NS(id=i, permissions_for=lambda _: NS(view_channel=True, send_messages=True,
+                                                        embed_links=False)) for i in (13, 14)]
+        item = dict(name=".help", title="Help", allowed_channels=["13", "14", "15"])
+        issues = a.inspect_agent({"safety": {}, "access": {"blocked_channels": ["13"]}}, [], channels, self.guild.me, [item])
+        text = " ".join(i.title + " " + i.detail for i in issues)
+        for value in ("13", "14", "15", "embed_links", "تعارض"):
+            self.assertIn(value, text)
+        self.assertFalse(any(i.fix for i in issues))
+
     async def test_panel_checks_continue_after_ten(self):
         @asynccontextmanager
         async def panels():

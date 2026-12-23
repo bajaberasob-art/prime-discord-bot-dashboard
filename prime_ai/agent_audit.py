@@ -253,6 +253,24 @@ def inspect_agent(config, roles, channels, me, commands=(), jobs=(), skills=()):
                 issues.append(Finding(1, "قناة الإدارة تتعارض مع سياسة الوصول", label(channel)))
     for item in commands:
         check(item["name"] + " · رتب الأمر", [item.get("role_id"), *item.get("allowed_roles", [])], role_ids)
+        selected = item.get("allowed_channels", [])
+        check(item["name"] + " · قنوات الأمر", selected, channel_ids)
+        if not item.get("enabled", True):
+            continue
+        blocked, unavailable = [], []
+        required = ("view_channel", "send_messages") + (("embed_links",) if item.get("title") else ())
+        for cid in selected:
+            if cid not in by_channel:
+                continue
+            if cid in access.get("blocked_channels", []) or (
+                    access.get("allowed_channels") and cid not in access["allowed_channels"]):
+                blocked.append(cid)
+            elif needed := missing(by_channel[cid], me, required):
+                unavailable.append(cid + " · " + "، ".join(needed))
+        if blocked:
+            issues.append(Finding(1, item["name"] + " · تعارض مع قنوات P1", "، ".join(blocked[:5])))
+        if unavailable:
+            issues.append(Finding(1, item["name"] + " · صلاحيات البوت الناقصة", " / ".join(unavailable[:5])))
     for job in jobs:
         if job["state"] in {"done", "missed"}:
             continue

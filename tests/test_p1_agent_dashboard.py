@@ -184,6 +184,16 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post("commands", **payload))[0], 400)
         self.assertEqual((await self.post("commands", action="disable", name=".test", revision=item["revision"]))[0], 200)
 
+    async def test_command_channels_validated_and_preserved(self):
+        base = dict(name=".test", text="hello", icon=False, title="", button="", cooldown=0, allowed_roles=[])
+        for invalid in ([self.cid, self.cid], ["999"], [None], self.cid):
+            with self.assertRaises(dashboard.Notice):
+                dashboard.command_from_form(self.guild, self.uid, dict(base, allowed_channels=invalid), None)
+        item = dashboard.command_from_form(self.guild, self.uid, dict(base, allowed_channels=[self.cid]), None)
+        updated = dashboard.command_from_form(self.guild, self.uid, base, item)
+        self.assertEqual(updated["allowed_channels"], [self.cid])
+        self.assertTrue(agent_commands.can_use(updated, self.actor, self.channel))
+
     async def test_command_injection_and_unknown_roles(self):
         base = dict(name=".test", text="hello", icon=False, title="", button="", cooldown=0, allowed_roles=[])
         for changes in (dict(text="@everyone"), dict(name=".x .y"), dict(cooldown=True),

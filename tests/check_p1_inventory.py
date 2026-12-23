@@ -24,21 +24,7 @@ def write_inventory(path, bot, reviewed):
 
     writes = {entry["qualified_name"]: entry["tool"] for entry in reviewed}
     reads = read_command_links()
-    services = {
-        "wallet": "عرض رصيد صاحب الطلب",
-        "profile": "منتجات متجر البروفايل فقط",
-        "game list": "الألعاب المفعلة",
-        "game season": "ترتيب الموسم",
-        "game history": "آخر مباريات صاحب الطلب",
-        "events": "الفعاليات القادمة",
-        "event_create": "فعالية مرتبطة بمنتج",
-        "event_reward": "جائزة منتج لفائز مسجل",
-        "event_cancel": "إلغاء من قناة الإعلان",
-        "services applications_pending": "التقديمات المعلقة المصرح بها",
-        "services application_view": "عرض للمراجع فقط",
-        "services application_forms": "النماذج وحالتها",
-        "services application_form_toggle": "تفعيل أو إيقاف بعد التأكيد",
-    }
+    from prime_ai.agent_services import SERVICE_LINKS as services
     with path.open("w", encoding="utf-8-sig", newline="") as output:
         writer = csv.writer(output)
         writer.writerow(["نوع الأمر", "الاسم المسجل محليًا", "الأسماء البديلة الثابتة", "مسار P1 المراجع", "الأداة أو حدود الخدمة"])

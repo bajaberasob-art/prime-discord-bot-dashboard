@@ -125,7 +125,10 @@ class Store:
                 raise
 
 
-def can_use(item, member):
+def can_use(item, member, channel=None):
+    channels = item.get("allowed_channels", [])
+    if channels and str(getattr(channel, "id", "")) not in channels:
+        return False
     allowed = item.get("allowed_roles", [])
     return not allowed or any(str(role.id) in allowed for role in member.roles)
 
@@ -398,7 +401,7 @@ class Commands:
         if old:
             item["enabled"] = old["enabled"]
             # Editing the reply in Discord must retain dashboard usage restrictions.
-            for field in ("allowed_roles", "cooldown", "reply_mode", "replies"):
+            for field in ("allowed_roles", "allowed_channels", "cooldown", "reply_mode", "replies"):
                 if field in old:
                     item[field] = old[field]
         await self.review(channel, actor, item, "تعديل" if replace else "إنشاء",
@@ -407,7 +410,11 @@ class Commands:
     async def review(self, channel, actor, item, mode, expected, dry=False):
         preview = render(channel.guild, item)
         text = preview.pop("content", "")
-        details = f"**معاينة · {mode}** `{item['name']}` · متاح في قنوات P1 المسموحة"
+        details = f"**معاينة · {mode}** `{item['name']}`"
+        if item.get("allowed_channels"):
+            details += f" · مقيّد بـ {len(item['allowed_channels'])} قناة ضمن قنوات P1"
+        if item.get("allowed_roles"):
+            details += f" · مقيّد بـ {len(item['allowed_roles'])} رتبة"
         if item["role_id"]:
             details += (f"\nزر **{discord.utils.escape_markdown(item['button'])}** يمنح من يضغطه "
                         f"<@&{item['role_id']}> · `{item['role_id']}` وقد يفتح له قنوات خاصة.")
@@ -443,7 +450,7 @@ class Commands:
             return False
         if not claim(message) or await resolve_guild_shortcut(guild.id, message.content):
             return True
-        if not can_use(item, message.author):
+        if not can_use(item, message.author, channel):
             return True
         if self.ai.allow_request(guild.id, message.author.id, action="p1-custom", limit=3, window_seconds=15):
             return True
@@ -473,7 +480,7 @@ class Commands:
                 or type(index) is not int or not 0 <= index < len(item.get("replies", []))):
             raise Notice("الخيار قديم أو غير متاح. اطلب النسخة الحالية.")
         member = await guild.fetch_member(uid)
-        if member.id != uid or member.bot or member.pending or not can_use(item, member):
+        if member.id != uid or member.bot or member.pending or not can_use(item, member, channel):
             raise AccessDenied("command_role_required")
         await self.config(guild, member, channel)
         await self.authorize(guild, channel, item)
@@ -488,7 +495,7 @@ class Commands:
         item = await self.store.get(guild.id, revision=revision)
         if not item or not item["enabled"] or not item["role_id"]:
             raise Notice("هذا الزر قديم أو معطّل. اطلب النسخة الحالية.")
-        if not can_use(item, member):
+        if not can_use(item, member, channel):
             raise AccessDenied("command_role_required")
         await self.config(guild, member, channel)
         actor, cfg, role = await self.authorize(guild, channel, item)
@@ -499,7 +506,7 @@ class Commands:
         step = {"tool": "assign_role", "arguments": {"user_id": str(member.id), "role_id": str(role.id)}}
         checked = await self.runtime.validate_action_policy(self.cog.bot, guild, actor, channel, step, cfg)
         target = checked["targets"]["member"]
-        if target.id != member.id or target.pending or target.bot or not can_use(item, target):
+        if target.id != member.id or target.pending or target.bot or not can_use(item, target, channel):
             raise AccessDenied("target_changed")
         if role in target.roles:
             return "الرتبة معك من قبل."

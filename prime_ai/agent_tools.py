@@ -125,7 +125,9 @@ def read_request(tool, text, detected, *, reply_id=None):
 def inventory(bot, guild, reviewed):
     """Include loaded global and guild commands plus prefix commands and aliases."""
     from .linked_commands import read_command_links
-    links = read_command_links()
+    from .agent_services import SERVICE_LINKS
+    links = {name: "خدمة · " + label for name, label in SERVICE_LINKS.items()}
+    links.update(read_command_links())
     links.update({row.get("qualified_name", row["command_name"]): row["tool"] for row in reviewed})
     rows = set()
     for scope in (None, guild):
