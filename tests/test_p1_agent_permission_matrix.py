@@ -24,7 +24,9 @@ class PermissionMatrix(unittest.IsolatedAsyncioTestCase):
         role.__lt__.return_value = True
         self.guild = NS(id=5, owner_id=1, me=self.bot_member, get_channel=lambda cid: self.channel,
                         get_role=lambda rid: role, fetch_ban=AsyncMock(return_value=NS(user=self.target)))
-        self.channel.guild = self.guild
+        self.channel.guild = self.target.guild = self.guild
+        self.target.bot = False
+        self.target.guild_permissions.view_channel = True
         self.bot = NS(user=self.bot_member)
         self.enterContext(patch.object(runtime.database, "get_guild_settings", AsyncMock(return_value={"settings": {}})))
         self.enterContext(patch.object(runtime, "_resolve_member", AsyncMock(return_value=self.target)))

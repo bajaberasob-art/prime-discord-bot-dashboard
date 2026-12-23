@@ -119,7 +119,7 @@ async def execute_linked_command(
         return None
 
     await ensure_command_policy_binding(guild, actor, channel, policy_command)
-    if tool == "rename_channel" and isinstance(checked["targets"].get("channel"), discord.VoiceChannel):
+    if tool == "rename_channel" and isinstance(checked.get("targets", {}).get("channel"), discord.VoiceChannel):
         await ensure_command_policy_binding(guild, actor, channel, "rename_voice")
 
     # Some PRIME AI tools have no equivalent Slash handler. For those with a

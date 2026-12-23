@@ -2260,13 +2260,6 @@ async def validate_action_policy(
             raise InvalidToolPlan("message_not_found")
         targets["message"] = message
         target_channel = getattr(message, "channel", target_channel)
-    if tool in {"summon_member", "summon_everyone"}:
-        if target_channel != channel:
-            raise AccessDenied("summon_current_channel_only")
-        try:
-            check_summon(channel, actor, guild.me, targets.get("member"), everyone=tool == "summon_everyone")
-        except PermissionError as error:
-            raise AccessDenied(str(error)) from error
     if tool == "unban_member":
         try:
             ban_entry = await guild.fetch_ban(discord_object(int(args["user_id"])))
@@ -2324,6 +2317,14 @@ async def validate_action_policy(
             raise AccessDenied(f"requester_missing_{additional_permission}")
         if not getattr(bot_permissions, additional_permission, False):
             raise AccessDenied(f"bot_missing_{additional_permission}")
+
+    if tool in {"summon_member", "summon_everyone"}:
+        if target_channel != channel:
+            raise AccessDenied("summon_current_channel_only")
+        try:
+            check_summon(channel, actor, guild.me, targets.get("member"), everyone=tool == "summon_everyone")
+        except PermissionError as error:
+            raise AccessDenied(str(error)) from error
 
     role = targets.get("role")
     actor_is_owner = is_guild_owner(guild, actor)
