@@ -18,6 +18,7 @@ GROUPED_COMMANDS = {
     "setnick": "admin setnick",
     "lock": "chat lock",
     "unlock": "chat unlock",
+    "channel_list": "channels channel_list",
     "channelinfo": "tools channelinfo",
     "serverinfo": "tools serverinfo",
     "roleinfo": "tools roleinfo",
@@ -52,6 +53,7 @@ _COMMAND_POLICY_BINDINGS = {
 # Read-only AI routes share the saved policy of the equivalent Slash command,
 # but keep their own bounded, read-only data implementation.
 _READ_SKILL_POLICY_BINDINGS = {
+    "fetch_channels": "channel_list",
     "fetch_channel": "channelinfo",
     "fetch_server_data": "serverinfo",
     "fetch_roles": "roles",

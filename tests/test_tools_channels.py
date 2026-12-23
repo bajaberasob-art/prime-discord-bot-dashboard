@@ -27,7 +27,7 @@ def _command_names():
 class ToolsChannelsTests(unittest.TestCase):
     def test_step_five_commands_are_unique_and_have_metadata(self):
         names = _command_names()
-        self.assertEqual(len(names), 40)
+        self.assertEqual(len(names), 41)
         self.assertEqual(len(names), len(set(names)))
         self.assertTrue(set(names).issubset(MASTER_COMMANDS_REGISTRY))
 

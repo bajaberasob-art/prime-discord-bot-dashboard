@@ -2974,6 +2974,9 @@ class AITools(commands.Cog):
         if len(prompt) > prime_ai_service.MAX_CHAT_PROMPT:
             await message.reply("اختصر طلبك عشان ما ينقص منه شيء.", mention_author=False)
             return
+        # A direct directory request replying to a bot attachment is still a read.
+        if media_source is not None and media_source is referenced and agent_services.local_read(prompt):
+            media_source = None
         if media_source is not None:
             if not await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
                 await self.media.handle(message, media_source, prompt, mode)

@@ -1311,6 +1311,16 @@ async def resolve_guild_entity(
     return {"status": "found", "entity": matches[0], "matches": []}
 
 
+def consume_read_limit(guild, actor, skill):
+    """Shared quota for native P1 responses and model-assisted reads."""
+    limit = skill.get("rate_limit", {})
+    return service.allow_request(
+        int(guild.id), int(actor.id), action=f"skill:{skill['key']}",
+        limit=int(limit.get("limit", 5)),
+        window_seconds=int(limit.get("window_seconds", 60)),
+    )
+
+
 async def route_skill_request(
     guild: Any,
     actor: Any,
@@ -1360,15 +1370,8 @@ async def route_skill_request(
             "error": "backend_unavailable", "metadata": {"skill_key": skill_key},
         }
 
-    limit = skill.get("rate_limit", {})
     try:
-        wait = service.allow_request(
-            int(guild.id),
-            int(actor.id),
-            action=f"skill:{skill_key}",
-            limit=int(limit.get("limit", 5)),
-            window_seconds=int(limit.get("window_seconds", 60)),
-        )
+        wait = consume_read_limit(guild, actor, skill)
     except Exception:
         return {
             "skill_id": skill["skill_id"], "success": False, "data": None,

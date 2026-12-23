@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import math
 from member_insights import assets_view
-from guild_directory import Directory, page
+from guild_directory import Directory, member_breakdown, page
 import base64
 import binascii
 import contextlib
@@ -257,11 +257,7 @@ class ToolsChannelsCog(commands.Cog):
     @app_commands.check(tools_policy_check)
     async def serverinfo(self, interaction: discord.Interaction):
         guild = interaction.guild
-        total = guild.member_count or len(guild.members)
-        bots = sum(m.bot for m in guild.members)
-        breakdown = f"{total:,} إجمالاً"
-        if guild.chunked:
-            breakdown += f" · {total-bots:,} عضو و{bots:,} بوت"
+        breakdown = member_breakdown(guild)
         fields = [
             ("المعرف", str(guild.id), True),
             ("المالك", f"<@{guild.owner_id}>", True),
@@ -295,6 +291,12 @@ class ToolsChannelsCog(commands.Cog):
         guild = interaction.guild
         urls = [str(x.url) for x in (guild.banner, guild.splash) if x]
         return await self._reply(interaction, "serverheader", "🖼️ صور السيرفر", "\n".join(urls) or "لا توجد صورة بانر أو Splash.", category="log_server")
+
+    @app_commands.command(name="channel_list", description="ابحث في قنوات السيرفر التي تستطيع رؤيتها")
+    @app_commands.check(tools_policy_check)
+    async def channel_list(self, interaction: discord.Interaction):
+        view = Directory(interaction.guild_id, interaction.user.id, "channel_list", 0, 0)
+        await view.open(interaction, 0, "")
 
     @app_commands.command(name="roles", description="قائمة رتب السيرفر")
     @app_commands.check(tools_policy_check)

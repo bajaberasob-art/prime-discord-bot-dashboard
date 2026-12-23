@@ -262,6 +262,7 @@ _STEP5_COMMANDS = {
     "joinposition": ("ترتيب الانضمام", "أوامر الأعضاء — معلومات", "send_messages"),
     "mutual": ("السيرفرات المشتركة", "أوامر الأعضاء — معلومات", "send_messages"),
     "whois": ("فحص العضو", "أوامر الأعضاء — معلومات", "send_messages"),
+    "channel_list": ("قائمة القنوات المتاحة", "أوامر الأعضاء — معلومات", "send_messages"),
     "channelinfo": ("معلومات قناة", "أوامر الأعضاء — معلومات", "send_messages"),
     "rolemembers": ("أعضاء الرتبة", "أوامر الأعضاء — معلومات", "send_messages"),
     "snipe": ("آخر رسالة محذوفة", "أوامر الأعضاء — أدوات", "manage_messages"),
