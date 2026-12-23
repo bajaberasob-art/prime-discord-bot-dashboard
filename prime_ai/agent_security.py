@@ -121,7 +121,7 @@ def explicit_moderation(prompt):
 
 def instant_allowed(guild, actor, safety, steps):
     if (not safety.get("enabled") or safety.get("dry_run", True) or safety.get("p1_paused")
-            or len(steps) != 1 or steps[0]["tool"] not in {"ban_member", "kick_member", "timeout_member"}):
+            or len(steps) != 1 or steps[0]["tool"] not in {"ban_member", "kick_member", "timeout_member", "rename_channel", "summon_member", "set_channel_mode"}):
         return False
     if actor.id == guild.owner_id:
         return safety.get("instant_owner") is True

@@ -10,6 +10,13 @@ from typing import Any
 
 import discord
 import database
+from channel_actions import (
+    check_summon,
+    normalize_discord_name as _clean_discord_name,
+    rename_channel,
+    set_channel_topic,
+    summon,
+)
 import prime_ai_control as control
 import prime_ai_service as service
 import subscription_service
@@ -59,6 +66,8 @@ def action_requires_confirmation(step: dict, config: dict) -> bool:
     return tool in control.DANGEROUS_CONFIRMATION_TOOLS
 
 TOOL_SCHEMAS = {
+    "summon_member": {"channel_id": "id", "user_id": "id"},
+    "summon_everyone": {"channel_id": "id"},
     "send_message": {"channel_id": "id", "content": "text"},
     "reply_message": {"channel_id": "id", "message_id": "id", "content": "text"},
     "edit_message": {"channel_id": "id", "message_id": "id", "content": "text"},
@@ -66,6 +75,7 @@ TOOL_SCHEMAS = {
     "add_reaction": {"channel_id": "id", "message_id": "id", "emoji": "text"},
     "create_channel": {"name": "text", "category_id": "optional_id", "topic": "optional_text"},
     "rename_channel": {"channel_id": "id", "name": "text"},
+    "set_channel_topic": {"channel_id": "id", "topic": "text"},
     "set_member_nickname": {"user_id": "id", "nickname": "text"},
     "delete_channel": {"channel_id": "id", "reason": "optional_text"},
     "set_channel_mode": {"channel_id": "id", "mode": "enum"},
@@ -294,6 +304,7 @@ _ACTION_REQUEST_PATTERNS = {
         r"انشئ\s+(?:لي\s+)?(?:قناة|روم)|(?:سوي|جهز)\s+(?:لي\s+)?(?:روم|قناة))",
         re.I,
     ),
+    "set_channel_topic": re.compile(r"(?:غير|غيّر|تغيير|عدل|عدّل|حدد|اضبط|عيّن|عين|set|change)\s+(?:موضوع|وصف|(?:the )?(?:channel )?topic)", re.I),
     "rename_channel": re.compile(
         r"(?:\brename\s+(?:(?:the|this|that)\s+)?channel\b|"
         r"\b(?:change|set)\s+(?:(?:the|this|that)\s+)?channel\s+name\b|"
@@ -2209,7 +2220,7 @@ async def validate_action_policy(
         if target_channel is None or getattr(getattr(target_channel, "guild", guild), "id", guild.id) != guild.id:
             raise InvalidToolPlan("channel_not_found")
         targets["channel"] = target_channel
-    if tool == "set_channel_mode" and not isinstance(target_channel, discord.TextChannel):
+    if tool in {"set_channel_mode", "set_channel_topic"} and not isinstance(target_channel, discord.TextChannel):
         raise InvalidToolPlan("channel_not_text_based")
     if "category_id" in args:
         category = guild.get_channel(int(args["category_id"]))
@@ -2249,6 +2260,13 @@ async def validate_action_policy(
             raise InvalidToolPlan("message_not_found")
         targets["message"] = message
         target_channel = getattr(message, "channel", target_channel)
+    if tool in {"summon_member", "summon_everyone"}:
+        if target_channel != channel:
+            raise AccessDenied("summon_current_channel_only")
+        try:
+            check_summon(channel, actor, guild.me, targets.get("member"), everyone=tool == "summon_everyone")
+        except PermissionError as error:
+            raise AccessDenied(str(error)) from error
     if tool == "unban_member":
         try:
             ban_entry = await guild.fetch_ban(discord_object(int(args["user_id"])))
@@ -2375,6 +2393,10 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
     if linked_result is not None:
         return linked_result
 
+    if tool in {"summon_member", "summon_everyone"}:
+        message = await summon(channel, actor, guild.me, checked["targets"].get("member"),
+                               everyone=tool == "summon_everyone")
+        return f"summoned_message_id={message.id}"
     if tool == "send_message":
         target = guild.get_channel(int(args["channel_id"]))
         if target is None:
@@ -2421,10 +2443,12 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
         if target is None:
             raise ValueError("channel_not_found")
         expected_name = _clean_discord_name(args["name"])
-        edited = await target.edit(name=expected_name, reason=f"PRIME AI action requested by {actor.id}")
-        if str(getattr(edited or target, "name", "")) != expected_name:
-            raise RuntimeError("discord_channel_rename_not_confirmed")
+        await rename_channel(target, expected_name, reason=f"PRIME AI action requested by {actor.id}")
         return f"renamed_channel_id={target.id}"
+    if tool == "set_channel_topic":
+        target = checked["targets"]["channel"]
+        await set_channel_topic(target, args["topic"], reason=f"PRIME AI action requested by {actor.id}")
+        return f"updated_topic_channel_id={target.id}"
     if tool == "set_member_nickname":
         target = await _resolve_member(
             guild, int(args["user_id"]), force_refresh=True
@@ -2593,13 +2617,6 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
         await guild.unban(discord_object(int(args["user_id"])), reason=args.get("reason", "PRIME AI action requested"))
         return f"unbanned_user={args['user_id']}"
     raise InvalidToolPlan("tool_not_implemented")
-
-
-def _clean_discord_name(value: str) -> str:
-    clean = re.sub(r"[^a-zA-Z0-9_\-\u0600-\u06FF ]", "", str(value)).strip().lower().replace(" ", "-")
-    if not clean or len(clean) > 90:
-        raise ValueError("invalid_discord_name")
-    return clean
 
 
 def _clean_discord_nickname(value: str) -> str:

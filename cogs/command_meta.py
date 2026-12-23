@@ -280,6 +280,7 @@ _STEP5_COMMANDS = {
     "steal_sticker": ("سرقة ستيكر", "أوامر الأعضاء — أدوات", "manage_emojis"),
     "create_channel": ("إنشاء روم", "إدارة القنوات", "manage_channels"),
     "delete_channel": ("حذف روم", "إدارة القنوات", "manage_channels"),
+    "summon": ("استدعاء عضو أو الجميع", "أوامر الأعضاء — أدوات", "manage_messages"),
     "rename_channel": ("تغيير اسم روم", "إدارة القنوات", "manage_channels"),
     "move_channel": ("نقل روم", "إدارة القنوات", "manage_channels"),
     "set_topic": ("توبيك الروم", "إدارة القنوات", "manage_channels"),

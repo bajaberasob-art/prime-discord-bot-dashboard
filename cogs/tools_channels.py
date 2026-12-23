@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import math
 from member_insights import assets_view
+from channel_actions import normalize_discord_name, rename_channel, set_channel_topic, summon
 from guild_directory import Directory, member_breakdown, member_fields, page
 import base64
 import binascii
@@ -74,7 +75,7 @@ def _safe(text: Any, limit: int = 1024) -> str:
 
 
 class ToolsChannelsCog(commands.Cog):
-    """Exactly the 39 Step 5 leaf commands."""
+    """Slash commands for channel management and member tools."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -527,12 +528,22 @@ class ToolsChannelsCog(commands.Cog):
                 await target.edit(position=max(0, int(value or 0)))
                 result = target
             elif action == "topic":
-                await target.edit(topic=(value or "")[:1024])
-                result = target
+                if not isinstance(target, discord.TextChannel):
+                    raise ValueError("channel_not_text_based")
+                if any(not target.permissions_for(member).manage_channels
+                       for member in (interaction.user, interaction.guild.me)):
+                    raise PermissionError("topic_permission_denied")
+                result = await set_channel_topic(target, (value or "")[:1024],
+                                                 reason=f"{name} by {interaction.user.id}")
             else:
-                await target.edit(name=(value or target.name)[:100])
-                result = target
-        except (ValueError, discord.Forbidden, discord.HTTPException):
+                if (not target.permissions_for(interaction.user).manage_channels
+                        or not target.permissions_for(interaction.guild.me).manage_channels):
+                    raise PermissionError("rename_permission_denied")
+                expected = value or target.name
+                if isinstance(target, discord.TextChannel):
+                    expected = normalize_discord_name(expected)
+                result = await rename_channel(target, expected, reason=f"{name} by {interaction.user.id}")
+        except (ValueError, RuntimeError, PermissionError, discord.HTTPException):
             return await self._error(interaction, name, "تعذر تعديل القناة؛ تحقق من الصلاحيات.")
         return await self._reply(interaction, name, "📁 تم تحديث القناة", getattr(result, "mention", result.name), category="log_channel")
 
@@ -559,6 +570,22 @@ class ToolsChannelsCog(commands.Cog):
     @app_commands.checks.has_permissions(manage_channels=True)
     async def rename_channel(self, interaction: discord.Interaction, name: str, channel: discord.abc.GuildChannel | None = None):
         return await self._channel_action(interaction, "rename_channel", "rename", channel, name)
+
+    @app_commands.command(name="summon", description="منشن عضو أو الجميع داخل القناة")
+    @app_commands.guild_only()
+    @app_commands.check(tools_policy_check)
+    @app_commands.checks.has_permissions(manage_messages=True)
+    @app_commands.checks.cooldown(1, 30, key=lambda interaction: interaction.guild_id)
+    async def summon_member(self, interaction: discord.Interaction, member: discord.Member | None = None,
+                            everyone: bool = False, confirm: bool = False):
+        if everyone and not confirm:
+            return await self._error(interaction, "summon", "اختر تأكيد لإرسال منشن الجميع.")
+        try:
+            sent = await summon(interaction.channel, interaction.user, interaction.guild.me, member, everyone=everyone)
+        except (ValueError, PermissionError, discord.HTTPException):
+            return await self._error(interaction, "summon", "اختر عضوًا واحدًا أو الجميع وتحقق من صلاحيات القناة.")
+        return await self._reply(interaction, "summon", "تم إرسال المنشن", sent.jump_url,
+                                 category="log_channel", ephemeral=True)
 
     @app_commands.command(name="move_channel", description="تغيير موضع قناة")
     @app_commands.check(tools_policy_check)

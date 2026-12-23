@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import re
+
+from .agent_actions import LOCAL_ONLY
 from dataclasses import dataclass
 
 # Only explicit, reviewed IDs. An extra dashboard row cannot install a handler.
 WRITES = frozenset("""
-send_message reply_message edit_message delete_message add_reaction
-create_channel rename_channel delete_channel set_channel_mode set_member_nickname
+summon_member summon_everyone send_message reply_message edit_message delete_message add_reaction
+create_channel rename_channel set_channel_topic delete_channel set_channel_mode set_member_nickname
 create_role edit_role delete_role assign_role remove_role
 timeout_member kick_member ban_member unban_member
 """.split())
@@ -74,7 +76,7 @@ def offers(tools, config, member):
     writes = {}
     reads = {}
     for key, tool in tools.items():
-        if not tool.enabled:
+        if not tool.enabled or key in LOCAL_ONLY:
             continue
         if tool.skill:
             reads[key] = tool.label
@@ -164,6 +166,7 @@ def matches_result(step, result):
     tool = step["tool"]
     args = step["arguments"]
     created = {
+        "summon_member": "summoned_message_id", "summon_everyone": "summoned_message_id",
         "send_message": "sent_message_id", "reply_message": "replied_message_id",
         "create_channel": "created_channel_id", "create_role": "created_role_id",
     }
@@ -180,6 +183,7 @@ def matches_result(step, result):
         "delete_message": ("deleted_message_id", "message_id"),
         "add_reaction": ("reacted_message_id", "message_id"),
         "rename_channel": ("renamed_channel_id", "channel_id"),
+        "set_channel_topic": ("updated_topic_channel_id", "channel_id"),
         "delete_channel": ("deleted_channel_id", "channel_id"),
         "set_member_nickname": ("changed_member_nickname", "user_id"),
         "edit_role": ("edited_role_id", "role_id"),

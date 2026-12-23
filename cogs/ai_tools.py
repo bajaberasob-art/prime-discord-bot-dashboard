@@ -13,6 +13,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from prime_ai import agent_actions
 from prime_ai import agent_progress
 import prime_ai_service
 import prime_ai_multimodal
@@ -1502,7 +1503,9 @@ class AITools(commands.Cog):
         direct_message_id=None,
     ) -> str:
         """Only explicit, locally parsed moderation can use owner-delegated execution."""
-        direct = agent_security.explicit_moderation(question) if direct_message_id else None
+        direct = agent_actions.explicit_action(question, channel.id) if direct_message_id else None
+        if forced_tool in agent_actions.LOCAL_ONLY and not direct:
+            return "اكتب منشن صريحًا في طلب مستقل."
         if direct and (agent_plan or direct["tool"] != forced_tool or normalized_request != question):
             return "تعذّر التحقق من الطلب المباشر."
         if (source != "p1_agent" or not agent_enabled(config)
@@ -3075,7 +3078,7 @@ class AITools(commands.Cog):
                 and getattr(message, "content", "").strip() in {
                     prompt, "برايم " + prompt, "P1 " + prompt, "p1 " + prompt,
                     f"<@{bot_id}> " + prompt, f"<@!{bot_id}> " + prompt}):
-            direct = agent_security.explicit_moderation(prompt)
+            direct = agent_actions.explicit_action(prompt, message.channel.id)
         if direct:
             decision = agent_brain.Decision("ACTION", direct["tool"], request=prompt)
         else:

@@ -74,6 +74,7 @@ def _default_rate(limit: int, window: int) -> dict:
 
 # All HIGH/CRITICAL operations require requester-only confirmation before side effects.
 DANGEROUS_CONFIRMATION_TOOLS = {
+    "summon_everyone",
     "delete_message",
     "delete_channel",
     "set_channel_mode",
@@ -90,6 +91,19 @@ DANGEROUS_CONFIRMATION_TOOLS = {
 # This is the authoritative inventory for Phase 4 actions. Runtime handlers,
 # policy checks, and Dashboard policy editors all key off these registered IDs.
 ACTION_REGISTRY: dict[str, dict[str, Any]] = {
+    "summon_member": {
+        "action_id": "SUMMON_MEMBER", "name": "منشن عضو", "description": "استدعاء عضو في القناة الحالية.",
+        "category": "MESSAGE", "risk": "MEDIUM", "discord_permission": "manage_messages",
+        "prime_permission": "access.minimum_permission", "confirmation_required": True,
+        "handler": "summon_member",
+    },
+    "summon_everyone": {
+        "action_id": "SUMMON_EVERYONE", "name": "منشن الجميع", "description": "استدعاء الجميع في القناة الحالية.",
+        "category": "MESSAGE", "risk": "HIGH", "discord_permission": "manage_messages",
+        "additional_discord_permissions": ["mention_everyone"],
+        "prime_permission": "access.minimum_permission", "confirmation_required": True,
+        "handler": "summon_everyone",
+    },
     "send_message": {
         "action_id": "SEND_MESSAGE", "name": "إرسال رسالة", "description": "إرسال رسالة في قناة محددة.",
         "category": "MESSAGE", "risk": "LOW", "discord_permission": "send_messages",
@@ -125,6 +139,11 @@ ACTION_REGISTRY: dict[str, dict[str, Any]] = {
         "category": "CHANNEL", "risk": "MEDIUM", "discord_permission": "manage_channels",
         "prime_permission": "access.minimum_permission", "confirmation_required": False,
         "handler": "create_channel",
+    },
+    "set_channel_topic": {
+        "action_id": "SET_CHANNEL_TOPIC", "name": "تعديل موضوع القناة", "description": "تحديث موضوع قناة نصية.",
+        "category": "CHANNEL", "risk": "MEDIUM", "discord_permission": "manage_channels",
+        "handler": "set_channel_topic",
     },
     "rename_channel": {
         "action_id": "RENAME_CHANNEL", "name": "إعادة تسمية قناة", "description": "تغيير اسم قناة موجودة.",

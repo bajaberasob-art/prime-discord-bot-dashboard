@@ -70,6 +70,28 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         self.actor.roles = []
         self.assertEqual(await send(123456789012345680), "review")
 
+    async def test_local_rename_and_everyone_skip_model_and_keep_review(self):
+        import prime_ai_runtime as runtime
+        cfg = control.normalize_control_settings({})
+        cfg["talk_channel"].update(enabled=True, channel_id=self.cid, agent_routing=True)
+        cfg["safety"].update(enabled=True, dry_run=False)
+        self.enterContext(patch.object(runtime, "_resolve_member", AsyncMock(return_value=self.actor)))
+        self.enterContext(patch.object(runtime, "access_allowed", return_value=(True, "")))
+        self.enterContext(patch.object(runtime, "validate_action_policy", AsyncMock()))
+        plan = self.enterContext(patch.object(runtime, "plan_action", AsyncMock()))
+        review = self.enterContext(patch.object(self.cog, "_post_approval", AsyncMock(return_value="review")))
+        for tool, question in (("rename_channel", "غير اسم القناة إلى الدعم"),
+                               ("summon_everyone", "منشن الكل")):
+            result = await self.cog._run_action_request(
+                self.guild, self.actor, self.channel, question, cfg, source="p1_agent",
+                forced_tool=tool, normalized_request=question, direct_message_id=123456789012345678,
+            )
+            self.assertEqual(result, "review")
+            steps = review.await_args.args[3]["steps"]
+            self.assertEqual([step["tool"] for step in steps], [tool])
+            self.assertEqual(steps[0]["arguments"]["channel_id"], self.cid)
+        plan.assert_not_awaited()
+
     async def asyncSetUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

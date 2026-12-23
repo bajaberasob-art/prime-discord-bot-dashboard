@@ -30,7 +30,7 @@ def problem(steps, expected, config):
         touched.update(targets)
         if removed:
             deleted.add((removed, str(args.get(removed))))
-        if tool in {"assign_role", "remove_role", "set_channel_mode", "rename_channel",
+        if tool in {"assign_role", "remove_role", "set_channel_mode", "rename_channel", "set_channel_topic",
                     "set_member_nickname", "edit_message", "edit_role", "create_role", "create_channel"}:
             group = "membership" if tool in {"assign_role", "remove_role"} else tool
             identity = (str(args.get("name")).strip().casefold() if tool.startswith("create_")

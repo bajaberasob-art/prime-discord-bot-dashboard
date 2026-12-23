@@ -86,3 +86,44 @@ class ProviderRoutes(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(retried["_omit_effort"])
         self.messages[1]["media_parts"] = [{"type": "image"}]
         self.assertEqual(providers.trim_history(self.messages, 2), self.messages)
+
+
+class ChannelRequests(unittest.IsolatedAsyncioTestCase):
+    def test_parser_stays_local_and_requires_explicit_target(self):
+        from prime_ai.agent_actions import explicit_action
+        channel_id = 123456789012345678
+        self.assertEqual(explicit_action("غيّر اسم هذه القناة إلى الدعم", channel_id), {
+            "tool": "rename_channel", "arguments": {"channel_id": str(channel_id), "name": "الدعم"},
+        })
+        self.assertEqual(explicit_action("غير موضوع القناة إلى «دعم الأعضاء»", channel_id)["arguments"]["topic"],
+                         "دعم الأعضاء")
+        self.assertIsNone(explicit_action("لا تمنشن الكل", channel_id))
+        self.assertIsNone(explicit_action("منشن الكل واحذف القناة", channel_id))
+        step = explicit_action("منشن الكل", channel_id)
+        self.assertEqual(step["tool"], "summon_everyone")
+        owner = NS(id=3)
+        config = dict(enabled=True, dry_run=False, instant_owner=True)
+        self.assertFalse(agent_security.instant_allowed(NS(owner_id=3), owner, config, [step]))
+
+    async def test_summon_rechecks_permissions_and_only_allows_selected_mentions(self):
+        import discord
+        from channel_actions import summon
+
+        guild = NS(id=7)
+        actor, bot, member = (NS(id=i, bot=False, guild=guild, mention=f"<@{i}>") for i in (1, 2, 3))
+        perms = discord.Permissions(view_channel=True, send_messages=True, manage_messages=True)
+        channel = Mock(spec=discord.TextChannel)
+        channel.guild = guild
+        channel.permissions_for.return_value = perms
+        channel.send = AsyncMock()
+        await summon(channel, actor, bot, member)
+        self.assertEqual(channel.send.await_args.kwargs["allowed_mentions"].to_dict(),
+                         {"users": [3], "parse": []})
+        channel.send.reset_mock()
+        with self.assertRaises(PermissionError):
+            await summon(channel, actor, bot, everyone=True)
+        channel.send.assert_not_awaited()
+        perms.mention_everyone = True
+        await summon(channel, actor, bot, everyone=True)
+        self.assertEqual(channel.send.await_args.kwargs["allowed_mentions"].to_dict(),
+                         {"parse": ["everyone"]})

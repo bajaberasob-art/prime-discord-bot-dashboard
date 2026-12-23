@@ -77,7 +77,10 @@ async def run(csv_path=None):
                 write_inventory(csv_path, bot, reviewed)
             else:
                 print("\n".join(rows))
-            assert len(reviewed) == 12, "missing reviewed write commands"
+            assert len(reviewed) == 15, "unexpected reviewed write command count"
+            assert {"channels summon", "channels set_topic", "channels rename_voice"} <= {
+                entry["qualified_name"] for entry in reviewed
+            }
             for entry in reviewed:
                 assert f"global /{entry['qualified_name']} → {entry['tool']}" in rows
 

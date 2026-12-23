@@ -708,8 +708,8 @@
         setting("access.allowed_roles","الرتب المسموحة","",multi(roleChoices())),setting("access.blocked_roles","الرتب المحظورة","",multi(roleChoices())),
         setting("access.allowed_channels","القنوات المسموحة","",multi(textChannels())),setting("access.blocked_channels","القنوات المحظورة","",multi(textChannels())));
       if (id==="security" && state.isGuildOwner) grid.append(
-        toggle("safety.instant_owner","تنفيذ فوري للمالك","للطلبات النصية الصريحة فقط مع منشن واحد. مثال «احظر @عضو» أو «تايم اوت @عضو 10 دقائق»."),
-        setting("safety.instant_role_ids","رتب التنفيذ الفوري","حتى 25 رتبة. الحظر والطرد والتايم أوت تنفّذ دون تأكيد مع فحص صلاحيات الأمر. اتركها فارغة لإلزام الرتب بالمراجعة.",multi(roleChoices(true))));
+        toggle("safety.instant_owner","تنفيذ فوري للمالك","للطلبات النصية الصريحة أحادية الإجراء. منشن الجميع يبقى خاضعًا للمراجعة."),
+        setting("safety.instant_role_ids","رتب التنفيذ الفوري","حتى 25 رتبة. يشمل الحظر والطرد والتايم أوت وإعادة التسمية وقفل القناة وفتحها ومنشن عضو، مع فحص صلاحيات الأمر. اتركها فارغة لإلزام الرتب بالمراجعة.",multi(roleChoices(true))));
       if (id==="security") grid.append(toggle("safety.p1_paused","إيقاف الإجراءات فور الحفظ"),toggle("safety.enabled","السماح بتنفيذ الإجراءات"),
         toggle("safety.dry_run","المعاينة دون تنفيذ"),el("p","p1-help","المراجعة مطلوبة افتراضيًا. المعاينة تمنع التنفيذ حتى للمالك."),
         number("safety.max_action_count","خطوات الطلب",1,5),setting("safety.protected_role_ids","رتب محمية","",multi(roleChoices())),
