@@ -9,20 +9,25 @@ from .errors import AccessDenied
 # Canonical Discord paths for reviewed leaves. Keep leaf policies too, since
 # existing guilds and the original cog checks may still use the short names.
 GROUPED_COMMANDS = {
+    "dossier": "admin dossier",
     "bracket": "tournament bracket",
     "create_channel": "channels create_channel",
     "rename_channel": "channels rename_channel",
+    "set_topic": "channels set_topic",
+    "rename_voice": "channels rename_voice",
     "delete_channel": "channels delete_channel",
     "give_role": "admin give_role",
     "take_role": "admin take_role",
     "setnick": "admin setnick",
     "lock": "chat lock",
     "unlock": "chat unlock",
+    "channel_list": "channels channel_list",
     "channelinfo": "tools channelinfo",
     "serverinfo": "tools serverinfo",
     "roleinfo": "tools roleinfo",
     "roles": "tools roles",
     "userinfo": "tools userinfo",
+    "summon": "channels summon",
     "applications_pending": "services applications_pending",
     "application_view": "services application_view",
     "application_forms": "services application_forms",
@@ -41,8 +46,11 @@ _LINKED_COMMANDS = {
 # Keep this bridge explicit: a similar-looking command is not automatically safe
 # to treat as the same operation.
 _COMMAND_POLICY_BINDINGS = {
+    "summon_member": "summon",
+    "summon_everyone": "summon",
     "create_channel": "create_channel",
     "rename_channel": "rename_channel",
+    "set_channel_topic": "set_topic",
     "delete_channel": "delete_channel",
     "set_member_nickname": "setnick",
     "assign_role": "give_role",
@@ -52,6 +60,7 @@ _COMMAND_POLICY_BINDINGS = {
 # Read-only AI routes share the saved policy of the equivalent Slash command,
 # but keep their own bounded, read-only data implementation.
 _READ_SKILL_POLICY_BINDINGS = {
+    "fetch_channels": "channel_list",
     "fetch_channel": "channelinfo",
     "fetch_server_data": "serverinfo",
     "fetch_roles": "roles",
@@ -110,6 +119,8 @@ async def execute_linked_command(
         return None
 
     await ensure_command_policy_binding(guild, actor, channel, policy_command)
+    if tool == "rename_channel" and isinstance(checked.get("targets", {}).get("channel"), discord.VoiceChannel):
+        await ensure_command_policy_binding(guild, actor, channel, "rename_voice")
 
     # Some PRIME AI tools have no equivalent Slash handler. For those with a
     # matching command above, return to the validated native executor only after

@@ -13,6 +13,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from prime_ai import agent_actions
 from prime_ai import agent_progress
 import prime_ai_service
 import prime_ai_multimodal
@@ -1499,8 +1500,14 @@ class AITools(commands.Cog):
         layout_items: list | None = None,
         normalized_request: str | None = None,
         receipt=None,
+        direct_message_id=None,
     ) -> str:
-        """Accept only a routed V2 decision. Writes always go through channel review."""
+        """Only explicit, locally parsed moderation can use owner-delegated execution."""
+        direct = agent_actions.explicit_action(question, channel.id) if direct_message_id else None
+        if forced_tool in agent_actions.LOCAL_ONLY and not direct:
+            return "اكتب منشن صريحًا في طلب مستقل."
+        if direct and (agent_plan or direct["tool"] != forced_tool or normalized_request != question):
+            return "تعذّر التحقق من الطلب المباشر."
         if (source != "p1_agent" or not agent_enabled(config)
                 or config.get("safety", {}).get("p1_paused") or not (forced_tool or agent_plan)):
             return "تعذر اعتماد مسار طلب P1. لم يُنفّذ أي إجراء."
@@ -1548,6 +1555,10 @@ class AITools(commands.Cog):
                         prime_ai_service.generate_response, self._current_http_session(),
                         guild, actor, channel, action_prompt
                     )
+            elif direct:
+                step = prime_ai_runtime._validate_tool_step(direct)
+                plan = {"intent": "SERVER_ACTION", "skill": "actions", "steps": [step],
+                        "permissions": {forced_tool: prime_ai_control.ACTION_REGISTRY[forced_tool]["discord_permission"]}}
             else:
                 plan = await prime_ai_runtime.plan_action(
                     self._current_http_session(),
@@ -1636,6 +1647,9 @@ class AITools(commands.Cog):
 
         if building:
             return await self._offer_build(guild, actor, channel, plan["steps"], [], config, receipt=receipt)
+        instant = direct is not None and agent_security.instant_allowed(guild, actor, config["safety"], plan["steps"])
+        if instant:
+            plan["steps"][0]["confirmation_required"] = False
         operation = await prime_ai_control.create_operation(
             guild_id=guild.id,
             user_id=actor.id,
@@ -1646,8 +1660,16 @@ class AITools(commands.Cog):
             steps=plan["steps"],
             permissions=plan["permissions"],
             expires_in=600,
-            confirmation="required",
+            confirmation="not_required" if instant else "required",
         )
+        if instant:
+            await prime_ai_control.attach_operation_message(operation["operation_id"], direct_message_id)
+            operation["message_id"] = direct_message_id
+            if not await prime_ai_control.claim_agent_operation(operation, instant=True):
+                await prime_ai_control.set_operation_status(operation["operation_id"], "CANCELLED", error="duplicate")
+                return "توقف التنفيذ لتكرار الطلب أو انتهاء صلاحيته."
+            return await self._execute_operation(operation, guild, actor, channel, config,
+                                                 confirmation_status="owner_policy", source=source)
         return await self._post_approval(guild, actor, channel, operation, source, receipt=receipt)
 
     async def _offer_build(self, guild, actor, channel, remaining, done, config, *, receipt=None):
@@ -1760,7 +1782,9 @@ class AITools(commands.Cog):
                 if int(current_actor.id) != int(operation.get("user_id", -1)):
                     raise prime_ai_runtime.AccessDenied("requester_mismatch")
                 if source == "p1_agent":
-                    if (not agent_enabled(live_config) or confirmation_status != "confirmed"
+                    instant = (confirmation_status == "owner_policy" and operation.get("confirmation") == "not_required"
+                               and agent_security.instant_allowed(guild, current_actor, live_config["safety"], steps))
+                    if (not agent_enabled(live_config) or (confirmation_status != "confirmed" and not instant)
                             or not live_config.get("natural_commands", {}).get("enabled", True)
                             or (settings.get("allowed_channel_ids") and str(channel.id) not in settings["allowed_channel_ids"])):
                         raise prime_ai_runtime.AccessDenied("global_access_denied")
@@ -2974,6 +2998,10 @@ class AITools(commands.Cog):
         if len(prompt) > prime_ai_service.MAX_CHAT_PROMPT:
             await message.reply("اختصر طلبك عشان ما ينقص منه شيء.", mention_author=False)
             return
+        # A direct directory request replying to a bot attachment is still a read.
+        if (not pending_action and media_source is not None and media_source is referenced
+                and (agent_services.local_read(prompt) or agent_services.profile_target(prompt))):
+            media_source = None
         if media_source is not None:
             if not await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
                 await self.media.handle(message, media_source, prompt, mode)
@@ -2990,7 +3018,8 @@ class AITools(commands.Cog):
                 and prime_ai_runtime.classify_intent(prompt) == "UNKNOWN"
                 and not any(char.isalnum() for char in prompt)):
             return
-        if not pending_action and await self.services.handle(message, prompt):
+        if not pending_action and await self.services.handle(
+                message, prompt, **({"referenced": referenced} if referenced and agent_services.profile_target(prompt) == "reply" else {})):
             return
         history_limit = max(
             0, min(int(config.get("context", {}).get("max_messages", 12)), 30)
@@ -3042,10 +3071,21 @@ class AITools(commands.Cog):
         agent_plan = ()
         normalized_action_request = None
 
-        decision = await self._agent_decision(
-            message, prompt, pending_action, conversation, config, referenced,
-            **({"receipt": receipt} if receipt else {}),
-        )
+        direct = None
+        if (natural_settings.get("enabled", True) and not pending_action and not getattr(message, "reference", None)
+                and not getattr(message, "attachments", None) and not getattr(message, "edited_at", None)
+                and not getattr(message, "webhook_id", None)
+                and getattr(message, "content", "").strip() in {
+                    prompt, "برايم " + prompt, "P1 " + prompt, "p1 " + prompt,
+                    f"<@{bot_id}> " + prompt, f"<@!{bot_id}> " + prompt}):
+            direct = agent_actions.explicit_action(prompt, message.channel.id)
+        if direct:
+            decision = agent_brain.Decision("ACTION", direct["tool"], request=prompt)
+        else:
+            decision = await self._agent_decision(
+                message, prompt, pending_action, conversation, config, referenced,
+                **({"receipt": receipt} if receipt else {}),
+            )
         if decision is None:
             return
         if isinstance(decision, dict):
@@ -3095,6 +3135,7 @@ class AITools(commands.Cog):
                     forced_tool=forced_tool,
                     agent_plan=agent_plan,
                     normalized_request=normalized_action_request, receipt=receipt,
+                    **({"direct_message_id": turn_message_id} if direct else {}),
                 )
             except Exception:
                 LOGGER.exception("[AI] Natural action request failed before returning a result.")

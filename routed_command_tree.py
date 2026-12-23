@@ -58,10 +58,10 @@ SLASH_COMMAND_GROUPS = {
             "countdown", "color", "encode", "decode", "quote",
         },
         "channels": {
-            "timestamp", "steal_sticker", "create_channel", "delete_channel",
+            "channel_list", "timestamp", "steal_sticker", "create_channel", "delete_channel",
             "rename_channel", "move_channel", "set_topic", "clone_channel",
             "create_voice", "delete_voice", "rename_voice", "move_voice",
-            "mod_stats", "undo_action", "security_report",
+            "mod_stats", "undo_action", "security_report", "summon",
         },
     },
 }

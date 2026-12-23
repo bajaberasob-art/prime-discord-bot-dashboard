@@ -94,6 +94,8 @@ class TestAgentTools(unittest.TestCase):
             "set_channel_mode": "set_channel_mode=open_channel_id=2",
             "delete_channel": "deleted_channel_id=2", "rename_channel": "renamed_channel_id=2",
             "create_channel": "created_channel_id=5",
+            "summon_member": "summoned_message_id=5", "summon_everyone": "summoned_message_id=5",
+            "set_channel_topic": "updated_topic_channel_id=2",
         }
         self.assertEqual(receipts.keys(), t.WRITES)
         for key, receipt in receipts.items():

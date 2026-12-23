@@ -1717,6 +1717,9 @@ async def generate_response(
     if safe_media_parts:
         user_message["media_parts"] = safe_media_parts
     messages.append(user_message)
+    if provider_mode in {"CHAT", "ASSISTANT"} and not internal and not safe_media_parts:
+        from prime_ai.providers import trim_history
+        messages = trim_history(messages)
     configured_model = str(provider.get("model") or prime_ai_control.PRIMARY_PROVIDER_MODEL).strip()
     if configured_model != prime_ai_control.PRIMARY_PROVIDER_MODEL:
         configured_model = prime_ai_control.PRIMARY_PROVIDER_MODEL

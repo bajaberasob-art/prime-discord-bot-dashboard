@@ -7807,6 +7807,15 @@ async def add_warning(user_id: int, guild_id: int, mod_id: int, reason: str) -> 
             return count
 
 
+async def member_warning_count(guild_id: int, user_id: int) -> int:
+    """Count the /warnings archive once, without its ten-row presentation limit."""
+    async with connect() as db:
+        async with db.execute(
+            "SELECT COUNT(*) FROM warnings WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+        ) as cur:
+            return int((await cur.fetchone())[0])
+
+
 async def get_warnings(user_id: int, guild_id: int) -> List[Tuple[int, str, str]]:
     """جلب أرشيف المخالفات (ID, Reason, Timestamp) الخاص بعضو معين."""
     async with connect() as db:

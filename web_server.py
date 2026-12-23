@@ -1030,7 +1030,7 @@ def service_worker_source() -> str:
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
-  "./static/p1-agent.css?v=p1-agent-v2-16",
+  "./static/p1-agent.css?v=p1-agent-v2-18",
   "./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2",
   "./static/subscriptions.css?v=subs-1",
   "./static/announcement-space.css?v=announcements-3",
@@ -1047,8 +1047,8 @@ const STATIC = [
   "./static/admin-center.js?v=prime-control-center-8",
   "./static/member-reputation.js?v=prime-reputation-3",
   "./static/leveling-card-assets.css?v=phase7",
-  "./static/p1-agent.js?v=p1-agent-v2-16",
-  "./static/ai-magic-island.js?v=p1-agent-v2-16",
+  "./static/p1-agent.js?v=p1-agent-v2-18",
+  "./static/ai-magic-island.js?v=p1-agent-v2-18",
   "./static/arcade-workspace.css?v=eclipse-1",
   "./static/control-v3.css?v=control-v3-10",
   "./static/community-os.js?v=1",
@@ -5900,10 +5900,11 @@ async def api_get_prime_ai_control(req):
             if hasattr(item, "name")
         ]
         roles = [
-            {"id": str(item.id), "name": str(item.name)}
+            {"id": str(item.id), "name": str(item.name), "managed": bool(getattr(item, "managed", False))}
             for item in list(getattr(guild, "roles", ()))[:500]
         ]
         return web.json_response({
+            "is_guild_owner": int(session["id"]) == getattr(guild, "owner_id", None),
             "control": snapshot,
             "settings": _prime_ai_public_settings(await prime_ai_service.get_settings(guild.id)),
             "agent": p1_dashboard.metadata(bot_ref, snapshot["config"], registered),
@@ -5969,6 +5970,13 @@ async def api_save_prime_ai_control(req):
         if security_change:
             await p1_dashboard.administrator(guild, int(session["id"]))
             safety = normalized["safety"]
+            if "instant_role_ids" in body["config"].get("safety", {}):
+                old = (await prime_ai_control.get_control_settings(guild.id))["config"]["safety"]
+                if safety["instant_role_ids"] != old["instant_role_ids"]:
+                    for rid in safety["instant_role_ids"]:
+                        role = guild.get_role(int(rid))
+                        if role is None or role.id == guild.id or role.managed:
+                            raise ValueError("invalid_instant_role")
             if not {"p1_paused", "protected_channel_ids", "protected_role_ids"} <= body["config"].get("safety", {}).keys():
                 raise ValueError("incomplete_security_change")
             # Deleted channels/roles must never block an emergency stop. Only
@@ -5993,7 +6001,7 @@ async def api_save_prime_ai_control(req):
                 raise ValueError("invalid_staff_channel")
         saved = await prime_ai_control.save_control_settings(
             guild.id, int(session["id"]), body["config"], revision,
-            security_change=security_change,
+            security_change=security_change, instant_owner_id=getattr(guild, "owner_id", None),
         )
         cog = getattr(bot_ref, "get_cog", lambda _: None)("AITools")
         if cog:

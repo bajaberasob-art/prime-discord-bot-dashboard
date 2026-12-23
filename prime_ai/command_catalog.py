@@ -15,11 +15,29 @@ from .linked_commands import GROUPED_COMMANDS
 # Keep this allowlist aligned with prime_ai/linked_commands.py. A bridge is
 # explicit: command similarity alone never makes a command AI-callable.
 _REVIEWED_COMMAND_ADAPTERS: dict[str, dict[str, Any]] = {
+    "summon": {
+        "tool": "summon_member",
+        "execution_path": "native_action",
+        "operation": "write",
+        "policy_command": "summon",
+    },
     "create_channel": {
         "tool": "create_channel",
         "execution_path": "native_action",
         "operation": "write",
         "policy_command": "create_channel",
+    },
+    "set_topic": {
+        "tool": "set_channel_topic",
+        "execution_path": "native_action",
+        "operation": "write",
+        "policy_command": "set_topic",
+    },
+    "rename_voice": {
+        "tool": "rename_channel",
+        "execution_path": "native_action",
+        "operation": "write",
+        "policy_command": "rename_voice",
     },
     "rename_channel": {
         "tool": "rename_channel",

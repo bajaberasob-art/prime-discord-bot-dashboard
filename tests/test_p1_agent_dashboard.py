@@ -23,6 +23,75 @@ from tests.test_settings_api import call, request
 
 
 class Dashboard(unittest.IsolatedAsyncioTestCase):
+    async def test_only_owner_can_delegate(self):
+        cfg = control.normalize_control_settings({})
+        cfg["safety"]["instant_owner"] = True
+        self.assertIn((await self.save(cfg, security=True))[0], (400, 403))
+        self.guild.owner_id = self.uid
+        cfg["safety"]["instant_role_ids"] = [str(ROLES[-1].id)]
+        self.assertEqual((await self.save(cfg, security=True))[0], 400)
+        cfg["safety"]["instant_role_ids"] = [str(ROLES[4].id)]
+        status, data = await self.save(cfg, security=True)
+        self.assertEqual(status, 200, str(data)[:200])
+        saved = (await control.get_control_settings(self.guild.id))["config"]["safety"]
+        self.assertTrue(saved["instant_owner"])
+        self.assertEqual(saved["instant_role_ids"], [str(ROLES[4].id)])
+
+    async def test_instant_moderation(self):
+        import prime_ai_runtime as runtime
+        cfg = control.normalize_control_settings({})
+        cfg["talk_channel"].update(enabled=True, channel_id=self.cid, agent_routing=True)
+        cfg["safety"].update(enabled=True, dry_run=False, instant_role_ids=["100000000000000044"])
+        self.actor.bot = False
+        self.actor.roles = [NS(id=100000000000000044, managed=False)]
+        for obj, key, result in (
+            (runtime, "_resolve_member", self.actor), (runtime, "validate_action_policy", None),
+            (ai, "get_settings", {"enabled": True, "allowed_channel_ids": []}),
+            (ai, "record_audit", None), (self.cog, "_take_action_rate_limits", 0),
+        ):
+            self.enterContext(patch.object(obj, key, AsyncMock(return_value=result)))
+        self.enterContext(patch.object(runtime, "access_allowed", return_value=(True, "")))
+        execute = self.enterContext(patch.object(runtime, "execute_tool", AsyncMock(return_value="banned_user=123456789012345678")))
+        live = self.enterContext(patch.object(control, "get_control_settings", AsyncMock(return_value={"config": cfg})))
+        review = self.enterContext(patch.object(self.cog, "_post_approval", AsyncMock(return_value="review")))
+        async def send(uid):
+            q = f"احظر <@{uid}>"
+            return await self.cog._run_action_request(
+                self.guild, self.actor, self.channel, q, cfg, source="p1_agent",
+                forced_tool="ban_member", normalized_request=q, direct_message_id=uid)
+        result = await send(123456789012345678)
+        self.assertEqual(execute.await_count, 1, result)
+        self.assertIn("تكرار", await send(123456789012345678))
+        live.return_value = {"config": {**cfg, "safety": {**cfg["safety"], "instant_role_ids": []}}}
+        await send(123456789012345679)
+        execute.assert_awaited_once()
+        review.assert_not_awaited()
+        ai._RATE_BUCKETS.clear()
+        self.actor.roles = []
+        self.assertEqual(await send(123456789012345680), "review")
+
+    async def test_local_rename_and_everyone_skip_model_and_keep_review(self):
+        import prime_ai_runtime as runtime
+        cfg = control.normalize_control_settings({})
+        cfg["talk_channel"].update(enabled=True, channel_id=self.cid, agent_routing=True)
+        cfg["safety"].update(enabled=True, dry_run=False)
+        self.enterContext(patch.object(runtime, "_resolve_member", AsyncMock(return_value=self.actor)))
+        self.enterContext(patch.object(runtime, "access_allowed", return_value=(True, "")))
+        self.enterContext(patch.object(runtime, "validate_action_policy", AsyncMock()))
+        plan = self.enterContext(patch.object(runtime, "plan_action", AsyncMock()))
+        review = self.enterContext(patch.object(self.cog, "_post_approval", AsyncMock(return_value="review")))
+        for tool, question in (("rename_channel", "غير اسم القناة إلى الدعم"),
+                               ("summon_everyone", "منشن الكل")):
+            result = await self.cog._run_action_request(
+                self.guild, self.actor, self.channel, question, cfg, source="p1_agent",
+                forced_tool=tool, normalized_request=question, direct_message_id=123456789012345678,
+            )
+            self.assertEqual(result, "review")
+            steps = review.await_args.args[3]["steps"]
+            self.assertEqual([step["tool"] for step in steps], [tool])
+            self.assertEqual(steps[0]["arguments"]["channel_id"], self.cid)
+        plan.assert_not_awaited()
+
     async def asyncSetUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

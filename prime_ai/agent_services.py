@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import discord
 
 from interaction_runtime import mark_manual_response
-from . import agent_operations, agent_tickets
+from . import agent_member, agent_operations, agent_tickets
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
@@ -17,6 +17,8 @@ LOG = logging.getLogger(__name__)
 NONE = discord.AllowedMentions.none()
 HELP = "اكتب مثل «سوي فعالية تحدي برايم | 2030-04-25 20:00 | منتج 12». التوقيت بتوقيت اليمن."
 SERVICE_LINKS = {
+    "warnings": "عدد التحذيرات للمشرف المخوّل",
+    "admin dossier": "ملخص العقوبات دون الملاحظات الخاصة",
     "tournament bracket": "شجرة مواجهات بطولة حسب رقمها",
     "leaderboard": "متصدرو الاقتصاد",
     "standings": "ترتيب فرق البطولات",
@@ -41,7 +43,13 @@ REPORTS = {"wealth": "متصدرو الاقتصاد", "standings": "ترتيب �
            "sales": "أكثر منتجات متجر البروفايل مبيعًا", "games": "الألعاب المفعلة",
            "matches": "آخر مبارياتك المكتملة", "season": "ترتيب الموسم التنافسي",
            "forms": "نماذج التقديم وحالتها", "products": "منتجات متجر البروفايل"}
-READS = {*REPORTS, "review_application", "bracket"}
+LOCAL_READS = {
+    "member_profile": ("fetch_member", "ملف العضو"),
+    "channel_list": ("fetch_channels", "القنوات المتاحة لك"),
+    "roles": ("fetch_roles", "رتب السيرفر"),
+    "member_count": ("fetch_server_data", "عدد أعضاء السيرفر"),
+}
+READS = {*LOCAL_READS, *REPORTS, "review_application", "bracket"}
 
 
 class Notice(Exception):
@@ -64,7 +72,30 @@ def clean(value):
     return discord.utils.escape_mentions(discord.utils.escape_markdown(" ".join(str(value).split())[:45]))
 
 
+def local_read(prompt):
+    """Exact list/count requests only. Never consume a compound or negated request."""
+    text = norm(prompt).strip(" ؟?!،.")
+    text = re.sub(r"^(?:ممكن |لو سمحت )?(?:طلع|اعرض|وريني|ورني|هات|جيب|عطني|اعطيني|ابي|ابغي|show|list)(?: لي|لي)? ", "", text)
+    text = re.sub(r"^(?:كل |جميع |قائمة |قائمه |اسماء )", "", text)
+    text = re.sub(r" (?:في |حق )?(?:السيرفر|السرفر|السيرفر هذا|السيرفر عندنا|السيرفر ذا)$", "", text)
+    if re.fullmatch(r"(?:ال)?(?:قنوات|رومات)|(?:server )?channels", text):
+        return "channel_list"
+    if re.fullmatch(r"(?:ال)?(?:رتب|رولات)|(?:server )?roles", text):
+        return "roles"
+    if re.fullmatch(r"(?:(?:كم )?عدد (?:ال)?اعضاء|كم (?:عضو|اعضاء|الاعضاء)(?: عندنا)?|member count)", text):
+        return "member_count"
+    return None
+
+
+def profile_target(prompt):
+    return agent_member.target(norm(prompt).strip(" ؟?!،."))
+
+
 def parse(prompt):
+    if target := profile_target(prompt):
+        return Request("member_profile", (target,))
+    if kind := local_read(prompt):
+        return Request(kind)
     text = norm(prompt).strip(" ؟?!،.")
     if operation := agent_operations.parse(text):
         return operation
@@ -183,7 +214,7 @@ class Services:
         self.cog, self.db = cog, db
         self.ticket_busy = set()
 
-    async def authorize(self, guild, channel, uid, kind):
+    async def authorize(self, guild, channel, uid, kind, *, consume=False):
         from .linked_commands import ensure_command_policy_binding
         write = kind not in READS
         # The CRM permission matrix authorizes ticket staff independently.
@@ -195,7 +226,7 @@ class Services:
                    "bracket": "games", "standings": "games", "wealth": "economy", "wallet": "economy"}.get(kind, kind)
         if kind in agent_tickets.ACTIONS:
             service = "tickets"
-        if not config.get("agent", {}).get(service, True):
+        if kind not in LOCAL_READS and not config.get("agent", {}).get(service, True):
             raise Notice("هذا الربط متوقف في إعدادات P1.")
         actor = turn.author
         perms = channel.permissions_for(actor)
@@ -217,6 +248,17 @@ class Services:
                    "wallet": "wallet", "upcoming": "events", "applications": "applications_pending",
                    "games": "game list", "matches": "game history", "season": "game season",
                    "products": "profile", "event": "event_create", "award": "event_reward"}.get(kind)
+        if kind in LOCAL_READS:
+            import prime_ai_runtime as runtime
+            from .linked_commands import ensure_read_skill_command_policy
+            key = LOCAL_READS[kind][0]
+            catalog = await self.cog._agent_catalog(guild.id, config)
+            if key not in catalog or not catalog[key].enabled:
+                raise AccessDenied("skill_disabled")
+            skill = await runtime.skill_policy(guild.id, catalog[key].skill, actor, channel, key)
+            await ensure_read_skill_command_policy(guild, actor, channel, key)
+            if consume and (wait := runtime.consume_read_limit(guild, actor, skill)):
+                raise Notice(f"انتظر {int(wait) + 1} ثانية قبل تكرار الاستعلام.")
         if command:
             await ensure_command_policy_binding(guild, actor, channel, command)
         return actor
@@ -301,12 +343,25 @@ class Services:
                 return await events.event_prize(db, guild.id, event, uid)
         return ()
 
-    async def handle(self, message, prompt):
+    async def handle(self, message, prompt, *, referenced=None):
         try:
             req = parse(prompt)
             if not req:
                 return False
             guild, channel = message.guild, message.channel
+            if req.kind == "member_profile":
+                uid = req.args[0]
+                if uid == "self":
+                    uid = message.author.id
+                elif uid == "reply":
+                    reference = getattr(message, "reference", None)
+                    original = referenced or getattr(reference, "resolved", None)
+                    if (not original or not reference or not getattr(original, "author", None)
+                            or original.id != reference.message_id or original.guild != guild
+                            or original.channel != channel or not channel.permissions_for(message.author).read_message_history):
+                        raise Notice("منشن العضو المقصود أو رد على رسالته في نفس القناة.")
+                    uid = original.author.id
+                req = Request(req.kind, (int(uid) if str(uid).isdigit() else uid,))
             snapshot = await self.snapshot(guild, req) if req.kind == "game" else ()
             if snapshot is None:
                 return False
@@ -322,6 +377,8 @@ class Services:
                 text = f"{'تفعيل' if req.args[1] else 'إيقاف'} نموذج التقديم #{req.args[0]} في هذا السيرفر."
             elif req.kind == "cancel_event":
                 text = f"إلغاء الفعالية #{req.args[0]} · {clean(snapshot['title'])}. لا يمكن التراجع هنا."
+            elif req.kind in LOCAL_READS:
+                text = LOCAL_READS[req.kind][1] + " · اضغط لعرض النتيجة لك وحدك."
             elif req.kind in READS:
                 text = "افتح التقرير هنا. النتيجة تظهر لك وحدك."
             elif req.kind in agent_tickets.ACTIONS:
@@ -357,7 +414,35 @@ class Services:
         guild, channel = it.guild, it.channel
         if req.kind in agent_tickets.ACTIONS:
             return await agent_tickets.execute(self, it, req, snapshot)
-        actor = await self.authorize(guild, channel, it.user.id, req.kind)
+        actor = await self.authorize(guild, channel, it.user.id, req.kind, consume=True)
+        if req.kind in LOCAL_READS:
+            from guild_directory import Directory, member_breakdown, page
+            title = LOCAL_READS[req.kind][1]
+            if req.kind == "member_profile":
+                uid = req.args[0]
+                if isinstance(uid, str) and uid.startswith("name:"):
+                    from prime_ai_runtime import resolve_guild_entity
+                    match = await resolve_guild_entity(guild, "member", query=uid[5:])
+                    if match["status"] != "found":
+                        raise Notice("ما قدرت أحدد عضو واحد بهذا الاسم. اكتب منشن العضو أو رقمه.")
+                    uid = match["entity"].id
+                return await agent_member.summary(self.db, guild, channel, actor, uid)
+            if req.kind == "member_count":
+                return title + " · " + member_breakdown(guild)
+
+            async def guard(interaction):
+                if interaction.channel_id != channel.id:
+                    return None
+                try:
+                    return await self.authorize(interaction.guild, interaction.channel, actor.id, req.kind)
+                except (AccessDenied, Notice, discord.HTTPException):
+                    return None
+
+            body, index, last = page(guild, req.kind, actor=actor)
+            view = Directory(guild.id, actor.id, req.kind, index, last, private=True, guard=guard)
+            await it.followup.send(embed=discord.Embed(title=title, description=body), view=view,
+                                   ephemeral=True, allowed_mentions=NONE)
+            return None
         if req.kind == "bracket":
             from cogs.tournaments import _bracket_embed
             tournament_id, = req.args
