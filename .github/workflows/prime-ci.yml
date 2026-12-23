@@ -44,6 +44,9 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q .
 
+      - name: Check offline P1 upgrade and restart
+        run: python tests/check_p1_upgrade.py
+
       - name: Run tests
         env:
           CI: "true"

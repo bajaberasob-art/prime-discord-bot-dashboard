@@ -19,9 +19,54 @@ GUILD = 111111111111111111
 USER = 222222222222222222
 CHANNEL = 333333333333333333
 ROLE = "444444444444444444"
+LEGACY_GUILD = GUILD + 1
+
+
+async def seed_legacy_guild(control):
+    import prime_p1_preferences as preferences
+    import prime_p1_reminders as reminders
+
+    cfg = control.normalize_control_settings({})
+    cfg["talk_channel"].update(enabled=True, channel_id=str(CHANNEL), agent_routing=False)
+    cfg["natural_commands"].update(local_enabled=True, local_reminders=True, local_preferences=True)
+    cfg["access"]["allowed_channels"] = [str(CHANNEL)]
+    await control.save_control_settings(LEGACY_GUILD, USER, cfg, 0)
+    await preferences.save(LEGACY_GUILD, USER, "embed")
+    await reminders.create_reminder(LEGACY_GUILD, USER, CHANNEL, 15, "تذكير سابق")
+
+
+async def verify_legacy_guild(stage, database, control):
+    from prime_ai.agent_routing import agent_enabled
+
+    saved = await control.get_control_settings(LEGACY_GUILD)
+    cfg = saved["config"]
+    assert cfg["talk_channel"]["enabled"] and cfg["talk_channel"]["channel_id"] == str(CHANNEL)
+    assert not agent_enabled(cfg)
+    assert cfg["natural_commands"]["local_reminders"] and cfg["natural_commands"]["local_preferences"]
+    assert cfg["access"]["allowed_channels"] == [str(CHANNEL)]
+    if stage == "upgrade":
+        # Editing an unrelated field must never opt a guild into V2.
+        cfg["personality"]["humor"] = 17
+        await control.save_control_settings(LEGACY_GUILD, USER, cfg, saved["revision"])
+    else:
+        assert cfg["personality"]["humor"] == 17
+    async with database.connect() as db:
+        async with db.execute(
+            "SELECT channel_id,body FROM prime_p1_reminders WHERE guild_id=? AND user_id=?",
+            (LEGACY_GUILD, USER),
+        ) as cursor:
+            assert [tuple(row) for row in await cursor.fetchall()] == [(CHANNEL, "تذكير سابق")]
+        async with db.execute(
+            "SELECT style FROM prime_p1_preferences WHERE guild_id=? AND user_id=?", (LEGACY_GUILD, USER)
+        ) as cursor:
+            assert (await cursor.fetchone())[0] == "embed"
 
 
 async def check(stage, db_path):
+    if stage != "seed":
+        # Rehearse the packaged application without the retired runtime modules.
+        for module in ("router", "neural", "install", "studio", "digest", "reminders"):
+            sys.modules["prime_p1_" + module] = None
     import database
     import prime_ai_control as control
     import prime_ai_persistence as memory
@@ -35,6 +80,7 @@ async def check(stage, db_path):
     await commands.init()
     await jobs.init()
     if stage == "seed":
+        await seed_legacy_guild(control)
         config = control.normalize_control_settings({})
         config["talk_channel"].update(enabled=True, channel_id=str(CHANNEL), agent_routing=True)
         config["safety"].update(protected_role_ids=[ROLE], p1_paused=True)
@@ -49,6 +95,11 @@ async def check(stage, db_path):
                                  topic_key="general", user_content="قبل التحديث", assistant_content="تم")
         return
 
+    from cogs.ai_tools import AITools
+    import web_server
+
+    assert AITools and web_server.api_p1_agent
+    await verify_legacy_guild(stage, database, control)
     snapshot = await control.get_control_settings(GUILD)
     config = snapshot["config"]
     assert config["talk_channel"]["channel_id"] == str(CHANNEL) and config["talk_channel"]["agent_routing"]
