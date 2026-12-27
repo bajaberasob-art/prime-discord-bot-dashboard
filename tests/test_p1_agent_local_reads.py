@@ -61,6 +61,26 @@ class LocalReads(unittest.IsolatedAsyncioTestCase):
         cog = NS(media=NS(fresh=fresh), _agent_catalog=AITools._agent_catalog.__get__(NS()))
         self.service = services.Services(cog, NS())
 
+    async def test_admin_reports_recheck_command_and_permissions(self):
+        self.service.cog.bot = NS(get_cog=lambda _: True)
+        role = NS(name="staff", is_default=lambda: False)
+        self.guild.get_role = lambda _: role
+        self.guild.members = [NS(display_name="m", roles=[role], bot=True, id=99, status=discord.Status.online)]
+        for text, kind in [("ورني البوتات", "bot_list"), ("إحصائيات الأعضاء", "member_stats"),
+                           ("مين بدون رتب", "no_role"), ("أعضاء رتبة <@&123456789012345678>", "role_members")]:
+            req = services.parse(text)
+            self.assertEqual(req.kind, kind)
+            output = await self.service.execute(self.it, req, ())
+            self.assertIn("المحمّلين فقط", output)
+            self.policies["admin " + kind] = {"enabled": False}
+            with self.assertRaises(AccessDenied):
+                await self.service.execute(self.it, req, ())
+            self.policies.clear()
+            self.actor.guild_permissions = discord.Permissions(view_channel=True, send_messages=True)
+            with self.assertRaises(AccessDenied):
+                await self.service.execute(self.it, req, ())
+            self.actor.guild_permissions = discord.Permissions.all()
+
     def test_exact_requests_only(self):
         for text in ("أعرض لي قنوات السيرفر", "ورّني الرومات", "show channels", "قائمة القنوات"):
             self.assertEqual(services.parse(text).kind, "channel_list")
@@ -124,3 +144,51 @@ class LocalReads(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(services.Notice):
             await self.service.execute(self.it, services.Request("roles"), ())
         self.it.followup.send.assert_not_awaited()
+
+
+class LocalEngine(unittest.IsolatedAsyncioTestCase):
+    def test_profile_phrases(self):
+        for text, target in (("متى انضميت؟", "self"), ("كم علي إنذار", "self"),
+                             ("كم عليه مخالفات", "reply"), ("وش وضع <@!123456789012345678>", "123456789012345678")):
+            self.assertEqual(services.profile_target(text), target)
+
+    def test_directory_steps_validate(self):
+        from prime_ai.agent_actions import explicit_action
+        member, role = "<@123456789012345678>", "<@&123456789012345679>"
+        for text, tool in [
+            (f"عط {member} رتبة {role}", "assign_role"),
+            (f"شيل {role} من {member}", "remove_role"),
+            (f"غير لقب {member} إلى «صقر»", "set_member_nickname"),
+            ("سوي روم باسم الدعم", "create_channel"),
+            ("سوي رتبه اسمها متعاونين", "create_role"),
+        ]:
+            self.assertEqual(runtime._validate_tool_step(explicit_action(text, 1))["tool"], tool)
+            self.assertIsNone(explicit_action("لا " + text, 1))
+            self.assertIsNone(explicit_action(text + " واحظره", 1))
+
+    async def test_timeout_no_model(self):
+        uid = "123456789012345678"
+        cog = NS(_agent_decision=AsyncMock(), _run_action_request=AsyncMock(return_value="review"),
+                 _record_message_turn=AsyncMock())
+        pending = "p1:timeout:" + uid
+
+        async def turn(text, state):
+            msg = NS(content=text, guild=NS(id=1), channel=NS(id=2), author=NS(id=3),
+                     id=4, mentions=[], reply=AsyncMock())
+            await AITools._reply_to_turn(cog, msg, text, {}, state, [], None, 5, False, True, "CHAT", None)
+
+        with patch.object(control, "save_pending_action_context", AsyncMock()) as save, patch.object(
+                control, "clear_pending_action_context", AsyncMock()) as clear:
+            await turn(f"عط <@{uid}> تايم أوت", None)
+            save.assert_awaited_once_with(1, 2, 3, pending, expires_in=180)
+            for invalid in ("اي", "٠ دقائق", "عشر دقايق واحظره", "99999 ساعة"):
+                await turn(invalid, pending)
+            cog._run_action_request.assert_not_awaited()
+            await turn("إلغاء", pending)
+            clear.assert_awaited_once_with(1, 2, 3)
+            await turn("عشر دقايق", pending)
+            cog._run_action_request.assert_awaited_once()
+            call = cog._run_action_request.await_args
+            self.assertEqual(call.args[3], f"timeout <@{uid}> 10 min")
+            self.assertTrue(call.kwargs["require_review"])
+            cog._agent_decision.assert_not_awaited()

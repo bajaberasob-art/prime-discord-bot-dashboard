@@ -9,6 +9,11 @@ from .errors import AccessDenied
 # Canonical Discord paths for reviewed leaves. Keep leaf policies too, since
 # existing guilds and the original cog checks may still use the short names.
 GROUPED_COMMANDS = {
+    "role_members": "admin role_members",
+    "bot_list": "admin bot_list",
+    "no_role": "admin no_role",
+    "member_stats": "admin member_stats",
+
     "dossier": "admin dossier",
     "bracket": "tournament bracket",
     "create_channel": "channels create_channel",

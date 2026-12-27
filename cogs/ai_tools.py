@@ -1501,6 +1501,7 @@ class AITools(commands.Cog):
         normalized_request: str | None = None,
         receipt=None,
         direct_message_id=None,
+        require_review=False,
     ) -> str:
         """Only explicit, locally parsed moderation can use owner-delegated execution."""
         direct = agent_actions.explicit_action(question, channel.id) if direct_message_id else None
@@ -1647,7 +1648,7 @@ class AITools(commands.Cog):
 
         if building:
             return await self._offer_build(guild, actor, channel, plan["steps"], [], config, receipt=receipt)
-        instant = direct is not None and agent_security.instant_allowed(guild, actor, config["safety"], plan["steps"])
+        instant = not require_review and direct is not None and agent_security.instant_allowed(guild, actor, config["safety"], plan["steps"])
         if instant:
             plan["steps"][0]["confirmation_required"] = False
         operation = await prime_ai_control.create_operation(
@@ -3030,7 +3031,11 @@ class AITools(commands.Cog):
         )
         conversation = []
         try:
-            if history_limit and retention_days > 0:
+            local = bool(pending_action and agent_actions.timeout_turn(prompt, pending_action))
+            if not pending_action and natural_settings.get("enabled", True) and agent_actions.standalone(message, prompt, bot_id):
+                local = bool(agent_actions.explicit_action(prompt, message.channel.id)
+                             or agent_actions.timeout_turn(prompt, None))
+            if history_limit and retention_days > 0 and not local:
                 conversation_topic = await prime_ai_persistence.resolve_topic_key(
                     message.guild.id,
                     message.channel.id,
@@ -3072,13 +3077,32 @@ class AITools(commands.Cog):
         normalized_action_request = None
 
         direct = None
-        if (natural_settings.get("enabled", True) and not pending_action and not getattr(message, "reference", None)
-                and not getattr(message, "attachments", None) and not getattr(message, "edited_at", None)
-                and not getattr(message, "webhook_id", None)
-                and getattr(message, "content", "").strip() in {
-                    prompt, "برايم " + prompt, "P1 " + prompt, "p1 " + prompt,
-                    f"<@{bot_id}> " + prompt, f"<@!{bot_id}> " + prompt}):
+        require_review = False
+        enabled = natural_settings.get("enabled", True)
+        standalone = agent_actions.standalone(message, prompt, bot_id)
+        if enabled and standalone and not pending_action:
             direct = agent_actions.explicit_action(prompt, message.channel.id)
+        # Never expose a pending target to a provider, or inherit instant execution.
+        timeout = agent_actions.timeout_turn(prompt, pending_action) if not direct else None
+        if timeout and (pending_action or (enabled and standalone)):
+            uid, minutes = timeout
+            key = (message.guild.id, message.channel.id, message.author.id)
+            if not enabled or prompt.strip() in {"الغاء", "إلغاء", "الغ", "إلغ", "خلاص", "cancel"}:
+                await prime_ai_control.clear_pending_action_context(*key)
+                note = "ألغيت طلب التايم أوت."
+            elif not standalone or not minutes or not turn_message_id:
+                if not pending_action:
+                    await prime_ai_control.save_pending_action_context(*key, f"p1:timeout:{uid}", expires_in=180)
+                note = f"كم مدة التايم أوت لـ <@{uid}>؟ اكتب رسالة مستقلة مثل «عشر دقايق» أو «إلغاء»."
+            else:
+                prompt = f"timeout <@{uid}> {minutes} min"
+                direct = agent_actions.explicit_action(prompt, message.channel.id)
+                require_review = True
+                note = None
+            if note:
+                if receipt:
+                    return await receipt.finish("تايم أوت", note)
+                return await message.reply(note, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
         if direct:
             decision = agent_brain.Decision("ACTION", direct["tool"], request=prompt)
         else:
@@ -3136,6 +3160,7 @@ class AITools(commands.Cog):
                     agent_plan=agent_plan,
                     normalized_request=normalized_action_request, receipt=receipt,
                     **({"direct_message_id": turn_message_id} if direct else {}),
+                    **({"require_review": True} if require_review else {}),
                 )
             except Exception:
                 LOGGER.exception("[AI] Natural action request failed before returning a result.")

@@ -58,6 +58,36 @@ async def admin_policy_check(interaction: discord.Interaction) -> bool:
     return True
 
 
+def role_members_report(guild, role):
+    members = [member for member in guild.members if role in member.roles]
+    return members
+
+
+def no_role_report(guild):
+    members = [member for member in guild.members if not any(not role.is_default() for role in member.roles)]
+    return members
+
+
+def bot_list_report(guild):
+    bots = [member for member in guild.members if member.bot]
+    return bots
+
+
+def member_stats_report(guild):
+    members = guild.members
+    bots = [member for member in members if member.bot]
+    online = [member for member in members if member.status != discord.Status.offline]
+    role_holders = [member for member in members if any(not role.is_default() for role in member.roles)]
+    description = (
+        f"الأعضاء: **{len(members)}**\n"
+        f"البشر: **{len(members) - len(bots)}**\n"
+        f"البوتات: **{len(bots)}**\n"
+        f"المتصلون: **{len(online)}**\n"
+        f"حاملو الرتب: **{len(role_holders)}**"
+    )
+    return description
+
+
 class _TemplateValues(dict):
     def __missing__(self, key: str) -> str:
         return "{" + key + "}"
@@ -689,7 +719,7 @@ class AdminAdvancedCog(commands.Cog):
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def role_members(self, interaction: discord.Interaction, role: discord.Role):
-        members = [member for member in interaction.guild.members if role in member.roles]
+        members = role_members_report(interaction.guild, role)
         names = ", ".join(member.display_name for member in members)[:1800] or "لا يوجد أعضاء."
         return await self._respond(interaction, "role_members", f"👥 أعضاء {role.name}", names, category="log_roles", color=0x8B5CF6, fields=[("العدد", str(len(members)), True)])
 
@@ -697,7 +727,7 @@ class AdminAdvancedCog(commands.Cog):
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(kick_members=True)
     async def no_role(self, interaction: discord.Interaction):
-        members = [member for member in interaction.guild.members if not any(not role.is_default() for role in member.roles)]
+        members = no_role_report(interaction.guild)
         names = ", ".join(member.display_name for member in members)[:1800] or "لا يوجد أعضاء بلا رتب."
         return await self._respond(interaction, "no_role", "👤 أعضاء بلا رتب", names, category="log_member", color=0x3B82F6, fields=[("العدد", str(len(members)), True)])
 
@@ -705,7 +735,7 @@ class AdminAdvancedCog(commands.Cog):
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(kick_members=True)
     async def list_bots(self, interaction: discord.Interaction):
-        bots = [member for member in interaction.guild.members if member.bot]
+        bots = bot_list_report(interaction.guild)
         lines = [f"{member.mention} — `{member.id}`" for member in bots]
         return await self._respond(interaction, "bot_list", "🤖 بوتات السيرفر", "\n".join(lines)[:1900] or "لا توجد بوتات أخرى.", category="log_member", color=0x3B82F6, fields=[("العدد", str(len(bots)), True)])
 
@@ -713,17 +743,7 @@ class AdminAdvancedCog(commands.Cog):
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(kick_members=True)
     async def member_stats(self, interaction: discord.Interaction):
-        members = interaction.guild.members
-        bots = [member for member in members if member.bot]
-        online = [member for member in members if member.status != discord.Status.offline]
-        role_holders = [member for member in members if any(not role.is_default() for role in member.roles)]
-        description = (
-            f"الأعضاء: **{len(members)}**\n"
-            f"البشر: **{len(members) - len(bots)}**\n"
-            f"البوتات: **{len(bots)}**\n"
-            f"المتصلون: **{len(online)}**\n"
-            f"حاملو الرتب: **{len(role_holders)}**"
-        )
+        description = member_stats_report(interaction.guild)
         return await self._respond(interaction, "member_stats", "📊 إحصائيات الأعضاء", description, category="log_member", color=0x3B82F6)
 
     @app_commands.command(name="reset_nicks", description="استعادة الأسماء الأصلية")

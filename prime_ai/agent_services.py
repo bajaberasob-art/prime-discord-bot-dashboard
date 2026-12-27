@@ -16,7 +16,14 @@ from .errors import AccessDenied
 LOG = logging.getLogger(__name__)
 NONE = discord.AllowedMentions.none()
 HELP = "اكتب مثل «سوي فعالية تحدي برايم | 2030-04-25 20:00 | منتج 12». التوقيت بتوقيت اليمن."
+ADMIN_READS = {
+    "bot_list": "بوتات السيرفر",
+    "member_stats": "إحصائيات الأعضاء",
+    "no_role": "الأعضاء بلا رتب",
+    "role_members": "أعضاء الرتبة",
+}
 SERVICE_LINKS = {
+    **{"admin " + key: title for key, title in ADMIN_READS.items()},
     "warnings": "عدد التحذيرات للمشرف المخوّل",
     "admin dossier": "ملخص العقوبات دون الملاحظات الخاصة",
     "tournament bracket": "شجرة مواجهات بطولة حسب رقمها",
@@ -44,6 +51,7 @@ REPORTS = {"wealth": "متصدرو الاقتصاد", "standings": "ترتيب �
            "matches": "آخر مبارياتك المكتملة", "season": "ترتيب الموسم التنافسي",
            "forms": "نماذج التقديم وحالتها", "products": "منتجات متجر البروفايل"}
 LOCAL_READS = {
+    **{key: ("fetch_server_data", title) for key, title in ADMIN_READS.items()},
     "member_profile": ("fetch_member", "ملف العضو"),
     "channel_list": ("fetch_channels", "القنوات المتاحة لك"),
     "roles": ("fetch_roles", "رتب السيرفر"),
@@ -84,6 +92,14 @@ def local_read(prompt):
         return "roles"
     if re.fullmatch(r"(?:(?:كم )?عدد (?:ال)?اعضاء|كم (?:عضو|اعضاء|الاعضاء)(?: عندنا)?|member count)", text):
         return "member_count"
+    if text in {"بوتات", "البوتات", "bots", "bot list"}:
+        return "bot_list"
+    if text in {"احصائيات الاعضاء", "احصاءات الاعضاء", "احصائيات اعضاء", "member stats"}:
+        return "member_stats"
+    if re.fullmatch(r"(?:(?:ال)?اعضاء|مين|من)(?: اللي)? (?:بلا|بدون|ما عندهم) (?:رتب|رتبه|رتبة)|no role", text):
+        return "no_role"
+    if re.fullmatch(r"(?:اعضاء (?:رتب[هة] )?|مين (?:عنده|معه) (?:رتب[هة] )?|role members )<@&[0-9]{15,22}>", text):
+        return "role_members"
     return None
 
 
@@ -95,6 +111,8 @@ def parse(prompt):
     if target := profile_target(prompt):
         return Request("member_profile", (target,))
     if kind := local_read(prompt):
+        if kind == "role_members":
+            return Request(kind, (int(re.search(r"<@&([0-9]+)>", norm(prompt))[1]),))
         return Request(kind)
     text = norm(prompt).strip(" ؟?!،.")
     if operation := agent_operations.parse(text):
@@ -248,6 +266,12 @@ class Services:
                    "wallet": "wallet", "upcoming": "events", "applications": "applications_pending",
                    "games": "game list", "matches": "game history", "season": "game season",
                    "products": "profile", "event": "event_create", "award": "event_reward"}.get(kind)
+        if kind in ADMIN_READS:
+            if not self.cog.bot.get_cog("AdminAdvancedCog"):
+                raise Notice("وحدة الإدارة غير متاحة.")
+            if not (perms.manage_roles if kind == "role_members" else perms.kick_members):
+                raise AccessDenied()
+            command = kind
         if kind in LOCAL_READS:
             import prime_ai_runtime as runtime
             from .linked_commands import ensure_read_skill_command_policy
@@ -427,6 +451,27 @@ class Services:
                         raise Notice("ما قدرت أحدد عضو واحد بهذا الاسم. اكتب منشن العضو أو رقمه.")
                     uid = match["entity"].id
                 return await agent_member.summary(self.db, guild, channel, actor, uid)
+            if req.kind in ADMIN_READS:
+                from cogs import admin_advanced as admin
+                note = "" if guild.chunked else " · حسب الأعضاء المحمّلين فقط"
+                if req.kind == "member_stats":
+                    return title + note + "\n" + admin.member_stats_report(guild)
+                if req.kind == "role_members":
+                    role = guild.get_role(req.args[0])
+                    if role is None:
+                        raise Notice("الرتبة غير موجودة.")
+                    members = admin.role_members_report(guild, role)
+                    title += " · " + clean(role.name)
+                elif req.kind == "bot_list":
+                    members = admin.bot_list_report(guild)
+                else:
+                    members = admin.no_role_report(guild)
+                lines = [f"{title} · {len(members)}{note}"]
+                for member in members[:20]:
+                    lines.append(f"{clean(member.display_name)[:60]} · `{member.id}`")
+                if len(members) > 20:
+                    lines.append("عرضت أول 20 عضوًا.")
+                return "\n".join(lines)
             if req.kind == "member_count":
                 return title + " · " + member_breakdown(guild)
 
