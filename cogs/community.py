@@ -1968,6 +1968,8 @@ class Community(commands.Cog):
             view=StreamlinedTicketControlsView(),
             allowed_mentions=discord.AllowedMentions(users=True, roles=True, everyone=False),
         )
+        if dispatch := getattr(self.bot, "dispatch", None):
+            dispatch("prime_service_created", guild.id, "ticket_open", ticket["id"])
         try:
             await message.pin()
         except (AttributeError, discord.Forbidden, discord.HTTPException):

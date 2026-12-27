@@ -113,7 +113,13 @@ async def check_viewport(browser, server, output, width, previews):
     assert await limit.input_value() == str(width)
     await navigate("jobs")
     await page.locator('.p1-tabs [data-destination="schedule"]').click()
-    await page.locator('select:has(option[value="join"])').select_option("join")
+    trigger = page.locator('select:has(option[value="join"])')
+    await trigger.select_option("ticket_open")
+    assert await page.get_by_text("اختر قناة خاصة.", exact=False).count()
+    assert not await page.locator('.p1-content input[type="number"]').count()
+    await trigger.select_option("application_new")
+    assert await page.locator('.p1-content input[type="number"]').count() == 1
+    await trigger.select_option("join")
     assert await page.locator('.p1-content input[type="number"]').count() == 3
     assert not await page.locator('.p1-content input[type="datetime-local"]').count()
     await page.locator('.p1-content textarea').first.wait_for()

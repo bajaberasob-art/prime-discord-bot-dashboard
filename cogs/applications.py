@@ -764,6 +764,8 @@ class Applications(commands.Cog):
                 except discord.HTTPException:
                     logger.exception("Could not disable orphaned review controls for application %s", application["id"])
                 return False
+            if dispatch := getattr(self.bot, "dispatch", None):
+                dispatch("prime_service_created", guild.id, "application_new", application["id"], form.get("id"))
             return True
         except Exception:
             logger.exception("Application %s saved but its review message could not be published", application["id"])

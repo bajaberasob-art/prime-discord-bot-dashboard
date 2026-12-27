@@ -18,6 +18,12 @@ _TOPIC = re.compile(
 _SUMMON = re.compile(r"(?:استدع|استدعي|استدعي لي|منشن|ناد|نادي|summon) +(<@!?[0-9]{15,22}>|@everyone|الكل|الجميع)", re.IGNORECASE)
 
 
+def ban_history_request(prompt):
+    """Keep malformed combined bans out of the general planner."""
+    return bool(re.match(r"^(?:احظر|أحظر|بند|ban)\s", prompt.strip(), re.I)
+                and re.search(r"(?:حذف|مسح|delete|purge)", prompt.split(" بسبب «", 1)[0], re.I))
+
+
 def explicit_action(prompt, channel_id):
     text = prompt.strip()
     if hit := re.fullmatch(r"(.+?) بسبب «([^«»@<>\r\n]{1,200})»", text):
@@ -28,6 +34,8 @@ def explicit_action(prompt, channel_id):
             step["arguments"]["reason"] = hit[2]
             return step
         return None
+    if hit := re.fullmatch(r"(?:احظر|أحظر|بند|ban) +<@!?([0-9]{15,22})> +(?:مع حذف|واحذف) +رسائله +(?:اخر|آخر) +([1-7١-٧]) +(?:يوم|ايام|أيام)", text):
+        return {"tool": "ban_member", "arguments": {"user_id": hit[1]}, "delete_days": int(hit[2])}
     if hit := re.fullmatch(r"(?:احذف القناة|امسح الروم|حذف قناة) +<#([0-9]{15,22})>", text):
         return {"tool": "delete_channel", "arguments": {"channel_id": hit[1]}}
     if hit := re.fullmatch(r"(?:فك الحظر عن|فك الباند عن|الغ حظر|unban) +([0-9]{15,22})", text):

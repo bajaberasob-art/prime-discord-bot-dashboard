@@ -133,6 +133,8 @@ def job_from_form(guild, uid, channel, body, now):
     if body["repeat"] == "once":
         when = when.replace("T", " ")
     raw = dict(kind=body["kind"], text=body["text"], repeat=body["repeat"], when=when, target="here")
+    if body["kind"] == "application_new" and body.get("form_id") is not None:
+        raw["form_id"] = body["form_id"]
     if body["kind"] == "join":
         for key in ("age_days", "above", "below"):
             if body.get(key) is not None:

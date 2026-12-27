@@ -144,6 +144,69 @@ class Provision(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.snapshot(undo)
 
+    async def test_shared_price_sale_and_scoped_undo(self):
+        from prime_ai import catalog_prices as prices
+        from prime_ai.agent_services import Notice
+        from profile_store_admin import insert_catalog_item
+        row = await insert_catalog_item(dict(slug="p1-price", name="سطوع", item_type="card_color",
+                                             price=500, is_active=True), guild_id=1, actor_id=ID)
+        item = row["item_id"]
+        self.guild.default_role = NS(id=1)
+        req = parse(f"عدل سعر المنتج #{item} إلى ٤٠٠")
+        with self.assertRaises(Notice):
+            await self.snapshot(req)
+        self.channel.permissions_for.return_value = discord.Permissions.none()
+        offered = await self.snapshot(req)
+        self.assertIn("500", provision.preview(req, offered))
+        await self.execute(req, offered)
+        promo = parse(f"عرض للمنتج {item} بسعر ١٥٠ من 2090-10-01 15:00 إلى 2090-10-02 15:00")
+        expected = await self.snapshot(promo)
+        self.assertEqual(expected["before"]["price"], 400)
+        self.assertEqual(expected["after"]["sale_starts_at"], "2090-10-01T12:00:00Z")
+        await self.execute(promo, expected)
+        undo = parse(f"تراجع عن تسعير المنتج {item}")
+        for gid, uid in [(2, ID), (1, ID+1)]:
+            with self.assertRaises(Notice):
+                await prices.review(gid, uid, undo)
+        stale = await self.snapshot(undo)
+        end = parse(f"ألغ عرض المنتج {item}")
+        await self.execute(end, await self.snapshot(end))
+        with self.assertRaises(Notice):
+            await prices.review(1, ID, undo, expected=stale)
+        await self.execute(undo, await self.snapshot(undo))
+        with self.assertRaises(Notice):
+            await self.snapshot(undo)
+        self.assertEqual((await self.snapshot(end))["before"]["sale_price"], 150)
+        with self.assertRaises(ValueError):
+            await self.snapshot(parse(f"غير سعر المنتج {item} الى ١٠٠"))
+
+    async def test_channel_undo_is_private_and_single_use(self):
+        from prime_ai import rename_history
+        import prime_ai_runtime as runtime
+        from prime_ai.agent_services import Notice, VerifySlash
+        req = parse(f"تراجع عن تغيير اسم القناة <#{ID}>")
+        target = NS(id=ID, guild=self.guild, name="new", permissions_for=lambda _: discord.Permissions.all())
+        self.guild.fetch_channel = AsyncMock(return_value=target)
+        self.guild.get_channel = lambda _: target
+        await rename_history.record(1, ID, 2, ID, "old", "new")
+        with patch.object(runtime, "validate_action_policy", AsyncMock()), patch.object(runtime, "execute_tool",
+                AsyncMock(return_value=f"renamed_channel_id={ID}")) as run:
+            with self.assertRaises(Notice):
+                await rename_history.review(None, self.guild, NS(id=3), self.actor, ID, {})
+            state = await self.snapshot(req)
+            modal = VerifySlash(NS(req=req, snapshot=state), "استرجاع")
+            self.assertIn("old", modal.children[0].content)
+            target.name = "different"
+            with self.assertRaises(AccessDenied):
+                await self.execute(req, state)
+            run.assert_not_awaited()
+            target.name = "new"
+            await self.execute(req, state)
+            with self.assertRaises(AccessDenied):
+                await rename_history.restore(None, self.guild, self.channel, self.actor, state)
+            run.assert_awaited_once()
+            self.assertEqual(run.await_args.kwargs["restore_name_from"], "new")
+
     async def test_panel_and_undo(self):
         class Role:
             id = ID

@@ -528,7 +528,7 @@ class Services:
                 if path not in slash_phrases.ROUTES:
                     text += " · راجع الطلب قبل التأكيد." if route.write else " · اضغط للعرض."
             elif req.kind in provision.SERVICES:
-                text = discord.utils.escape_markdown(provision.preview(req))
+                text = discord.utils.escape_markdown(provision.preview(req, snapshot))
             elif req.kind == "form_toggle":
                 text = f"{'تفعيل' if req.args[1] else 'إيقاف'} نموذج التقديم #{req.args[0]} في هذا السيرفر."
             elif req.kind == "cancel_event":
@@ -748,7 +748,12 @@ class Review(discord.ui.View):
             modal.p1_review = self
             return await it.response.send_modal(modal)
         if not cancel and self.req.kind in provision.SERVICES:
-            return await it.response.send_modal(VerifySlash(self, "سحب" if self.req.kind.startswith("undo_") else "إنشاء"))
+            keyword = "سحب" if self.req.kind.startswith("undo_") else "إنشاء"
+            if self.req.kind == "undo_rename":
+                keyword = "استرجاع"
+            if self.req.kind in provision.catalog_prices.ACTIONS:
+                keyword = "تسعير " + str(self.req.args[0])
+            return await it.response.send_modal(VerifySlash(self, keyword))
         if not cancel and self.req.kind == "close_ticket":
             return await it.response.send_modal(VerifySlash(self, "إغلاق"))
         if not cancel and path in slash_phrases.ROUTES and (
@@ -803,6 +808,9 @@ class VerifySlash(discord.ui.Modal):
         self.used = False
         self.coupon = path == "services service_coupon"
         label = "كود الخصم" if self.coupon else "للتأكيد اكتب " + path
+        if review.req.kind == "undo_rename":
+            previous = review.snapshot["step"]["arguments"]["name"]
+            self.add_item(discord.ui.TextDisplay(f"استرجاع اسم القناة من `{review.snapshot['current']}` إلى `{previous}`"))
         self.entry = discord.ui.TextInput(label=label, max_length=64)
         self.add_item(self.entry)
 

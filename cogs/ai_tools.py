@@ -245,6 +245,8 @@ class PrimeAIActionView(discord.ui.View):
                 if not meta:
                     return await interaction.response.send_message("الأداة غير متاحة.", ephemeral=True)
                 lines.append(f"**{number}. {meta['name']}** · الخطورة {risk.get(meta['risk'], meta['risk'])}")
+                if step.get("delete_days"):
+                    lines.append(f"⚠️ حذف رسائل العضو خلال آخر {step['delete_days']} يوم في **كل السيرفر**. الحذف نهائي.")
                 for key, value in step["arguments"].items():
                     text = discord.utils.escape_markdown(str(value)).replace("\n", "\n> ")
                     if key in {"user_id", "role_id", "channel_id"} and text.isdecimal():
@@ -636,6 +638,10 @@ class AITools(commands.Cog):
         await self._background_tasks.close()
         self._retention_task = None
         self._policy_store.clear()
+
+    @commands.Cog.listener()
+    async def on_prime_service_created(self, guild_id, kind, event_id, form_id=None):
+        await self.scheduler.service_event(guild_id, kind, event_id, form_id)
 
     @commands.Cog.listener()
     async def on_member_join(self, member):
@@ -1570,6 +1576,11 @@ class AITools(commands.Cog):
                         "permissions": {t: prime_ai_control.ACTION_REGISTRY[t]["discord_permission"] for t in agent_plan}}
             elif direct:
                 step = prime_ai_runtime._validate_tool_step(direct)
+                if "delete_days" in direct:
+                    try:
+                        step["delete_days"] = agent_security.ban_history_days([direct], config)
+                    except prime_ai_runtime.AccessDenied:
+                        return "حذف الرسائل مع الحظر يشمل كل القنوات ويتعارض مع قيود السيرفر. لم يُنفّذ الحظر."
                 plan = {"intent": "SERVER_ACTION", "skill": "actions", "steps": [step],
                         "permissions": {forced_tool: prime_ai_control.ACTION_REGISTRY[forced_tool]["discord_permission"]}}
             else:
@@ -1653,6 +1664,8 @@ class AITools(commands.Cog):
                 f"source={source} · actions="
                 + ",".join(step["tool"] for step in plan["steps"])[:250],
             )
+            if plan["steps"][0].get("delete_days"):
+                actions += f" وحذف رسائل آخر {plan['steps'][0]['delete_days']} يوم في كل السيرفر"
             if building:
                 actions = agent_builder.preview(agent_builder.page(plan["steps"], [], config))
             return (
@@ -1806,6 +1819,11 @@ class AITools(commands.Cog):
                     turn = SimpleNamespace(guild=guild, author=current_actor, channel=channel)
                     if not should_listen(live_config, turn, addressed=True):
                         raise prime_ai_runtime.AccessDenied("global_access_denied")
+                days = agent_security.ban_history_days(steps, live_config)
+                if days:
+                    if source != "p1_agent" or confirmation_status != "confirmed" or operation.get("confirmation") != "required":
+                        raise prime_ai_runtime.AccessDenied("explicit_confirmation_required")
+                    audit_details["delete_days"] = days
                 if build:
                     await agent_builder.check_policy(guild, current_actor, channel, step)
                 await prime_ai_runtime.validate_action_policy(
@@ -1841,7 +1859,8 @@ class AITools(commands.Cog):
                     result = await agent_builder.create(guild, current_actor, step, done, live_config)
                 else:
                     result = await prime_ai_runtime.execute_tool(
-                        self.bot, guild, current_actor, channel, step
+                        self.bot, guild, current_actor, channel, step,
+                        **({"confirmed_delete_days": days} if days else {})
                     )
                 if source == "p1_agent" and not agent_tools.matches_result(step, result):
                     raise RuntimeError("unconfirmed_agent_tool_result")
@@ -3043,6 +3062,14 @@ class AITools(commands.Cog):
                 and prime_ai_runtime.classify_intent(prompt) == "UNKNOWN"
                 and not any(char.isalnum() for char in prompt)):
             return
+        if agent_actions.ban_history_request(prompt):
+            local_ban = agent_actions.explicit_action(prompt, message.channel.id)
+            if (pending_action or not natural_settings.get("enabled", True)
+                    or not agent_actions.standalone(message, prompt, bot_id)
+                    or not local_ban or not local_ban.get("delete_days")):
+                await message.reply("لم أنفّذ الحظر. اكتب طلبًا مستقلًا مثل «احظر @العضو واحذف رسائله آخر ٣ أيام». الحد من ١ إلى ٧ أيام.",
+                                    mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                return
         if pending_action and pending_action.startswith("p1:slash:"):
             if not agent_actions.standalone(message, prompt, bot_id):
                 await message.reply("أرسل المنشن المطلوب في رسالة مستقلة أو اكتب إلغاء.", mention_author=False)

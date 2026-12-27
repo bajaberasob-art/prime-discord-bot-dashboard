@@ -561,10 +561,14 @@
       const form = panelState("schedule");
       const box = card("جدولة مهمة", "توقيت الرياض وعدن UTC+3. تُطبّق حدود P1 حتى 30 مهمة نشطة أو معلّقة.");
       const grid = el("div", "p1-control-grid");
-      const event = form.kind === "join";
+      const service = ["ticket_open", "application_new"].includes(form.kind);
+      const event = form.kind === "join" || service;
       grid.append(channelField(form, "schedule", "قناة التنفيذ"), field(form, "kind", "المهمة", {
-        choices: [["post","إعلان"],["remind","تذكير"],["lock","قفل الكتابة للجميع"],["top","ترتيب أعلى خمسة"],["join","عند انضمام عضو جديد"]], onchange: render, draft:true}));
-      if (event) grid.append(
+        choices: [["post","إعلان"],["remind","تذكير"],["lock","قفل الكتابة للجميع"],["top","ترتيب أعلى خمسة"],["join","عند انضمام عضو جديد"],
+          ["ticket_open","عند فتح تذكرة"],["application_new","عند نشر تقديم للمراجعة"]], onchange: render, draft:true}));
+      if (form.kind === "application_new") grid.append(
+        field(form, "form_id", "رقم نموذج التقديم", {type:"number", draft:true, help:"اتركه فارغًا لمتابعة كل النماذج."}));
+      if (form.kind === "join") grid.append(
         field(form, "age_days", "أقل عمر للحساب بالأيام", {type:"number", draft:true, help:"اختياري، من 1 إلى 9999 يومًا."}),
         field(form, "above", "عدد الأعضاء أكبر من", {type:"number", draft:true, help:"اختياري، اختر حدًا واحدًا لعدد الأعضاء."}),
         field(form, "below", "عدد الأعضاء أقل من", {type:"number", draft:true}));
@@ -575,14 +579,17 @@
         ["الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت","الأحد"].map((day,i) => [String(i),day]), draft:true}));
       if (!event) grid.append(field(form, "time", "الموعد", {type: form.repeat === "once" ? "datetime-local" : "time", draft:true}));
       box.append(grid);
-      const needsText = ["post", "remind", "join"].includes(form.kind);
+      if (service) box.append(el("p","p1-help","اختر قناة خاصة. يُرسل النص أدناه فقط دون تفاصيل الطلب أو بيانات العضو."));
+      const needsText = event || ["post", "remind"].includes(form.kind);
       if (needsText) box.append(field(form, "text", "نص الرسالة دون منشن", {rows: 4, max:1200, draft:true}));
       box.append(actionButton("اعتماد المهمة", () => {
         const when = event ? "" : (form.repeat === "weekly" ? form.day + " " : "") + form.time;
         const summary = Array.from(box.querySelectorAll("select"), s => s.selectedOptions[0]?.text).join(" · ");
         const rules = [["age_days","أقل عمر بالأيام"],["above","العدد أكبر من"],["below","العدد أقل من"]]
           .filter(([key]) => form[key] != null).map(([key,label]) => label + " " + form[key]).join(" · ");
-        if (confirm("جدولة " + summary + " · " + (event ? rules || "لكل عضو بشري جديد" : form.time) + "؟")) run("schedule", "jobs",
+        const scope = service ? (form.kind === "application_new" && form.form_id != null
+          ? "نموذج رقم " + form.form_id : "كل الطلبات الجديدة") : (event ? rules || "لكل عضو بشري جديد" : form.time);
+        if (confirm("جدولة " + summary + " · " + scope + "؟")) run("schedule", "jobs",
           {...form, repeat:event ? "event" : form.repeat, when, action:"add", text: needsText ? form.text : ""}, saved => {
             forms.schedule = {}; delete results.jobs; setToast(saved.message,"success"); navigate("jobs");
           });

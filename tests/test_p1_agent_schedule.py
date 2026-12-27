@@ -250,3 +250,49 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(s.local_drafts.schedule(invalid))
         with self.assertRaises(s.Notice):
             s.parse(s.local_drafts.schedule("عند انضمام عضو ارسل «نص»"), "طلب آخر", CID, NOW)
+
+    async def test_ticket_receipts_and_private_destination(self):
+        self.guild.default_role = NS(id=1)
+        self.channel.permissions_for.side_effect = lambda member: discord.Permissions(view_channel=member.id != 1)
+        m = NS(guild=self.guild, author=self.actor, channel=self.channel)
+        await self.service.plan(m, "عند فتح تذكرة أرسل هنا «راجعوا التذاكر»")
+        self.ai.generate_response.assert_not_awaited()
+        review = self.channel.send.await_args.kwargs["view"]
+        await self.service.commit(self.guild, 2, review.job, "add")
+        await self.service.service_event(2, "ticket_open", 1)
+        await self.service.service_event(1, "application_new", 1)
+        self.runtime.execute_tool.assert_not_awaited()
+        await asyncio.gather(*(self.service.service_event(1, "ticket_open", 1) for _ in range(2)))
+        self.service.store = s.Store(self.connect)
+        await self.service.service_event(1, "ticket_open", 1)
+        self.runtime.execute_tool.assert_awaited_once()
+        self.assertEqual(self.runtime.execute_tool.await_args.args[-1]["arguments"]["content"], "راجعوا التذاكر")
+        self.channel.permissions_for.side_effect = lambda member: discord.Permissions.all()
+        await self.service.service_event(1, "ticket_open", 2)
+        self.runtime.execute_tool.assert_awaited_once()
+        self.assertEqual((await self.store.listing(1))[0]["state"], "paused")
+
+    async def test_form_filter_and_integration_switch(self):
+        from prime_ai.agent_dashboard import job_from_form
+        self.guild.default_role = NS(id=1)
+        self.channel.permissions_for.side_effect = lambda member: discord.Permissions(view_channel=member.id != 1)
+        request = "عند وصول تقديم لنموذج ٧ أرسل هنا «راجعوا التقديم»"
+        raw = s.local_drafts.schedule(request)
+        with self.assertRaises(s.Notice):
+            s.parse(raw, request, CID, NOW)
+        parsed = s.parse(raw, request, CID, NOW, allow_events=True)
+        spec = job_from_form(self.guild, 2, self.channel, json.loads(raw), NOW)
+        self.assertEqual(parsed.items() <= spec.items(), True)
+        with patch("community_applications_store.get_application_form", AsyncMock(return_value={"id":7})):
+            await self.service.commit(self.guild, 2, spec, "add")
+            await self.service.service_event(1, "application_new", 55, 8)
+            self.runtime.execute_tool.assert_not_awaited()
+            await self.service.service_event(1, "application_new", 56, 7)
+            self.cfg["agent"] = {"applications":False}
+            await self.service.service_event(1, "application_new", 57, 7)
+            self.runtime.execute_tool.assert_awaited_once()
+            row, = await self.store.listing(1)
+            self.assertEqual(row["state"], "paused")
+            await self.store.change(row, "cancel", NOW)
+            async with self.connect() as db:
+                self.assertEqual(await db.execute_fetchall("SELECT * FROM p1_service_receipts"), [])

@@ -2385,12 +2385,19 @@ async def validate_action_policy(
     return {"step": clean, "targets": targets, "channel": policy_channel}
 
 
-async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dict) -> str:
+async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dict, *,
+                       confirmed_delete_days: int = 0, restore_name_from: str | None = None) -> str:
     settings = await control.get_control_settings(int(guild.id))
     config = settings["config"]
     if config.get("safety", {}).get("dry_run", True):
         raise AccessDenied("dry_run_enabled")
     checked = await validate_action_policy(bot, guild, actor, channel, step, config)
+    if confirmed_delete_days or "delete_days" in step:
+        from prime_ai.agent_security import ban_history_days
+        if (type(confirmed_delete_days) is not int or not confirmed_delete_days
+                or confirmed_delete_days != ban_history_days([step], config)):
+            raise AccessDenied("unconfirmed_history_removal")
+        checked["step"]["arguments"]["delete_days"] = confirmed_delete_days
     step = checked["step"]
     tool = step["tool"]
     args = step["arguments"]
@@ -2399,6 +2406,8 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
     )
     if linked_result is not None:
         return linked_result
+    if confirmed_delete_days:
+        raise AccessDenied("linked_command_handler_unavailable")
 
     if tool in {"summon_member", "summon_everyone"}:
         message = await summon(channel, actor, guild.me, checked["targets"].get("member"),
@@ -2450,7 +2459,21 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
         if target is None:
             raise ValueError("channel_not_found")
         expected_name = _clean_discord_name(args["name"])
+        if restore_name_from is not None:
+            target = await guild.fetch_channel(target.id)
+            if (target.guild.id != guild.id or target.name != restore_name_from or
+                    not all(target.permissions_for(m).manage_channels for m in (actor, guild.me))):
+                raise AccessDenied("changed_channel")
+            guard_targets(guild, actor, guild.me, tool, {}, target, config["safety"])
+        previous = getattr(target, "name", None)
         await rename_channel(target, expected_name, reason=f"PRIME AI action requested by {actor.id}")
+        if restore_name_from is None:
+            from prime_ai import rename_history
+            try:
+                await rename_history.record(guild.id, target.id, channel.id, actor.id, previous, expected_name)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("P1 rename succeeded without undo receipt")
         return f"renamed_channel_id={target.id}"
     if tool == "set_channel_topic":
         target = checked["targets"]["channel"]

@@ -127,3 +127,46 @@ class ChannelRequests(unittest.IsolatedAsyncioTestCase):
         await summon(channel, actor, bot, everyone=True)
         self.assertEqual(channel.send.await_args.kwargs["allowed_mentions"].to_dict(),
                          {"parse": ["everyone"]})
+
+
+class BanHistory(unittest.IsolatedAsyncioTestCase):
+    def test_explicit_days_and_review(self):
+        from prime_ai.agent_actions import explicit_action, ban_history_request
+        from prime_ai_runtime import _validate_tool_step, InvalidToolPlan
+        text = "احظر <@123456789012345678> واحذف رسائله آخر ٣ أيام"
+        self.assertTrue(ban_history_request(text))
+        step = explicit_action(text + " بسبب «إغراق»", 1)
+        self.assertEqual(step["delete_days"], 3)
+        self.assertEqual(step["arguments"]["reason"], "إغراق")
+        self.assertFalse(agent_security.instant_allowed(NS(owner_id=2), NS(id=2),
+                         dict(enabled=True, dry_run=False, instant_owner=True), [step]))
+        for bad in ("٨", "٠", "٣٥", "-1"):
+            self.assertIsNone(explicit_action(text.replace("٣", bad), 1))
+        self.assertIsNone(explicit_action("لا " + text, 1))
+        self.assertNotIn("delete_days", _validate_tool_step(step))
+        with self.assertRaises(InvalidToolPlan):
+            _validate_tool_step(dict(step, arguments=dict(step["arguments"], delete_days=2)))
+
+    async def test_only_confirmed_native_ban(self):
+        import prime_ai_runtime as runtime
+        from prime_ai.errors import AccessDenied
+        step = dict(tool="ban_member", arguments={"user_id":"123456789012345678"}, delete_days=2)
+        cfg = {"safety": {"dry_run": False}}
+        guild, actor, target = NS(id=1), NS(id=2), NS(id=3)
+        cog = NS(execute_ban_command=AsyncMock())
+        bot = NS(get_cog=lambda name: cog)
+        def checked(*args):
+            return dict(step=runtime._validate_tool_step(step), targets={"member":target})
+        with patch.object(runtime.control, "get_control_settings", AsyncMock(return_value=dict(config=cfg))), \
+                patch.object(runtime, "validate_action_policy", AsyncMock(side_effect=checked)), \
+                patch("prime_ai.linked_commands.ensure_command_policy_binding", AsyncMock()):
+            for days in (0, 3, True):
+                with self.assertRaises(AccessDenied):
+                    await runtime.execute_tool(bot, guild, actor, None, step, confirmed_delete_days=days)
+            cfg["safety"]["protected_channel_ids"] = ["9"]
+            with self.assertRaises(AccessDenied):
+                await runtime.execute_tool(bot, guild, actor, None, step, confirmed_delete_days=2)
+            cog.execute_ban_command.assert_not_awaited()
+            cfg["safety"].pop("protected_channel_ids")
+            await runtime.execute_tool(bot, guild, actor, None, step, confirmed_delete_days=2)
+            cog.execute_ban_command.assert_awaited_once_with(guild, actor, target, 2, "PRIME AI action requested")

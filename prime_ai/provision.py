@@ -4,10 +4,11 @@ import hashlib
 import discord
 import aiosqlite
 
+from . import catalog_prices, rename_history
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
-SERVICES = {"undo_draft": "store", "ticket_panel": "tickets", "store_draft": "store", "undo_panel": "tickets"}
+SERVICES = {"undo_rename": "undo_rename", **dict.fromkeys(catalog_prices.ACTIONS, "store"), "undo_draft": "store", "ticket_panel": "tickets", "store_draft": "store", "undo_panel": "tickets"}
 TYPES = {"خلفية": "background", "شارة": "badge", "لون": "card_color", "علم": "flag",
          "قالب": "card_template", "شكل": "shape", "شعار": "club_logo"}
 
@@ -18,6 +19,10 @@ def parse(prompt):
     if len(prompt) > 600 or "\n" in prompt:
         return
     text = prompt.strip()
+    if rename := re.fullmatch(r"تراجع عن تغيير اسم (?:القناة |الروم )?<#([0-9]{15,22})>", text):
+        return Request("undo_rename", (int(rename[1]),))
+    if pricing := catalog_prices.parse(text):
+        return pricing
     panel = re.fullmatch(r"(?:سوي|انشئ|أنشئ|انشر) لوحة تذاكر (?:هنا )?«([^«»]+)» (?:لرتبة|رتبة الدعم) <@&([0-9]{15,22})>", text)
     if panel:
         labels = tuple(safe_text(x, 80) for x in re.split("[،,|]", panel[1]))
@@ -34,7 +39,11 @@ def parse(prompt):
         return Request("store_draft", (TYPES[draft[1]], safe_text(draft[2], 100), draft[3], int(draft[4])))
 
 
-def preview(req):
+def preview(req, snapshot=None):
+    if req.kind == "undo_rename":
+        return f"استرجاع اسم <#{req.args[0]}> السابق. راجع الاسم في نافذة التأكيد الخاصة."
+    if req.kind in catalog_prices.ACTIONS:
+        return catalog_prices.preview(snapshot)
     if req.kind == "ticket_panel":
         return f"لوحة جديدة هنا · فريق الدعم <@&{req.args[0]}> يرى التذاكر الخاصة\n" + " · ".join(req.args[1])
     if req.kind == "undo_panel":
@@ -49,10 +58,16 @@ async def snapshot(service, guild, channel, actor, req, config):
     from .agent_services import Notice
     if not actor.guild_permissions.administrator:
         raise AccessDenied("admin_required")
-    if req.kind in {"store_draft", "undo_draft"}:
+    if req.kind == "undo_rename":
+        return await rename_history.review(service.cog.bot, guild, channel, actor, req.args[0], config)
+    if SERVICES[req.kind] == "store":
         from profile_store_admin import can_manage_catalog, validate_catalog_item_payload, review_p1_draft
         if not can_manage_catalog(service.cog.bot, actor.id):
             raise AccessDenied("store_owner")
+        if req.kind in catalog_prices.ACTIONS:
+            if channel.permissions_for(guild.default_role).view_channel:
+                raise Notice("راجع تسعير المتجر المشترك من قناة خاصة.")
+            return await catalog_prices.review(guild.id, actor.id, req)
         if req.kind == "undo_draft":
             return await review_p1_draft(guild.id, actor.id, req.args[0])
         kind, name, slug, price = req.args
@@ -92,12 +107,18 @@ async def execute(service, it, actor, req, expected, config):
     from .agent_services import Notice
     from prime_ai_service import record_audit
     guild, channel = it.guild, it.channel
-    if await service.cog._take_action_rate_limits(guild, actor, req.kind, config):
+    action = "rename_channel" if req.kind == "undo_rename" else req.kind
+    if await service.cog._take_action_rate_limits(guild, actor, action, config):
         raise Notice("انتظر قليلًا قبل طلب إجراء آخر.")
     current = await snapshot(service, guild, channel, actor, req, config)
     if current != expected:
         raise Notice("تغيّرت الإعدادات. أعد الطلب.")
     await record_audit(guild.id, actor.id, "P1 "+req.kind, "طلب بعد التأكيد", str(channel.id))
+    if req.kind == "undo_rename":
+        return await rename_history.restore(service.cog.bot, guild, channel, actor, current)
+    if req.kind in catalog_prices.ACTIONS:
+        await catalog_prices.review(guild.id, actor.id, req, expected=current)
+        return f"تم تحديث تسعير المنتج #{req.args[0]} في المتجر المشترك."
     if req.kind == "undo_draft":
         from profile_store_admin import review_p1_draft
         await review_p1_draft(guild.id, actor.id, req.args[0], expected=current)

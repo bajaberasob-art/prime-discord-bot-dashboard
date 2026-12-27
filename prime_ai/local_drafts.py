@@ -12,6 +12,9 @@ _CUSTOM = re.compile(r"(سوي|سو|أنشئ|انشئ|اعمل|عدل|عدّل)(
                      r"(?: مع زر (?:قبول|موافقة) (?:يعطي |يمنح )?(?:رتبة )?<@&[0-9]{15,22}>)?")
 _SCHEDULE = re.compile(r"(ذكرني|ذكرنا|ذكّرني|ذكّرنا|ارسل|انشر التوب|انشر|اعلن|اقفل|قفل|اعرض التوب)"
                        r"(?: (?:في )?(هنا|<#[0-9]{15,22}>))? (.+?)(?: " + _QUOTE + r")?")
+_SERVICE_EVENT = re.compile(
+    r"عند (فتح تذكرة|وصول تقديم|تقديم طلب)(?: جديد[ةه]?)?(?: لنموذج (?:رقم )?#?([1-9][0-9]{0,8}))?[,،]? "
+    r"(?:ارسل|انشر)(?: (?:في )?(هنا|<#[0-9]{15,22}>))? " + _QUOTE)
 _JOIN = re.compile(r"(?:اذا انضم عضو|عند دخول عضو|عند انضمام عضو|كل ما يدخل عضو)(?: جديد)?[,،]?"
                    + r" (?:ارسل|انشر)(?: (?:في )?(هنا|<#[0-9]{15,22}>))? " + _QUOTE)
 
@@ -75,7 +78,14 @@ def schedule(request):
         if conditions:
             raw = "عند انضمام عضو " + raw[conditional.start(4):]
             text = raw.translate(_DIGITS)
-    if hit := _JOIN.fullmatch(text):
+    if hit := _SERVICE_EVENT.fullmatch(text):
+        target, repeat, when = hit[3], "event", ""
+        kind = "ticket_open" if hit[1] == "فتح تذكرة" else "application_new"
+        if hit[2]:
+            if kind != "application_new":
+                return None
+            conditions["form_id"] = int(hit[2])
+    elif hit := _JOIN.fullmatch(text):
         target, kind, repeat, when = hit[1], "join", "event", ""
     elif hit := _SCHEDULE.fullmatch(text):
         verb, target = hit[1], hit[2]
@@ -91,7 +101,7 @@ def schedule(request):
         return None
     index = hit.lastindex
     literal = raw[slice(*hit.span(index))] if index in (hit.re.groups-1, hit.re.groups) else ""
-    if bool(literal) != (kind in {"join", "post", "remind"}):
+    if bool(literal) != (kind in {"join", "post", "remind", "ticket_open", "application_new"}):
         return None
     return json.dumps(dict(kind=kind, text=literal, repeat=repeat, when=when, **conditions,
                            target="mention" if target and target.startswith("<") else "here"), ensure_ascii=False)
