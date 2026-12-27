@@ -2,6 +2,7 @@
 import argparse
 import ast
 import csv
+import inspect
 import asyncio
 import os
 import tempfile
@@ -68,15 +69,42 @@ async def run(csv_path=None):
             # setup_hook, login, sync, or any callback from a command.
             for module in extension_names():
                 await bot.load_extension(module)
-            from prime_ai import local_slash
-            for path, route in local_slash.ROUTES.items():
+            from prime_ai import local_slash, agent_services
+            doc = Path(__file__).resolve().parents[1] / "docs" / "P1_COMMANDS_AR.md"
+            examples = {}
+            for row in doc.read_text(encoding="utf-8").splitlines():
+                if row.startswith("| `/"):
+                    parts = row.replace("&#124;", "|").split("`")
+                    examples[parts[1][1:]] = (parts[3], parts[5])
+            registered = {cmd.qualified_name for cmd in bot.tree.walk_commands() if not hasattr(cmd, "commands")}
+            assert registered == examples.keys(), registered.symmetric_difference(examples)
+
+            for path, route in local_slash.ALL_ROUTES.items():
                 command = local_slash.registered(bot, path)
                 accepted = {param.name for param in command.parameters}
                 required = {param.name for param in command.parameters if param.required}
-                supplied = {route.argument} if route.argument else set()
+                supplied = route.parameters if hasattr(route, "parameters") else ({route.argument} if route.argument else set())
                 assert required <= supplied <= accepted, (path, required, supplied, accepted)
                 assert not command.default_permissions, path
-            print("Validated local slash bindings", len(local_slash.ROUTES))
+                for example in examples[path]:
+                    request = agent_services.parse(example)
+                    assert request.kind == "slash:" + path, (path, example)
+                    values = dict(request.args)
+                    if path == "services service_coupon":
+                        values["coupon"] = "private-input"
+                    inspect.signature(command.callback).bind(command.binding, None, **values)
+                    for param in command.parameters:
+                        if param.name not in values:
+                            continue
+                        value = values[param.name]
+                        if param.choices:
+                            assert value in [item.value for item in param.choices], (path, param.name)
+                        if param.type == discord.AppCommandOptionType.integer:
+                            assert type(value) is int, path
+                        if param.type == discord.AppCommandOptionType.boolean:
+                            assert type(value) is bool, path
+
+            print("Validated local slash bindings", len(local_slash.ALL_ROUTES))
             reviewed = command_catalog.build_reviewed_command_catalog(bot)
             rows = agent_tools.inventory(bot, discord.Object(id=111111111111111111), reviewed)
             print("extensions", len(bot.extensions), "slash", sum(r.startswith("global /") for r in rows),

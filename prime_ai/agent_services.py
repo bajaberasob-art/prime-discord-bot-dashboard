@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import discord
 
 from interaction_runtime import mark_manual_response
-from . import agent_member, agent_operations, agent_tickets, local_slash
+from . import agent_member, agent_operations, agent_tickets, local_slash, slash_phrases, slash_targets
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
@@ -23,7 +23,7 @@ ADMIN_READS = {
     "role_members": "أعضاء الرتبة",
 }
 SERVICE_LINKS = {
-    **{path: route.title for path, route in local_slash.ROUTES.items()},
+    **{path: route.title for path, route in local_slash.ALL_ROUTES.items()},
     **{"admin " + key: title for key, title in ADMIN_READS.items()},
     "warnings": "عدد التحذيرات للمشرف المخوّل",
     "admin dossier": "ملخص العقوبات دون الملاحظات الخاصة",
@@ -58,8 +58,8 @@ LOCAL_READS = {
     "roles": ("fetch_roles", "رتب السيرفر"),
     "member_count": ("fetch_server_data", "عدد أعضاء السيرفر"),
 }
-SLASH = {"slash:" + path: path for path in local_slash.ROUTES}
-READS = {*(kind for kind, path in SLASH.items() if not local_slash.ROUTES[path].write),
+SLASH = {"slash:" + path: path for path in local_slash.ALL_ROUTES}
+READS = {*(kind for kind, path in SLASH.items() if not local_slash.ALL_ROUTES[path].write),
          *LOCAL_READS, *REPORTS, "review_application", "bracket"}
 
 
@@ -77,6 +77,11 @@ def norm(value):
     text = unicodedata.normalize("NFKC", value).casefold()
     text = "".join(c for c in text if unicodedata.category(c) != "Mn" and c != "ـ")
     return " ".join(text.translate(str.maketrans("أإآى٠١٢٣٤٥٦٧٨٩", "اااي0123456789")).split())
+
+
+PHRASES = slash_phrases.aliases(norm)
+SLASH_SKILLS = {"rank": "query_leveling", "top": "query_leveling", "tools roleinfo": "fetch_role",
+                "tools channelinfo": "fetch_channel", "tools serverinfo": "fetch_server_data"}
 
 
 def clean(value):
@@ -118,7 +123,7 @@ def parse(prompt):
             return Request(kind, (int(re.search(r"<@&([0-9]+)>", norm(prompt))[1]),))
         return Request(kind)
     text = norm(prompt).strip(" ؟?!،.")
-    if slash := local_slash.parse(prompt, norm):
+    if slash := slash_phrases.parse(prompt, norm, PHRASES) or local_slash.parse(prompt, norm):
         path, args = slash
         return Request("slash:" + path, args)
     if operation := agent_operations.parse(text):
@@ -238,7 +243,7 @@ class Services:
         self.cog, self.db = cog, db
         self.ticket_busy = set()
 
-    async def authorize(self, guild, channel, uid, kind, *, consume=False):
+    async def authorize(self, guild, channel, uid, kind, *, consume=False, include_config=False):
         from .linked_commands import ensure_command_policy_binding
         write = kind not in READS
         # The CRM permission matrix authorizes ticket staff independently.
@@ -280,10 +285,10 @@ class Services:
             if not (perms.manage_roles if kind == "role_members" else perms.kick_members):
                 raise AccessDenied()
             command = kind
-        if kind in LOCAL_READS:
+        if kind in LOCAL_READS or SLASH.get(kind) in SLASH_SKILLS:
             import prime_ai_runtime as runtime
             from .linked_commands import ensure_read_skill_command_policy
-            key = LOCAL_READS[kind][0]
+            key = LOCAL_READS[kind][0] if kind in LOCAL_READS else SLASH_SKILLS[SLASH[kind]]
             catalog = await self.cog._agent_catalog(guild.id, config)
             if key not in catalog or not catalog[key].enabled:
                 raise AccessDenied("skill_disabled")
@@ -293,7 +298,7 @@ class Services:
                 raise Notice(f"انتظر {int(wait) + 1} ثانية قبل تكرار الاستعلام.")
         if command:
             await ensure_command_policy_binding(guild, actor, channel, command)
-        return actor
+        return (actor, config) if include_config else actor
 
     async def report(self, guild, actor, kind):
         if kind == "wealth":
@@ -379,6 +384,11 @@ class Services:
         try:
             req = parse(prompt)
             if not req:
+                # Keep malformed operational arguments out of model context.
+                try:
+                    slash_phrases.parse(prompt, norm, PHRASES, explain=True)
+                except ValueError as exc:
+                    raise Notice(str(exc)) from exc
                 return False
             guild, channel = message.guild, message.channel
             if req.kind == "member_profile":
@@ -407,11 +417,14 @@ class Services:
             view = Review(self, message, req, snapshot)
             if req.kind in SLASH:
                 path = SLASH[req.kind]
-                route = local_slash.ROUTES[path]
+                route = local_slash.ALL_ROUTES[path]
                 text = f"{route.title} · `/{path}`"
-                if req.args and route.argument not in {"query", "text", "maps_list"}:
+                if path in slash_phrases.ROUTES:
+                    text = slash_phrases.preview(path, req.args, message.channel.id)
+                elif req.args and route.argument not in {"query", "text", "maps_list"}:
                     text += " · " + clean(req.args[0][1])
-                text += " · راجع الطلب قبل التأكيد." if route.write else " · اضغط للعرض."
+                if path not in slash_phrases.ROUTES:
+                    text += " · راجع الطلب قبل التأكيد." if route.write else " · اضغط للعرض."
             elif req.kind == "form_toggle":
                 text = f"{'تفعيل' if req.args[1] else 'إيقاف'} نموذج التقديم #{req.args[0]} في هذا السيرفر."
             elif req.kind == "cancel_event":
@@ -453,6 +466,16 @@ class Services:
         guild, channel = it.guild, it.channel
         if req.kind in agent_tickets.ACTIONS:
             return await agent_tickets.execute(self, it, req, snapshot)
+        if SLASH.get(req.kind) in slash_phrases.ROUTES:
+            actor, config = await self.authorize(guild, channel, it.user.id, req.kind,
+                                                 consume=True, include_config=True)
+            path = SLASH[req.kind]
+            if slash_phrases.ROUTES[path].write:
+                wait = await self.cog._take_action_rate_limits(guild, actor, slash_targets.EQUIVALENT.get(path, path), config)
+                if wait:
+                    raise Notice("انتظر قليلًا قبل طلب إجراء آخر.")
+            await local_slash.invoke(self.cog.bot, it, actor, path, req.args, config=config)
+            return None
         actor = await self.authorize(guild, channel, it.user.id, req.kind, consume=True)
         if req.kind in SLASH:
             await local_slash.invoke(self.cog.bot, it, actor, SLASH[req.kind], req.args)
@@ -563,7 +586,10 @@ class Review(discord.ui.View):
         self.binding = message.guild.id, message.channel.id, message.author.id
         self.service, self.req, self.snapshot = service, req, snapshot
         self.used = False
-        if req.kind in READS:
+        if SLASH.get(req.kind) in slash_phrases.ROUTES:
+            if not slash_phrases.ROUTES[SLASH[req.kind]].write:
+                self.confirm.label = "متابعة"
+        elif req.kind in READS:
             self.confirm.label = "عرض التقرير"
             self.remove_item(self.cancel)
 
@@ -572,7 +598,14 @@ class Review(discord.ui.View):
             return await it.response.send_message("الطلب لصاحبه فقط أو انتهت صلاحيته.", ephemeral=True)
         self.used = True
         self.stop()
+        path = SLASH.get(self.req.kind)
+        if not cancel and path in slash_phrases.ROUTES and (
+                slash_phrases.ROUTES[path].mode in {"admin", "owner"} or path == "services service_coupon"):
+            return await it.response.send_modal(VerifySlash(self, path))
         await it.response.defer(thinking=True, ephemeral=True)
+        await self.deliver(it, cancel)
+
+    async def deliver(self, it, cancel=False):
         try:
             text = "تم إلغاء الطلب." if cancel else await self.service.execute(it, self.req, self.snapshot)
         except Notice as exc:
@@ -588,7 +621,8 @@ class Review(discord.ui.View):
         if text is not None:  # Native handlers can send their own ephemeral result.
             await it.followup.send(text, ephemeral=True, allowed_mentions=NONE)
         try:
-            await it.message.edit(view=None)
+            if it.message is not None:
+                await it.message.edit(view=None)
         except discord.HTTPException:
             pass
 
@@ -601,3 +635,36 @@ class Review(discord.ui.View):
     @mark_manual_response
     async def cancel(self, it, button):
         await self.respond(it, True)
+
+
+class VerifySlash(discord.ui.Modal):
+    """A private second step for destructive writes and coupon input."""
+    _interaction_runtime_private_submit = True
+
+    def __init__(self, review, path):
+        super().__init__(title="مراجعة طلب P1", timeout=90)
+        self.review = review
+        self.path = path
+        self.used = False
+        self.coupon = path == "services service_coupon"
+        label = "كود الخصم" if self.coupon else "للتأكيد اكتب " + path
+        self.entry = discord.ui.TextInput(label=label, max_length=64)
+        self.add_item(self.entry)
+
+    async def on_submit(self, it):
+        if not it.response.is_done():
+            await it.response.defer(ephemeral=True, thinking=True)
+        if self.used or self.review.binding != (it.guild_id, it.channel_id, it.user.id):
+            return await it.followup.send("انتهت المراجعة أو الطلب يخص عضوًا آخر.", ephemeral=True)
+        self.used = True
+        value = self.entry.value.strip()
+        if not value or (not self.coupon and value != self.path):
+            return await it.followup.send("ألغيت الطلب لعدم تطابق التأكيد.", ephemeral=True)
+        if self.coupon:
+            req = self.review.req
+            self.review.req = Request(req.kind, (*req.args, ("coupon", value)))
+        try:
+            await self.review.deliver(it)
+        finally:
+            if self.coupon:
+                self.review.req = req

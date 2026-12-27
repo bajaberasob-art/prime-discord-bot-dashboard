@@ -1,0 +1,344 @@
+"""Typed, local routes. Each row names a specific Cog and a bounded slash invocation."""
+import re
+from dataclasses import dataclass
+
+# Identifiers and message contents must not be case-folded with the verb.
+@dataclass(frozen=True)
+class Spec:
+    cog: str
+    labels: tuple
+    fields: tuple
+    mode: str
+    service: str
+
+    @property
+    def title(self):
+        return self.labels[0]
+
+    @property
+    def write(self):
+        return self.mode in {"write", "admin", "owner"}
+
+    @property
+    def public_game(self):
+        return self.cog == "Games"
+
+    @property
+    def parameters(self):
+        return {f.split("=")[0].split(":")[0] for f in self.fields}
+
+
+# Explicit scope. No lookup of arbitrary callbacks based on model or user input.
+ROUTES = {
+    "rank": Spec("RankCommands", ("بطاقة مستواي", "ورني رانكي"), (), "read", ""),
+    "top": Spec("RankCommands", ("متصدري الشات", "توب الكتابة"), ("mode=text",), "read", ""),
+    "tools channelinfo": Spec("ToolsChannelsCog", ("تفاصيل القناة", "معلومات الروم"), ("channel",), "read", ""),
+    "tools roleinfo": Spec("ToolsChannelsCog", ("تفاصيل الرتبة", "معلومات الرول"), ("role",), "read", ""),
+    "tools serverinfo": Spec("ToolsChannelsCog", ("معلومات السيرفر", "تفاصيل السيرفر"), (), "read", ""),
+    "admin clearwarns": Spec("AdminAdvancedCog", ("امسح انذارات", "صفر تحذيرات"), ('member',), "write", ""),
+    "admin delnote": Spec("AdminAdvancedCog", ("احذف ملاحظة", "امسح الملاحظة"), ('note_id',), "admin", ""),
+    "admin delwarn": Spec("AdminAdvancedCog", ("احذف تحذير", "امسح التحذير"), ('warning_id',), "admin", ""),
+    "admin event_points": Spec("AdminAdvancedCog", ("نقاط الفعاليات", "رصيد الفعاليات"), ('member',), "read", ""),
+    "admin massrole": Spec("AdminAdvancedCog", ("وزع رتبة للبوتات", "اعط البوتات رتبة"), ('role', 'action=add', 'scope=bots'), "owner", ""),
+    "admin note": Spec("AdminAdvancedCog", ("اضف ملاحظة", "سجل ملاحظة"), ('member', 'text'), "write", ""),
+    "admin notes": Spec("AdminAdvancedCog", ("ملاحظات العضو", "اعرض ملاحظات"), ('member',), "read", ""),
+    "admin removeroleall": Spec("AdminAdvancedCog", ("اسحب من الجميع رتبة", "شيل من الكل رتبة"), ('role',), "owner", ""),
+    "admin reset_nicks": Spec("AdminAdvancedCog", ("صفر القاب الجميع", "استرجع اسماء الكل"), (), "owner", ""),
+    "admin reset_points": Spec("AdminAdvancedCog", ("صفر نقاط الفعاليات", "امسح نقاط الفعاليات للجميع"), (), "owner", ""),
+    "admin role_color": Spec("AdminAdvancedCog", ("غير لون رتبة", "لون الرتبة"), ('role', 'hex_code'), "write", ""),
+    "admin role_icon": Spec("AdminAdvancedCog", ("غير ايقونة رتبة", "عدل رمز الرتبة"), ('role', 'emoji:icon'), "write", ""),
+    "admin roleall": Spec("AdminAdvancedCog", ("اعط الجميع رتبة", "وزع على الكل رتبة"), ('role',), "owner", ""),
+    "admin strip_roles": Spec("AdminAdvancedCog", ("اسحب كل رتب", "جرد من الرتب"), ('member',), "admin", ""),
+    "admin summon": Spec("AdminAdvancedCog", ("استدع برسالة", "نادي مع سبب"), ('member', 'message'), "write", ""),
+    "admin sync_perms": Spec("AdminAdvancedCog", ("زامن صلاحيات القناة", "طابق صلاحيات القسم"), (), "admin", ""),
+    "admin temprole": Spec("AdminAdvancedCog", ("اعط رتبة مؤقتة", "امنح رول مؤقت"), ('member', 'role', 'duration'), "admin", ""),
+    "announce": Spec("AdminAdvancedCog", ("انشر اعلان", "سوي اعلان"), ('title', 'content'), "write", ""),
+    "ask": Spec("Utilities", ("اسال المساعد", "سؤال للمساعد"), ('question',), "provider", ""),
+    "ask_ai": Spec("AITools", ("اسال الذكاء", "سؤال للذكاء"), ('question',), "provider", ""),
+    "backup_structure": Spec("AITools", ("انسخ هيكل السيرفر", "نسخة احتياطية للهيكل"), (), "read", ""),
+    "channels clone_channel": Spec("ToolsChannelsCog", ("انسخ قناة", "كرر الروم"), ('channel',), "write", ""),
+    "channels create_voice": Spec("ToolsChannelsCog", ("انشئ روم صوتي", "سوي قناة صوتية"), ('name',), "write", ""),
+    "channels delete_voice": Spec("ToolsChannelsCog", ("احذف الروم الصوتي", "امسح قناة صوتية"), ('channel', 'confirm=true'), "admin", ""),
+    "channels move_channel": Spec("ToolsChannelsCog", ("رتب القناة", "غير ترتيب الروم"), ('channel', 'position'), "write", ""),
+    "channels move_voice": Spec("ToolsChannelsCog", ("غير ترتيب الصوتي", "رتب الروم الصوتي"), ('channel', 'position'), "write", ""),
+    "channels steal_sticker": Spec("ToolsChannelsCog", ("انسخ ملصق", "اضف ستيكر"), ('url:sticker', 'name'), "write", ""),
+    "channels undo_action": Spec("ToolsChannelsCog", ("تراجع عن اخر عقوبة", "اعكس اخر اجراء للعضو"), ('member',), "admin", ""),
+    "chat block_write": Spec("ChatJailCog", ("امنع الكتابة عن", "احجب الكتابة عن"), ('member',), "write", ""),
+    "chat clean_bots": Spec("ChatJailCog", ("نظف رسائل البوتات", "امسح رسائل البوتات"), ('limit',), "write", ""),
+    "chat clean_commands": Spec("ChatJailCog", ("نظف الاوامر", "امسح رسائل الاوامر"), ('limit',), "write", ""),
+    "chat cleanup": Spec("ChatJailCog", ("نظف الشات", "نظف القناة"), ('limit',), "admin", ""),
+    "chat clear_user": Spec("ChatJailCog", ("نظف رسائل العضو", "احذف رسائل العضو"), ('member', 'limit'), "write", ""),
+    "chat delete_after": Spec("ChatJailCog", ("احذف بعد الرسالة", "امسح ما بعد الرسالة"), ('message:snow',), "admin", ""),
+    "chat delete_before": Spec("ChatJailCog", ("احذف قبل الرسالة", "امسح ما قبل الرسالة"), ('message:snow',), "admin", ""),
+    "chat emergency": Spec("ChatJailCog", ("فعل طوارئ السيرفر", "شغل وضع الطوارئ"), (), "owner", ""),
+    "chat hide": Spec("ChatJailCog", ("اخف القناة", "خفي الروم"), (), "write", ""),
+    "chat hide_member": Spec("ChatJailCog", ("اخف القناة عن", "خفي الروم عن"), ('member',), "write", ""),
+    "chat hideall": Spec("ChatJailCog", ("اخف كل القنوات", "خفي جميع الرومات"), (), "owner", ""),
+    "chat lockall": Spec("ChatJailCog", ("اقفل كل القنوات", "قفل جميع الرومات"), (), "owner", ""),
+    "chat nuke": Spec("ChatJailCog", ("احذف واعد انشاء القناة", "طهر القناة باعادة انشائها"), (), "owner", ""),
+    "chat open_chat_member": Spec("ChatJailCog", ("افتح الشات للعضو", "اسمح بالشات للعضو"), ('member',), "write", ""),
+    "chat remove_chat_member": Spec("ChatJailCog", ("امنع الشات عن العضو", "شيل العضو من الشات"), ('member',), "write", ""),
+    "chat show": Spec("ChatJailCog", ("اظهر القناة", "رجع ظهور الروم"), (), "write", ""),
+    "chat show_member": Spec("ChatJailCog", ("اظهر القناة للعضو", "بين الروم للعضو"), ('member',), "write", ""),
+    "chat showall": Spec("ChatJailCog", ("اظهر كل القنوات", "بين جميع الرومات"), (), "owner", ""),
+    "chat thread_lock": Spec("ChatJailCog", ("اقفل الثريد", "اغلق الموضوع"), (), "write", ""),
+    "chat thread_unlock": Spec("ChatJailCog", ("افتح الثريد", "فك قفل الموضوع"), (), "write", ""),
+    "chat unblock_write": Spec("ChatJailCog", ("فك منع الكتابة عن", "الغ حجب الكتابة عن"), ('member',), "write", ""),
+    "chat unlockall": Spec("ChatJailCog", ("افتح كل القنوات", "فك قفل جميع الرومات"), (), "owner", ""),
+    "clear": Spec("Moderation", ("امسح رسائل", "احذف رسائل"), ('amount:limit',), "admin", ""),
+    "deafen": Spec("SanctionsVoiceCog", ("امنع سماع الصوت عن", "اكتم السمع عن"), ('member',), "write", ""),
+    "game party_ai": Spec("Games", ("شغل اعلام ضد الكمبيوتر", "جولة اعلام مع البوت"), ('game_key=flag',), "write", "games"),
+    "game tournament_match": Spec("Games", ("انشر مباراة البطولة", "شغل مباراة البطولة"), ('match_id',), "write", "games"),
+    "give_level": Spec("RankCommands", ("اضف مستويات", "ارفع مستوى العضو"), ('member', 'levels'), "admin", ""),
+    "give_points": Spec("Economy", ("اعط نقاط", "زود نقاط"), ('member', 'amount'), "admin", "economy"),
+    "giveaway": Spec("Economy", ("سوي قيف اوي", "اعمل سحب بالدقائق"), ('minutes', 'prize'), "write", "economy"),
+    "imagine": Spec("AITools", ("ولد صورة", "ارسم صورة"), ('prompt',), "provider", ""),
+    "jail jail": Spec("ChatJailCog", ("اسجن", "سجن"), ('member',), "admin", ""),
+    "jail solo_jail": Spec("ChatJailCog", ("اسجن انفرادي", "سجن فردي"), ('member',), "admin", ""),
+    "jail unjail": Spec("ChatJailCog", ("فك سجن", "حرر من السجن"), ('member',), "admin", ""),
+    "lockdown": Spec("Moderation", ("وضع قفل الشات", "اضبط قفل المحادثة"), ('lock',), "write", ""),
+    "match_record": Spec("Tournaments", ("سجل نتيجة مواجهة", "وثق نتيجة مباراة"), ('winner_team', 'loser_team', 'score', 'match_ref'), "write", "games"),
+    "memory delete": Spec("AITools", ("احذف ذكرى", "امسح ذاكرة رقم"), ('memory_id',), "admin", ""),
+    "memory edit": Spec("AITools", ("عدل ذكرى", "غير ذاكرة رقم"), ('memory_id', 'content'), "write", ""),
+    "memory save": Spec("AITools", ("احفظ في ذاكرة السيرفر", "سجل ذكرى للسيرفر"), ('content', 'scope=SERVER'), "write", ""),
+    "mute": Spec("SanctionsVoiceCog", ("ميوت كتابي", "اكتم كتابيا"), ('member',), "write", ""),
+    "pay": Spec("Economy", ("حول عملات", "ادفع للعضو"), ('target', 'amount'), "write", "economy"),
+    "poll": Spec("Community", ("انشئ تصويت", "سو استطلاع"), ('question', 'opt_a', 'opt_b'), "write", ""),
+    "radio": Spec("Utilities", ("شغل الراديو", "ابدا البث الصوتي"), (), "write", ""),
+    "report_member": Spec("CommunityReports", ("بلغ عن عضو", "ارفع بلاغ على"), ('member', 'reason'), "write", ""),
+    "rob": Spec("Economy", ("محاولة سرقة", "العب سرقة ضد"), ('target',), "write", "economy"),
+    "sanctions clearbans": Spec("SanctionsVoiceCog", ("امسح قائمة الحظر", "صفّر الباندات"), (), "owner", ""),
+    "sanctions disconnectall": Spec("SanctionsVoiceCog", ("افصل الجميع صوتيا", "طلع الكل من الصوتيات"), (), "owner", ""),
+    "sanctions massban": Spec("SanctionsVoiceCog", ("حظر جماعي", "بند المجموعة"), ('members',), "admin", ""),
+    "sanctions masskick": Spec("SanctionsVoiceCog", ("طرد جماعي", "اطرد المجموعة"), ('members',), "admin", ""),
+    "sanctions massmute": Spec("SanctionsVoiceCog", ("كتم جماعي", "تايم اوت للمجموعة"), ('members', 'duration'), "admin", ""),
+    "sanctions moveall": Spec("SanctionsVoiceCog", ("انقل الجميع صوتيا", "انقل كل المتصلين"), ('source', 'destination'), "owner", ""),
+    "sanctions softban": Spec("SanctionsVoiceCog", ("حظر وفك فوري", "سوفت بان"), ('member',), "write", ""),
+    "sanctions tempban": Spec("SanctionsVoiceCog", ("حظر مؤقت", "باند مؤقت"), ('member', 'duration'), "write", ""),
+    "sanctions unbanall": Spec("SanctionsVoiceCog", ("فك حظر الجميع", "الغ الباند عن الكل"), (), "owner", ""),
+    "sanctions vban": Spec("SanctionsVoiceCog", ("حظر صوتي", "امنع دخول الصوتيات"), ('member',), "write", ""),
+    "sanctions vlock": Spec("SanctionsVoiceCog", ("اقفل الروم الصوتي", "قفل الصوتي الحالي"), (), "write", ""),
+    "sanctions vmove": Spec("SanctionsVoiceCog", ("انقل العضو صوتيا", "حول العضو الى صوتي"), ('member', 'channel'), "write", ""),
+    "sanctions vunban": Spec("SanctionsVoiceCog", ("فك الحظر الصوتي", "الغ المنع الصوتي"), ('member',), "write", ""),
+    "sanctions vunlock": Spec("SanctionsVoiceCog", ("افتح الروم الصوتي", "فك قفل الصوتي الحالي"), (), "write", ""),
+    "say": Spec("Utilities", ("قل في الشات", "ارسل هنا"), ('text',), "write", ""),
+    "scrim_open": Spec("Gaming", ("افتح سكريم", "انشئ مواجهة ودية"), ('title', 'game_type'), "write", "games"),
+    "scrim_split": Spec("Tournaments", ("قسم الروم الصوتي", "قسم لاعبين الروم"), ('target_voice',), "write", "games"),
+    "scrim_teams": Spec("Tournaments", ("شكل فرق السكريم", "قسم فرق المواجهة"), ('size',), "read", "games"),
+    "services application_form_create": Spec("Applications", ("انشئ نموذج تقديم", "سوي استمارة تقديم"), ('name', 'description', 'review_channel'), "write", "applications"),
+    "services application_panel": Spec("Applications", ("انشر لوحة الخدمات", "نزل لوحة التقديمات"), ('channel',), "write", "applications"),
+    "services application_reply": Spec("Applications", ("رد على طلبي", "ارسل رد للتقديم"), ('application_id', 'message'), "write", "applications"),
+    "services applications_export": Spec("Applications", ("صدر التقديمات", "حمل طلبات التقديم"), ('status',), "read", "applications"),
+    "services service_appeal": Spec("Applications", ("اعترض على الطلب", "قدم استئناف للطلب"), ('application_id', 'reason'), "write", "applications"),
+    "services service_cancel": Spec("Applications", ("الغ طلبي", "اسحب طلب الخدمة"), ('application_id',), "write", "applications"),
+    "services service_coupon": Spec("Applications", ("استخدم كوبون للخدمة", "طبق خصم الخدمة"), ('service_id', 'coupon:private'), "write", "applications"),
+    "services service_rate": Spec("Applications", ("قيم الخدمة", "قيم الطلب"), ('application_id', 'stars'), "write", "applications"),
+    "set_leaderboard_channel": Spec("Economy", ("حدد قناة المتصدرين", "عين روم الترتيب"), ('channel',), "admin", "economy"),
+    "setup_captcha": Spec("Security", ("جهز الكابتشا", "اعد تحقق الاعضاء"), ('verified_role',), "owner", ""),
+    "setup_counters": Spec("Community", ("جهز العدادات", "ركب عدادات السيرفر"), (), "owner", ""),
+    "setup_roles": Spec("Engagement", ("جهز لوحة الرتب", "ركب رتب الاختيار"), (), "owner", ""),
+    "setup_rules": Spec("Engagement", ("جهز لوحة القوانين", "انشر قوانين السيرفر"), (), "owner", ""),
+    "setup_tickets": Spec("Engagement", ("جهز لوحة التذاكر", "ركب نظام التذاكر"), (), "owner", "tickets"),
+    "setup_voice": Spec("Utilities", ("جهز الصوتيات المؤقتة", "ركب نظام الرومات المؤقتة"), (), "owner", ""),
+    "slowmode": Spec("Moderation", ("اضبط التمهل", "فعل السلو مود"), ('seconds',), "write", ""),
+    "stop_radio": Spec("Utilities", ("وقف الراديو", "اوقف البث الصوتي"), (), "write", ""),
+    "subscription cancel": Spec("SubscriptionCommands", ("الغ الاشتراك", "اوقف اشتراك رقم"), ('subscription_id',), "admin", ""),
+    "subscription grant": Spec("SubscriptionCommands", ("امنح اشتراك", "اعط اشتراك بالايام"), ('member', 'duration_days'), "admin", ""),
+    "subscription renew": Spec("SubscriptionCommands", ("جدد اشتراك", "مدد الاشتراك"), ('subscription_id', 'duration_days'), "admin", ""),
+    "subscription settings": Spec("SubscriptionCommands", ("اعدادات الاشتراك", "اعرض اعدادات الاشتراكات"), (), "read", ""),
+    "subscription template": Spec("SubscriptionCommands", ("قالب الاشتراك", "اعرض قالب الاشتراكات"), ('event',), "read", ""),
+    "suggest": Spec("Community", ("اقترح فكرة", "ارسل اقتراح"), ('idea',), "write", ""),
+    "summarize": Spec("AITools", ("لخص الشات", "لخص المحادثة"), ('limit:summary',), "provider", ""),
+    "take_level": Spec("RankCommands", ("اسحب مستويات", "نقص مستوى العضو"), ('member', 'levels'), "admin", ""),
+    "take_points": Spec("Economy", ("اسحب نقاط", "خصم نقاط"), ('member', 'amount'), "admin", "economy"),
+    "ticket_reply": Spec("Community", ("رد على التذكرة", "ارسل رد للتكت"), ('response',), "write", "tickets"),
+    "tools editsnipe": Spec("ToolsChannelsCog", ("اخر تعديل رسالة", "اعرض اخر تعديل"), (), "read", ""),
+    "tools firstmsg": Spec("ToolsChannelsCog", ("اول رسالة بالقناة", "ورني اول رسالة"), (), "read", ""),
+    "tools mutual": Spec("ToolsChannelsCog", ("السيرفرات المشتركة مع", "سيرفرات مشتركة مع"), ('member',), "read", ""),
+    "tools quote": Spec("ToolsChannelsCog", ("اقتبس رسالة", "اقتباس من رابط"), ('url:quote',), "read", ""),
+    "tools remind": Spec("ToolsChannelsCog", ("ذكرني بعد", "حط تذكير بعد"), ('delay', 'text'), "write", ""),
+    "tools snipe": Spec("ToolsChannelsCog", ("اخر رسالة محذوفة", "ورني اخر محذوف"), (), "read", ""),
+    "tools steal_emoji": Spec("ToolsChannelsCog", ("انسخ ايموجي", "اضف رمز تعبيري"), ('emoji',), "write", ""),
+    "tournament result": Spec("Tournaments", ("سجل نتيجة البطولة", "اعتمد نتيجة البطولة"), ('tournament_id', 'round_number', 'match_number', 'winner', 'score'), "write", "games"),
+    "tournament_open": Spec("Tournaments", ("افتح بطولة", "انشئ بطولة"), ('title',), "write", "games"),
+    "transcript": Spec("AITools", ("صدر سجل المحادثة", "حمل سجل الشات"), ('limit',), "read", ""),
+    "undeafen": Spec("SanctionsVoiceCog", ("فك منع السماع", "رجع السمع للعضو"), ('member',), "write", ""),
+    "unmute": Spec("SanctionsVoiceCog", ("فك الميوت الكتابي", "الغ الكتم الكتابي"), ('member',), "write", ""),
+    "untimeout": Spec("Moderation", ("فك التايم اوت", "الغ التايم اوت"), ('member',), "write", ""),
+    "unwarn": Spec("Moderation", ("احذف انذار", "الغ الانذار"), ('warning_id',), "admin", ""),
+    "vkick": Spec("SanctionsVoiceCog", ("افصل من الصوتي", "اطرد من الروم الصوتي"), ('member',), "write", ""),
+    "vmute": Spec("SanctionsVoiceCog", ("ميوت صوتي", "اكتم المايك"), ('member',), "write", ""),
+    "vunmute": Spec("SanctionsVoiceCog", ("فك الميوت الصوتي", "افتح المايك للعضو"), ('member',), "write", ""),
+    "warn": Spec("Moderation", ("حذر العضو", "اعط انذار"), ('member', 'reason'), "write", ""),
+}
+
+MEMBERS = {"member", "target", "winner"}
+CHANNELS = {"channel", "source", "destination", "target_voice", "review_channel"}
+ROLES = {"role", "verified_role"}
+BOUNDS = {
+    "limit": (1, 100), "summary": (20, 100), "seconds": (0, 21600), "position": (0, 500),
+    "size": (2, 100), "minutes": (1, 10080), "stars": (1, 5), "levels": (1, 100),
+    "amount": (1, 99999999), "duration_days": (1, 36500), "round_number": (1, 16),
+    "match_number": (1, 64), "delta": (-100000, 100000),
+    **{name: (1, 2147483647) for name in ("memory_id", "note_id", "warning_id",
+                                        "service_id", "application_id", "tournament_id")},
+}
+FORMATS = {
+    "subscription_id": r"[A-Za-z0-9_-]{1,64}", "snow": r"[0-9]{15,22}",
+    "match_id": r"[1-9][0-9]{0,17}", "hex_code": r"#[a-fA-F0-9]{6}",
+    "sticker": r"https://cdn\.discordapp\.com/stickers/[0-9]{15,22}\.png",
+    "quote": r"https://discord\.com/channels/[0-9]{15,22}/[0-9]{15,22}/[0-9]{15,22}",
+    "icon": r"[^\w\s<>@]{1,8}", "emoji": r"<a?:[a-zA-Z0-9_]+:[0-9]{15,22}>",
+    "status": r"all|pending|reviewing|approved|rejected",
+    "event": r"created|renewal|expiring|expired",
+}
+TOKEN = re.compile(r'«[^«»\r\n]+»|"[^"\r\n]+"|[^\s"«»]+')
+USER = re.compile(r"<@!?([0-9]{15,22})>")
+UNITS = {"ثانية": "s", "ثواني": "s", "ثوان": "s", "دقيقة": "m", "دقايق": "m", "دقائق": "m",
+         "ساعة": "h", "ساعات": "h", "يوم": "d", "ايام": "d"}
+
+
+def _value(kind, token):
+    if kind in BOUNDS:
+        low, high = BOUNDS[kind]
+        if re.fullmatch(r"-?[0-9٠-٩]{1,10}", token) and low <= int(token) <= high:
+            return int(token)
+    elif kind in MEMBERS or kind in CHANNELS or kind in ROLES:
+        pattern = USER if kind in MEMBERS else r"<#([0-9]{15,22})>" if kind in CHANNELS else r"<@&([0-9]{15,22})>"
+        if hit := re.fullmatch(pattern, token):
+            return hit[1]
+    elif kind in FORMATS:
+        if re.fullmatch(FORMATS[kind], token):
+            return token
+    elif kind == "lock":
+        if token in ("فتح", "قفل"):
+            return token == "قفل"
+    elif kind in ("duration", "delay"):
+        if re.fullmatch(r"[1-9][0-9]{0,3}[smhd]", token):
+            return token
+    elif token.startswith(('«', '"')):
+        literal = token[1:-1].strip()
+        if (literal and len(literal) <= (64 if kind == "match_ref" else 400)
+                and not re.search(r"@everyone|@here|<@|[\u202a-\u202e\u2066-\u2069]", literal, re.I)):
+            return literal
+    raise ValueError(kind)
+
+
+def arguments(route, tokens, normalize):
+    values = []
+    tokens = list(tokens)
+    for field in route.fields:
+        if "=" in field:
+            key, fixed = field.split("=")
+            values.append((key, True if fixed == "true" else fixed))
+            continue
+        key, _, kind = field.partition(":")
+        kind = kind or key
+        if kind == "private":
+            continue
+        if kind == "members":
+            targets = []
+            while tokens and USER.fullmatch(tokens[0]):
+                targets.append(USER.fullmatch(tokens.pop(0))[1])
+            if not 2 <= len(targets) <= 10 or len(set(targets)) != len(targets):
+                raise ValueError("members")
+            values.append((key, tuple(targets)))
+            continue
+        if not tokens:
+            raise ValueError(key)
+        token = tokens.pop(0)
+        if kind in {"duration", "delay"} and tokens and normalize(tokens[0]) in UNITS:
+            if not re.fullmatch(r"[0-9٠-٩]{1,4}", token):
+                raise ValueError(key)
+            token = str(int(token)) + UNITS[normalize(tokens.pop(0))]
+        values.append((key, _value(kind, token)))
+    if tokens:
+        raise ValueError("trailing")
+    return tuple(values)
+
+
+def aliases(normalize):
+    index = {}
+    for path, route in ROUTES.items():
+        for alias in (*route.labels, path):
+            key = normalize(alias)
+            if index.setdefault(key, path) != path:
+                raise ValueError("ambiguous local slash phrase")
+    return index
+
+
+def parse(prompt, normalize, index, *, explain=False):
+    if len(prompt) > 1200 or "\n" in prompt or "\r" in prompt:
+        return None
+    raw = prompt.strip()
+    tokens = TOKEN.findall(raw)
+    if not tokens or (" ".join(tokens) != re.sub(r"\s+", " ", raw) and " ".join(tokens) != raw):
+        return None
+    if normalize(tokens[0]) == "ممكن":
+        tokens = tokens[1:]
+    elif normalize(" ".join(tokens[:2])) == "لو سمحت":
+        tokens = tokens[2:]
+    for count in range(min(len(tokens), 7), 0, -1):
+        path = index.get(normalize(" ".join(tokens[:count])))
+        if path:
+            route = ROUTES[path]
+            try:
+                return path, arguments(route, tokens[count:], normalize)
+            except ValueError:
+                if explain:
+                    if path == "services service_coupon":
+                        raise ValueError("اكتب رقم الخدمة وحده. أدخل الكوبون في النموذج الخاص.")
+                    fields = []
+                    for field in route.fields:
+                        if "=" in field or ":private" in field:
+                            continue
+                        kind = field.split(":")[-1]
+                        if kind in MEMBERS:
+                            label = "@عضو"
+                        elif kind in CHANNELS:
+                            label = "#قناة"
+                        elif kind in ROLES:
+                            label = "@رتبة"
+                        elif kind in BOUNDS:
+                            label = f"{kind} ({BOUNDS[kind][0]}–{BOUNDS[kind][1]})"
+                        elif kind in FORMATS or kind in {"delay", "duration", "lock", "members"}:
+                            label = kind
+                        else:
+                            label = "«" + field + "»"
+                        fields.append(label)
+                    raise ValueError("راجع الصيغة واكتب طلبًا واحدًا · " + " ".join([route.title, *fields]))
+                continue
+    return None
+
+
+def preview(path, args, channel_id):
+    import discord
+    route = ROUTES[path]
+    lines = [f"**{route.title}** · `/{path}` · <#{channel_id}>"]
+    for key, value in args:
+        if key in MEMBERS:
+            lines.append(f"<@{value}>")
+        elif key in ROLES:
+            lines.append(f"<@&{value}>")
+        elif key in CHANNELS:
+            lines.append(f"{key} · <#{value}>")
+        elif key == "members":
+            lines.append(" ".join(f"<@{uid}>" for uid in value))
+        elif key not in {"question", "prompt", "text", "content", "reason", "description",
+                         "idea", "message", "response", "coupon", "confirm"}:
+            lines.append(f"{key} · " + discord.utils.escape_markdown(str(value))[:120])
+    if path in {"chat delete_after", "chat delete_before"}:
+        lines.append("قد يُحذف حتى ١٠ آلاف رسالة. الحذف نهائي.")
+    if path == "chat nuke":
+        lines.append("سيُحذف سجل هذه القناة بالكامل ويتغيّر معرّفها.")
+    if route.mode == "provider":
+        lines.append("قد يستهلك هذا الطلب رصيد مزوّد الذكاء. اضغط للمتابعة.")
+    elif path == "services service_coupon":
+        lines.append("أدخل الكوبون في النموذج الخاص بعد الضغط.")
+    elif route.mode in {"owner", "admin"}:
+        lines.append("إجراء حساس. راجع الرسالة الأصلية والأهداف ثم اكتب اسم الأمر في نافذة التأكيد.")
+    elif route.write:
+        lines.append("راجع الرسالة الأصلية والهدف قبل التأكيد.")
+    else:
+        lines.append("اضغط للعرض.")
+    return "\n".join(lines)

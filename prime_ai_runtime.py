@@ -2156,17 +2156,8 @@ async def sandbox_plan(
     }
 
 
-async def validate_action_policy(
-    bot: Any,
-    guild: Any,
-    actor: Any,
-    channel: Any,
-    step: dict,
-    config: dict,
-) -> dict:
-    """Re-resolve targets and enforce all server-side action policy before every execution."""
-    clean = _validate_tool_step(step)
-    tool = clean["tool"]
+async def action_access(guild, actor, channel, tool, config):
+    """Shared caller policy for the native executor and equivalent slash actions."""
     metadata = control.ACTION_REGISTRY[tool]
     policy = config.get("actions", {}).get(tool, {})
     safety = config.get("safety", {})
@@ -2212,6 +2203,21 @@ async def validate_action_policy(
         ):
             raise AccessDenied("minimum_role_denied")
 
+    return metadata, policy, safety
+
+
+async def validate_action_policy(
+    bot: Any,
+    guild: Any,
+    actor: Any,
+    channel: Any,
+    step: dict,
+    config: dict,
+) -> dict:
+    """Re-resolve targets and enforce all server-side action policy before every execution."""
+    clean = _validate_tool_step(step)
+    tool = clean["tool"]
+    metadata, policy, safety = await action_access(guild, actor, channel, tool, config)
     args = clean["arguments"]
     targets: dict[str, Any] = {}
     target_channel = None

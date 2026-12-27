@@ -7,6 +7,7 @@ import discord
 
 from interaction_runtime import InteractionProxy
 from .errors import AccessDenied
+from . import slash_phrases, slash_targets
 from .linked_commands import ensure_command_policy_binding
 
 
@@ -103,6 +104,8 @@ ROUTES = {
     **{"game " + name: game(labels, "opponent") for name, labels in DUELS.items()},
 }
 
+ALL_ROUTES = {**ROUTES, **slash_phrases.ROUTES}
+
 _PATTERNS = {
     "member": r"<@!?([0-9]{15,22})>", "moderator": r"<@!?([0-9]{15,22})>",
     "opponent": r"(?:ضد |مع )?<@!?([0-9]{15,22})>", "role": r"<@&([0-9]{15,22})>",
@@ -136,7 +139,7 @@ def parse(prompt, normalize):
             path = _ALIASES.get(" ".join(parts[:size]))
             if not path:
                 continue
-            route = ROUTES[path]
+            route = ALL_ROUTES[path]
             if route.write and (raw.endswith(("؟", "?")) or re.match(
                     r"^(?:وش|اعرض|ورني|وريني|طلع|هات|جيب|عطني) ", text)):
                 continue
@@ -180,7 +183,7 @@ def parse(prompt, normalize):
 
 
 def registered(bot, path):
-    route = ROUTES[path]
+    route = ALL_ROUTES[path]
     root, _, leaf = path.partition(" ")
     command = bot.tree.get_command(root)
     if leaf:
@@ -195,18 +198,24 @@ def registered(bot, path):
 
 
 async def authorize(bot, guild, channel, actor, config, path):
-    route = ROUTES[path]
+    route = ALL_ROUTES[path]
     if route.service and not config.get("agent", {}).get(route.service, True):
         raise AccessDenied("service_disabled")
     if config.get("safety", {}).get("p1_paused"):
         raise AccessDenied("paused")
     registered(bot, path)
+    if path in slash_phrases.ROUTES:
+        slash_targets.authorize(guild, channel, actor, path, config)
     for key in dict.fromkeys((path.split()[-1], path)):
         await ensure_command_policy_binding(guild, actor, channel, key)
     if route.service == "games":
         from prime_games.game_catalog import game_entry
         key = path.split()[-1]
-        if key == "ranked":
+        if key == "party_ai":
+            if not (await game_entry(guild.id, "party", "flag"))["enabled"]:
+                raise AccessDenied("game_disabled")
+            await ensure_command_policy_binding(guild, actor, channel, "game party")
+        if key in {"ranked", "tournament_match"}:
             key = "xo"
         family = ("live" if path in LIVE else "room" if key in DUELS or key == "crystal"
                   else "party" if key == "geo" else None)
@@ -217,22 +226,27 @@ async def authorize(bot, guild, channel, actor, config, path):
                 await ensure_command_policy_binding(guild, actor, channel, name)
 
 
-async def invoke(bot, it, actor, path, args):
+async def invoke(bot, it, actor, path, args, *, config=None):
     """Run a reviewed callback once, after the requester's private button ACK."""
     command = registered(bot, path)
-    route = ROUTES[path]
-    values = dict(args)
-    for key in ("opponent", "member", "moderator"):
-        if key in values:
-            member = await it.guild.fetch_member(int(values[key]))
-            if member.id != int(values[key]):
-                raise AccessDenied("member_changed")
-            values[key] = member
-    if "role" in values:
-        role = it.guild.get_role(int(values["role"]))
-        if role is None:
-            raise AccessDenied("role_missing")
-        values["role"] = role
+    route = ALL_ROUTES[path]
+    if path in slash_phrases.ROUTES:
+        if config is None:
+            raise AccessDenied("missing_policy")
+        values = await slash_targets.resolve(command, it, actor, path, args, config)
+    else:
+        values = dict(args)
+        for key in ("opponent", "member", "moderator"):
+            if key in values:
+                member = await it.guild.fetch_member(int(values[key]))
+                if member.id != int(values[key]):
+                    raise AccessDenied("member_changed")
+                values[key] = member
+        if "role" in values:
+            role = it.guild.get_role(int(values["role"]))
+            if role is None:
+                raise AccessDenied("role_missing")
+            values["role"] = role
 
     proxy = InteractionProxy(it, deferred=True)
     proxy.command = command

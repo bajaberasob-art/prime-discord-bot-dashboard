@@ -20,6 +20,10 @@ _SUMMON = re.compile(r"(?:استدع|استدعي|استدعي لي|منشن|ن�
 
 def explicit_action(prompt, channel_id):
     text = prompt.strip()
+    if hit := re.fullmatch(r"(?:احذف القناة|امسح الروم|حذف قناة) +<#([0-9]{15,22})>", text):
+        return {"tool": "delete_channel", "arguments": {"channel_id": hit[1]}}
+    if hit := re.fullmatch(r"(?:فك الحظر عن|فك الباند عن|الغ حظر|unban) +([0-9]{15,22})", text):
+        return {"tool": "unban_member", "arguments": {"user_id": hit[1]}}
     if step := directory_action(text):
         return step
     if step := explicit_moderation(text):
