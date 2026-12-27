@@ -505,7 +505,7 @@ class ApplicationFormsView(discord.ui.View):
 
     def embed(self) -> discord.Embed:
         embed = discord.Embed(
-            title="مركز خدمات برايم",
+            title="مركز خدمات إيجوس",
             description=(
                 "١. اختر التصنيف إذا رغبت.\n٢. اضغط اسم الخدمة لفتح الطلب.\n٣. تابع حالة طلبك من زر «طلباتي»."
                 if self.forms else "لا توجد خدمات متاحة حالياً."
@@ -587,7 +587,7 @@ class ApplicationFormsView(discord.ui.View):
 
 def build_catalog_panel_embed() -> discord.Embed:
     return discord.Embed(
-        title="مركز خدمات برايم",
+        title="مركز خدمات إيجوس",
         description="**كيف تستخدم المركز؟**\n١. اضغط الزر أدناه لتصفح الخدمات.\n٢. اختر الخدمة وأكمل الأسئلة المطلوبة.\n٣. تابع حالة الطلب عبر «طلباتي».\n\nطلباتك وإجاباتك تُعرض لك بشكل خاص.",
         color=discord.Color.blurple(),
     )
@@ -799,7 +799,7 @@ class Applications(commands.Cog):
             embed.add_field(name="دفع خارجي · يحتاج تحققاً", value=f"{payment['amount']} {payment['currency']}\nمرجع العملية: {discord.utils.escape_markdown(application['payment_reference'])}", inline=False)
         if application.get("assigned_reviewer_id") and len(embed.fields)<25:
             embed.add_field(name="المراجع المعين",value=f"<@{application['assigned_reviewer_id']}>",inline=False)
-        embed.set_footer(text=f"PRIME Applications • Pending • ID {application['id']}")
+        embed.set_footer(text=f"AIGES Applications • Pending • ID {application['id']}")
         return embed
 
     async def review_application(
@@ -842,7 +842,7 @@ class Applications(commands.Cog):
                 or not bot_member.guild_permissions.manage_roles or role >= bot_member.top_role
             ):
                 return await interaction.edit_original_response(
-                    content="تعذر القبول: رتبة القبول غير صالحة أو أعلى من رتبة PRIME أو تنقص البوت صلاحية إدارة الرتب."
+                    content="تعذر القبول: رتبة القبول غير صالحة أو أعلى من رتبة AIGES أو تنقص البوت صلاحية إدارة الرتب."
                 )
             if application.get("service_kind_snapshot") == "role_sale" and not safe_sale_role(role, bot_member):
                 return await interaction.edit_original_response(content="رتبة البيع غير آمنة أو غير قابلة للإدارة.")
@@ -872,7 +872,7 @@ class Applications(commands.Cog):
             if decision == "approved" and application.get("service_kind_snapshot") == "personal_role":
                 role, target_member = await provision_personal_role(guild, application, member.id)
             if role is not None and target_member is not None and role not in target_member.roles:
-                await target_member.add_roles(role, reason=f"PRIME application #{application_id} approved")
+                await target_member.add_roles(role, reason=f"AIGES application #{application_id} approved")
                 role_added = True
             saved = await finish_application_review(guild.id, application_id, member.id, decision, role_added=role_added)
             if not saved:
@@ -880,13 +880,13 @@ class Applications(commands.Cog):
         except Exception:
             if role_added and target_member is not None and role is not None:
                 try:
-                    await target_member.remove_roles(role, reason=f"Rollback failed PRIME application #{application_id}")
+                    await target_member.remove_roles(role, reason=f"Rollback failed AIGES application #{application_id}")
                 except (discord.Forbidden, discord.HTTPException):
                     logger.exception("Failed to roll back role after application review error")
             await abort_application_review(guild.id, application_id, member.id)
             logger.exception("Application review failed for application %s", application_id)
             return await interaction.edit_original_response(
-                content="فشلت المراجعة ولم يُسجّل القرار. أعد المحاولة بعد التأكد من صلاحيات PRIME."
+                content="فشلت المراجعة ولم يُسجّل القرار. أعد المحاولة بعد التأكد من صلاحيات AIGES."
             )
 
         if decision == "approved":
@@ -900,7 +900,7 @@ class Applications(commands.Cog):
             embed = interaction.message.embeds[0] if interaction.message.embeds else discord.Embed()
             embed.color = discord.Color.green() if decision == "approved" else discord.Color.red()
             status_text = "تم القبول" if decision == "approved" else "تم الرفض"
-            embed.set_footer(text=f"PRIME Applications • {status_text} بواسطة {member} • ID {application_id}")
+            embed.set_footer(text=f"AIGES Applications • {status_text} بواسطة {member} • ID {application_id}")
             try:
                 await interaction.message.edit(embed=embed, view=None)
             except discord.HTTPException:
@@ -913,7 +913,7 @@ class Applications(commands.Cog):
             except (discord.Forbidden, discord.NotFound, discord.HTTPException):
                 pass
 
-    @app_commands.command(name="apply", description="مركز خدمات برايم")
+    @app_commands.command(name="apply", description="مركز خدمات إيجوس")
     @app_commands.guild_only()
     @mark_manual_response
     async def apply(self, interaction: discord.Interaction) -> None:
@@ -1077,7 +1077,7 @@ class Applications(commands.Cog):
     ) -> None:
         bot_member = interaction.guild.me
         if bot_member is None:
-            return await interaction.response.send_message("تعذر التحقق من صلاحيات PRIME.", ephemeral=True)
+            return await interaction.response.send_message("تعذر التحقق من صلاحيات AIGES.", ephemeral=True)
         if review_channel.permissions_for(interaction.guild.default_role).view_channel:
             return await interaction.response.send_message(
                 "قناة المراجعة ظاهرة للجميع. اجعلها خاصة بفريق الإدارة قبل إنشاء النموذج لحماية إجابات المتقدمين.",
@@ -1090,7 +1090,7 @@ class Applications(commands.Cog):
             and channel_permissions.embed_links
         ):
             return await interaction.response.send_message(
-                "يحتاج PRIME إلى صلاحيات عرض القناة وإرسال الرسائل وإرفاق Embed داخل قناة المراجعة.",
+                "يحتاج AIGES إلى صلاحيات عرض القناة وإرسال الرسائل وإرفاق Embed داخل قناة المراجعة.",
                 ephemeral=True,
             )
         if accepted_role is not None and (
@@ -1099,7 +1099,7 @@ class Applications(commands.Cog):
             or accepted_role >= bot_member.top_role
         ):
             return await interaction.response.send_message(
-                "رتبة القبول غير قابلة للإدارة بواسطة PRIME. ارفع رتبة البوت فوقها وامنحه Manage Roles.",
+                "رتبة القبول غير قابلة للإدارة بواسطة AIGES. ارفع رتبة البوت فوقها وامنحه Manage Roles.",
                 ephemeral=True,
             )
         # P1 already collected the questions on its private confirmation modal.
@@ -1235,7 +1235,7 @@ class Applications(commands.Cog):
         payload = safe_output.getvalue().encode("utf-8-sig")
         attachment = discord.File(
             io.BytesIO(payload),
-            filename=f"prime-applications-{interaction.guild.id}-{status.value}.csv",
+            filename=f"aiges-applications-{interaction.guild.id}-{status.value}.csv",
         )
         await interaction.edit_original_response(
             content=f"تم تصدير {len(details)} طلباً. يحتوي الملف على بيانات المتقدمين وإجاباتهم؛ احفظه في مكان آمن.",

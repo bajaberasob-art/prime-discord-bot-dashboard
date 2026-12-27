@@ -150,7 +150,7 @@ class Moderation(commands.Cog):
                 if embed.timestamp is None:
                     embed.timestamp = discord.utils.utcnow()
                 if not getattr(embed.footer, "text", None):
-                    embed.set_footer(text=f"PRIME • سجل الإدارة • {guild.name}")
+                    embed.set_footer(text=f"AIGES • سجل الإدارة • {guild.name}")
                 await channel.send(
                     embed=embed,
                     allowed_mentions=discord.AllowedMentions.none(),

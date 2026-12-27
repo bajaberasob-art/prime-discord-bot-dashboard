@@ -42,7 +42,7 @@ async def provision_personal_role(guild, application, reviewer_id):
     name, color = validate_personal_role(application["answers"])
     bot_member = guild.me
     if bot_member is None or not bot_member.guild_permissions.manage_roles:
-        raise ApplicationStoreError("يحتاج PRIME إلى صلاحية إدارة الرتب.")
+        raise ApplicationStoreError("يحتاج AIGES إلى صلاحية إدارة الرتب.")
     member = guild.get_member(int(application["user_id"]))
     if member is None:
         member = await guild.fetch_member(int(application["user_id"]))
@@ -60,7 +60,7 @@ async def provision_personal_role(guild, application, reviewer_id):
             raise ApplicationStoreError("توجد رتبة مؤقتة من محاولة سابقة؛ افحص سجل الرتب قبل إعادة المحاولة.")
         role = await guild.create_role(
             name=marker, permissions=discord.Permissions.none(), colour=discord.Colour(color),
-            hoist=False, mentionable=False, reason=f"PRIME personal role request #{application['id']}",
+            hoist=False, mentionable=False, reason=f"AIGES personal role request #{application['id']}",
         )
         try:
             if not await record_personal_role(guild.id, application["id"], reviewer_id, role.id):
@@ -71,5 +71,5 @@ async def provision_personal_role(guild, application, reviewer_id):
             raise
     if role.is_default() or role.managed or role >= bot_member.top_role or role.permissions.value or role.mentionable or any(m.id != member.id for m in role.members):
         raise ApplicationStoreError("الرتبة الشخصية لم تعد رتبة تجميلية آمنة؛ راجعها يدوياً.")
-    role = await role.edit(name=name, colour=discord.Colour(color), reason=f"PRIME personal role #{application['id']}")
+    role = await role.edit(name=name, colour=discord.Colour(color), reason=f"AIGES personal role #{application['id']}")
     return role, member

@@ -67,7 +67,7 @@ async def review(guild_id, actor_id, req, *, expected=None):
         elif req.kind == "undo_price":
             if (not last or last["guild_id"] != guild_id or last["actor_user_id"] != actor_id
                     or last["action"] != "p1_price" or json.loads(last["after_json"]) != before):
-                raise Notice("تقدر تعكس فقط آخر تسعير أجريته هنا عبر P1 إذا ما تغيّر المنتج.")
+                raise Notice("تقدر تعكس فقط آخر تسعير أجريته هنا عبر A1 إذا ما تغيّر المنتج.")
             after = json.loads(last["before_json"])
         else:
             raise ValueError("unknown_price_action")

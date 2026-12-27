@@ -205,7 +205,7 @@ async def visual(i, op, text):
             asyncio.to_thread(
                 render_card,
                 text.replace("**", ""),
-                "PRIME • " + op,
+                "AIGES • " + op,
                 "#71DCC4",
                 theme="forest",
             ),
@@ -217,7 +217,7 @@ async def visual(i, op, text):
         return {}
 
 
-class Request(discord.ui.Modal, title="PRIME • مركز المجتمع"):
+class Request(discord.ui.Modal, title="AIGES • مركز المجتمع"):
     command = discord.ui.TextInput(
         label="العملية والتفاصيل", max_length=160, placeholder="مثال • اهتمام شطرنج"
     )
@@ -245,7 +245,7 @@ class Request(discord.ui.Modal, title="PRIME • مركز المجتمع"):
             text = "تعذّر تأكيد النتيجة. راجع الحالة قبل التكرار."
         await i.followup.send(
             embed=discord.Embed(
-                title="PRIME  /  المجتمع", description=text[:3900], color=0x72DAC0
+                title="AIGES  /  المجتمع", description=text[:3900], color=0x72DAC0
             ),
             ephemeral=True,
             allowed_mentions=NONE,
@@ -275,7 +275,7 @@ class Panel(discord.ui.View):
                 ("متابعة الطلبات", "طلباتي"),
                 ("المواعيد", "مواعيدي"),
                 ("اللغز السري", "لغز"),
-                ("نشرة برايم", "النشرة"),
+                ("نشرة إيجوس", "النشرة"),
             ]
         ],
     )
@@ -314,7 +314,7 @@ class Panel(discord.ui.View):
             text = str(exc)
         await i.followup.send(
             embed=discord.Embed(
-                title="PRIME • " + value, description=text[:3900], color=0x72DAC0
+                title="AIGES • " + value, description=text[:3900], color=0x72DAC0
             ),
             ephemeral=True,
             allowed_mentions=NONE,

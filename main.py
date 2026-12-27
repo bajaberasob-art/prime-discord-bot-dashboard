@@ -240,7 +240,7 @@ class EnterpriseBot(commands.Bot):
             if durable_enabled:
                 restored = await prime_ai_persistence.restore_from_durable_store()
                 logger.info(
-                    "♻️ تمت استعادة ذاكرة PRIME AI الدائمة: %s سجل ذاكرة و%s ملف مستخدم.",
+                    "♻️ تمت استعادة ذاكرة AIGES AI الدائمة: %s سجل ذاكرة و%s ملف مستخدم.",
                     restored["memories"],
                     restored["profiles"],
                 )
@@ -368,7 +368,7 @@ class EnterpriseBot(commands.Bot):
             )
             if not published:
                 logger.error(
-                    "[COMMAND_SYNC] One or more PRIME selective commands were not "
+                    "[COMMAND_SYNC] One or more AIGES selective commands were not "
                     "published; inspect the missing local command and registration logs."
                 )
 
@@ -688,7 +688,7 @@ async def on_app_command_error(
 async def main():
     loop = asyncio.get_running_loop()
     logger.info(
-        "🚀 PRIME deployment marker | python=%s | discord.py=%s | port=%s",
+        "🚀 AIGES deployment marker | python=%s | discord.py=%s | port=%s",
         sys.version.split()[0],
         discord.__version__,
         configured_port_text(),

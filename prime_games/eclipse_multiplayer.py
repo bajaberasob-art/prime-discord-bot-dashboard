@@ -181,7 +181,7 @@ def render_chairs(players,*,alive_ids,seated_ids=(),eliminated_ids=(),round_numb
 
 
 def chairs_victory(players,winner_id,round_number,avatars=None):
-    image,t=scene("chairs",{"id":round_number},title="DANCE FLOOR CHAMPION",subtitle="PRIME / ECLIPSE / FINAL")
+    image,t=scene("chairs",{"id":round_number},title="DANCE FLOOR CHAMPION",subtitle="AIGES / ECLIPSE / FINAL")
     d=ImageDraw.Draw(image);panel(d,(285,151,915,650),t,edge=GOLD,active=True)
     name=next((_member_name(p) for p in players if int(getattr(p,"id",0))==winner_id),"الفائز")
     for r in (180,155,130):

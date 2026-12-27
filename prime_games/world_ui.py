@@ -11,7 +11,7 @@ ERRORS={"world_disabled":"اللعب العالمي معطل في هذا الس�
 def world_art(match,user_id):
     game=match["game_key"]
     board=match["state"]["board"]
-    image=create_luxury_canvas(1000,650,"PRIME WORLD","PRIVATE CROSS-SERVER MATCH",accent="#32D6E6")
+    image=create_luxury_canvas(1000,650,"AIGES WORLD","PRIVATE CROSS-SERVER MATCH",accent="#32D6E6")
     draw=ImageDraw.Draw(image)
     cols,rows=(3,3) if game=="xo" else (7,6)
     step=105 if game=="xo" else 57
@@ -33,7 +33,7 @@ def world_art(match,user_id):
         text="CLOSED"
     draw.text((500,570),text,font=_font(30,True),fill="#EAF5FF",anchor="mm")
     draw.text((500,610),"NO ECONOMY REWARDS / ANONYMOUS MATCH",font=_font(17,True),fill="#8FA4C8",anchor="mm")
-    return image_to_file(image,"prime-world.png")
+    return image_to_file(image,"aiges-world.png")
 
 
 class WorldView(discord.ui.View):
@@ -81,7 +81,7 @@ class WorldView(discord.ui.View):
             async def rankings(interaction):
                 rows=await monthly_world_rank()
                 desc="\n".join(f"#{i+1} **{row['alias']}** · {row['wins']} فوز" for i,row in enumerate(rows))
-                await interaction.response.send_message(embed=discord.Embed(title="PRIME WORLD | الموسم الشهري",description=desc or "لا توجد نتائج منشورة بعد.",color=0x32D6E6),ephemeral=True)
+                await interaction.response.send_message(embed=discord.Embed(title="AIGES WORLD | الموسم الشهري",description=desc or "لا توجد نتائج منشورة بعد.",color=0x32D6E6),ephemeral=True)
             rank.callback=rankings;self.add_item(rank)
 
     async def interaction_check(self,interaction):
@@ -106,9 +106,9 @@ class WorldView(discord.ui.View):
             desc="أنت في قائمة البحث لمدة 15 دقيقة. اضغط تحديث للتحقق من وجود خصم."
         else:
             desc="واجه لاعباً من سيرفر آخر وافق على اللعب العالمي. لا شات أو كشف لأسماء السيرفرات، ولا عملات. ترتيب الشهر بأسماء مستعارة بعد موافقة اللاعب."
-        embed=discord.Embed(title="PRIME WORLD",description=desc,color=0x32D6E6)
+        embed=discord.Embed(title="AIGES WORLD",description=desc,color=0x32D6E6)
         if self.match:
-            embed.set_image(url="attachment://prime-world.png")
+            embed.set_image(url="attachment://aiges-world.png")
         return embed
 
     async def run(self,interaction,work):

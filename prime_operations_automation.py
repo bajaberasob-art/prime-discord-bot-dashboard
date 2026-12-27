@@ -84,12 +84,12 @@ class OperationsAutomation(commands.Cog):
                     continue
                 sla = await _ticket_sla_watch(guild.id, config["sla_minutes"])
                 if alert_due and sla["overdue_count"] and await claim(config,"alert",alert_interval):
-                    await channel.send(f'PRIME | تنبيه: {sla["overdue_count"]} تذكرة تجاوزت مهلة أول رد ({config["sla_minutes"]} دقيقة).', allowed_mentions=discord.AllowedMentions.none())
+                    await channel.send(f'AIGES | تنبيه: {sla["overdue_count"]} تذكرة تجاوزت مهلة أول رد ({config["sla_minutes"]} دقيقة).', allowed_mentions=discord.AllowedMentions.none())
                 if report_due:
                     tickets = await get_ticket_overview_metrics(guild.id)
                     apps = await get_application_statistics(guild.id)
                     if await claim(config,"report",report_interval):
-                        await channel.send(f'**PRIME | التقرير التشغيلي**\nالتذاكر المفتوحة: {tickets.get("active_tickets",0)}\nالتذاكر المتأخرة: {sla["overdue_count"]}\nطلبات تنتظر المراجعة: {int(apps.get("pending",0) or 0)+int(apps.get("reviewing",0) or 0)}', allowed_mentions=discord.AllowedMentions.none())
+                        await channel.send(f'**AIGES | التقرير التشغيلي**\nالتذاكر المفتوحة: {tickets.get("active_tickets",0)}\nالتذاكر المتأخرة: {sla["overdue_count"]}\nطلبات تنتظر المراجعة: {int(apps.get("pending",0) or 0)+int(apps.get("reviewing",0) or 0)}', allowed_mentions=discord.AllowedMentions.none())
             except Exception:
                 logger.exception("Operations delivery failed for guild %s", guild.id)
 

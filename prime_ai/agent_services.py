@@ -15,7 +15,7 @@ from .errors import AccessDenied
 
 LOG = logging.getLogger(__name__)
 NONE = discord.AllowedMentions.none()
-HELP = "اكتب مثل «سوي فعالية تحدي برايم | 2030-04-25 20:00 | منتج 12». التوقيت بتوقيت اليمن."
+HELP = "اكتب مثل «سوي فعالية تحدي إيجوس | 2030-04-25 20:00 | منتج 12». التوقيت بتوقيت اليمن."
 ADMIN_READS = {
     "bot_list": "بوتات السيرفر",
     "member_stats": "إحصائيات الأعضاء",
@@ -277,7 +277,7 @@ class Services:
         if kind in agent_tickets.ACTIONS:
             service = "tickets"
         if kind not in LOCAL_READS and not config.get("agent", {}).get(service, True):
-            raise Notice("هذا الربط متوقف في إعدادات P1.")
+            raise Notice("هذا الربط متوقف في إعدادات A1.")
         actor = turn.author
         perms = channel.permissions_for(actor)
         if not perms.view_channel or not perms.send_messages:
@@ -802,7 +802,7 @@ class VerifySlash(discord.ui.Modal):
     _interaction_runtime_private_submit = True
 
     def __init__(self, review, path):
-        super().__init__(title="مراجعة طلب P1", timeout=90)
+        super().__init__(title="مراجعة طلب A1", timeout=90)
         self.review = review
         self.path = path
         self.used = False

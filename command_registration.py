@@ -109,13 +109,13 @@ async def publish_command_groups(
                 existing.pop(child, None)
 
         logger.info(
-            "PRIME selected command groups are registered (%s updated)",
+            "AIGES selected command groups are registered (%s updated)",
             updated,
         )
         return True
     except Exception:
         logger.exception(
-            "Cannot register selected PRIME command groups; unrelated remote commands are untouched"
+            "Cannot register selected AIGES command groups; unrelated remote commands are untouched"
         )
         return False
 

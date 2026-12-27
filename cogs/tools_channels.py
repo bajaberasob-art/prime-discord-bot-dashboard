@@ -278,10 +278,10 @@ class ToolsChannelsCog(commands.Cog):
     async def ping(self, interaction: discord.Interaction):
         latency = self.bot.latency
         if not math.isfinite(latency):
-            return await self._reply(interaction,"ping","اتصال برايم","بانتظار أول قياس من ديسكورد.",category="log_server")
+            return await self._reply(interaction,"ping","اتصال إيجوس","بانتظار أول قياس من ديسكورد.",category="log_server")
         ms = round(latency*1000)
         quality = "سريع" if ms < 100 else "متوسط" if ms < 250 else "مرتفع"
-        return await self._reply(interaction,"ping","اتصال برايم",f"**{ms} ms** · {quality}\nزمن اتصال البوت ببوابة ديسكورد.",category="log_server")
+        return await self._reply(interaction,"ping","اتصال إيجوس",f"**{ms} ms** · {quality}\nزمن اتصال البوت ببوابة ديسكورد.",category="log_server")
 
     @app_commands.command(name="serverheader", description="عرض صور السيرفر")
     @app_commands.check(tools_policy_check)

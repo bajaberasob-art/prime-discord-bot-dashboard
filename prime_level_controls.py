@@ -88,7 +88,7 @@ DEFAULT_CONTROLS = {
         "showAvatar": True,
         "showProgress": True,
         "embed": True,
-        "embedTitle": "🏆 PRIME TOP",
+        "embedTitle": "🏆 AIGES TOP",
         "embedMessage": "ترتيب XP الدائم حسب النمط المختار.",
         "embedColor": "#12D6FF",
     },
@@ -116,7 +116,7 @@ DEFAULT_CONTROLS = {
             "sendAsEmbed": False,
             "mentionUser": True,
             "mentionRole": "",
-            "embedTitle": "تجاوز في PRIME TOP",
+            "embedTitle": "تجاوز في AIGES TOP",
             "embedDescription": "{message}",
             "messages": [{"id": "default", "name": "الافتراضي", "template": "{mention} تجاوز {passed} وأصبح في المركز {rank}."}],
             "activeMessageId": "default",
@@ -146,7 +146,7 @@ DEFAULT_CONTROLS = {
         "daily": {
             "enabled": False, "channel": "", "time": "09:00", "timezone": "UTC",
             "rewardRole": "", "winners": 1, "mode": "both", "message": "🏆 الفائز بـ TOP اليوم: {mention} · {xp} XP",
-            "embed": True, "embedTitle": "🏆 PRIME Daily TOP",
+            "embed": True, "embedTitle": "🏆 AIGES Daily TOP",
             "embedDescription": "{message}", "embedColor": "#12D6FF",
             "mentionWinners": True, "showXp": True, "showRank": True,
         },
@@ -154,7 +154,7 @@ DEFAULT_CONTROLS = {
             "enabled": False, "channel": "", "time": "18:00", "timezone": "UTC",
             "weekday": 4, "rewardRole": "", "winners": 1, "mode": "both",
             "message": "🏆 الفائز بـ TOP الأسبوعي: {mention} · {xp} XP",
-            "embed": True, "embedTitle": "🏆 PRIME Weekly TOP",
+            "embed": True, "embedTitle": "🏆 AIGES Weekly TOP",
             "embedDescription": "{message}", "embedColor": "#4263EB",
             "mentionWinners": True, "showXp": True, "showRank": True,
         },
@@ -162,7 +162,7 @@ DEFAULT_CONTROLS = {
             "enabled": False, "channel": "", "time": "20:00", "timezone": "UTC",
             "dayOfMonth": 1, "rewardRole": "", "winners": 1, "mode": "both",
             "message": "🏆 الفائز بـ TOP الشهري: {mention} · {xp} XP",
-            "embed": True, "embedTitle": "🏆 PRIME Monthly TOP",
+            "embed": True, "embedTitle": "🏆 AIGES Monthly TOP",
             "embedDescription": "{message}", "embedColor": "#8B5CF6",
             "mentionWinners": True, "showXp": True, "showRank": True,
         },
@@ -224,6 +224,14 @@ def controls_with_defaults(value=None, settings=None):
                             result[section][key] = deepcopy(nested_source)
                 else:
                     result[section].update(source)
+    # Translate only exact former defaults. Guild-authored titles stay untouched.
+    for section in ("top", "periodic", "notifications"):
+        for key in ([None] if section == "top" else DEFAULT_CONTROLS[section]):
+            item = result[section] if key is None else result[section][key]
+            defaults = DEFAULT_CONTROLS[section] if key is None else DEFAULT_CONTROLS[section][key]
+            title = defaults.get("embedTitle", "")
+            if "AIGES" in title and item.get("embedTitle") == title.replace("AIGES", "PRIME"):
+                item["embedTitle"] = title
     legacy_duplicate_template = (
         "🔥 تم تسجيل ستريكك اليوم بالفعل.\n"
         "ستريكك الحالي: {streak} يوم\n"

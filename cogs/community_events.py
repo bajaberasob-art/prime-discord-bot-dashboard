@@ -402,7 +402,7 @@ def event_embed(event: dict[str, Any]) -> discord.Embed:
     embed.add_field(name="الموعد", value=f"<t:{int(datetime.fromisoformat(event['starts_at']).timestamp())}:F>", inline=False)
     embed.add_field(name="الموقع", value=str(event.get("location") or "سيتم الإعلان عنه")[:1024], inline=True)
     embed.add_field(name="السعة", value="غير محدودة" if not event["capacity"] else str(event["capacity"]), inline=True)
-    embed.set_footer(text=f"PRIME Events • Event #{event['id']}")
+    embed.set_footer(text=f"AIGES Events • Event #{event['id']}")
     return embed
 
 

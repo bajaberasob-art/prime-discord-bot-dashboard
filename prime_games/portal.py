@@ -1,6 +1,6 @@
 """Premium interactive entry point for PRIME ARCADE.
 
-The portal is deliberately a presentation layer over PRIME's existing durable
+The portal is deliberately a presentation layer over AIGES's existing durable
 session engine. It does not create a second game database or reward wallet.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ _CATEGORIES = {
     "all": {
         "label": "كل الألعاب",
         "emoji": "🎮",
-        "description": "استعرض مكتبة ألعاب PRIME كاملة.",
+        "description": "استعرض مكتبة ألعاب AIGES كاملة.",
         "keys": None,
     },
     "strategy": {
@@ -71,7 +71,7 @@ def build_portal_embed(category: str = "all", game_key: str | None = None, *, re
     selected = next((game for game in games if game.key == game_key), games[0])
     category_info = _CATEGORIES.get(category, _CATEGORIES["all"])
     profile=(profiles or {}).get(selected.key,{})
-    game_description = _GAME_DESCRIPTIONS.get(selected.key, "لعبة PRIME تفاعلية.")
+    game_description = _GAME_DESCRIPTIONS.get(selected.key, "لعبة AIGES تفاعلية.")
     if not profile.get("enabled",True):game_description+="\nهذه اللعبة معطلة من الإدارة."
     player_count = (
         str(selected.min_players)
@@ -79,9 +79,9 @@ def build_portal_embed(category: str = "all", game_key: str | None = None, *, re
         else f"{selected.min_players}–{selected.max_players}"
     )
     embed = discord.Embed(
-        title="PRIME ARCADE",
+        title="AIGES ARCADE",
         description=(
-            "منصة ألعاب PRIME التفاعلية\n"
+            "منصة ألعاب AIGES التفاعلية\n"
             "اختر اللعبة وأنشئ غرفة عامة، أو حدّد خصمك لمبارزة مباشرة.\n\n"
             f"**{category_info['emoji']} {category_info['label']}**"
             f"\n{category_info['description']}"
@@ -105,9 +105,9 @@ def build_portal_embed(category: str = "all", game_key: str | None = None, *, re
         inline=False,
     )
     embed.add_field(name="🎲 ألعاب جماعية إضافية", value="/mafia · /musical_chairs · /uno_visual · /roulette_royale · /bank_heist · /blind_vaults · /connect4_power · /buckshot",inline=False)
-    embed.set_image(url="attachment://prime-arcade-portal.png")
+    embed.set_image(url="attachment://aiges-arcade-portal.png")
     embed.set_footer(
-        text=f"PRIME ARCADE • {len(registry.all())} ألعاب مسجلة • الجلسات والمكافآت تستخدم أنظمة PRIME الحالية"
+        text=f"AIGES ARCADE • {len(registry.all())} ألعاب مسجلة • الجلسات والمكافآت تستخدم أنظمة AIGES الحالية"
     )
     return embed
 
@@ -115,7 +115,7 @@ def build_portal_embed(category: str = "all", game_key: str | None = None, *, re
 def render_arcade_banner() -> discord.File:
     """Render a polished 1200×520 portal artwork without remote image dependencies."""
     from prime_games.banner_assets import banner_file
-    approved = banner_file("hero", "prime-arcade-portal.png")
+    approved = banner_file("hero", "aiges-arcade-portal.png")
     if approved is not None:
         return approved
     width, height = 1200, 520
@@ -164,7 +164,7 @@ def render_arcade_banner() -> discord.File:
     for x, y in ((920, 200), (950, 200), (935, 220), (920, 235), (950, 235)):
         draw.ellipse((x, y, x + 10, y + 10), fill="#F4F6FF")
 
-    draw.text((112, 105), "PRIME ARCADE", font=_font(58, True), fill="#FFFFFF")
+    draw.text((112, 105), "AIGES ARCADE", font=_font(58, True), fill="#FFFFFF")
     draw.text((116, 390), "PLAY • COMPETE • WIN", font=_font(25, True), fill="#B9C6E8")
     draw_arabic_text(
         draw, (1090, 405), "ألعاب تفاعلية • تحديات • منافسات",
@@ -173,7 +173,7 @@ def render_arcade_banner() -> discord.File:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=True)
     buffer.seek(0)
-    return discord.File(buffer, filename="prime-arcade-portal.png")
+    return discord.File(buffer, filename="aiges-arcade-portal.png")
 
 
 class ArcadePortalView(discord.ui.View):
@@ -280,7 +280,7 @@ class ArcadePortalView(discord.ui.View):
             discord.SelectOption(
                 label=(self.profiles.get(game.key,{}).get("name",game.name)+(" · معطلة" if not self.profiles.get(game.key,{}).get("enabled",True) else ""))[:100],
                 value=game.key,
-                description=_GAME_DESCRIPTIONS.get(game.key, "لعبة PRIME تفاعلية.")[:100],
+                description=_GAME_DESCRIPTIONS.get(game.key, "لعبة AIGES تفاعلية.")[:100],
                 emoji="🎮",
                 default=game.key == self.selected_game,
             )

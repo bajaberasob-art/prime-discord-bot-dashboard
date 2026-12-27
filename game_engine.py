@@ -1,6 +1,6 @@
 """Reusable visual lobby and Pillow rendering utilities for PRIME multiplayer games.
 
-The module intentionally stays separate from PRIME's durable two-player game
+The module intentionally stays separate from AIGES's durable two-player game
 engine: lobby membership and real-time round state belong to each live game.
 """
 from __future__ import annotations
@@ -302,7 +302,7 @@ def _frame_avatar(image: Image.Image, size: int, border_color: str) -> Image.Ima
 def create_base_canvas(
     width: int = 1200,
     height: int = 700,
-    title: str = "PRIME GAMES",
+    title: str = "AIGES GAMES",
     subtitle: str = "",
 ) -> Image.Image:
     """Create a reusable dark neon canvas with a framed title and subtitle."""
@@ -334,7 +334,7 @@ def create_base_canvas(
 def create_luxury_canvas(
     width: int = 1240,
     height: int = 760,
-    title: str = "PRIME GAMES",
+    title: str = "AIGES GAMES",
     subtitle: str = "",
     *,
     accent: str = PURPLE,
@@ -465,7 +465,7 @@ def draw_status_avatar(
                                   outline=ring, width=max(2, size // 24))
 
 
-def image_to_file(image: Image.Image, filename: str = "prime-game.png") -> discord.File:
+def image_to_file(image: Image.Image, filename: str = "aiges-game.png") -> discord.File:
     """Encode a Pillow image as a Discord-uploadable PNG file."""
     buffer = io.BytesIO()
     image.convert("RGB").save(buffer, format="PNG", optimize=True)
@@ -703,7 +703,7 @@ class UniversalLobbyView(discord.ui.View):
             column, row = index % 4, index // 4
             x, y = 60 + column * 260, 176 + row * 118
             image.alpha_composite(avatar, (x + 14, y + 18))
-        return image_to_file(image, "prime-lobby.png")
+        return image_to_file(image, "aiges-lobby.png")
 
     def lobby_embed(self) -> discord.Embed:
         status = "مغلق" if self.closed else "بانتظار اللاعبين"
@@ -720,7 +720,7 @@ class UniversalLobbyView(discord.ui.View):
         from prime_games.computer_seats import is_ai
         computers=[m.name for m in self.players.values() if is_ai(m)]
         if computers:embed.add_field(name="خصوم الكمبيوتر · غير مصنف",value=" · ".join(computers)[:1024],inline=False)
-        embed.set_footer(text="PRIME • Multiplayer Arcade")
+        embed.set_footer(text="AIGES • Multiplayer Arcade")
         return embed
 
     async def _refresh_message(self) -> None:

@@ -315,7 +315,7 @@ def denial_message(error, command):
             "global_access_denied": "سياسة الوصول لا تسمح بالطلب.",
             "management_role_denied": "رتبتك لا تسمح بهذا الإجراء وفق سياسة الإدارة.",
             "management_policy_unavailable": "تعذر التحقق من سياسة الإدارة.",
-            "action_role_denied": "رتبتك غير مسموحة لهذا الإجراء في إعدادات P1.",
+            "action_role_denied": "رتبتك غير مسموحة لهذا الإجراء في إعدادات A1.",
             "minimum_role_denied": "رتبتك أقل من الحد المطلوب لهذا الإجراء.",
             "minimum_role_not_found": "الرتبة المحددة في سياسة الإجراء لم تعد موجودة.",
             "target_channel_blocked": "القناة محظورة في إعدادات الوصول.",
@@ -402,14 +402,14 @@ class P1Router:
             if target.id in {actor.id, guild.owner_id}:
                 raise PermissionError("لا يمكن تطبيق الإجراء على نفسك أو مالك السيرفر.")
             if target.guild_permissions.administrator:
-                raise PermissionError("الحساب المستهدف يملك صلاحية Administrator؛ لا يسمح P1 بمعاقبته.")
+                raise PermissionError("الحساب المستهدف يملك صلاحية Administrator؛ لا يسمح A1 بمعاقبته.")
             if ((actor.id != guild.owner_id and target.top_role >= actor.top_role)
                     or target.top_role >= me.top_role):
                 raise PermissionError("الرتبة المستهدفة مساوية أو أعلى من رتبتك أو رتبة البوت.")
             if plan.command in {"timeout", "untimeout"}:
                 minutes = int(plan.arguments.split()[1]) if plan.command == "timeout" else 1
                 if minutes > 10080:
-                    raise PermissionError("الحد الأعلى للأوامر الذكية سبعة أيام وفق سياسة PRIME AI؛ استخدم السلاش للمدة الأطول.")
+                    raise PermissionError("الحد الأعلى للأوامر الذكية سبعة أيام وفق سياسة AIGES AI؛ استخدم السلاش للمدة الأطول.")
                 step = {"tool": "timeout_member", "arguments": {"user_id": str(target.id), "minutes": minutes}}
                 await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
             elif plan.command in {"kick", "ban"}:
@@ -460,7 +460,7 @@ class P1Router:
             await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
         utilities = self.bot.get_cog("Utilities")
         if utilities is None:
-            raise PermissionError("محرك أوامر PRIME غير متاح.")
+            raise PermissionError("محرك أوامر AIGES غير متاح.")
         await utilities._load_command_controls(guild.id)
         command = utilities._registered_command(plan.command)
         if command is None or not hasattr(command, "_check_can_run"):
@@ -575,7 +575,7 @@ class P1Router:
                 try:
                     validate_local_aliases(merged)
                 except ValueError:
-                    pass  # Original P1 settings take precedence on conflict.
+                    pass  # Original A1 settings take precedence on conflict.
                 else:
                     aliases = merged
             members = getattr(message.guild, "members", ())
@@ -646,7 +646,7 @@ class P1Router:
         utilities = self.bot.get_cog("Utilities")
         if utilities is None:
             if explicit_p1:
-                await self.reply(message, "محرك P1 غير متاح حالياً.")
+                await self.reply(message, "محرك A1 غير متاح حالياً.")
                 return True
             return False
         if not utilities._claim_message_dispatch(message):
@@ -669,7 +669,7 @@ class P1Router:
                     log.warning("P1 Guardian: repeated suspicious requests in guild %s; review Studio", message.guild.id)
                     try:
                         owner = await message.guild.fetch_member(message.guild.owner_id)
-                        await owner.send("P1 Guardian: تكررت طلبات غير آمنة خلال عشر دقائق. راجع لوحة المراقبة. لم تُفرض عقوبة تلقائية.",
+                        await owner.send("A1 Guardian: تكررت طلبات غير آمنة خلال عشر دقائق. راجع لوحة المراقبة. لم تُفرض عقوبة تلقائية.",
                                          allowed_mentions=discord.AllowedMentions.none())
                     except Exception:
                         log.debug("P1 guardian notification unavailable")

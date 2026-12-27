@@ -67,7 +67,7 @@ SLASH_COMMAND_GROUPS = {
 }
 
 SLASH_GROUP_DESCRIPTIONS = {
-    "services": "مركز خدمات برايم والطلبات",
+    "services": "مركز خدمات إيجوس والطلبات",
     "sanctions": "العقوبات المتقدمة وإدارة الصوت",
     "chat": "إدارة الشات والقنوات",
     "jail": "السجن والعزل",

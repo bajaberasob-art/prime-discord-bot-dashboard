@@ -32,7 +32,7 @@ THEMES = {
     "math": Theme("MATH DUEL","SKILL / ARITHMETIC","#FFBD78","#86DFFF","#222438"),
     "sequence": Theme("SEQUENCE RUSH","SKILL / PATTERN","#82AFFF","#A7E4C8","#18263B"),
     "color": Theme("COLOR CIPHER","SKILL / CHROMATIC CODE","#AF98F8","#79DCE5","#251F3A"),
-    "party": Theme("PRIME PARTY","LIVE / COMMUNITY CHALLENGE","#C1A8FF","#7ADBE0","#192338"),
+    "party": Theme("AIGES PARTY","LIVE / COMMUNITY CHALLENGE","#C1A8FF","#7ADBE0","#192338"),
     "geo": Theme("GEO HUNT","WORLD / EXPLORATION","#7ADDE2","#DCC18B","#172D38"),
     "mafia": Theme("MAFIA ROYALE","CITY / DEDUCTION","#B9A0F5","#D9BA7E","#1A1C30"),
     "roulette": Theme("ROULETTE ROYALE","ROYAL WHEEL","#D9BB79","#AB93ED","#211B34"),
@@ -131,7 +131,7 @@ def scene(key,session,*,title=None,subtitle=None):
     # Internal metadata survives Pillow resize; it is not written as PNG text.
     image.info["_eclipse_scene"]=(key,theme)
     d=ImageDraw.Draw(image)
-    text(d,(36,34),"PRIME / ARCADE",17,theme.accent,width=220,bold=True,anchor="lm")
+    text(d,(36,34),"AIGES / ARCADE",17,theme.accent,width=220,bold=True,anchor="lm")
     text(d,(1164,34),f"SESSION #{session.get('id','—')}",16,MUTED,width=225,anchor="rm")
     text(d,(600,55),title or theme.title,39,WHITE,width=650,bold=True)
     text(d,(600,102),subtitle or theme.subtitle,16,MUTED,width=650)

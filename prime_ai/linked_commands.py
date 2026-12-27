@@ -138,7 +138,7 @@ async def execute_linked_command(
     cog = get_cog(cog_name) if callable(get_cog) else None
     if cog is None:
         raise AccessDenied("linked_command_handler_unavailable")
-    reason = str(args.get("reason") or "PRIME AI action requested")[:512]
+    reason = str(args.get("reason") or "AIGES AI action requested")[:512]
     if tool == "timeout_member":
         target = checked["targets"]["member"]
         expires_at = await cog.execute_timeout_command(

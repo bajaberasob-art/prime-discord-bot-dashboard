@@ -70,7 +70,7 @@ def split_discord_message(content: Any, limit: int = DISCORD_MESSAGE_LIMIT) -> l
     return chunks
 _ARABIC_DIACRITICS = re.compile(r"[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed]")
 _ROUTE_LEADERS = (
-    re.compile(r"^(?:يا\s+)?(?:برايم|prime)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
+    re.compile(r"^(?:يا\s+)?(?:إيجوس|ايجوس|aiges|a1|برايم|prime)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
     re.compile(r"^(?:(?:please|kindly)\s+)?(?:run|execute|use|invoke|trigger|call)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
     re.compile(r"^(?:نفّذ|نفذ|شغّل|شغل|استخدم|استعمل|فعّل|فعل|استدع|استدعي|قم\s+بتنفيذ)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
     re.compile(r"^(?:الاختصار|اختصار|الأمر|امر|command|shortcut)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
@@ -871,7 +871,7 @@ class Utilities(commands.Cog):
                 "[MANAGEMENT_ROLES] تعذر تحميل إعدادات الرتب للسيرفر %s",
                 guild.id,
             )
-            return "⛔ تعذر التحقق من مستوى إدارة PRIME الآن."
+            return "⛔ تعذر التحقق من مستوى إدارة AIGES الآن."
         if member_has_management_tier(
             member,
             guild,
@@ -885,7 +885,7 @@ class Utilities(commands.Cog):
             "admin": "Admin",
         }
         return (
-            f"⛔ يتطلب هذا الأمر رتبة PRIME {labels[required_tier]} "
+            f"⛔ يتطلب هذا الأمر رتبة AIGES {labels[required_tier]} "
             "أو رتبة أعلى."
         )
 
@@ -2461,7 +2461,7 @@ class Utilities(commands.Cog):
 
     @app_commands.command(
         name="help",
-        description="عرض دليل أوامر PRIME حسب الأقسام",
+        description="عرض دليل أوامر AIGES حسب الأقسام",
     )
     @app_commands.describe(category="القسم المطلوب، اتركه فارغاً لعرض الأقسام")
     async def help_command(
@@ -2493,7 +2493,7 @@ class Utilities(commands.Cog):
                 ephemeral=True,
             )
         embed = discord.Embed(
-            title="📚 دليل أوامر PRIME",
+            title="📚 دليل أوامر AIGES",
             description=(
                 "استخدم `/help category:<القسم>` للحصول على أوامر قسم محدد.\n"
                 "الأوامر الحساسة تتطلب صلاحيات Discord مناسبة."
@@ -2522,7 +2522,7 @@ class Utilities(commands.Cog):
     )
     async def status(self, itx: discord.Interaction):
         websocket = round(self.bot.latency * 1000) if self.bot.latency != float("inf") else 0
-        embed = discord.Embed(title="🛰️ حالة PRIME", color=0x2ECC71)
+        embed = discord.Embed(title="🛰️ حالة AIGES", color=0x2ECC71)
         embed.add_field(name="Discord Gateway", value=f"🟢 متصل · `{websocket}ms`", inline=True)
         embed.add_field(name="السيرفرات", value=f"`{len(self.bot.guilds)}`", inline=True)
         embed.add_field(name="الأعضاء", value=f"`{sum(g.member_count or 0 for g in self.bot.guilds):,}`", inline=True)

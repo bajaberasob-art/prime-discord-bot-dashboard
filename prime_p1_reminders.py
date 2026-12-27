@@ -117,7 +117,7 @@ async def deliver_due(guild, config):
                 continue
             if not prime_ai_runtime.talk_channel_allows(config, channel.id) or not prime_ai_runtime.access_allowed(config, actor, channel)[0]:
                 continue
-            await channel.send(f"<@{actor.id}> **تذكير من P1**\n" + discord.utils.escape_markdown(row["body"]),
+            await channel.send(f"<@{actor.id}> **تذكير من A1**\n" + discord.utils.escape_markdown(row["body"]),
                                allowed_mentions=discord.AllowedMentions(users=[actor], roles=False, everyone=False))
         except (discord.HTTPException, AttributeError, TypeError):
             log.info("P1 reminder not delivered; no retry")
@@ -126,7 +126,7 @@ async def deliver_due(guild, config):
 async def handle_reminder(router, message, request, local_settings):
     kind = request[0]
     if kind == "invalid":
-        await router.reply(message, "استخدم: P1 ذكرني بعد 10 دقائق: مراجعة الطلبات. المدة 5 دقائق إلى 24 ساعة.")
+        await router.reply(message, "استخدم: A1 ذكرني بعد 10 دقائق: مراجعة الطلبات. المدة 5 دقائق إلى 24 ساعة.")
         return
     if kind == "cancel":
         removed = await cancel_reminder(message.guild.id, message.author.id, request[1])

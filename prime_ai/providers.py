@@ -586,7 +586,7 @@ class OpenRouterFreeProvider:
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
                 "HTTP-Referer": os.getenv("OPENROUTER_SITE_URL", "https://prime-panel.discloud.app"),
-                "X-Title": "PRIME Discord Bot",
+                "X-Title": "AIGES Discord Bot",
             },
             timeout=aiohttp.ClientTimeout(
                 total=max(3, min(int(timeout_seconds), 45)), connect=8,

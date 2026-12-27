@@ -5,14 +5,12 @@ import os
 import re
 import resource
 import secrets
-import struct
 import time
 from collections import deque
 from html import escape
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
-import zlib
 
 import aiohttp
 import discord
@@ -978,55 +976,23 @@ def liveness_payload() -> dict:
     }
 
 
-def _png_chunk(kind: bytes, payload: bytes) -> bytes:
-    return (
-        struct.pack(">I", len(payload))
-        + kind
-        + payload
-        + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
-    )
-
-
 @lru_cache(maxsize=2)
 def pwa_png(size: int) -> bytes:
-    """Generate a small maskable AMOLED icon without adding binary assets."""
-    rows = bytearray()
-    center = (size - 1) / 2
-    for y in range(size):
-        rows.append(0)
-        for x in range(size):
-            dx, dy = x - center, y - center
-            distance = (dx * dx + dy * dy) ** 0.5 / size
-            red, green, blue = 0, 0, 0
-            if distance < 0.44:
-                red, green, blue = 24, 44, 104
-            shield_top = size * 0.25
-            shield_bottom = size * 0.75
-            shield_width = size * 0.26 * ((y - shield_top) / (shield_bottom - shield_top) + 0.2)
-            if shield_top <= y <= shield_bottom and abs(dx) <= max(2, shield_width):
-                red, green, blue = 76, 132, 255
-            if y > size * 0.55 and abs(dx) < size * 0.08 and y < size * 0.68:
-                red, green, blue = 240, 248, 255
-            rows.extend((red, green, blue, 255))
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
-        + _png_chunk(b"IDAT", zlib.compress(bytes(rows), 9))
-        + _png_chunk(b"IEND", b"")
-    )
+    """Keep the installed dashboard icon in sync with the vector mark."""
+    import cairosvg
+    return cairosvg.svg2png(bytestring=pwa_svg().encode(), output_width=size, output_height=size)
 
 
 def pwa_svg() -> str:
-    return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<rect width="512" height="512" rx="112" fill="#000"/>
-<circle cx="256" cy="256" r="220" fill="#182c68"/>
-<path d="M256 112l112 38v106c0 72-47 120-112 150-65-30-112-78-112-150V150z" fill="#4c84ff"/>
-<path d="M211 262l31 31 61-70" fill="none" stroke="#f0f8ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="28"/>
+    return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+<rect width="48" height="48" fill="#090f21"/>
+<path d="M24 4 29.4 16.5l13.1 1.2-9.8 8.8 2.9 12.9L24 32.6 12.4 39.5l2.9-12.9-9.8-8.8L18.6 16.5Z" fill="#55e5ff"/>
+<path d="M18 30 24 16 30 30M20 26H28" stroke="#07111f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 </svg>"""
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v91";
+    return """const CACHE = "aiges-dashboard-shell-v92";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
@@ -1275,7 +1241,7 @@ async def live_management_grant(session, guild, required_tier: str) -> bool:
         )
     except Exception:
         logger.exception(
-            "Could not verify PRIME management role for guild %s",
+            "Could not verify AIGES management role for guild %s",
             getattr(guild, "id", "unknown"),
         )
         return False
@@ -1420,7 +1386,7 @@ async def guild_meta(guild) -> dict:
                   "members": guild.member_count},
         "bot": {
             "name": getattr(getattr(bot_ref, "user", None), "display_name", None)
-            or getattr(getattr(bot_ref, "user", None), "name", "PR1ME TEAM"),
+            or getattr(getattr(bot_ref, "user", None), "name", "AIGES TEAM"),
             "avatar": str(
                 getattr(
                     getattr(getattr(bot_ref, "user", None), "display_avatar", None),
@@ -3925,7 +3891,7 @@ async def api_clan_roster_publish(req):
     if not roster:
         return json_error(400, "validation", fields={"roster": "أضف لاعباً واحداً على الأقل قبل النشر"})
     embed = discord.Embed(
-        title=str(body.get("title") or "PR1ME TEAM · Clan Roster")[:256],
+        title=str(body.get("title") or "AIGES TEAM · Clan Roster")[:256],
         description=str(body.get("description") or "التشكيلات الحالية للكلان")[:4096],
         color=0x5865F2,
     )
@@ -3941,7 +3907,7 @@ async def api_clan_roster_publish(req):
             for index, item in enumerate(players)
         ) or "لا يوجد لاعبون"
         embed.add_field(name=label, value=value[:1024], inline=False)
-    embed.set_footer(text=str(body.get("footer_text") or "PR1ME TEAM · Clan Operations")[:2048])
+    embed.set_footer(text=str(body.get("footer_text") or "AIGES TEAM · Clan Operations")[:2048])
     message = None
     message_id, _ = _dashboard_snowflake(body.get("message_id"), "معرف الرسالة")
     if message_id:
@@ -5865,7 +5831,7 @@ async def api_get_prime_ai(req):
         })
     except Exception:
         logger.exception(
-            "Failed to read PRIME AI settings for guild %s", guild.id
+            "Failed to read AIGES AI settings for guild %s", guild.id
         )
         return json_error(503, "ai_storage_unavailable")
 
@@ -6037,7 +6003,7 @@ async def api_p1_agent(req):
         return json_error(400, "validation", message=str(error))
     except (prime_ai_runtime.AccessDenied, PermissionError, discord.Forbidden, discord.NotFound,
             prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
-        return json_error(403, "forbidden", message="تحقق من الصلاحيات وقناة الإدارة وتفعيل P1.")
+        return json_error(403, "forbidden", message="تحقق من الصلاحيات وقناة الإدارة وتفعيل A1.")
     except (prime_ai_service.AIProviderUnavailable, asyncio.TimeoutError) as error:
         if getattr(error, "status_code", None) == 429:
             return json_error(429, "provider_rate_limited", message="بلغ المزوّد حد الطلبات أو الاستهلاك.")
@@ -6089,7 +6055,7 @@ async def api_import_p1_knowledge(req):
         logger.exception("P1 knowledge import failed")
         return json_error(503, "ai_storage_unavailable")
     try:
-        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة P1",
+        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة A1",
                                             "استيراد مصادر متوقفة", f"count={count}")
     except Exception:
         logger.exception("P1 import audit failed")
@@ -6137,7 +6103,7 @@ async def api_create_prime_ai_knowledge_source(req):
         return json_error(503, "ai_storage_unavailable")
     try:
         await prime_ai_service.record_audit(
-            guild.id, int(session["id"]), "قاعدة معرفة PRIME AI",
+            guild.id, int(session["id"]), "قاعدة معرفة AIGES AI",
             "أُضيف مصدر", f"source_id={source['source_id']} · title={source['title'][:100]}",
         )
     except Exception:
@@ -6175,7 +6141,7 @@ async def api_update_prime_ai_knowledge_source(req):
         return json_error(404, "not_found")
     try:
         await prime_ai_service.record_audit(
-            guild.id, int(session["id"]), "قاعدة معرفة PRIME AI",
+            guild.id, int(session["id"]), "قاعدة معرفة AIGES AI",
             "عُدّل مصدر", f"source_id={source['source_id']} · title={source['title'][:100]}",
         )
     except Exception:
@@ -6201,7 +6167,7 @@ async def api_delete_prime_ai_knowledge_source(req):
         return json_error(404, "not_found")
     try:
         await prime_ai_service.record_audit(
-            guild.id, int(session["id"]), "قاعدة معرفة PRIME AI",
+            guild.id, int(session["id"]), "قاعدة معرفة AIGES AI",
             "حُذف مصدر", f"source_id={int(raw_id)} · title={source['title'][:100]}",
         )
     except Exception:
@@ -6237,7 +6203,7 @@ async def api_restore_p1_knowledge_revision(req):
     if source is None:
         return json_error(404, "not_found")
     try:
-        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة P1",
+        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة A1",
                                             "استعادة إصدار", f"source_id={ids[0]} · revision_id={ids[1]}")
     except Exception:
         logger.exception("P1 revision audit failed")
@@ -6472,7 +6438,7 @@ async def api_save_prime_ai_settings(req):
         )
     except Exception:
         logger.exception(
-            "Failed to save PRIME AI settings for guild %s by user %s",
+            "Failed to save AIGES AI settings for guild %s by user %s",
             guild.id,
             session["id"],
         )
@@ -6547,7 +6513,7 @@ async def api_add_prime_ai_memory(req):
         )
     except Exception:
         logger.exception(
-            "Failed to add PRIME AI memory for guild %s by user %s",
+            "Failed to add AIGES AI memory for guild %s by user %s",
             guild.id,
             session["id"],
         )
@@ -6582,7 +6548,7 @@ async def api_delete_prime_ai_memory(req):
                 )
     except Exception:
         logger.exception(
-            "Failed to delete PRIME AI memory for guild %s by user %s",
+            "Failed to delete AIGES AI memory for guild %s by user %s",
             guild.id,
             session["id"],
         )
@@ -6599,7 +6565,7 @@ async def api_get_prime_ai_audit(req):
         events = await prime_ai_service.list_audit(guild.id)
     except Exception:
         logger.exception(
-            "Failed to read PRIME AI audit events for guild %s", guild.id
+            "Failed to read AIGES AI audit events for guild %s", guild.id
         )
         return json_error(503, "ai_storage_unavailable")
     return web.json_response({"events": events})
@@ -6728,7 +6694,7 @@ async def api_download_guild_backup(req):
         content_type="application/json",
         headers={
             "Content-Disposition": (
-                f'attachment; filename="prime-guild-{guild.id}-{timestamp}.json"'
+                f'attachment; filename="aiges-guild-{guild.id}-{timestamp}.json"'
             ),
             "Cache-Control": "no-store, private",
             "Pragma": "no-cache",
@@ -6833,8 +6799,8 @@ async def api_guild_events(req):
 @routes.get('/manifest.json')
 async def pwa_manifest(req):
     manifest = {
-        "name": "PR1ME Studio Dashboard",
-        "short_name": "PR1ME Bot",
+        "name": "AIGES Studio Dashboard",
+        "short_name": "AIGES Bot",
         "theme_color": "#000000",
         "background_color": "#000000",
         "display": "standalone",
@@ -7428,10 +7394,10 @@ async def index(req):
                         <span class="mark-icon" aria-hidden="true">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                                 <path d="M12 3 19 6v5.4c0 4.3-2.9 7.9-7 9.6-4.1-1.7-7-5.3-7-9.6V6l7-3Z"/>
-                                <path d="m8.8 12 2.1 2.1 4.5-4.6"/>
+                                <path d="M8.8 15 12 7 15.2 15M10 12.5H14"/>
                             </svg>
                         </span>
-                        <span>PRIME CONTROL<small>SMART SERVER OPERATIONS</small></span>
+                        <span>AIGES CONTROL<small>SMART SERVER OPERATIONS</small></span>
                     </div>
                     <div class="hero-art" aria-hidden="true">
                         <span class="smart-tag">مساحة إدارتك الذكية</span>
@@ -7446,7 +7412,7 @@ async def index(req):
                             <i aria-hidden="true">
                                 <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8">
                                     <path d="M12 3 19 6v5.4c0 4.3-2.9 7.9-7 9.6-4.1-1.7-7-5.3-7-9.6V6l7-3Z"/>
-                                    <path d="m8.8 12 2.1 2.1 4.5-4.6"/>
+                                    <path d="M8.8 15 12 7 15.2 15M10 12.5H14"/>
                                 </svg>
                             </i>
                             <b>حماية 24/7</b><small>بياناتك في أمان</small>
@@ -7483,7 +7449,7 @@ async def index(req):
                         دخول لـ Discord
                     </a>
                     <p class="login-note">
-                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 19 6v5.4c0 4.3-2.9 7.9-7 9.6-4.1-1.7-7-5.3-7-9.6V6l7-3Z"/><path d="m8.8 12 2.1 2.1 4.5-4.6"/></svg>
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 19 6v5.4c0 4.3-2.9 7.9-7 9.6-4.1-1.7-7-5.3-7-9.6V6l7-3Z"/><path d="M8.8 15 12 7 15.2 15M10 12.5H14"/></svg>
                         <span><strong>ما نحتاج باسوردك..</strong><br>كل شي آمن ويتم التحقق عبر Discord.</span>
                     </p>
                     <div class="trust-grid">
@@ -7507,7 +7473,7 @@ async def index(req):
                             </svg>
                         </span>
                         <span class="creator-copy">
-                            <strong>PRIME CONTROL</strong>
+                            <strong>AIGES CONTROL</strong>
                             <small>تطوير <b>Abood515</b></small>
                         </span>
                     </div>

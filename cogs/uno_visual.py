@@ -287,7 +287,7 @@ def _uno_file(public, avatars, settings=None):
     from prime_games.eclipse_multiplayer import render_uno, frame_file
     from prime_games.studio import render_profile
     with render_profile(settings):
-        return frame_file(render_uno(public,avatars),"prime-uno-board.png",
+        return frame_file(render_uno(public,avatars),"aiges-uno-board.png",
                           victory=public.finished and public.winner_id is not None)
 
 class UNOHandView(discord.ui.View):
@@ -533,7 +533,7 @@ class UNOGameView(discord.ui.View):
         embed.add_field(name="الاتجاه", value="↻ مع عقارب الساعة" if state.direction == 1 else "↺ عكس عقارب الساعة", inline=True)
         embed.add_field(name="طريقة اللعب", value="افتح أوراقي سرًا، العب الورقة الخضراء، واسحب فقط إذا لم تملك ورقة صالحة.", inline=False)
         embed.add_field(name="قدرات المباراة", value="تبديل ورقة عشوائية مرة لكل لاعب · يد خاصة متعددة الصفحات · +4 تطبق عقوبتها.", inline=False)
-        embed.set_footer(text="PRIME • UNO TACTICAL • 2–8 players")
+        embed.set_footer(text="AIGES • UNO TACTICAL • 2–8 players")
         return embed
 
 

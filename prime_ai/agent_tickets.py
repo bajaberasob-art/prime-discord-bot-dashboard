@@ -133,11 +133,11 @@ async def execute(service, it, req, expected):
             return "\n".join(lines)[:1900]
         if await service.cog._take_action_rate_limits(it.guild, actor, "ticket", cfg):
             raise Notice("انتظر قليلًا قبل طلب إجراء آخر.")
-        await record_audit(it.guild.id, actor.id, "P1 ticket", "طلب " + req.kind, str(current[0]))
+        await record_audit(it.guild.id, actor.id, "A1 ticket", "طلب " + req.kind, str(current[0]))
         proxy = InteractionProxy(it, deferred=True)
         proxy.user = actor
         if req.kind == "close_ticket":
-            await community.close_ticket_from_interaction(proxy, "إغلاق بطلب فريق الدعم عبر P1")
+            await community.close_ticket_from_interaction(proxy, "إغلاق بطلب فريق الدعم عبر A1")
         elif req.kind == "transfer":
             await community.transfer_ticket_category_from_interaction(proxy, current[-1])
         elif req.kind == "claim":

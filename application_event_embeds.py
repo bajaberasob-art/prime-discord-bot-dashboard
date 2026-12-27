@@ -42,14 +42,14 @@ def build_service_event_embed(config, application, event, *, score=None, guild=N
     if guild is not None:
         icon = getattr(guild, "icon", None)
         icon_url = str(icon.url) if icon else None
-        author = {"name": str(getattr(guild, "name", "PRIME"))[:256]}
+        author = {"name": str(getattr(guild, "name", "AIGES"))[:256]}
         if icon_url:
             author["icon_url"] = icon_url
             if not config.get("thumbnail"):
                 embed.set_thumbnail(url=icon_url)
         embed.set_author(**author)
         if not config.get("footer"):
-            embed.set_footer(text="PRIME • مركز الخدمات")
+            embed.set_footer(text="AIGES • مركز الخدمات")
     return embed
 
 

@@ -283,7 +283,7 @@ class MusicalChairsGameView(discord.ui.View):
                 list(self.players.values()), self.winner_id, max(1, self.round_number), self._avatar_cache
             )
             from prime_games.eclipse_multiplayer import frame_file
-            return frame_file(image, "prime-musical-chairs-champion.png", victory=True)
+            return frame_file(image, "aiges-musical-chairs-champion.png", victory=True)
         image = render_musical_chairs_image(
             list(self.players.values()),
             alive_ids=self.alive_ids,
@@ -298,7 +298,7 @@ class MusicalChairsGameView(discord.ui.View):
             active_chair_indices=self.active_chair_indices,
             decoy_indices=self.decoy_indices,
         )
-        return image_to_file(image, "prime-musical-chairs.png")
+        return image_to_file(image, "aiges-musical-chairs.png")
 
     def _embed(self) -> discord.Embed:
         if self.phase == "music":
@@ -333,7 +333,7 @@ class MusicalChairsGameView(discord.ui.View):
         alive_mentions = ", ".join(f"{actor_label(user_id)}" for user_id in self.alive_ids)
         if alive_mentions and self.phase != "finished":
             embed.add_field(name="المتنافسون", value=alive_mentions[:1024], inline=False)
-        embed.set_footer(text=f"PRIME • الجولة {self.round_number} • Visual Musical Chairs")
+        embed.set_footer(text=f"AIGES • الجولة {self.round_number} • Visual Musical Chairs")
         return embed
 
     async def _edit_board(self) -> None:

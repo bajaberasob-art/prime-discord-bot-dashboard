@@ -102,7 +102,7 @@
         color: "#6366F1",
         thumbnail_url: "",
         image_url: "",
-        footer: "PR1ME TEAM Official",
+        footer: "AIGES TEAM Official",
       },
     },
     economy: { wealth: [], settings: null, multipliers: {} },
@@ -140,9 +140,9 @@
     ticketCategories: [
       { key: "general", label: "الدعم العام", description: "للاستفسارات العامة، الاقتراحات، أو المشاكل التقنية", emoji: "D", support_role_ids: [], senior_role_ids: [] },
       { key: "girls-verification", label: "توثيق البنات", description: "يتم توثيقك وتمييزك عن باقي الأعضاء", emoji: "V", support_role_ids: [], senior_role_ids: [] },
-      { key: "rewards", label: "المكافآت والجوائز", description: "لاستلام جوائز المسابقات الخاصة بPR1ME", emoji: "R", support_role_ids: [], senior_role_ids: [] },
+      { key: "rewards", label: "المكافآت والجوائز", description: "لاستلام جوائز المسابقات الخاصة بAIGES", emoji: "R", support_role_ids: [], senior_role_ids: [] },
       { key: "content-creators", label: "برنامج صناع المحتوى", description: "للحصول على رتبة صانع محتوى ومزايا خاصة", emoji: "C", support_role_ids: [], senior_role_ids: [] },
-      { key: "clan-application", label: "التقديم للكلان", description: "طلبات الانضمام إلى الكلان", emoji: "P", support_role_ids: [], senior_role_ids: [] },
+      { key: "clan-application", label: "التقديم للكلان", description: "طلبات الانضمام إلى الكلان", emoji: "A", support_role_ids: [], senior_role_ids: [] },
     ],
     selfRoleBuilder: null,
     onboardingPreviewTimer: null,
@@ -574,7 +574,7 @@
     return Promise.reject(new Error("unsupported_method"));
   }
   const THEME_PRESET_SOURCES = [
-    ["prime-blue", "أزرق PRIME", "primary", "secondary"],
+    ["prime-blue", "أزرق AIGES", "primary", "secondary"],
     ["indigo", "نيلي", "secondary", "accent"],
     ["sky", "سماوي", "accent", "chart2"],
     ["emerald", "زمردي", "chart2", "chart3"],
@@ -786,7 +786,7 @@
         "div",
         { class: "brand" },
         pc3BrandImage(),
-        el("strong", { "data-pc3-brand-name":"", text: pc3ReadBrand().name || "PRIME | TEAM" }),
+        el("strong", { "data-pc3-brand-name":"", text: pc3ReadBrand().name || "AIGES | TEAM" }),
         el("i", { text: "تطوير abood2026" }),
       ),
       el("div", { class: "head-grow" }),
@@ -824,7 +824,7 @@
               },
               guildIcon(g),
               el("span", { class: "ell", text: g.name }),
-              el("small", { text: "إضافة PRIME" }),
+              el("small", { text: "إضافة AIGES" }),
             ),
           );
         }
@@ -861,11 +861,11 @@
   }
   const viewLabels = {
     overview: { label: "نظرة عامة", icon: "⌂", hint: "مركز القيادة" },
-    studio: { label: "استوديو برايم", icon: "✧", hint: "PRIME Studio" },
-    controlCenter: { label: "مركز الإدارة", icon: "▦", hint: "PRIME Control Center" },
+    studio: { label: "استوديو إيجوس", icon: "✧", hint: "AIGES Studio" },
+    controlCenter: { label: "مركز الإدارة", icon: "▦", hint: "AIGES Control Center" },
     reputation: { label: "سمعة الأعضاء", icon: "✧", hint: "Member Reputation" },
     tickets: { label: "التذاكر", icon: "▣", hint: "Help Desk" },
-    gaming: { label: "مركز الألعاب", icon: "◉", hint: "PRIME ARCADE" },
+    gaming: { label: "مركز الألعاب", icon: "◉", hint: "AIGES ARCADE" },
     subscriptions: { label: "الاشتراكات", icon: "◈", hint: "Subscription Control" },
     clan: { label: "الكلان والتنافس", icon: "♛", hint: "Clan Ops" },
     broadcast: { label: "استوديو البث", icon: "✦", hint: "Broadcast Studio" },
@@ -881,7 +881,7 @@
     economy: { label: "الاقتصاد", icon: "◌", hint: "Economy" },
     community: { label: "المجتمع", icon: "◎", hint: "Community" },
     applications: { label: "التقديمات", icon: "▤", hint: "Applications" },
-    ai: { label: "الذكاء الاصطناعي", icon: "✧", hint: "P1 Agent" },
+    ai: { label: "الذكاء الاصطناعي", icon: "✧", hint: "A1 Agent" },
     appearance: { label: "المظهر الشخصي", icon: "◐", hint: "Personal Theme" },
     settings: { label: "الإعدادات", icon: "⚙", hint: "Configuration" },
     backup: { label: "النسخ الاحتياطي", icon: "⤓", hint: "Guild Backup & Restore" },
@@ -895,7 +895,7 @@
     { id: "community", label: "الخدمات والمجتمع", views: ["tickets", "applications", "onboarding", "tempVoice", "community"] },
     { id: "play", label: "الترفيه والاقتصاد", views: ["gaming", "clan", "economy", "subscriptions"] },
     { id: "identity", label: "الهوية والتصميم", views: ["leveling", "appearance"] },
-    { id: "ai", label: "P1 Agent", views: ["ai"] },
+    { id: "ai", label: "A1 Agent", views: ["ai"] },
     { id: "system", label: "النظام والإعدادات", views: ["analytics", "settings", "backup", "system"] },
   ];
   const favoriteKey = () => "prime-control-v3-favorites:" + (state.session?.id || state.session?.user_id || state.session?.username || "local");
@@ -1121,7 +1121,7 @@
   }
   function pc3SyncBrand() {
     const brand=pc3ReadBrand();
-    document.querySelectorAll("[data-pc3-brand-name]").forEach(n=>n.textContent=brand.name||"PRIME | TEAM");
+    document.querySelectorAll("[data-pc3-brand-name]").forEach(n=>n.textContent=brand.name||"AIGES | TEAM");
     document.querySelectorAll("[data-pc3-brand-logo]").forEach(n=>{n.hidden=!brand.logo;if(brand.logo)n.src=brand.logo;else n.removeAttribute("src");});
   }
   function pc3BrandImage() {
@@ -1131,7 +1131,7 @@
   function pc3EditBrand() {
     const brand=pc3ReadBrand(), key=pc3BrandKey();
     let logo=brand.logo, pending=false;
-    const name=el("input",{type:"text",maxlength:"40",value:brand.name,placeholder:"PRIME | TEAM","aria-label":"اسم اللوحة"});
+    const name=el("input",{type:"text",maxlength:"40",value:brand.name,placeholder:"AIGES | TEAM","aria-label":"اسم اللوحة"});
     const image=el("img",{class:"pc3-brand-preview",alt:"معاينة الشعار",hidden:!logo,src:logo||null});
     const status=el("p",{role:"status",class:"hint",text:"PNG أو JPEG أو WebP، بحد أقصى 2 ميغابايت. يحفظ على هذا المتصفح فقط."});
     const file=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp","aria-label":"رفع شعار"});
@@ -1496,7 +1496,7 @@
       el(
         "div",
         { class: "workspace-nav-head" },
-        el("div",{class:"pc31-nav-brand"},navGlyph("security","P"),el("div",{class:"pc31-brand-copy"},el("strong",{text:"PRIME CONTROL"}),el("small",{text:"مركز القيادة · 3.1"})),el("button",{class:"pc3-tool-button pc31-rail-toggle",type:"button","data-pc31-rail":"","aria-label":"تصغير أو توسيع القائمة",title:"تصغير القائمة","aria-pressed":String(pc31RailCollapsed()),text:"⇔",onClick:()=>pc31SetRail(!app.classList.contains("pc31-rail"))}),el("button",{class:"pc3-tool-button pc31-drawer-close",type:"button","aria-label":"إغلاق القائمة",text:"×",onClick:()=>toggleDrawer(false)})),
+        el("div",{class:"pc31-nav-brand"},navGlyph("security","A"),el("div",{class:"pc31-brand-copy"},el("strong",{text:"AIGES CONTROL"}),el("small",{text:"مركز القيادة · 3.1"})),el("button",{class:"pc3-tool-button pc31-rail-toggle",type:"button","data-pc31-rail":"","aria-label":"تصغير أو توسيع القائمة",title:"تصغير القائمة","aria-pressed":String(pc31RailCollapsed()),text:"⇔",onClick:()=>pc31SetRail(!app.classList.contains("pc31-rail"))}),el("button",{class:"pc3-tool-button pc31-drawer-close",type:"button","aria-label":"إغلاق القائمة",text:"×",onClick:()=>toggleDrawer(false)})),
         pc31NavTools(),
       ),
       el(
@@ -1976,7 +1976,7 @@
       { class: "welcome-embed-preview", style: `--embed-accent:${color}` },
       el("div", { class: "embed-preview-author" },
         el("span", { class: "embed-avatar", text: "✦" }),
-        el("strong", { text: "PRIME | TEAM" }),
+        el("strong", { text: "AIGES | TEAM" }),
         el("small", { text: "BOT" }),
       ),
       el("h3", { text: title }),
@@ -1997,7 +1997,7 @@
       card.append(imageNode);
     }
     if (draft[`${prefix}_footer`] || draft[`${prefix}_enabled`]) {
-      card.append(el("small", { class: "embed-preview-footer", text: draft[`${prefix}_footer`] || "PRIME | TEAM" }));
+      card.append(el("small", { class: "embed-preview-footer", text: draft[`${prefix}_footer`] || "AIGES | TEAM" }));
     }
     return card;
   }
@@ -2736,7 +2736,7 @@
         }),
         input(`${prefix}_footer`, "التذييل", "text", {
           maxlength: "2048",
-          placeholder: "PRIME | TEAM",
+          placeholder: "AIGES | TEAM",
         }),
         descriptionField,
       ];
@@ -2921,7 +2921,7 @@
     else panelContent = welcomePanel();
     section.append(
       el("div", { class: "studio-hero" },
-        el("div", { class: "eyebrow", text: "PRIME • MEMBER MESSAGES" }),
+        el("div", { class: "eyebrow", text: "AIGES • MEMBER MESSAGES" }),
         el("h2", { text: "استوديو الترحيب والوداع" }),
         el("p", { text: "اضبط رسائل القناة والخاص كلٌّ على حدة، عاين التصميم، ثم اختبر الإرسال الفعلي." }),
         actions,
@@ -3464,7 +3464,7 @@
     responseTemplate.maxLength = 2000;
     const responsePreview = el("div", { class: "command-response-preview" });
     const responseLength = el("small", { class: "hint" });
-    const sampleValues = { text: "تم تنفيذ الإجراء بنجاح.", title: "نتيجة الإجراء", member: "@Hana", user: "@Hana", actor: "@Moderator", guild: "PRIME TEAM", reason: "مخالفة القوانين", minutes: "10", channel: "#chat", duration: "10 دقائق" };
+    const sampleValues = { text: "تم تنفيذ الإجراء بنجاح.", title: "نتيجة الإجراء", member: "@Hana", user: "@Hana", actor: "@Moderator", guild: "AIGES TEAM", reason: "مخالفة القوانين", minutes: "10", channel: "#chat", duration: "10 دقائق" };
     const variables = el("div", { class: "command-template-variables" },
       ...Object.keys(sampleValues).map(key => el("button", {
         type: "button", class: "command-choice-button", text: "{" + key + "}",
@@ -3483,7 +3483,7 @@
       responseLength.textContent = `${responseTemplate.value.length} / 2000 حرف`;
       responsePreview.replaceChildren(
         el("small", { class: "hint", text: "معاينة توضيحية للنجاح" }),
-        el("div", { class: "command-preview-bot", text: "P1 BOT" }),
+        el("div", { class: "command-preview-bot", text: "A1 BOT" }),
         el("div", { class: mode === "compact" ? "command-preview-text" : "command-preview-embed", text: preview }),
         el("small", { class: "hint", text: mode === "silent" ? "رد خاص للأوامر التي تدعم هذا النمط" : "معاينة الرد في الشات" }),
         el("small", { class: "hint", text: "عند فشل التنفيذ تبقى رسالة الخطأ الأصلية في الأوامر المحدّثة." }),
@@ -4714,7 +4714,7 @@
         el("div", { class: "ticket-hero-copy" },
           el("div", { class: "eyebrow", text: `${state.guild.name} / TICKET CONTROL` }),
           el("h2", { text: "مركز عمليات التذاكر" }),
-          el("p", { text: "طابور الدعم، الأرشيف، وأدوات النشر في مساحة واحدة سريعة لفريق PRIME." }),
+          el("p", { text: "طابور الدعم، الأرشيف، وأدوات النشر في مساحة واحدة سريعة لفريق AIGES." }),
           el("div", { class: "ticket-hero-actions" },
             el("button", { class: "btn ghost ticket-refresh", type: "button", text: "تحديث البيانات", onClick: refreshTickets }),
             el("span", { class: "live-dot", text: `${state.tickets.active.length} تذاكر مباشرة` }),
@@ -4902,7 +4902,7 @@
       const blob = new Blob([JSON.stringify(panel, null, 2)], { type: "application/json" });
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      link.download = `prime-ticket-panel-${panel.id || panel.message_id}.json`;
+      link.download = `aiges-ticket-panel-${panel.id || panel.message_id}.json`;
       link.click();
       URL.revokeObjectURL(link.href);
     };
@@ -5217,7 +5217,7 @@
           const panelDescription = panel.description || config.embed_description || "اختر القسم المناسب لطلبك";
           const panelColor = `#${Number(panel.color || 0x5865F2).toString(16).padStart(6, "0").slice(-6)}`;
           const preview = el("div", { class: "ticket-panel-preview-mini", style: `--panel-accent:${panelColor}` },
-            el("span", { class: "ticket-kicker", text: "PR1ME SUPPORT" }),
+            el("span", { class: "ticket-kicker", text: "AIGES SUPPORT" }),
             el("strong", { text: panelTitle }),
             el("small", { text: panelDescription }),
             el("div", { class: "ticket-panel-category-list" }, (panel.categories || []).slice(0, 4).map((item) =>
@@ -5437,7 +5437,7 @@
     );
     return el("section", { id: "view-tickets", class: "tickets-view tickets-nextgen" },
       el("header", { class: "ticket-next-hero" },
-        el("div", {}, el("span", { class: "ticket-kicker amber", text: "PR1ME / TICKET CRM" }), el("h2", { text: "مركز التذاكر" }), el("p", { text: "إدارة الدعم، اللوحات، الأداء، والصلاحيات من مساحة واحدة متصلة بمحرك Discord." })),
+        el("div", {}, el("span", { class: "ticket-kicker amber", text: "AIGES / TICKET CRM" }), el("h2", { text: "مركز التذاكر" }), el("p", { text: "إدارة الدعم، اللوحات، الأداء، والصلاحيات من مساحة واحدة متصلة بمحرك Discord." })),
         el("div", { class: "ticket-next-hero-actions" }, el("span", { class: "ticket-live-pill", text: "● LIVE DATA" }), el("button", { class: "ticket-refresh-button", type: "button", text: "↻ تحديث", onClick: refreshTickets })),
       ),
       tabs,
@@ -6283,7 +6283,7 @@
         { class: "overview-hero" },
         el("div", { class: "overview-hero-art", "aria-hidden": "true" }),
         el("div", { class: "overview-hero-copy" },
-          el("div", { class: "eyebrow", text: "PR1ME TEAM / CONTROL CENTER" }),
+          el("div", { class: "eyebrow", text: "AIGES TEAM / CONTROL CENTER" }),
           el("h1", { text: "كل شيء تحت السيطرة." }),
           el("p", { text: "مراقبة، حماية، أداء، مستمر — نظامك يعمل بكفاءة وأمان." }),
           el("div", { class: "hero-meta" },
@@ -6642,7 +6642,7 @@
       "section",
       { class: "analytics-toolbar" },
       el("div", { class: "analytics-toolbar-copy" },
-        el("span", { class: "overview-kicker", text: "PR1ME ANALYTICS / COMMAND CENTER" }),
+        el("span", { class: "overview-kicker", text: "AIGES ANALYTICS / COMMAND CENTER" }),
         el("strong", { text: "قراءة أعمق لسلوك السيرفر" }),
         el("small", { text: "كل قيمة هنا مأخوذة من Discord أو SQLite، بدون بيانات تجريبية." }),
       ),
@@ -6862,9 +6862,9 @@
       "section",
       { class: "overview-view overview-pro-view" },
       el("div", { class: "overview-brand-lockup" },
-        el("strong", { text: "PR1ME" }),
+        el("strong", { text: "AIGES" }),
         el("span", { text: "◌" }),
-        el("small", { text: "PR1ME TEAM CONTROL" }),
+        el("small", { text: "AIGES TEAM CONTROL" }),
       ),
       overviewAnalyticsToolbar(),
       el("section", { class: "overview-command-center" },
@@ -6879,7 +6879,7 @@
               el("span", { text: latest ? latest.label : "بانتظار القياسات" }),
             ),
           ),
-          el("div", { class: "command-center-orb", "aria-hidden": "true" }, el("span", { text: state.online ? "P" : "!" })),
+          el("div", { class: "command-center-orb", "aria-hidden": "true" }, el("span", { text: state.online ? "A" : "!" })),
         ),
         el("div", { class: "overview-command-actions" },
           el("button", { type: "button", text: "تحديث الآن", onClick: () => refreshDashboardStats(state.guild.id, true) }),
@@ -7050,18 +7050,18 @@
     );
     const managementRoles = el("div", { class: "fields security-rule-grid" });
     managementRoles.append(
-      managementRoleSelect("admin", "رتبة PRIME Admin"),
-      managementRoleSelect("moderator", "رتبة PRIME Moderator"),
-      managementRoleSelect("staff", "رتبة PRIME Staff"),
+      managementRoleSelect("admin", "رتبة AIGES Admin"),
+      managementRoleSelect("moderator", "رتبة AIGES Moderator"),
+      managementRoleSelect("staff", "رتبة AIGES Staff"),
       el("p", {
         class: "hint wide",
-        text: "المالك وAdministrator يُحددان من Discord. هذه الرتب تضيف شروط PRIME فقط ولا تمنح صلاحيات Discord؛ تبقى صلاحيات Discord وترتيب الرتب شرطاً لكل إجراء. إذا تركت المستويات فارغة يستمر السلوك الحالي.",
+        text: "المالك وAdministrator يُحددان من Discord. هذه الرتب تضيف شروط AIGES فقط ولا تمنح صلاحيات Discord؛ تبقى صلاحيات Discord وترتيب الرتب شرطاً لكل إجراء. إذا تركت المستويات فارغة يستمر السلوك الحالي.",
       }),
     );
     protect.append(
       securityAccordion(
         "management-roles",
-        "مستويات إدارة PRIME",
+        "مستويات إدارة AIGES",
         "ربط رتبة مستقلة بكل مستوى في هذا السيرفر",
         managementRoles,
         false,
@@ -7082,7 +7082,7 @@
       ["economy", "الاقتصاد", card("الاقتصاد", econ)],
       ["backup", "النسخ الاحتياطي", card(
         "النسخ الاحتياطي والاستعادة",
-        el("p", { class: "hint", text: "نزّل نسخة كاملة من بيانات PRIME لهذا السيرفر أو استعد ملفاً سابقاً." }),
+        el("p", { class: "hint", text: "نزّل نسخة كاملة من بيانات AIGES لهذا السيرفر أو استعد ملفاً سابقاً." }),
         el("button", {
           class: "btn ghost",
           type: "button",
@@ -7105,7 +7105,7 @@
       class: "backup-file-input",
       type: "file",
       accept: ".json,application/json",
-      "aria-label": "اختيار ملف نسخة PRIME",
+      "aria-label": "اختيار ملف نسخة AIGES",
       hidden: true,
     });
     const restoreButton = el("button", {
@@ -7128,7 +7128,7 @@
       if (!jsonFile) {
         selectedFile = null;
         fileInput.value = "";
-        selectedFileLabel.textContent = "اختر ملف JSON صادرًا من لوحة PRIME.";
+        selectedFileLabel.textContent = "اختر ملف JSON صادرًا من لوحة AIGES.";
         restoreButton.disabled = true;
         toast("صيغة الملف غير مدعومة؛ اختر نسخة JSON.", "warn");
         return;
@@ -7163,7 +7163,7 @@
           }
           const blob = await response.blob();
           const filename = response.headers.get("Content-Disposition")
-            ?.match(/filename="([^"]+)"/i)?.[1] || `prime-guild-${guildId}.json`;
+            ?.match(/filename="([^"]+)"/i)?.[1] || `aiges-guild-${guildId}.json`;
           const objectUrl = URL.createObjectURL(blob);
           const link = document.createElement("a");
           link.href = objectUrl;
@@ -7193,7 +7193,7 @@
     restoreButton.addEventListener("click", async () => {
       if (!selectedFile || restoreButton.disabled) return;
       const confirmed = window.confirm(
-        `سيتم استبدال جميع بيانات PRIME المحفوظة لسيرفر «${state.guild?.name || guildId}» ` +
+        `سيتم استبدال جميع بيانات AIGES المحفوظة لسيرفر «${state.guild?.name || guildId}» ` +
         "بالبيانات الموجودة في هذا الملف. لن تتغير بيانات السيرفرات الأخرى. " +
         "قد تحتوي النسخة على سجلات ومحتوى محفوظ؛ هل تريد المتابعة؟",
       );
@@ -7252,7 +7252,7 @@
         { class: "section-intro" },
         el("div", { class: "eyebrow", text: `${state.guild?.name || "السيرفر"} / BACKUP` }),
         el("h1", { text: "النسخ الاحتياطي والاستعادة" }),
-        el("p", { text: "احفظ بيانات PRIME لهذا السيرفر واستعدها عند الحاجة." }),
+        el("p", { text: "احفظ بيانات AIGES لهذا السيرفر واستعدها عند الحاجة." }),
       ),
       el(
         "aside",
@@ -7272,12 +7272,12 @@
         { class: "backup-actions-grid" },
         card(
           "إنشاء نسخة احتياطية",
-          el("p", { class: "hint", text: "سيُنزّل ملف JSON مباشرة إلى جهازك، ولن يُحفظ على خادم PRIME أو في Git." }),
+          el("p", { class: "hint", text: "سيُنزّل ملف JSON مباشرة إلى جهازك، ولن يُحفظ على خادم AIGES أو في Git." }),
           el("div", { class: "backup-card-actions" }, downloadButton),
         ),
         card(
           "استعادة نسخة",
-          el("p", { class: "hint", text: "اختر ملف JSON من PRIME. يتحقق الخادم من سلامته ومن تطابق السيرفر قبل أي تغيير." }),
+          el("p", { class: "hint", text: "اختر ملف JSON من AIGES. يتحقق الخادم من سلامته ومن تطابق السيرفر قبل أي تغيير." }),
           fileInput,
           el("div", { class: "backup-card-actions" }, chooseFileButton, restoreButton),
           selectedFileLabel,
@@ -7288,7 +7288,7 @@
         { class: "backup-warning", role: "alert" },
         el("strong", { text: "تنبيه قبل الاستعادة" }),
         el("p", {
-          text: "الاستعادة تستبدل بيانات PRIME الحالية لهذا السيرفر بالكامل، ولا يمكن التراجع عنها من داخل اللوحة. ستُرفض النسخة التالفة أو التابعة لسيرفر آخر دون تعديل البيانات.",
+          text: "الاستعادة تستبدل بيانات AIGES الحالية لهذا السيرفر بالكامل، ولا يمكن التراجع عنها من داخل اللوحة. ستُرفض النسخة التالفة أو التابعة لسيرفر آخر دون تعديل البيانات.",
         }),
       ),
     );
@@ -7507,7 +7507,7 @@
       const motion=el("input",{type:"checkbox",checked:p.motion!==false});
       const mode=el("select",{},...(p.game_key==="xo"?[["tactical","Neon Battle 3×3"],["grand","Grand Arena 5×5"],["classic","Classic"]]:[["modern","Eclipse — القدرات الجديدة"],["classic","القواعد الكلاسيكية"]]).map(([value,text])=>el("option",{value,text,selected:p.mode===value})));
       const roundMotion=el("input",{type:"checkbox",checked:p.round_motion===true});
-      const preview=el("div",{style:"padding:24px;border:1px solid #53667f;border-radius:16px;min-height:100px;background:#101d32;color:white"},el("strong",{text:"PRIME ECLIPSE"}),el("p",{text:"معاينة الألوان التقريبية"}));
+      const preview=el("div",{style:"padding:24px;border:1px solid #53667f;border-radius:16px;min-height:100px;background:#101d32;color:white"},el("strong",{text:"AIGES ECLIPSE"}),el("p",{text:"معاينة الألوان التقريبية"}));
       const paint=()=>{preview.style.borderColor=useAccent.checked?accent.value:"#53667f";preview.style.background="linear-gradient(135deg,"+(useAccent.checked?accent.value+"55":"#101d32")+","+(useSecondary.checked?secondary.value+"44":"#151d31")+")";};
       for(const input of [useAccent,useSecondary,accent,secondary])input.addEventListener("input",paint);
       paint();
@@ -7532,7 +7532,7 @@
           actualPreview.src="data:"+result.mime+";base64,"+result.data;actualPreview.style.display="block";
         }catch(error){toast("تعذر إنشاء المعاينة");}finally{previewButton.disabled=false;}
       }});
-      const assetBox=el("div",{class:"arcade-assets"},el("h3",{text:"PRIME ASSET STUDIO"}),el("p",{class:"muted",text:"رفع حتى 4MiB. الغلاف ثابت، والخلفية المتحركة تُختصر إلى ستة إطارات. تحفظ الأصول مباشرة لهذا السيرفر."}));
+      const assetBox=el("div",{class:"arcade-assets"},el("h3",{text:"AIGES ASSET STUDIO"}),el("p",{class:"muted",text:"رفع حتى 4MiB. الغلاف ثابت، والخلفية المتحركة تُختصر إلى ستة إطارات. تحفظ الأصول مباشرة لهذا السيرفر."}));
       for(const [kind,label] of [["background","خلفية لوحة اللعب"],["cover","غلاف اللعبة"]]){
         const meta=p.assets?.[kind];
         const picker=el("input",{type:"file",accept:"image/png,image/jpeg,image/webp,image/gif"});
@@ -7603,7 +7603,7 @@
     const partySeconds=el("input",{type:"number",min:10,max:90,step:1,value:state.arcadeParty.seconds??30});
     const partyRounds=el("input",{type:"number",min:1,max:10,step:1,value:state.arcadeParty.rounds??5});
     const party=el("div",{class:"gaming-list"},
-      el("p",{text:"PRIME PARTY · ألعاب مباشرة لكل أعضاء الروم. شغّل /game party من Discord."}),
+      el("p",{text:"AIGES PARTY · ألعاب مباشرة لكل أعضاء الروم. شغّل /game party من Discord."}),
       el("label",{},partyEnabled," تفعيل ألعاب الروم"),
       el("label",{},"مدة الجولة بالثواني",partySeconds),
       el("label",{},"عدد الجولات (حتى المتاح في بنك الأسئلة)",partyRounds),
@@ -7736,16 +7736,16 @@
         panel("ابدأ من هنا","انتقل مباشرة إلى المكان الذي تحتاجه.",el("div",{class:"arcade-two-col"},quick("library","إدارة الألعاب","الأسماء والاختصارات والتفعيل"),quick("studio","تصميم اللعبة","الألوان والقواعد والأغلفة"),quick("ai","خصوم الكمبيوتر","العدد والصعوبة"),quick("ranked","المنافسات","الموسم والبطولات"))),
         el("div",{class:"arcade-two-col"},panel("غرف الانتظار","الغرف المحفوظة الظاهرة في الداشبورد.",rooms),panel("المباريات النشطة","الجلسات المحفوظة فقط، وليست جميع المباريات اللحظية.",gameList)),panel("دليل أوامر Discord","أوامر التشغيل حسب صلاحيات السيرفر.",commands)],
       library:[panel("مكتبة الألعاب","إعدادات كل لعبة داخل بطاقتها؛ مكافآت الفوز في قسم المكافآت.",controls)],
-      studio:[panel("PRIME GAME STUDIO","اختر لعبة ثم المظهر أو القواعد أو ملفات التصميم.",studio)],
-      ai:[panel("PRIME AI","سياسة مستقلة لكل لعبة؛ تسري على المباريات الجديدة.",aiBox)],
-      party:[el("div",{class:"arcade-two-col"},panel("PRIME PARTY","وقت الجولة وعددها وتفعيل ألعاب القناة.",party),panel("GEO HUNT","وقت التخمين واللوبي والنقاط ومصدر الصور.",geo))],
-      ranked:[panel("PRIME RANKED · "+(state.arcadeRanked.season||"الموسم الحالي"),"نقاط Elo للمواجهات البشرية المقبولة من الطرفين.",rankedRows),el("div",{class:"arcade-two-col"},panel("المتصدرون المحليون","نتائج محرك الألعاب المحفوظ.",ranks),panel("المنافسات العالمية","سياسة المطابقة بين السيرفرات.",world)),panel("البطولات","المواجهات المجدولة والنشر الآلي.",brackets)],
+      studio:[panel("AIGES GAME STUDIO","اختر لعبة ثم المظهر أو القواعد أو ملفات التصميم.",studio)],
+      ai:[panel("AIGES AI","سياسة مستقلة لكل لعبة؛ تسري على المباريات الجديدة.",aiBox)],
+      party:[el("div",{class:"arcade-two-col"},panel("AIGES PARTY","وقت الجولة وعددها وتفعيل ألعاب القناة.",party),panel("GEO HUNT","وقت التخمين واللوبي والنقاط ومصدر الصور.",geo))],
+      ranked:[panel("AIGES RANKED · "+(state.arcadeRanked.season||"الموسم الحالي"),"نقاط Elo للمواجهات البشرية المقبولة من الطرفين.",rankedRows),el("div",{class:"arcade-two-col"},panel("المتصدرون المحليون","نتائج محرك الألعاب المحفوظ.",ranks),panel("المنافسات العالمية","سياسة المطابقة بين السيرفرات.",world)),panel("البطولات","المواجهات المجدولة والنشر الآلي.",brackets)],
       rewards:[panel("مكافآت الفوز","من 0 إلى 100 عملة لكل فوز في الألعاب المحفوظة المدعومة.",rewardList),el("div",{class:"arcade-two-col"},panel("التحديات اليومية","الأهداف والمكافآت.",missions),panel("متجر المظاهر","الأسعار وإتاحة المنتجات.",shop))],
       scrims:[panel("نشر لوحة سكريم","اختر اللعبة والقناة والمقاعد ثم انشر التسجيل في Discord.",form),panel("اللوحات المحفوظة","تابع الفرق والحجوزات وأرسل بيانات الغرف.",list)]
     };
     for(const [key,icon,title] of tabs)nav.append(el("button",{type:"button","data-key":key,"aria-controls":"arcade-page-body",onClick:()=>open(key,true)},el("span",{class:"arcade-nav-icon","aria-hidden":"true",text:icon}),el("span",{text:title})));
     main.append(el("header",{class:"arcade-page-head"},el("div",{},heading,description),el("button",{type:"button",class:"btn ghost",text:"تحديث البيانات",onClick:async e=>{const button=e.currentTarget;button.disabled=true;try{await refreshGaming();}finally{button.disabled=false;}}})),body);
-    const root=el("section",{id:"view-gaming",class:"gaming-view prime-arcade-workspace",dir:"rtl"},el("header",{class:"arcade-hero"},el("div",{},el("span",{class:"arcade-kicker",text:"PRIME / ECLIPSE"}),el("h1",{text:"قاعة الألعاب"}),el("p",{text:"مركز إدارة ألعاب "+String(state.guild?.name||"السيرفر")+" — التصميم والمنافسات والمكافآت في مساحة واحدة."})),el("div",{class:"arcade-emblem","aria-hidden":"true"},el("strong",{text:"P"}),el("small",{text:"ARCADE"}))),el("div",{class:"arcade-layout"},nav,main));
+    const root=el("section",{id:"view-gaming",class:"gaming-view prime-arcade-workspace",dir:"rtl"},el("header",{class:"arcade-hero"},el("div",{},el("span",{class:"arcade-kicker",text:"AIGES / ECLIPSE"}),el("h1",{text:"قاعة الألعاب"}),el("p",{text:"مركز إدارة ألعاب "+String(state.guild?.name||"السيرفر")+" — التصميم والمنافسات والمكافآت في مساحة واحدة."})),el("div",{class:"arcade-emblem","aria-hidden":"true"},el("strong",{text:"A"}),el("small",{text:"ARCADE"}))),el("div",{class:"arcade-layout"},nav,main));
     open(state.arcadeTab);
     return root;
   }
@@ -8073,7 +8073,7 @@
       el("div", { class: "fields clan-form-grid" },
         el("label", {}, el("span", { text: "قناة التشكيلة" }), el("select", { name: "target_channel_id", required: true }, channelOptions())),
         el("label", {}, el("span", { text: "معرف الرسالة (للتحديث)" }), el("input", { name: "message_id", class: "studio-input", inputmode: "numeric" })),
-        el("label", {}, el("span", { text: "عنوان النشر" }), el("input", { name: "title", class: "studio-input", value: "PR1ME TEAM · Clan Roster" })),
+        el("label", {}, el("span", { text: "عنوان النشر" }), el("input", { name: "title", class: "studio-input", value: "AIGES TEAM · Clan Roster" })),
       ),
       el("button", { class: "btn ghost", type: "submit", text: "نشر التشكيلة في Discord" }),
     );
@@ -8081,7 +8081,7 @@
     const scrimForm = el("form", { class: "clan-ops-form" },
       el("div", { class: "fields clan-form-grid" },
         el("label", {}, el("span", { text: "الخصم" }), el("input", { name: "opponent_name", class: "studio-input", required: true })),
-        el("label", {}, el("span", { text: "نتيجة PRIME" }), el("input", { name: "score_prime", class: "studio-input", type: "number", min: "0", max: "999", required: true })),
+        el("label", {}, el("span", { text: "نتيجة AIGES" }), el("input", { name: "score_prime", class: "studio-input", type: "number", min: "0", max: "999", required: true })),
         el("label", {}, el("span", { text: "نتيجة الخصم" }), el("input", { name: "score_enemy", class: "studio-input", type: "number", min: "0", max: "999", required: true })),
         el("label", {}, el("span", { text: "الخريطة" }), el("input", { name: "map_name", class: "studio-input", maxlength: "80" })),
         el("label", {}, el("span", { text: "النتيجة" }), el("select", { name: "result" }, el("option", { value: "win", text: "فوز" }), el("option", { value: "loss", text: "خسارة" }), el("option", { value: "draw", text: "تعادل" }))),
@@ -8092,7 +8092,7 @@
     const scrims = el("div", { class: "clan-scrim-list" });
     if (!state.clanOps.scrims.length) scrims.append(el("div", { class: "empty studio-empty", text: "لا توجد نتائج سكريم محفوظة" }));
     state.clanOps.scrims.forEach((scrim) => scrims.append(el("div", { class: "clan-scrim-row" },
-      el("strong", { text: `PRIME ${scrim.score_prime} — ${scrim.score_enemy} ${scrim.opponent_name}` }),
+      el("strong", { text: `AIGES ${scrim.score_prime} — ${scrim.score_enemy} ${scrim.opponent_name}` }),
       el("span", { class: `status-tag ${scrim.result}`, text: scrim.result }),
       el("small", { text: `${scrim.map_name || "بدون خريطة"} · ${scrim.timestamp || ""}` }),
     )));
@@ -8113,7 +8113,7 @@
     );
   }
   function broadcastPreview(draft) {
-    const bot = state.meta?.bot || { name: "PR1ME TEAM", avatar: "" };
+    const bot = state.meta?.bot || { name: "AIGES TEAM", avatar: "" };
     const messageBody = el("div", { class: "broadcast-discord-message" },
       bot.avatar
         ? el("img", { class: "broadcast-avatar", src: bot.avatar, alt: bot.name })
@@ -8263,7 +8263,7 @@
         el("label", {}, el("span", { text: "قناة النشر" }), channel),
         el("label", {}, el("span", { text: "المنشن" }), mention),
         input("color", "لون الـ Embed", "color", { value: draft.color || "#6366F1" }),
-        input("title", "عنوان الإعلان", "text", { maxlength: "256", placeholder: "إعلان مهم من PR1ME TEAM" }),
+        input("title", "عنوان الإعلان", "text", { maxlength: "256", placeholder: "إعلان مهم من AIGES TEAM" }),
         textarea("description", "الوصف / متن الإعلان", { maxlength: "4096", placeholder: "اكتب تفاصيل الإعلان هنا…" }),
         textarea("content", "نص الرسالة أو محتوى المنشن", { maxlength: "4000", rows: "3", placeholder: "يمكن تركه فارغاً عند استخدام Embed فقط." }),
         input("thumbnail_url", "رابط الصورة المصغرة", "url", { placeholder: "https://..." }),
@@ -9287,7 +9287,7 @@
       if (!viewState.loading) queueMicrotask(() => loadSubscriptionDashboard(state.guild?.id));
       return el("section", { id: "view-subscriptions", class: "subscription-view" },
         el("div", { class: "section-intro" },
-          el("div", { class: "eyebrow", text: `${state.guild?.name || "PRIME"} / SUBSCRIPTION CONTROL` }),
+          el("div", { class: "eyebrow", text: `${state.guild?.name || "AIGES"} / SUBSCRIPTION CONTROL` }),
           el("h1", { text: "مركز الاشتراكات" }),
         ),
         viewState.error
@@ -9378,7 +9378,7 @@
     }
     return el("section", { id: "view-subscriptions", class: "subscription-view" },
       el("div", { class: "section-intro" },
-        el("div", { class: "eyebrow", text: `${state.guild?.name || "PRIME"} / SUBSCRIPTION CONTROL` }),
+        el("div", { class: "eyebrow", text: `${state.guild?.name || "AIGES"} / SUBSCRIPTION CONTROL` }),
         el("h1", { text: "مركز الاشتراكات" }),
         el("p", { text: "تحكم في الخطط وXP والتذكيرات ورسائل الأعضاء، مع سجل تدقيق موحد فوق قاعدة البيانات ومحرك المستويات الحالي." }),
       ),
@@ -9693,7 +9693,7 @@
   // ===== Leveling view (Phase 7): frontend-only, guild-scoped local drafts =====
   const LV_TABS = [
     ["general", "عام"], ["public", "اللوحة العامة"], ["points", "النقاط"], ["voice", "الصوت"], ["rewards", "المكافآت"],
-    ["card", "البطاقة"], ["messages", "الرسائل"], ["prime", "PRIME TOP"], ["streak", "سلسلة النشاط"], ["data", "البيانات"],
+    ["card", "البطاقة"], ["messages", "الرسائل"], ["prime", "AIGES TOP"], ["streak", "سلسلة النشاط"], ["data", "البيانات"],
   ];
   const LV_LAYOUTS = { vertical: [560, 900, "عمودية"], stats: [1000, 420, "إحصائيات"], minimal: [900, 230, "مصغّرة"], ring: [620, 680, "حلقة"], classic: [1000, 340, "كلاسيكية"], banner: [1000, 300, "شريطية"], square: [640, 640, "مربّعة"], spotlight: [1000, 500, "كشاف"], showcase: [1100, 460, "استعراضية"] };
   const LV_PARTS = { none: "بدون", sparks: "شرارات", shine: "لمعان", embers: "جمر", snow: "ثلج", petals: "بتلات", neon: "نيون" };
@@ -10152,8 +10152,8 @@
       const text = String(m.tpl).replace(/\{(\w+)\}/g, (all, k) => (k in vars ? vars[k] : all));
       box.replaceChildren(
         el("small", { class: "leveling-mock-tag", text: "معاينة وهمية محلية، لا تُرسل إلى ديسكورد" }),
-        el("div", { class: `leveling-discord${m.on ? "" : " is-off"}` }, avatar(state.session?.avatar, "P"),
-          el("div", {}, el("div", { class: "leveling-discord-head" }, el("b", { text: "PRIME" }), el("span", { text: "BOT" }), el("small", { text: ch ? `#${ch.name}` : "القناة الحالية" })),
+        el("div", { class: `leveling-discord${m.on ? "" : " is-off"}` }, avatar(state.session?.avatar, "A"),
+          el("div", {}, el("div", { class: "leveling-discord-head" }, el("b", { text: "AIGES" }), el("span", { text: "BOT" }), el("small", { text: ch ? `#${ch.name}` : "القناة الحالية" })),
             el("p", { text: m.on ? text : "هذا الإشعار معطل حالياً." }))));
     });
     document.querySelectorAll(".leveling-prime-preview").forEach((box) => {
@@ -10166,12 +10166,12 @@
         body = String(d.messages?.levelup?.tpl || "")
           .replace(/\{(\w+)\}/g, (all, key) => key in vars ? vars[key] : all);
       } else if (kind === "top") {
-        title = cfg.top?.embedTitle || "PRIME TOP";
+        title = cfg.top?.embedTitle || "AIGES TOP";
         body = cfg.top?.embedMessage || "";
       } else if (kind.startsWith("periodic-")) {
         const period = kind.slice("periodic-".length);
         const item = cfg.periodic?.[period] || {};
-        title = item.embedTitle || `PRIME ${period.toUpperCase()}`;
+        title = item.embedTitle || `AIGES ${period.toUpperCase()}`;
         body = String(item.message || "").replace(/\{(\w+)\}/g, (all, key) => (
           key === "message" ? all : key in vars ? vars[key] : all
         ));
@@ -10179,9 +10179,9 @@
       box.replaceChildren(
         el("small", { class: "leveling-mock-tag", text: "معاينة محلية فقط — لم تُرسل" }),
         el("div", { class: "leveling-discord" },
-          avatar(state.session?.avatar, "P"),
+          avatar(state.session?.avatar, "A"),
           el("div", {}, el("div", { class: "leveling-discord-head" },
-            el("b", { text: "PRIME" }), el("span", { text: "BOT" })),
+            el("b", { text: "AIGES" }), el("span", { text: "BOT" })),
           el("strong", { text: title }), el("p", { text: body })),
         ),
       );
@@ -10244,7 +10244,7 @@
       },
     });
     return el("div", { class: "leveling-stack" },
-      lvCard("لوحة PRIME العامة", "انشر ترتيب الأعضاء برابط مستقل قابل للمشاركة. لا يتطلب الزوار تسجيل الدخول.",
+      lvCard("لوحة AIGES العامة", "انشر ترتيب الأعضاء برابط مستقل قابل للمشاركة. لا يتطلب الزوار تسجيل الدخول.",
         lvSwitch(["public", "enabled"], "إتاحة لوحة الترتيب للعامة", "يمكن للزوار مشاهدة ترتيب النص أو الصوت والملخص العام."),
         el("label", { class: "leveling-field leveling-public-field" },
           el("span", { class: "leveling-label", text: "معرّف الرابط" }),
@@ -10486,7 +10486,7 @@
           button.setAttribute("aria-pressed", String(selected));
         });
       },
-      }, el("span", { class: `lv-template-art lv-art-${key}`, "aria-hidden": "true" }, el("i"), el("b", { text: index < 4 ? "PR" : "P" }), el("em"), el("small", { text: "LEVEL 28" })),
+      }, el("span", { class: `lv-template-art lv-art-${key}`, "aria-hidden": "true" }, el("i"), el("b", { text: index < 4 ? "AI" : "A" }), el("em"), el("small", { text: "LEVEL 28" })),
       el("span", { class: "lv-template-copy" }, el("b", { text: value[2] }), el("small", { text: `${value[0]} × ${value[1]}` })))));
     const themeGallery = el("div", { class: "lv-theme-gallery", role: "group", "aria-label": "ثيمات بطاقة المستوى" },
       ...LV_CARD_THEMES.map((theme) => el("button", {
@@ -10524,7 +10524,7 @@
     const lvPresetFilename = (name) => {
       const slug = String(name || "preset").normalize("NFKD")
         .replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
-      return "prime-card-" + (slug || "preset") + ".json";
+      return "aiges-card-" + (slug || "preset") + ".json";
     };
     const lvDownloadPresetPackage = (name, items) => {
       const payload = {
@@ -10620,7 +10620,7 @@
     };
     const lvPresetImportFile = el("input", {
       type: "file", accept: ".json,application/json", hidden: true,
-      "aria-label": "استيراد ملف إعدادات بطاقات PRIME",
+      "aria-label": "استيراد ملف إعدادات بطاقات AIGES",
     });
     const lvPresetExportCurrent = el("button", {
       type: "button", class: "leveling-btn",
@@ -10651,7 +10651,7 @@
         if (file.size > 64 * 1024) throw Error("حجم ملف الإعدادات يتجاوز 64 كيلوبايت.");
         const parsed = JSON.parse(await file.text());
         if (!parsed || parsed.format !== LV_CARD_PRESET_FORMAT || parsed.version !== LV_CARD_PRESET_VERSION) {
-          throw Error("صيغة الملف غير مدعومة. استخدم ملف PRIME لتصدير إعدادات البطاقات.");
+          throw Error("صيغة الملف غير مدعومة. استخدم ملف AIGES لتصدير إعدادات البطاقات.");
         }
         if (!Array.isArray(parsed.presets) || !parsed.presets.length || parsed.presets.length > 8) {
           throw Error("يجب أن يحتوي الملف على إعداد واحد إلى 8 إعدادات.");
@@ -10716,7 +10716,7 @@
         const next = URL.createObjectURL(await response.blob()), previous = gif.dataset.objectUrl;
         gif.src = next; gif.dataset.objectUrl = next; gif.hidden = false;
         if (previous) URL.revokeObjectURL(previous);
-        gifStatus.textContent = "هذه حركة ترقية فعلية من مولّد PRIME؛ المعاينة لا تحفظ ولا تغيّر إعدادات السيرفر.";
+        gifStatus.textContent = "هذه حركة ترقية فعلية من مولّد AIGES؛ المعاينة لا تحفظ ولا تغيّر إعدادات السيرفر.";
       } catch (error) {
         gifStatus.textContent = error.message === "unauth" ? "انتهت الجلسة؛ سجّل الدخول مجدداً." : "تعذر إنشاء حركة الترقية. أعد المحاولة بعد التحقق من إعدادات البطاقة.";
       } finally { gifButton.disabled = false; }
@@ -10756,7 +10756,7 @@
         const extension = mime.includes("gif") ? "gif" : "png";
         const link = document.createElement("a");
         link.href = lvCardPreviewUrl;
-        link.download = `prime-level-card-${state.guild?.id || "preview"}.${extension}`;
+        link.download = `aiges-level-card-${state.guild?.id || "preview"}.${extension}`;
         link.rel = "noopener";
         document.body.append(link);
         link.click();
@@ -10787,7 +10787,7 @@
             lvGrid(lvSelect(["card", "animationStyle"], "نمط الحركة", [["beam", "شعاع"], ["aurora", "شفق"], ["burst", "اندفاع"]]), lvNum(["card", "animationIntensity"], "شدّة الحركة", 0, 100, "", true))),
           lvCard("إعدادات قابلة لإعادة الاستخدام", "احفظ حتى 8 توليفات، وانقلها بين السيرفرات بملف JSON. الخلفيات المرفوعة محلية للسيرفر ولا تنتقل مع الملف.", el("div", { class: "lv-preset-create" }, presetName, savePreset), el("div", { class: "lv-preset-portability" }, lvPresetExportCurrent, lvPresetExportAll, lvPresetImportButton), lvPresetImportFile, presetList)),
         el("div", { class: "leveling-stack lv-preview-column" },
-           lvCard("معاينة بطاقة الرتبة", "معاينة من مولّد PRIME الفعلي. يمكنك التراجع عن التعديلات، إعادتها، أو استرجاع التصميم المحفوظ.", el("div", { class: "lv-card-history-actions", role: "group", "aria-label": "سجل تعديلات تصميم البطاقة" }, lvCardUndoButton, lvCardRedoButton, restoreCard), el("div", { class: "lv-preview-actions" }, previewRefresh, previewDownload), el("div", { class: "leveling-canvas-wrap" }, cv), el("p", { class: "leveling-render-status", role: "status", "aria-live": "polite", text: "جارٍ تحميل بطاقة PRIME…" })),
+           lvCard("معاينة بطاقة الرتبة", "معاينة من مولّد AIGES الفعلي. يمكنك التراجع عن التعديلات، إعادتها، أو استرجاع التصميم المحفوظ.", el("div", { class: "lv-card-history-actions", role: "group", "aria-label": "سجل تعديلات تصميم البطاقة" }, lvCardUndoButton, lvCardRedoButton, restoreCard), el("div", { class: "lv-preview-actions" }, previewRefresh, previewDownload), el("div", { class: "leveling-canvas-wrap" }, cv), el("p", { class: "leveling-render-status", role: "status", "aria-live": "polite", text: "جارٍ تحميل بطاقة AIGES…" })),
           lvCard("اختبار حركة المستوى", "معاينة GIF مستقلة تعرض تأثير الإضاءة المتحرك على بطاقة المستوى؛ لا تحفظ الإعداد.", gifButton, el("div", { class: "lv-gif-wrap" }, gif), gifStatus))));
   }
   let lvBgImg = { url: "", img: null, failed: false };
@@ -10972,7 +10972,7 @@
       cv.dataset.renderer = "phase5"; cv.dataset.layout = layout; cv.dataset.particles = mode;
       cv.dataset.statistics = String(d.showStats); cv.dataset.ready = "true";
       const status = $(".leveling-render-status");
-      if (status) status.textContent = "تم تحميل تصميم مولد PRIME Phase 5 الأصلي. الهوية من Discord، والنقاط والترتيب بيانات توضيحية.";
+      if (status) status.textContent = "تم تحميل تصميم مولد AIGES Phase 5 الأصلي. الهوية من Discord، والنقاط والترتيب بيانات توضيحية.";
     } catch (error) {
       if (token !== lvDrawToken || !cv.isConnected) return;
       const status = $(".leveling-render-status");
@@ -11183,7 +11183,7 @@
               lvText([...primePath, "embedTitle"], "عنوان الإمبد"),
               lvText([...primePath, "embedColor"], "لون الإمبد", { type: "color" }),
             ),
-            lvArea([...primePath, "embedDescription"], "وصف الإمبد", "يمكن استخدام {message} وباقي متغيرات PRIME"),
+            lvArea([...primePath, "embedDescription"], "وصف الإمبد", "يمكن استخدام {message} وباقي متغيرات AIGES"),
             lvGrid(
               lvText([...primePath, "embedFooter"], "تذييل الإمبد"),
               lvText([...primePath, "embedImage"], "رابط صورة الإمبد", { dir: "ltr", placeholder: "https://..." }),
@@ -11194,7 +11194,7 @@
         title,
         `يدعم: ${vars}`,
         el("div", { class: "leveling-message-toolbar" },
-          lvSwitch(["messages", key, "on"], "تفعيل الإشعار", "يتزامن مع إعداد PRIME الفعلي", (value) => lvMessageSet(key, "on", value)),
+          lvSwitch(["messages", key, "on"], "تفعيل الإشعار", "يتزامن مع إعداد AIGES الفعلي", (value) => lvMessageSet(key, "on", value)),
         ),
         lvMessageManager(key),
         lvSelect(["messages", key, "channel"], "القناة", lvChanOpts("القناة الحالية / غير محددة"),
@@ -11213,7 +11213,7 @@
     return el(
       "div",
       { class: "leveling-stack" },
-      lvDemoTag("الإعدادات هنا تُكتب إلى PRIME runtime وتبقى متوافقة مع الحقول القديمة"),
+      lvDemoTag("الإعدادات هنا تُكتب إلى AIGES runtime وتبقى متوافقة مع الحقول القديمة"),
       mk("levelup", "إشعار رفع المستوى", "{user} {mention} {level} {old_level} {xp} {server}"),
       mk("milestone", "إشعار الإنجاز", "{user} {level} {xp} {progress}"),
       mk("overtake", "إشعار التجاوز", "{passer} {passed} {rank} {user}"),
@@ -11256,7 +11256,7 @@
         lvSwitch([...p, "rank", "enabled"], "تفعيل أمر الرتبة"),
         lvPicker([...p, "rank", "channels"], "تقييد القنوات (فارغ = كل القنوات)", "channel"),
         lvSwitch([...p, "rank", "imageOnly"], "صورة فقط (تتجاوز النص والإمبد)"),
-        lvSwitch([...p, "rank", "showCard"], "عرض بطاقة PRIME"),
+        lvSwitch([...p, "rank", "showCard"], "عرض بطاقة AIGES"),
         lvSelect([...p, "rank", "cardFormat"], "صيغة البطاقة", [["png", "صورة PNG ثابتة · أسرع"], ["gif", "GIF متحرك · حجم محسّن"]]),
         lvSwitch([...p, "rank", "showCustomMessage"], "عرض رسالة مخصصة"),
         lvArea([...p, "rank", "customMessage"], "الرسالة المخصصة", "متغيرات: {user} {username} {mention} {level} {xp} {required_xp} {progress} {rank} {total_members} {messages} {voice_time} {streak} {server}"),
@@ -11368,7 +11368,7 @@
       streak: "7", current_streak: "7", best: "12", best_streak: "12",
       stage: "spark", stage_name: "شرارة", next_stage: "جمر",
       remaining: "2", progress: "71%", time_remaining: "12س 30د",
-      server: "PRIME", server_rank: "8", global_rank: "120", threshold: "30",
+      server: "AIGES", server_rank: "8", global_rank: "120", threshold: "30",
     };
     const previewTemplate = (value) => String(value || "").replace(
       /\{(\w+)\}/g,
@@ -11498,7 +11498,7 @@
     renderStages(); renderMilestones();
     return el("div", { class: "leveling-stack streak-panel", dir: "rtl" },
       el("div", { class: "streak-intro" },
-        el("span", { class: "leveling-kicker", text: "PRIME / STREAK CONTROL" }),
+        el("span", { class: "leveling-kicker", text: "AIGES / STREAK CONTROL" }),
         el("h2", { text: "سلسلة النشاط" }),
         el("p", { text: "تُحفظ إعدادات القناة والتفاعل والبطاقة وقوالب التكرار والتذكير ضمن المسودة المشتركة حتى تستخدم حفظ إعدادات السيرفر." })),
       delivery, main, messages, archivedMessages, stages, milestones);
@@ -11771,7 +11771,7 @@
     })));
     const root = el("div", { class: "leveling-view" },
       el("header", { class: "leveling-hero" },
-        el("div", {}, el("span", { class: "leveling-kicker", text: "PRIME / LEVELS" }), el("h1", { text: "المستويات" }), el("p", { text: `إدارة المستويات لسيرفر ${state.guild?.name || ""}. باقي أقسام البوت متاحة من القائمة الجانبية.` })),
+        el("div", {}, el("span", { class: "leveling-kicker", text: "AIGES / LEVELS" }), el("h1", { text: "المستويات" }), el("p", { text: `إدارة المستويات لسيرفر ${state.guild?.name || ""}. باقي أقسام البوت متاحة من القائمة الجانبية.` })),
         el("span", { class: "leveling-state-pill" })),
       s.loadError
         ? el("div", { class: "leveling-notice", role: "alert" },
@@ -11863,7 +11863,7 @@
       state.themeDraft = systemDashboardTheme();
       state.themeDirty = false;
       applyDashboardTheme(null);
-      toast("تمت استعادة مظهر PRIME الافتراضي", "success", 3200);
+      toast("تمت استعادة مظهر AIGES الافتراضي", "success", 3200);
     } catch (error) {
       if (error.message !== "unauth") toast("تعذر الاتصال لاستعادة المظهر");
     } finally {
@@ -11875,11 +11875,11 @@
     if (state.themeError || !state.themeTokens) {
       return el("section", { class: "theme-settings-view" },
         el("div", { class: "theme-settings-heading" },
-          el("span", { class: "theme-kicker", text: "PRIME / PERSONAL STYLE" }),
+          el("span", { class: "theme-kicker", text: "AIGES / PERSONAL STYLE" }),
           el("h1", { text: "المظهر الشخصي" })),
         el("div", { class: "theme-error", role: "alert" },
           el("strong", { text: "تعذر تحميل خيارات المظهر" }),
-          el("p", { text: "تعذر قراءة رموز PRIME أو إعدادات حسابك. لم يتم تطبيق إعدادات بديلة." }),
+          el("p", { text: "تعذر قراءة رموز AIGES أو إعدادات حسابك. لم يتم تطبيق إعدادات بديلة." }),
           el("button", { type: "button", class: "btn primary", text: "إعادة المحاولة", onClick: async () => {
             state.themeError = "";
             try {
@@ -11907,7 +11907,7 @@
           el("i"), el("i"), el("i")),
         el("span", { class: "theme-preset-copy" },
           el("strong", { text: label }),
-          el("small", { text: "PRIME · AMOLED" })))));
+          el("small", { text: "AIGES · AMOLED" })))));
     const colorControls = el("div", { class: "theme-color-grid" },
       ...THEME_COLOR_FIELDS.map(([key, label]) => {
         const input = el("input", {
@@ -11945,7 +11945,7 @@
           buttonStyle: id,
         }),
       },
-        el("span", { class: `theme-button-sample theme-button-${id}`, text: "PRIME" }),
+        el("span", { class: `theme-button-sample theme-button-${id}`, text: "AIGES" }),
         el("strong", { text: label }),
         el("small", { text: hint }))));
     const preview = el("section", {
@@ -11954,18 +11954,18 @@
     },
       el("div", { class: "theme-preview-heading" },
         el("div", {}, el("span", { class: "theme-kicker", text: "LIVE PREVIEW" }),
-          el("h2", { text: "معاينة لوحة PRIME" })),
+          el("h2", { text: "معاينة لوحة AIGES" })),
         el("span", { class: "theme-live-pill", text: "مباشر" })),
       el("div", { class: "theme-preview-shell" },
         el("aside", { class: "theme-preview-sidebar" },
-          el("strong", { text: "PRIME" }),
+          el("strong", { text: "AIGES" }),
           el("span", { class: "theme-preview-nav is-active", text: "نظرة عامة" }),
           el("span", { class: "theme-preview-nav", text: "التذاكر" }),
           el("span", { class: "theme-preview-nav", text: "الأوامر" })),
         el("div", { class: "theme-preview-main" },
           el("div", { class: "theme-preview-topline" },
             el("span", { text: "مركز القيادة" }),
-            el("span", { class: "theme-preview-avatar", text: "P" })),
+            el("span", { class: "theme-preview-avatar", text: "A" })),
           el("div", { class: "theme-preview-stats" },
             el("div", {}, el("small", { text: "الأعضاء" }), el("strong", { text: "1,284" })),
             el("div", {}, el("small", { text: "حالة البوت" }),
@@ -11973,12 +11973,12 @@
           el("div", { class: "theme-preview-card" },
             el("span", { class: "theme-preview-accent" }),
             el("div", {}, el("strong", { text: "أدوات السيرفر" }),
-              el("small", { text: "إدارة PRIME من مساحة واحدة" })),
+              el("small", { text: "إدارة AIGES من مساحة واحدة" })),
             el("button", { type: "button", class: "theme-preview-action", text: "فتح الإعدادات" })))));
     const page = el("section", { class: "theme-settings-view" },
       el("header", { class: "theme-settings-heading" },
         el("div", {},
-          el("span", { class: "theme-kicker", text: "PRIME / PERSONAL STYLE" }),
+          el("span", { class: "theme-kicker", text: "AIGES / PERSONAL STYLE" }),
           el("h1", { text: "المظهر الشخصي" }),
           el("p", { text: "اختر مظهراً للوحة، عدّل الألوان والأزرار، وشاهد التغيير فوراً. تفضيلاتك مرتبطة بحسابك فقط." })),
         el("span", { class: "theme-account-badge", text: "خاص بحسابك" })),
@@ -11987,7 +11987,7 @@
           el("section", { class: "theme-editor-panel" },
             el("div", { class: "theme-section-heading" },
               el("div", {}, el("h2", { text: "المظاهر الجاهزة" }),
-                el("p", { text: "20 تركيبة مبنية على ألوان PRIME Design System." })),
+                el("p", { text: "20 تركيبة مبنية على ألوان AIGES Design System." })),
               el("span", { class: "theme-count", text: "20" })),
             presetGrid),
           el("section", { class: "theme-editor-panel" },
@@ -12126,7 +12126,7 @@
       if (!state.guild) {
         host.append(el("div", { class: "notice", role: "status" },
           el("strong", { text: "اختر سيرفرًا أولًا" }),
-          el("p", { text: "اختر سيرفر PRIME من القائمة العلوية حتى نحمّل قنواته وإعدادات لوحة الأزرار." })
+          el("p", { text: "اختر سيرفر AIGES من القائمة العلوية حتى نحمّل قنواته وإعدادات لوحة الأزرار." })
         ));
       } else if (!window.PrimeInteractiveInfoPanel?.mount) {
         host.append(el("div", { class: "notice", role: "alert" },
@@ -12189,7 +12189,7 @@
           el("div", {
             class: "notice",
             role: "alert",
-            text: "تعذر تحميل وحدة P1. أعد تحميل لوحة التحكم.",
+            text: "تعذر تحميل وحدة A1. أعد تحميل لوحة التحكم.",
           }),
         );
       }
@@ -13121,9 +13121,9 @@
             el(
               "div",
               { class: "empty access-empty" },
-              el("strong", { text: "سيرفراتك جاهزة لإضافة PRIME" }),
+              el("strong", { text: "سيرفراتك جاهزة لإضافة AIGES" }),
               el("span", {
-                text: "وجدنا السيرفرات التي تملك فيها صلاحية الإدارة. أضف PRIME إلى السيرفر الذي تريد إدارة إعداداته.",
+                text: "وجدنا السيرفرات التي تملك فيها صلاحية الإدارة. أضف AIGES إلى السيرفر الذي تريد إدارة إعداداته.",
               }),
               el(
                 "div",
@@ -13138,7 +13138,7 @@
                           target: "_blank",
                           rel: "noopener noreferrer",
                         },
-                        `إضافة PRIME إلى ${guild.name}`,
+                        `إضافة AIGES إلى ${guild.name}`,
                       )
                     : el("span", {
                         class: "empty-hint",
@@ -13266,7 +13266,7 @@
       return el("span", { class: "public-lb-avatar" }, img);
     };
     const heading = () => el("header", { class: "public-lb-top" },
-      el("a", { class: "public-lb-brand", href: "/", "aria-label": "PRIME" }, el("span", { class: "public-lb-mark", text: "P" }), el("span", { text: "PRIME" })),
+      el("a", { class: "public-lb-brand", href: "/", "aria-label": "AIGES" }, el("span", { class: "public-lb-mark", text: "A" }), el("span", { text: "AIGES" })),
       el("span", { class: "public-lb-tag", text: "COMMUNITY RANKING" }));
     const request = async () => {
       const requestId = ++view.request;
@@ -13310,7 +13310,7 @@
         el("div", { class: "public-lb-orbit public-lb-orbit-one", "aria-hidden": "true" }),
         el("div", { class: "public-lb-orbit public-lb-orbit-two", "aria-hidden": "true" }),
         el("div", { class: "public-lb-server" }, icon,
-          el("div", {}, el("span", { class: "public-lb-eyebrow", text: "PRIME / LEADERBOARD" }),
+          el("div", {}, el("span", { class: "public-lb-eyebrow", text: "AIGES / LEADERBOARD" }),
             el("h1", { text: title }), el("p", { text: "الترتيب يُحسم بالنقاط. ابدأ التحدي." }))),
         el("div", { class: "public-lb-hero-index" }, el("span", { text: "RANK" }), el("b", { text: "01—10" })));
       const mode = el("div", { class: "public-lb-modes", role: "tablist", "aria-label": "نوع الترتيب" },
@@ -13412,7 +13412,7 @@
           body,
           pages),
         viewer,
-        el("footer", { class: "public-lb-footer" }, el("span", {}, "PRIME", el("i", { text: " / " }), "الطموح يبدأ من هنا"), el("span", { text: "لوحة ترتيب مجتمعية" }))));
+        el("footer", { class: "public-lb-footer" }, el("span", {}, "AIGES", el("i", { text: " / " }), "الطموح يبدأ من هنا"), el("span", { text: "لوحة ترتيب مجتمعية" }))));
     };
     await request();
   }

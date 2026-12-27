@@ -48,7 +48,7 @@ class ProfileStoreLinkView(discord.ui.View):
         super().__init__(timeout=30 * 60)
         self.owner_id, self.guild_id = owner_id, guild_id
         self.token_hash = token_hash
-        self.add_item(discord.ui.Button(label="افتح متجر PRIME", style=discord.ButtonStyle.link,
+        self.add_item(discord.ui.Button(label="افتح متجر AIGES", style=discord.ButtonStyle.link,
                                         url=url, row=0))
 
     @discord.ui.button(label="تجديد الرابط", style=discord.ButtonStyle.secondary, emoji="🔄", row=1)
@@ -71,7 +71,7 @@ async def _issue_link(interaction, owner_id, guild_id, *, replace_hash=None):
         stamp = int(datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp())
         view = ProfileStoreLinkView(_session_url(raw_token), owner_id, guild_id,
                                     profile_store_db.hash_session_token(raw_token))
-        message = (f"**PRIME  ·  تخصيص البروفايل**\n"
+        message = (f"**AIGES  ·  تخصيص البروفايل**\n"
                    f"رابط خاص للاستخدام مرة واحدة. تنتهي الجلسة <t:{stamp}:R> (<t:{stamp}:t>).\n"
                    "إذا قفلت المتجر، اضغط «تجديد الرابط». لا تشارك الرابط مع أحد.")
         await interaction.edit_original_response(content=message, view=view)
@@ -128,7 +128,7 @@ class ProfileCommands(commands.Cog):
         if getattr(target, "bot", False):
             raise ValueError("لا تتوفر بطاقة بروفايل لحسابات البوتات.")
         image = await self._build_card(guild, target)
-        attachment = discord.File(image, filename=f"prime-profile-{target.id}.png")
+        attachment = discord.File(image, filename=f"aiges-profile-{target.id}.png")
         view = ProfileCardView(target.id, guild.id) if int(target.id) == int(requester_id) else None
         try:
             await send_method(file=attachment, view=view,
@@ -177,7 +177,7 @@ class ProfileCommands(commands.Cog):
                 ephemeral=True,
             )
 
-    @commands.command(name="profile", aliases=["بروف", "P", "p"], ignore_extra=False)
+    @commands.command(name="profile", aliases=["بروف", "A", "a", "P", "p"], ignore_extra=False)
     @commands.guild_only()
     async def profile_prefix(
         self,

@@ -30,7 +30,7 @@ async def profile(s, uid):
     )
     days = active[0]["days"]
     tier = min(50, games + wins + days)
-    titles = ["عضو برايم"] + [
+    titles = ["عضو إيجوس"] + [
         title
         for title, ok in [
             ("بطل الأسبوع", await s.get("champion", uid)),
@@ -347,7 +347,7 @@ async def member(s, uid, op, arg, cfg):
             f"PASS {p['tier']}/50 · استلام عند 1، 5، 10، 15، 20، 30، 50\n"
             + " • ".join(p["titles"])
         )
-    raise ValueError("اختر إحدى الخدمات في دليل برايم")
+    raise ValueError("اختر إحدى الخدمات في دليل إيجوس")
 
 
 async def standings(s, offset=0):

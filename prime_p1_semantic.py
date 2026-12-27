@@ -22,7 +22,7 @@ def system_for(available=None):
         entries = {name: phrase for name, phrase in entries.items() if name in available["entries"]}
     # Compact instructions reserve context for Arabic user text and output.
     return (
-        "P1: Interpret Arabic dialects/English/typos. Output ONE JSON object, no markdown. "
+        "A1: Interpret Arabic dialects/English/typos. Output ONE JSON object, no markdown. "
         'Explicit action: {"kind":"action","name":"timeout","value":10}. '
         "Actions: " + ",".join(actions) + ". value=timeout minutes, slowmode seconds, clear count; otherwise null. "
         "Never invent amounts or IDs. "

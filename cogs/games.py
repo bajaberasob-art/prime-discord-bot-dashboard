@@ -47,17 +47,17 @@ from cogs.card_generator import generate_xo_game_card
 logger = logging.getLogger("PrimeGamesCog")
 
 _GAME_TITLES = {
-    "math":"PRIME · مبارزة الحساب",
-    "sequence":"PRIME · تحدي المتتاليات",
-    "color":"PRIME · شفرة الألوان",
-    "crystal": "💎 PRIME · صراع الكريستال",
-    "xo": "🎮 PRIME · XO",
-    "connect4": "🔴 PRIME · أربعة على التوالي",
-    "rps": "🪨 PRIME · حجر ورقة مقص",
-    "quiz": "🧠 PRIME · تحدّي المعلومات",
-    "memory": "🧩 PRIME · تحدّي الذاكرة",
-    "dice": "🎲 PRIME · مبارزة النرد",
-    "word": "🔐 PRIME · فكّ الكلمة",
+    "math":"AIGES · مبارزة الحساب",
+    "sequence":"AIGES · تحدي المتتاليات",
+    "color":"AIGES · شفرة الألوان",
+    "crystal": "💎 AIGES · صراع الكريستال",
+    "xo": "🎮 AIGES · XO",
+    "connect4": "🔴 AIGES · أربعة على التوالي",
+    "rps": "🪨 AIGES · حجر ورقة مقص",
+    "quiz": "🧠 AIGES · تحدّي المعلومات",
+    "memory": "🧩 AIGES · تحدّي الذاكرة",
+    "dice": "🎲 AIGES · مبارزة النرد",
+    "word": "🔐 AIGES · فكّ الكلمة",
 }
 _GAME_COMMANDS = {
     "xo": ("/game xo @عضو", "ضع X وO في صف أو عمود أو قطر من ثلاثة رموز."),
@@ -155,7 +155,7 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
         if status == "active":
             chosen = len(state.get("choices") or {})
             description += (
-                "✅ سُجّل اختيار اللاعب الأول بشكل مخفي. ينتظر PRIME اختيار الخصم."
+                "✅ سُجّل اختيار اللاعب الأول بشكل مخفي. ينتظر AIGES اختيار الخصم."
                 if chosen == 1 else
                 "لم يختر اللاعبان بعد؛ اختر حركتك سرًا."
             )
@@ -330,12 +330,12 @@ def _game_embed(session: dict, *, reward: int = 0, reward_capped: bool = False) 
         color = 0x64748B
 
     embed = discord.Embed(
-        title=f"PRIME · {session['display_name']}" if session.get("display_name") else _GAME_TITLES.get(game_key, "🎮 PRIME · لعبة"),
+        title=f"AIGES · {session['display_name']}" if session.get("display_name") else _GAME_TITLES.get(game_key, "🎮 AIGES · لعبة"),
         description=description,
         color=color,
     )
     embed.set_footer(
-        text=f"PRIME GAME #{session['id']} • المكافأة حسب سياسة السيرفر وحد الـ24 ساعة"
+        text=f"AIGES GAME #{session['id']} • المكافأة حسب سياسة السيرفر وحد الـ24 ساعة"
     )
     return embed
 
@@ -371,17 +371,17 @@ async def _game_presentation_unscoped(
                 from prime_games.visual_kit import victory_gif
                 data = await asyncio.to_thread(victory_gif, image)
                 if data:
-                    embed.set_image(url="attachment://prime-victory.gif")
-                    return embed, discord.File(io.BytesIO(data), filename="prime-victory.gif")
+                    embed.set_image(url="attachment://aiges-victory.gif")
+                    return embed, discord.File(io.BytesIO(data), filename="aiges-victory.gif")
             except Exception:
                 logger.debug("Victory animation unavailable; using PNG", exc_info=True)
         if session.get("game_key") in {"xo","connect4","memory","dice","rps","quiz","word"} and session.get("status")=="active":
             from prime_games.eclipse_multiplayer import frame_file
-            file=await asyncio.to_thread(frame_file,image,"prime-classic-game.png")
+            file=await asyncio.to_thread(frame_file,image,"aiges-classic-game.png")
             embed.set_image(url=f"attachment://{file.filename}")
             return embed,file
-        embed.set_image(url="attachment://prime-classic-game.png")
-        return embed, await asyncio.to_thread(image_to_file, image, "prime-classic-game.png")
+        embed.set_image(url="attachment://aiges-classic-game.png")
+        return embed, await asyncio.to_thread(image_to_file, image, "aiges-classic-game.png")
     except Exception:
         logger.exception(
             "Could not render %s card for session %s; using embed fallback",
@@ -419,8 +419,8 @@ async def _game_presentation_unscoped(
             reward=int(reward),
         )
         embed = _game_embed(session, reward=reward, reward_capped=reward_capped)
-        embed.set_image(url="attachment://prime-xo.png")
-        return embed, discord.File(image, filename="prime-xo.png")
+        embed.set_image(url="attachment://aiges-xo.png")
+        return embed, discord.File(image, filename="aiges-xo.png")
     except Exception:
         logger.exception("Could not render XO card for session %s; using embed fallback", session.get("id"))
         return _game_embed(session, reward=reward, reward_capped=reward_capped), None
@@ -870,7 +870,7 @@ _GAME_CATEGORIES = {
 def _game_catalog_embed(category: str = "all") -> discord.Embed:
     selected = _GAME_CATEGORIES.get(category, _GAME_CATEGORIES["all"])
     embed = discord.Embed(
-        title="🎮 PRIME • مركز الألعاب",
+        title="🎮 AIGES • مركز الألعاب",
         description=(
             "اختر تصنيفًا من القائمة أسفل البطاقة لاستعراض الألعاب وأوامر تشغيلها.\n"
             "تحتاج ألعاب المواجهة إلى اختيار خصم من نفس السيرفر.\n\n"
@@ -889,8 +889,8 @@ def _game_catalog_embed(category: str = "all") -> discord.Embed:
             value=f"{description}\n**طريقة البدء:** `{command}`",
             inline=False,
         )
-    embed.set_footer(text="PRIME GAMES • تتجدد القائمة حسب التصنيف المختار")
-    embed.set_image(url="attachment://prime-game-list.png")
+    embed.set_footer(text="AIGES GAMES • تتجدد القائمة حسب التصنيف المختار")
+    embed.set_image(url="attachment://aiges-game-list.png")
     return embed
 
 
@@ -926,7 +926,7 @@ def _game_catalog_banner() -> discord.File:
         title_font = ImageFont.load_default()
         subtitle_font = ImageFont.load_default()
         small_font = ImageFont.load_default()
-    draw.text((310, 76), "PRIME GAME CENTER", font=title_font, fill="#ffffff",
+    draw.text((310, 76), "AIGES GAME CENTER", font=title_font, fill="#ffffff",
               stroke_width=1, stroke_fill="#c084fc")
     draw.text((316, 165), "CHOOSE YOUR GAME • CHALLENGE YOUR FRIENDS",
               font=subtitle_font, fill="#e9d5ff")
@@ -935,7 +935,7 @@ def _game_catalog_banner() -> discord.File:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=True)
     buffer.seek(0)
-    return discord.File(buffer, filename="prime-game-list.png")
+    return discord.File(buffer, filename="aiges-game-list.png")
 
 
 class GameCatalogSelect(discord.ui.Select):
@@ -968,7 +968,7 @@ class GameCatalogView(discord.ui.View):
 
 
 class Games(commands.Cog):
-    game = app_commands.Group(name="game", description="ألعاب PRIME التفاعلية")
+    game = app_commands.Group(name="game", description="ألعاب AIGES التفاعلية")
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -1000,7 +1000,7 @@ class Games(commands.Cog):
                 ephemeral=True,
             )
 
-    @app_commands.command(name="arcade", description="منصة ألعاب برايم")
+    @app_commands.command(name="arcade", description="منصة ألعاب إيجوس")
     @app_commands.guild_only()
     async def arcade(self, interaction: discord.Interaction) -> None:
         await self._send_arcade_portal(interaction)
@@ -1079,7 +1079,7 @@ class Games(commands.Cog):
         await interaction.response.defer(ephemeral=True,thinking=True)
         stats=await player_stats(interaction.guild.id,interaction.user.id)
         cosmetic=await equipped_cosmetic(interaction.guild.id,interaction.user.id)
-        embed=discord.Embed(title="PRIME ARCADE | ملف اللاعب",color=cosmetic["color"] if cosmetic else 0x7459EF)
+        embed=discord.Embed(title="AIGES ARCADE | ملف اللاعب",color=cosmetic["color"] if cosmetic else 0x7459EF)
         if cosmetic:
             embed.description=f"**{cosmetic['name']}**"
         embed.set_author(name=interaction.user.display_name,icon_url=interaction.user.display_avatar.url)
@@ -1106,7 +1106,7 @@ class Games(commands.Cog):
         await interaction.response.defer(ephemeral=True,thinking=True)
         rows=await leaderboard(interaction.guild.id)
         description="\n".join(f"**#{i+1}** <@{row['user_id']}> — {row['wins']} انتصار" for i,row in enumerate(rows))
-        embed=discord.Embed(title="PRIME ARCADE | تصنيف السيرفر",description=description or "لا توجد مباريات مكتملة حتى الآن.",color=0xF1BE55)
+        embed=discord.Embed(title="AIGES ARCADE | تصنيف السيرفر",description=description or "لا توجد مباريات مكتملة حتى الآن.",color=0xF1BE55)
         await interaction.followup.send(embed=embed,ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
 
     async def _quick_join(self,interaction:discord.Interaction,game_key:str) -> None:
@@ -1326,7 +1326,7 @@ class Games(commands.Cog):
                 raise ValueError("invalid_channel")
             presentation=SimpleNamespace(guild=guild,client=self.bot)
             embed,art=await _game_presentation(session,presentation)
-            embed.description=(embed.description or "")+"\n\nبطولة PRIME · الفائز يتأهل تلقائياً. التعادل يتطلب إعادة المباراة."
+            embed.description=(embed.description or "")+"\n\nبطولة AIGES · الفائز يتأهل تلقائياً. التعادل يتطلب إعادة المباراة."
             view=GameBoardView(session)
             kwargs={"embed":embed,"view":view,"allowed_mentions":discord.AllowedMentions.none()}
             if art:
@@ -1431,7 +1431,7 @@ class Games(commands.Cog):
             elif key=="stop":
                 await self.party.stop(context)
             else:
-                embed=discord.Embed(title="PRIME ARCADE | اختصارات الألعاب",description="اكتب الاختصار في الروم مباشرة. ألعاب الغرف تفتح لوبي، وألعاب الروم تبدأ فوراً (Geo Hunt يفتح لوبي).",color=0x7893AD)
+                embed=discord.Embed(title="AIGES ARCADE | اختصارات الألعاب",description="اكتب الاختصار في الروم مباشرة. ألعاب الغرف تفتح لوبي، وألعاب الروم تبدأ فوراً (Geo Hunt يفتح لوبي).",color=0x7893AD)
                 async for label,lines in guild_shortcut_sections(context.guild_id):
                     embed.add_field(name=label,value=lines,inline=False)
                 await context.publish(embed=embed,allowed_mentions=discord.AllowedMentions.none())
@@ -1497,7 +1497,7 @@ class Games(commands.Cog):
         await interaction.response.defer(ephemeral=True,thinking=True)
         rows=await standings(interaction.guild_id)
         desc="\n".join(f"#{i+1} <@{row['user_id']}> · **{row['rating']}** · {row['tier']}" for i,row in enumerate(rows)) or "لا توجد مباريات تنافسية هذا الشهر."
-        await interaction.followup.send(embed=discord.Embed(title="PRIME RANKED | "+season(),description=desc,color=0xD8B46A),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
+        await interaction.followup.send(embed=discord.Embed(title="AIGES RANKED | "+season(),description=desc,color=0xD8B46A),ephemeral=True,allowed_mentions=discord.AllowedMentions.none())
 
     @game.command(name="history",description="سجل المباريات")
     @app_commands.guild_only()

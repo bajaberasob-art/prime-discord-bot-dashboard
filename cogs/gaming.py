@@ -85,7 +85,7 @@ async def _scrim_embed(scrim: dict) -> discord.Embed:
 class BookingModal(discord.ui.Modal, title="حجز مقعد سكريم"):
     team_name = discord.ui.TextInput(
         label="اسم الفريق",
-        placeholder="مثال: PRIME Alpha",
+        placeholder="مثال: AIGES Alpha",
         max_length=100,
     )
     members = discord.ui.TextInput(

@@ -58,11 +58,11 @@ async def publish_legacy_lobby(interaction,lobby,key):
 
 
 def legacy_art(key):
-    approved = banner_file(key, "prime-live-game.png")
+    approved = banner_file(key, "aiges-live-game.png")
     if approved is not None:
         return approved
     name,_,minimum,maximum,accent,title=LEGACY_GAMES[key]
-    image=create_luxury_canvas(1200,520,title,"PRIME ARCADE / REALTIME MULTIPLAYER",accent=accent)
+    image=create_luxury_canvas(1200,520,title,"AIGES ARCADE / REALTIME MULTIPLAYER",accent=accent)
     draw=ImageDraw.Draw(image)
     draw.rounded_rectangle((70,155,1130,450),radius=36,fill="#131F34",outline=accent,width=3)
     draw_arabic_text(draw,(600,205),name,font=_font(40,True),fill="#F5F7FF",anchor="mm")
@@ -71,7 +71,7 @@ def legacy_art(key):
         draw.ellipse((x,260,x+68,328),fill="#263B56",outline=accent,width=4)
         draw.text((x+34,294),str(i+1),font=_font(25,True),fill=accent,anchor="mm")
     draw.text((600,390),f"{minimum}-{maximum} PLAYERS  /  LIVE ARENA",font=_font(26,True),fill=accent,anchor="mm")
-    return image_to_file(image,"prime-live-game.png")
+    return image_to_file(image,"aiges-live-game.png")
 
 
 class LegacyLibraryView(discord.ui.View):
@@ -98,8 +98,8 @@ class LegacyLibraryView(discord.ui.View):
 
     def embed(self):
         name,_,minimum,maximum,accent,_=LEGACY_GAMES[self.selected]
-        embed=discord.Embed(title=f"PRIME ARCADE | {self.profiles.get(self.selected,{}).get('name',name)}",description=f"**{minimum}–{maximum} لاعبين**\nاختر اللعبة ثم افتح غرفة المحرك اللحظي. هذه الألعاب لا تدعم استعادة الجولة بعد إعادة تشغيل البوت.",color=int(accent[1:],16))
-        embed.set_image(url="attachment://prime-live-game.png")
+        embed=discord.Embed(title=f"AIGES ARCADE | {self.profiles.get(self.selected,{}).get('name',name)}",description=f"**{minimum}–{maximum} لاعبين**\nاختر اللعبة ثم افتح غرفة المحرك اللحظي. هذه الألعاب لا تدعم استعادة الجولة بعد إعادة تشغيل البوت.",color=int(accent[1:],16))
+        embed.set_image(url="attachment://aiges-live-game.png")
         return embed
 
     async def change(self,interaction):
@@ -110,7 +110,7 @@ class LegacyLibraryView(discord.ui.View):
             self.profiles={r["key"]:r for r in await catalog(interaction.guild_id) if r["family"]=="live"}
             self.select.options=self.options()
             from prime_games.studio_assets import cover_file
-            art=await cover_file(self.guild_id,chosen,"prime-live-game.png") or await asyncio.to_thread(legacy_art,chosen)
+            art=await cover_file(self.guild_id,chosen,"aiges-live-game.png") or await asyncio.to_thread(legacy_art,chosen)
             await interaction.edit_original_response(embed=self.embed(),attachments=[art],view=self)
 
     async def launch(self,interaction):
@@ -129,5 +129,5 @@ async def open_legacy_library(interaction):
     await interaction.response.defer(thinking=True,ephemeral=True)
     view=LegacyLibraryView(interaction.client,interaction.user.id,interaction.guild_id,{r["key"]:r for r in await catalog(interaction.guild_id) if r["family"]=="live"})
     from prime_games.studio_assets import cover_file
-    art=await cover_file(interaction.guild_id,view.selected,"prime-live-game.png") or await asyncio.to_thread(legacy_art,view.selected)
+    art=await cover_file(interaction.guild_id,view.selected,"aiges-live-game.png") or await asyncio.to_thread(legacy_art,view.selected)
     await interaction.followup.send(embed=view.embed(),file=art,view=view,ephemeral=True)

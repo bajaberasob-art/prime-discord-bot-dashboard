@@ -169,4 +169,4 @@ class BanHistory(unittest.IsolatedAsyncioTestCase):
             cog.execute_ban_command.assert_not_awaited()
             cfg["safety"].pop("protected_channel_ids")
             await runtime.execute_tool(bot, guild, actor, None, step, confirmed_delete_days=2)
-            cog.execute_ban_command.assert_awaited_once_with(guild, actor, target, 2, "PRIME AI action requested")
+            cog.execute_ban_command.assert_awaited_once_with(guild, actor, target, 2, "AIGES AI action requested")

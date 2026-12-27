@@ -70,7 +70,7 @@ SETTINGS_SCHEMA: Dict[str, Tuple[str, Any, str]] = {
     "welcome_embed_description": ("TEXT", "", "str"),
     "welcome_embed_image_url": ("TEXT", "", "str"),
     "welcome_embed_sticker_id": ("INTEGER", None, "id"),
-    "welcome_embed_footer": ("TEXT", "PRIME | TEAM • تطوير abood2026", "str"),
+    "welcome_embed_footer": ("TEXT", "AIGES | TEAM • تطوير abood2026", "str"),
     "welcome_embed_show_avatar": ("INTEGER", True, "bool"),
     "welcome_generated_image_enabled": ("INTEGER", False, "bool"),
     "welcome_canvas_config": ("TEXT", {}, "json_map"),
@@ -2468,7 +2468,7 @@ async def init_db() -> None:
                     embed_title TEXT NOT NULL DEFAULT 'الدعم الفني',
                     embed_description TEXT NOT NULL DEFAULT '',
                     embed_color INTEGER NOT NULL DEFAULT 5793266,
-                    footer_text TEXT NOT NULL DEFAULT 'PR1ME TEAM Support',
+                    footer_text TEXT NOT NULL DEFAULT 'AIGES TEAM Support',
                     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
             """)
@@ -5988,6 +5988,8 @@ def _row_to_settings(guild_id: int, row: Optional[Any]) -> Dict[str, Any]:
     settings: Dict[str, Any] = {}
     for key, (_, default, kind) in SETTINGS_SCHEMA.items():
         value = data.get(key)
+        if key == "welcome_embed_footer" and value == "PRIME | TEAM • تطوير abood2026":
+            value = default
         if value is None:
             value = default
         elif kind == "bool":
@@ -9106,7 +9108,9 @@ def _ticket_config_row(row) -> dict[str, Any] | None:
     item["embed_color"] = int(item.get("embed_color") or 0x5865F2)
     item["embed_title"] = str(item.get("embed_title") or "الدعم الفني")
     item["embed_description"] = str(item.get("embed_description") or "")
-    item["footer_text"] = str(item.get("footer_text") or "PR1ME TEAM Support")
+    if item.get("footer_text") in ("PR1ME TEAM Support", "Help Desk • PR1ME TEAM"):
+        item["footer_text"] = item["footer_text"].replace("PR1ME", "AIGES")
+    item["footer_text"] = str(item.get("footer_text") or "AIGES TEAM Support")
     for key in ("allow_user_close", "send_transcript_dm"):
         if key in item:
             item[key] = bool(item[key])
@@ -9329,7 +9333,7 @@ async def save_ticket_config(
     embed_title: str = "الدعم الفني",
     embed_description: str = "",
     embed_color: int = 0x5865F2,
-    footer_text: str = "PR1ME TEAM Support",
+    footer_text: str = "AIGES TEAM Support",
 ) -> dict[str, Any]:
     async with connect(aiosqlite.Row) as db:
         await db.execute(
@@ -9393,7 +9397,7 @@ async def update_ticket_control_config(
         embed_title=config.get("embed_title") or "الدعم الفني",
         embed_description=config.get("embed_description") or "",
         embed_color=int(config.get("embed_color") or 0x5865F2),
-        footer_text=config.get("footer_text") or "PR1ME TEAM Support",
+        footer_text=config.get("footer_text") or "AIGES TEAM Support",
     )
     async with connect(aiosqlite.Row) as db:
         current_permissions = config.get("permissions_json") or config.get("permissions") or {}

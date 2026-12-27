@@ -54,7 +54,7 @@ async def attach_service_images(guild_id, config, embed):
             asset=await load_service_media(guild_id,asset_id)
             if not asset:
                 raise ApplicationStoreError("ملف الصورة غير موجود في هذا السيرفر.")
-            filename=f"prime-{asset_id[:16]}.{EXTENSIONS[asset['mime']]}"
+            filename=f"aiges-{asset_id[:16]}.{EXTENSIONS[asset['mime']]}"
             files[asset_id]=discord.File(io.BytesIO(asset["data"]),filename=filename)
         url="attachment://"+files[asset_id].filename
         if field=="thumbnail":

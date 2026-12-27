@@ -250,7 +250,7 @@ class Connect4PowerGame:
     @studio_method
     def file(self):
         from prime_games.eclipse_multiplayer import frame_file
-        return frame_file(render_connect4_board(self.players,self.state,self.avatars),"prime-connect4-power.png",victory=self.state.winner is not None)
+        return frame_file(render_connect4_board(self.players,self.state,self.avatars),"aiges-connect4-power.png",victory=self.state.winner is not None)
 
     def embed(self) -> discord.Embed:
         state = self.state

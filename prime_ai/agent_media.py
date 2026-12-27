@@ -180,7 +180,7 @@ class Media:
                 turn, cfg = await self.fresh(message.guild, message.channel, message.author.id)
                 policy = cfg.get("agent", {})
                 if not any(policy.get(k, True) for k in ("images", "audio", "files")):
-                    return await reply("تحليل المرفقات متوقف في إعدادات P1.")
+                    return await reply("تحليل المرفقات متوقف في إعدادات A1.")
                 if source is not message:
                     if (source_for(message, source, cfg) is not source
                             or not message.channel.permissions_for(turn.author).read_message_history):
@@ -210,7 +210,7 @@ class Media:
                 answer = await self.ai.generate_response(
                     session, message.guild.id, turn.author.id, message.channel.id,
                     instructions + "\n" + json.dumps(prompt, ensure_ascii=False),
-                    audit_action="P1 media", internal=True, mode=mode, include_memories=False,
+                    audit_action="A1 media", internal=True, mode=mode, include_memories=False,
                     context={"intent": "CHAT", "user_profile": {}}, conversation=[],
                     role_ids=[r.id for r in turn.author.roles], media_parts=parts)
             view = None

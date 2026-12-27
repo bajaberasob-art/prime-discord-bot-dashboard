@@ -29,7 +29,7 @@ def general_question(prompt):
 
 
 def persona_greeting(config):
-    name = config.get("local_name", "P1")
+    name = config.get("local_name", "A1")
     tone = config.get("local_tone", "friendly")
     return {
         "saudi": f"يا هلا، معك {name}. وش ودّك نسوي؟",
@@ -50,7 +50,7 @@ CARD_THEMES = {
 CARD_SIZES = {"compact": 30, "comfortable": 34, "large": 40}
 
 
-def render_card(body, name="P1", color="#6366F1", *, theme="midnight", size="comfortable", footer=""):
+def render_card(body, name="A1", color="#6366F1", *, theme="midnight", size="comfortable", footer=""):
     """Bounded local PNG; fall back to text if Arabic shaping/font is missing."""
     from PIL import Image, ImageDraw, ImageFont, features
     from game_engine import _font, draw_arabic_text, arabic_reshaper, get_display
@@ -111,7 +111,7 @@ def render_card(body, name="P1", color="#6366F1", *, theme="midnight", size="com
 async def show_knowledge_in_channel(message, actor, answer, config):
     """Use a requester-only button in the source channel; never send a DM."""
     view = discord.ui.View(timeout=120)
-    button = discord.ui.Button(label="عرض إجابة P1", style=discord.ButtonStyle.primary)
+    button = discord.ui.Button(label="عرض إجابة A1", style=discord.ButtonStyle.primary)
     async def callback(interaction):
         if int(interaction.user.id) != int(actor.id) or interaction.guild_id != message.guild.id:
             return await interaction.response.send_message("هذه الإجابة لصاحب السؤال فقط.", ephemeral=True)
@@ -129,7 +129,7 @@ async def show_knowledge_in_channel(message, actor, answer, config):
 async def send_knowledge(actor, answer, config):
     """Render knowledge into a supplied in-server ephemeral sender."""
     kwargs = {"allowed_mentions": discord.AllowedMentions.none()}
-    name = config.get("local_name", "P1")
+    name = config.get("local_name", "A1")
     style = config.get("local_format", "text")
     color = config.get("local_color", "#6366F1")
     if style == "embed":

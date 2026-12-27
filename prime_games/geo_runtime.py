@@ -31,13 +31,13 @@ class GeoLobby(discord.ui.View):
         self.message=None
 
     def embed(self):
-        e=discord.Embed(title=f"PRIME · {getattr(self.event,'display_name',None) or 'GEO HUNT'}",description="صور حقيقية من العالم. اكتب تخمينك مرة واحدة في كل جولة؛ الأقرب يحصل على نقاط أكثر. أعلى مجموع يفوز. يمكنك اللعب منفرداً أو مع أصدقائك؛ الغرفة تتسع لثمانية لاعبين.",color=0x7893AD)
+        e=discord.Embed(title=f"AIGES · {getattr(self.event,'display_name',None) or 'GEO HUNT'}",description="صور حقيقية من العالم. اكتب تخمينك مرة واحدة في كل جولة؛ الأقرب يحصل على نقاط أكثر. أعلى مجموع يفوز. يمكنك اللعب منفرداً أو مع أصدقائك؛ الغرفة تتسع لثمانية لاعبين.",color=0x7893AD)
         e.add_field(name=f"المشاركون ({len(self.players)}/{MAX_PLAYERS})",value="\n".join(f"{actor_label(uid)}" for uid in self.players),inline=False)
         if getattr(self.event,"bots",[]):e.add_field(name="نوع المباراة",value="ودية مع AI · بلا تصنيف",inline=False)
         e.add_field(name="الجولات",value=str(self.policy["rounds"]))
         e.add_field(name="وقت الجولة",value=f"{self.policy['seconds']} ثانية")
         e.add_field(name="البدء التلقائي",value=f"<t:{self.ends}:R>")
-        e.set_footer(text="PRIME ARCADE • COUNTRY CHALLENGE")
+        e.set_footer(text="AIGES ARCADE • COUNTRY CHALLENGE")
         return e
 
     async def on_timeout(self):
@@ -154,9 +154,9 @@ async def run_geo(event,channel,guild_id):
             provider="Mapillary" if credit.startswith("Mapillary ") else "Wikimedia Commons"
             e.add_field(name="الوقت المتبقي",value=f"**{policy['seconds']} ثانية**",inline=True)
             e.add_field(name="التخمينات المسجلة",value=f"0/{len(players)}",inline=True)
-            e.set_footer(text=f"PRIME ARCADE • {provider}")
-            e.set_image(url="attachment://prime-geo-photo.png")
-            question=await channel.send(embed=e,file=image_to_file(photo,"prime-geo-photo.png"),view=hint,allowed_mentions=discord.AllowedMentions.none())
+            e.set_footer(text=f"AIGES ARCADE • {provider}")
+            e.set_image(url="attachment://aiges-geo-photo.png")
+            question=await channel.send(embed=e,file=image_to_file(photo,"aiges-geo-photo.png"),view=hint,allowed_mentions=discord.AllowedMentions.none())
             round_.message_id=question.id;round_.deadline=time.monotonic()+policy["seconds"]
             event.current=round_
             bot_task=asyncio.create_task(answer_round(round_,list(bots.values()),policy["seconds"])) if bots else None
@@ -178,10 +178,10 @@ async def run_geo(event,channel,guild_id):
             desc+="\n".join(f"#{i+1} {actor_label(r[0])} · {r[3]} · {r[2]:,.0f} كم · +{r[1]:,}" if r[2] is not None else f"{actor_label(r[0])} · لم يجب في الوقت المحدد · **+0**" for i,r in enumerate(rows)) or "لا توجد تخمينات."
             geometry=await world_geometry()
             mapfile=await asyncio.to_thread(map_art,puzzle.location,[r for r in rows if r[2] is not None],geometry,avatars)
-            result=discord.Embed(title="كشف الموقع",description=desc,color=0xB8A17D);result.set_image(url="attachment://prime-geo-map.png")
+            result=discord.Embed(title="كشف الموقع",description=desc,color=0xB8A17D);result.set_image(url="attachment://aiges-geo-map.png")
             await channel.send(embed=result,file=mapfile,allowed_mentions=discord.AllowedMentions.none())
             scores=await asyncio.to_thread(score_art,players,totals,gains,names,avatars,index,policy["rounds"],unanswered=frozenset(players)-round_.guesses.keys())
-            board=discord.Embed(title="ترتيب الجولة",color=0x7893AD);board.set_image(url="attachment://prime-geo-scores.png")
+            board=discord.Embed(title="ترتيب الجولة",color=0x7893AD);board.set_image(url="attachment://aiges-geo-scores.png")
             await channel.send(embed=board,file=scores)
             if index<policy["rounds"]:await asyncio.sleep(3)
         if completed:

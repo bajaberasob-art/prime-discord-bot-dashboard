@@ -148,7 +148,7 @@ async def api_upload_banner(req):
         name = f"{int(guild.id)}-{uuid.uuid4().hex}{allowed[content_type]}"
         path = root / name
         path.write_bytes(data)
-        return web.json_response({"ok": True, "banner_file": str(path), "banner_url": "attachment://prime-banner" + allowed[content_type], "filename": "prime-banner" + allowed[content_type]})
+        return web.json_response({"ok": True, "banner_file": str(path), "banner_url": "attachment://aiges-banner" + allowed[content_type], "filename": "aiges-banner" + allowed[content_type]})
     except ValueError as error:
         return web.json_response({"error": "invalid_image", "message": str(error)}, status=400)
     except Exception:

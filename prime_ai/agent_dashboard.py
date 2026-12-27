@@ -207,7 +207,7 @@ async def run(bot, guild, uid, operation, body):
         shortcuts = await database.get_shortcuts(guild.id)
         entries = [f"shortcut {s['trigger']} → {s['target_type']} {s['target']}" for s in shortcuts]
         return {"commands": rows + sorted(aliases) + entries,
-                "message": (f"{len(rows)} أمرًا محمّلًا · {links} ارتباطًا بأدوات وخدمات P1"
+                "message": (f"{len(rows)} أمرًا محمّلًا · {links} ارتباطًا بأدوات وخدمات A1"
                             f" · {len(aliases)} اسمًا من إعدادات السيرفر · {len(entries)} اختصارًا مفعّلًا")}
     if operation == "build" and body.get("action") == "preview":
         cfg = (await control.get_control_settings(guild.id))["config"]
@@ -215,7 +215,7 @@ async def run(bot, guild, uid, operation, body):
         return {"message": builder.preview(builder.page(steps, [], cfg))}
     cog = bot.get_cog("AITools")
     if not cog:
-        raise Notice("وحدة P1 غير محمّلة على البوت.")
+        raise Notice("وحدة A1 غير محمّلة على البوت.")
     if operation == "commands" and body.get("action") == "list":
         items = await cog.custom.store.listing(guild.id)
         return {"commands": [dict(item, owner=str(item["owner"])) for item in items]}
@@ -251,7 +251,7 @@ async def run(bot, guild, uid, operation, body):
             if await control.get_pending_action_context(guild.id, channel.id, uid):
                 raise Notice("أكمل طلب التوضيح في القناة قبل إرسال مخطط جديد.")
             return {"message": await cog._run_action_request(
-                guild, turn.author, channel, "مخطط لوحة P1", cfg, source="p1_agent",
+                guild, turn.author, channel, "مخطط لوحة A1", cfg, source="p1_agent",
                 forced_tool="build_layout", local_steps=steps)}
     if operation == "preview":
         prompt = body["prompt"]
@@ -263,7 +263,7 @@ async def run(bot, guild, uid, operation, body):
         # Pure generation. Never call Discord dispatch, plan or execute tools.
         answer = await ai.generate_response(
             cog._current_http_session(), guild.id, uid, channel.id, prompt,
-            audit_action="P1 dashboard preview", include_memories=False,
+            audit_action="A1 dashboard preview", include_memories=False,
             preview_personality=body.get("personality"), role_ids=[r.id for r in actor.roles],
             context={"channel": {"id": str(channel.id)}, "user_profile": {}})
         return {"message": answer}

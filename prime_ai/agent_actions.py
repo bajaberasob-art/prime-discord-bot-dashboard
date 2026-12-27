@@ -127,7 +127,7 @@ def standalone(message, prompt, bot_id):
             and not getattr(message, "attachments", None) and not getattr(message, "edited_at", None)
             and not getattr(message, "webhook_id", None)
             and getattr(message, "content", "").strip() in {
-                prompt, "برايم " + prompt, "P1 " + prompt, "p1 " + prompt,
+                prompt, *(name + " " + prompt for name in ("إيجوس", "ايجوس", "AIGES", "aiges", "A1", "a1", "برايم", "P1", "p1")),
                 f"<@{bot_id}> " + prompt, f"<@!{bot_id}> " + prompt})
 
 

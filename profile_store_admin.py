@@ -1,6 +1,6 @@
 """Admin API for PRIME profile-store items, upload settings, and static image validation.
 
-The app remains on PRIME's existing aiohttp server and session/CSRF authorization.
+The app remains on AIGES's existing aiohttp server and session/CSRF authorization.
 Catalog assets are stored outside the web root, next to the configured SQLite DB.
 """
 from __future__ import annotations

@@ -47,7 +47,7 @@ def _bracket_embed(
         description=description,
         color=0xF1C40F,
     )
-    embed.set_footer(text=f"PRIME TOURNAMENT #{tournament_id} • النتائج محفوظة")
+    embed.set_footer(text=f"AIGES TOURNAMENT #{tournament_id} • النتائج محفوظة")
     return embed
 
 from database import (

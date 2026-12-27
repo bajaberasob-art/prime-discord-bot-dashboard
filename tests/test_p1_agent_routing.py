@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace as NS
 
-from prime_ai.agent_routing import agent_enabled, should_listen
+from prime_ai.agent_routing import agent_enabled, should_listen, strip_p1_wake
 
 
 class TestAgentRouting(unittest.TestCase):
@@ -15,6 +15,12 @@ class TestAgentRouting(unittest.TestCase):
 
     def listen(self, addressed=False):
         return should_listen(self.config, self.msg, addressed=addressed)
+
+    def test_aiges_and_previous_calls_require_word_boundaries(self):
+        for name in ("AIGES", "aiges", "إيجوس", "ايجوس", "A1", "a1", "P1", "برايم", "Prime"):
+            with self.subTest(name=name):
+                self.assertEqual(strip_p1_wake(f"يا {name}، هلا"), (True, "هلا"))
+                self.assertFalse(strip_p1_wake(f"{name}123")[0])
 
     def test_staff_and_owner_hands_free(self):
         self.permissions.ban_members = True

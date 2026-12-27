@@ -215,7 +215,7 @@ class WelcomeStudioLayerTests(unittest.TestCase):
     def test_service_worker_cache_matches_welcome_editor_assets(self):
         server = (ROOT / "web_server.py").read_text(encoding="utf-8")
         index = (ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("prime-dashboard-shell-v91", server)
+        self.assertIn("aiges-dashboard-shell-v92", server)
         import re
 
         index_assets = {
@@ -320,7 +320,7 @@ class WelcomeStudioLayerTests(unittest.TestCase):
         self.assertIn("image/gif", server)
         self.assertIn("too_many_frames", server)
         self.assertIn("gif_too_large_to_process", server)
-        self.assertIn('filename="prime-welcome.gif"', (ROOT / "cogs" / "engagement.py").read_text(encoding="utf-8"))
+        self.assertIn('filename="aiges-welcome.gif"', (ROOT / "cogs" / "engagement.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

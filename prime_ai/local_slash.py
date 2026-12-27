@@ -49,8 +49,8 @@ def game(labels, argument="", *, public=True):
 
 
 ROUTES = {
-    "help": Route("Utilities", "دليل الاوامر|اوامر البوت|مساعدة برايم"),
-    "status": Route("Utilities", "حالة البوت|حاله البوت|حالة برايم"),
+    "help": Route("Utilities", "دليل الاوامر|اوامر البوت|مساعدة إيجوس|مساعدة ايجوس|مساعدة برايم"),
+    "status": Route("Utilities", "حالة البوت|حاله البوت|حالة إيجوس|حالة ايجوس|حالة برايم"),
     "tools ping": Route(TOOLS, "بنق البوت|البنق|بنج البوت|سرعة البوت"),
     "tools avatar": Route(TOOLS, "صورة العضو|صوره العضو|صورتي|افتار|افتاري|افاتار", argument="member"),
     "tools banner": Route(TOOLS, "بنر العضو|بانر|بنر|بنري|بانري", argument="member"),

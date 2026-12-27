@@ -441,7 +441,7 @@ class DialogueLifecycleTests(unittest.IsolatedAsyncioTestCase):
         generated.assert_awaited_once()
         self.assertEqual(generated.await_args.kwargs["context"]["user_profile"], {})
         self.assertEqual(generated.await_args.kwargs["conversation"], [])
-        self.assertEqual(store.get((101, 303, 202))[-1]["content"], "[PRIME AI]: إجابة PRIME محفوظة")
+        self.assertEqual(store.get((101, 303, 202))[-1]["content"], "[AIGES AI]: إجابة PRIME محفوظة")
         profile_loader.assert_awaited_once()
         topic_loader.assert_awaited_once()
         history_loader.assert_awaited_once()

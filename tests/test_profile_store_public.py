@@ -571,7 +571,7 @@ class PrimeProfilePublicStoreTests(unittest.IsolatedAsyncioTestCase):
 
             page = await client.get("/profile-store")
             self.assertEqual(page.status, 200)
-            self.assertIn("PRIME", await page.text())
+            self.assertIn("AIGES", await page.text())
             self.assertEqual(page.headers.get("Referrer-Policy"), "no-referrer")
             self.assertEqual(page.headers.get("X-Frame-Options"), "DENY")
 
@@ -682,7 +682,7 @@ class PrimeProfilePublicStoreTests(unittest.IsolatedAsyncioTestCase):
         request = SimpleNamespace(app={})
         data = await profile_store_public._store_state(request, self.session)
 
-        self.assertEqual(data["brand"], "PRIME")
+        self.assertEqual(data["brand"], "AIGES")
         self.assertEqual(data["wallet"]["coins"], 100)
         self.assertEqual(data["wallet"]["gems"], 0)
         self.assertEqual(data["guild"]["id"], "99")
@@ -879,13 +879,13 @@ class PrimeProfilePublicStoreTests(unittest.IsolatedAsyncioTestCase):
             html = (root / "profile-store.html").read_text("utf-8")
             css = (root / "profile-store.css").read_text("utf-8")
             js = (root / "profile-store.js").read_text("utf-8")
-            self.assertIn("PRIME", html)
+            self.assertIn("AIGES", html)
             self.assertIn("--cyan: #43d9ff", css)
             self.assertIn('@media (max-width: 720px)', css)
             self.assertIn('@media (max-width: 560px)', css)
             self.assertIn('@media (max-width: 390px)', css)
             self.assertIn('name="viewport"', html)
-            self.assertIn("بلورات PRIME", js)
+            self.assertIn("بلورات AIGES", js)
             self.assertIn("updateLivePreview(item)", js)
             self.assertIn("previewTemplateArt", html + js)
             self.assertIn("/api/profile-store/preview/", js)

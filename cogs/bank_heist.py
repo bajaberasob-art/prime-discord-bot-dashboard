@@ -168,12 +168,12 @@ class BankHeistGame:
     def render_file(self):
         from prime_games.eclipse_multiplayer import frame_file
         image=render_heist_board(self.state.players,stage=self.state.stage,loot=self.state.loot,heat=self.state.heat,phase=self.state.phase,last_event=self.state.last_event,avatars=self.avatars)
-        return frame_file(image,"prime-bank-heist.png",victory=self.state.finished and any(p.status in {"winner","betrayed"} for p in self.state.players))
+        return frame_file(image,"aiges-bank-heist.png",victory=self.state.finished and any(p.status in {"winner","betrayed"} for p in self.state.players))
     def embed(self):
         desc=("المرحلة: {}/4 — {}\nالغنيمة: $\nإنذار الشرطة: **{}%**\n\nاضغط «قراري السري» ثم اختر من الرسالة الخاصة بك.".format(min(self.state.stage+1,4),STAGE_NAMES[min(self.state.stage,3)],self.state.heat))
         desc=desc.replace("الغنيمة: $","الغنيمة: $"+format(self.state.loot,","))
         if self.state.finished:desc=self.state.last_event
-        e=discord.Embed(title="🏦 The Heist • خيانة أو تقاسم",description=desc,color=discord.Color.from_rgb(255,85,119) if self.state.heat>=65 else discord.Color.from_rgb(168,85,247));e.set_footer(text="PRIME • THE HEIST • القرار السري يصنع النهاية");return e
+        e=discord.Embed(title="🏦 The Heist • خيانة أو تقاسم",description=desc,color=discord.Color.from_rgb(255,85,119) if self.state.heat>=65 else discord.Color.from_rgb(168,85,247));e.set_footer(text="AIGES • THE HEIST • القرار السري يصنع النهاية");return e
     async def refresh(self):
         if self.message is None:return
         f=await asyncio.to_thread(self.render_file)

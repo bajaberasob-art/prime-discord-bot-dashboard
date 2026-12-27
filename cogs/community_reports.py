@@ -171,7 +171,7 @@ class ReportReviewView(discord.ui.View):
         if interaction.message:
             embed = interaction.message.embeds[0] if interaction.message.embeds else discord.Embed()
             embed.color = discord.Color.green() if decision == "resolved" else discord.Color.dark_grey()
-            embed.set_footer(text=f"PRIME Reports • {decision} • بواسطة {interaction.user}")
+            embed.set_footer(text=f"AIGES Reports • {decision} • بواسطة {interaction.user}")
             try:
                 await interaction.message.edit(embed=embed, view=None)
             except (discord.Forbidden, discord.HTTPException):
@@ -260,7 +260,7 @@ class CommunityReports(commands.Cog):
             embed.add_field(name="العضو المبلّغ عنه", value=member.mention, inline=True)
             if report["evidence_url"]:
                 embed.add_field(name="الدليل", value=report["evidence_url"][:1024], inline=False)
-            embed.set_footer(text=f"PRIME Reports • Open • ID {report['id']}")
+            embed.set_footer(text=f"AIGES Reports • Open • ID {report['id']}")
             message = await channel.send(
                 embed=embed, view=ReportReviewView(report["id"]),
                 allowed_mentions=discord.AllowedMentions.none(),

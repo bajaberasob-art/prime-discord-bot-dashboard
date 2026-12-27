@@ -97,7 +97,7 @@ def validate(raw):
                 ),
                 hour=number(r.get("hour", 21), 23, 0),
                 day=number(r.get("day", 3), 6, 0),
-                text=clean(r.get("text", "PRIME"), 320),
+                text=clean(r.get("text", "AIGES"), 320),
             )
         )
     cfg["rules"] = rules

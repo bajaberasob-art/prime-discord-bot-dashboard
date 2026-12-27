@@ -75,12 +75,12 @@ def _render_classic_game_sync(
               "connect4": CYAN}.get(key, PURPLE)
     titles = {"xo": "INFINITE NEON XO", "memory": "VISUAL MEMORY ROYALE",
               "word": "WORD VAULT BREAKER", "dice": "TACTICAL DICE DUEL",
-              "rps": "TACTICAL ARENA DUEL", "quiz": "PRIME KNOWLEDGE ARENA",
+              "rps": "TACTICAL ARENA DUEL", "quiz": "AIGES KNOWLEDGE ARENA",
               "connect4": "CONNECT FOUR POWER"}
     if state.get("arena_v2"):
         from prime_games.classic_v2 import TITLES
         titles.update(TITLES)
-    image = create_luxury_canvas(1200, 760, titles.get(key, "PRIME ARENA"),
+    image = create_luxury_canvas(1200, 760, titles.get(key, "AIGES ARENA"),
                                  f"SESSION #{session.get('id', '?')}  •  {session.get('status', 'active').upper()}",
                                  accent=accent)
     draw = ImageDraw.Draw(image)

@@ -159,7 +159,7 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((settings["total_messages"], settings["total_voice_seconds"], settings["current_streak"]),
                          (25, 3660, 3))
         sent = itx.followup.send.call_args.kwargs
-        self.assertEqual(sent["file"].filename, "prime-rank.png")
+        self.assertEqual(sent["file"].filename, "aiges-rank.png")
         self.assertNotIn("embed", sent)
         itx.response.defer.assert_awaited_once()
 
@@ -253,7 +253,7 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
         self.gif_generator.assert_awaited_once()
         self.assertEqual(
             interaction.followup.send.call_args.kwargs["file"].filename,
-            "prime-rank.gif",
+            "aiges-rank.gif",
         )
 
         self.clock += 8
@@ -268,7 +268,7 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
         self.gif_generator.assert_not_awaited()
         self.assertEqual(
             interaction.followup.send.call_args.kwargs["file"].filename,
-            "prime-rank.png",
+            "aiges-rank.png",
         )
 
     async def test_zero_animation_intensity_keeps_rank_card_static(self):
@@ -281,7 +281,7 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
         self.gif_generator.assert_not_awaited()
         self.assertEqual(
             interaction.followup.send.call_args.kwargs["file"].filename,
-            "prime-rank.png",
+            "aiges-rank.png",
         )
 
     async def test_animated_background_keeps_rank_card_as_gif_when_lights_are_off(self):
@@ -299,7 +299,7 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
         self.gif_generator.assert_awaited_once()
         self.assertEqual(
             interaction.followup.send.call_args.kwargs["file"].filename,
-            "prime-rank.gif",
+            "aiges-rank.gif",
         )
 
     async def test_prefix_aliases_share_command_and_handler(self):
@@ -328,7 +328,7 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
         self.gif_generator.assert_not_awaited()
         self.assertEqual(
             self.channel.send.call_args.kwargs["file"].filename,
-            "prime-rank.png",
+            "aiges-rank.png",
         )
 
     async def test_prefix_level_shortcut_respects_selected_gif_format(self):
@@ -345,7 +345,7 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
         self.gif_generator.assert_awaited_once()
         self.assertEqual(
             self.channel.send.call_args.kwargs["file"].filename,
-            "prime-rank.gif",
+            "aiges-rank.gif",
         )
 
     async def test_top_prefix_aliases_use_the_same_lifetime_flow(self):
@@ -359,7 +359,7 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.send.await_count, 3)
         for call in self.channel.send.await_args_list:
             kwargs = call.kwargs
-            self.assertIn("PRIME TOP", kwargs["embeds"][0].title)
+            self.assertIn("AIGES TOP", kwargs["embeds"][0].title)
             self.assertEqual(kwargs["view"].mode, "text")
             self.assertEqual(len(kwargs["view"].children), 2)
     async def test_image_only_contract_never_allows_an_empty_response(self):
@@ -444,7 +444,7 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("عضو 2", names)
         text = "\n".join(embed.description for embed in text_embeds)
         self.assertNotIn("100,000", text)
-        self.assertIn("PRIME TOP", text_embeds[0].title)
+        self.assertIn("AIGES TOP", text_embeds[0].title)
         self.clock += 5
         voice_embeds = self.embeds(await self.top(self.interaction(), "voice"))
         self.assertEqual(len(voice_embeds), 10)
@@ -618,8 +618,8 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(args[0], self.members[1])
         self.assertEqual(self.channel.send.await_count, 2)
         for call in self.channel.send.await_args_list:
-            self.assertEqual(call.kwargs["file"].filename, "prime-level-up.gif")
-            self.assertEqual(call.kwargs["embed"].image.url, "attachment://prime-level-up.gif")
+            self.assertEqual(call.kwargs["file"].filename, "aiges-level-up.gif")
+            self.assertEqual(call.kwargs["embed"].image.url, "attachment://aiges-level-up.gif")
 
     async def test_disabling_level_up_animation_keeps_the_png_notice(self):
         await self.seed(1, text=155, total_messages=4)
@@ -638,8 +638,8 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
             )
         renderer.assert_awaited_once()
         call = self.channel.send.await_args
-        self.assertEqual(call.kwargs["file"].filename, "prime-level-up.png")
-        self.assertEqual(call.kwargs["embed"].image.url, "attachment://prime-level-up.png")
+        self.assertEqual(call.kwargs["file"].filename, "aiges-level-up.png")
+        self.assertEqual(call.kwargs["embed"].image.url, "attachment://aiges-level-up.png")
 
     async def test_animated_background_keeps_level_up_notice_as_gif_when_lights_are_off(self):
         await self.seed(1, text=155, total_messages=4)
@@ -665,8 +665,8 @@ class RankCommandTests(unittest.IsolatedAsyncioTestCase):
             )
         renderer.assert_awaited_once()
         call = self.channel.send.await_args
-        self.assertEqual(call.kwargs["file"].filename, "prime-level-up.gif")
-        self.assertEqual(call.kwargs["embed"].image.url, "attachment://prime-level-up.gif")
+        self.assertEqual(call.kwargs["file"].filename, "aiges-level-up.gif")
+        self.assertEqual(call.kwargs["embed"].image.url, "attachment://aiges-level-up.gif")
 
     async def test_overtake_notice_handles_uncached_member_object(self):
         passed = discord.Object(id=124)

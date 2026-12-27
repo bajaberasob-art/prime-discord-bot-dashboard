@@ -329,7 +329,7 @@ class RouletteRoyaleGame:
                 avatars=self.avatars, obscure_wheel=obscure,
             )
         from prime_games.eclipse_multiplayer import frame_file
-        return frame_file(image,"prime-roulette-royale.png",victory=self.finished and len(self.alive_ids)==1)
+        return frame_file(image,"aiges-roulette-royale.png",victory=self.finished and len(self.alive_ids)==1)
 
     def _embed(self, text: str) -> discord.Embed:
         alive = [f"<@{uid}>" for uid in self.alive_ids]
@@ -341,7 +341,7 @@ class RouletteRoyaleGame:
         embed.add_field(name="الجولة", value=str(max(1, self.round_number)), inline=True)
         if self.event_text:
             embed.add_field(name="حدث العالم", value=self.event_text[:1024], inline=True)
-        embed.set_footer(text="PRIME • Roulette Royale • مدة القرار قابلة للتخصيص")
+        embed.set_footer(text="AIGES • Roulette Royale • مدة القرار قابلة للتخصيص")
         return embed
 
     async def _update_board(self, text: str, *, target_id: int | None = None,

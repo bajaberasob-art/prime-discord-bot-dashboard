@@ -17,7 +17,7 @@ class GameCatalogPresentationTests(unittest.TestCase):
             image = Image.open(banner.fp)
             self.assertEqual(image.format, "PNG")
             self.assertEqual(image.size, (1100, 300))
-            self.assertEqual(banner.filename, "prime-game-list.png")
+            self.assertEqual(banner.filename, "aiges-game-list.png")
         finally:
             banner.close()
 
@@ -34,7 +34,7 @@ class GameCatalogPresentationTests(unittest.TestCase):
             {field.name.split("  •")[0] for field in strategy_embed.fields},
             {"XO · تيك تاك تو", "أربعة على التوالي", "حجر ورقة مقص", "مبارزة النرد"},
         )
-        self.assertTrue(all_embed.image.url.endswith("prime-game-list.png"))
+        self.assertTrue(all_embed.image.url.endswith("aiges-game-list.png"))
 
     def test_category_select_has_valid_values_and_is_attached_to_view(self):
         view = GameCatalogView()

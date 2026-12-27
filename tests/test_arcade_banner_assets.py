@@ -17,9 +17,9 @@ class ArcadeBannerTests(unittest.TestCase):
                 Image.new("RGB",(1280,720),"#26354a").save(root/f"{key}.png")
             with patch("prime_games.banner_assets.BANNER_ROOT",root):
                 for file,filename in (
-                    (render_arcade_banner(),"prime-arcade-portal.png"),
-                    (render_game_cover("crystal"),"prime-arcade-portal.png"),
-                    (legacy_art("mafia"),"prime-live-game.png"),
+                    (render_arcade_banner(),"aiges-arcade-portal.png"),
+                    (render_game_cover("crystal"),"aiges-arcade-portal.png"),
+                    (legacy_art("mafia"),"aiges-live-game.png"),
                 ):
                     try:
                         self.assertEqual(file.filename,filename)

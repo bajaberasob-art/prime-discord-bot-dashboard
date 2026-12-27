@@ -92,7 +92,7 @@ DEFAULT_TICKET_CATEGORIES = [
     {
         "key": "rewards",
         "label": "المكافآت والجوائز",
-        "description": "لاستلام جوائز المسابقات الخاصة بPR1ME",
+        "description": "لاستلام جوائز المسابقات الخاصة بAIGES",
         "welcome_msg": "أهلاً بك في قسم المكافآت والجوائز.",
         "emoji": "🎁",
         "support_role_ids": [],
@@ -323,7 +323,7 @@ async def send_ticket_action_embed(
     )
     guild = getattr(channel, "guild", None)
     guild_me = getattr(guild, "me", None)
-    display_name = getattr(guild_me, "display_name", None) or getattr(guild, "name", "PR1ME")
+    display_name = getattr(guild_me, "display_name", None) or getattr(guild, "name", "AIGES")
     avatar = getattr(getattr(guild_me, "display_avatar", None), "url", None)
     if avatar:
         embed.set_author(name=display_name, icon_url=str(avatar))
@@ -351,7 +351,7 @@ async def send_ticket_action_embed(
             value=str(extra_field[1])[:1024],
             inline=True,
         )
-    embed.set_footer(text=f"PRIME • سجل التذكرة • #{getattr(channel, 'name', 'ticket')}")
+    embed.set_footer(text=f"AIGES • سجل التذكرة • #{getattr(channel, 'name', 'ticket')}")
     await channel.send(
         embed=embed,
         allowed_mentions=discord.AllowedMentions.none(),
@@ -1331,7 +1331,7 @@ class Community(commands.Cog):
             description=str(config.get("embed_description") or "اختر التصنيف لفتح تذكرة خاصة مع فريق الدعم.")[:4096],
             color=max(0, min(color, 0xFFFFFF)),
         )
-        embed.set_footer(text=str(config.get("footer_text") or "Help Desk • PR1ME TEAM")[:2048])
+        embed.set_footer(text=str(config.get("footer_text") or "Help Desk • AIGES TEAM")[:2048])
         view = PersistentDropdownTicketView(categories, guild_id)
         message = None
         previous_message_id = config.get("message_id")
@@ -1353,7 +1353,7 @@ class Community(commands.Cog):
             embed_title=str(config.get("embed_title") or "🎫 مركز الدعم والتذاكر"),
             embed_description=str(config.get("embed_description") or "اختر التصنيف لفتح تذكرة خاصة مع فريق الدعم."),
             embed_color=max(0, min(color, 0xFFFFFF)),
-            footer_text=str(config.get("footer_text") or "Help Desk • PR1ME TEAM"),
+            footer_text=str(config.get("footer_text") or "Help Desk • AIGES TEAM"),
         )
         return {
             "guild_id": guild_id,
@@ -1381,7 +1381,7 @@ class Community(commands.Cog):
             config.get("embed_title") or "الدعم الفني",
             config.get("embed_description") or "",
             int(config.get("embed_color") or 0x5865F2),
-            config.get("footer_text") or "PR1ME TEAM Support",
+            config.get("footer_text") or "AIGES TEAM Support",
         )
         await replace_ticket_options(guild_id, options)
         return {"config": saved, "options": await get_ticket_options(guild_id)}
@@ -1460,7 +1460,7 @@ class Community(commands.Cog):
         )
         embed.add_field(name="التقييم", value=f"{'⭐' * int(stars)} ({int(stars)}/5)", inline=True)
         embed.add_field(name="الملاحظات", value=str(feedback or "بدون ملاحظات")[:1024], inline=False)
-        embed.set_footer(text=f"PR1ME Ticket Engine • ticket:{ticket_id}")
+        embed.set_footer(text=f"AIGES Ticket Engine • ticket:{ticket_id}")
         try:
             await channel.send(embed=embed)
         except (discord.Forbidden, discord.HTTPException):
@@ -1951,7 +1951,7 @@ class Community(commands.Cog):
             else:
                 embed.set_author(name=guild.name)
             embed.add_field(name="طلب الخدمة", value=f"#{int(service_request)} · تم القبول", inline=False)
-            embed.set_footer(text="PRIME • مركز الخدمات")
+            embed.set_footer(text="AIGES • مركز الخدمات")
         if category.get("welcome_msg"):
             embed.add_field(
                 name="رسالة القسم",

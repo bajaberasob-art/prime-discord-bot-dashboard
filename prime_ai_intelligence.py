@@ -234,8 +234,8 @@ async def update_user_profile(
         # user-visible error.
         import logging
 
-        logging.getLogger("PRIME.AI.Intelligence").exception(
-            "Could not sync PRIME AI profile to durable storage."
+        logging.getLogger("AIGES.AI.Intelligence").exception(
+            "Could not sync AIGES AI profile to durable storage."
         )
 
     return {
@@ -314,8 +314,8 @@ def _extract_topic(text: Any) -> str:
             "dashboard settings",
         ),
         (
-            r"(?:prime|برايم|gemini|ذكاء اصطناعي|ai|بوت)",
-            "PRIME AI",
+            r"(?:aiges|إيجوس|ايجوس|a1|prime|برايم|gemini|ذكاء اصطناعي|ai|بوت)",
+            "AIGES AI",
         ),
     )
     for pattern, label in categories:
@@ -419,14 +419,14 @@ async def infer_natural_action(
         return None
 
     router_prompt = (
-        "أنت محلل نية PRIME الداخلي، ومهمتك فهم الطلب لا تنفيذه. لا تملك صلاحية "
+        "أنت محلل نية AIGES الداخلي، ومهمتك فهم الطلب لا تنفيذه. لا تملك صلاحية "
         "ولا تستدعِ أدوات. أعد JSON فقط بالشكل: "
         '{"route":"ACTION|CHAT|CLARIFY","tool":"tool_name","normalized_request":"...",'
         '"topic":"...","clarification":""}. '
         "افهم العربية العامية والخليجية واليمنية والاختصارات والأخطاء الإملائية والطلبات "
         "المهذبة غير المباشرة؛ فعبارات مثل (أبيك تقفل الروم)، (ممكن تشيل الرتبة من خالد؟)، "
         "(خلها قراءة فقط)، (نفذها) قد تكون طلب تنفيذ حقيقياً وليست سؤالاً نظرياً. "
-        "استخدم ACTION عندما يكون المقصود أن ينفذ PRIME تغييراً فعلياً الآن، حتى لو صيغ "
+        "استخدم ACTION عندما يكون المقصود أن ينفذ AIGES تغييراً فعلياً الآن، حتى لو صيغ "
         "بأدب أو بلهجة عامية. استخدم CHAT للأسئلة التعليمية والاحتمالات والنقاش والاقتباس "
         "والنفي وذكر الأمر دون طلب تنفيذه. لا تحوّل (كيف أسوي؟) أو (هل أقدر؟) إلى تنفيذ. "
         "اختر أداة واحدة فقط من القائمة تطابق الفعل المقصود؛ لا تخترع أدوات ولا توسّع "
@@ -448,7 +448,7 @@ async def infer_natural_action(
         int(member.id),
         int(channel.id),
         router_prompt,
-        audit_action="PRIME AI intent router",
+        audit_action="AIGES AI intent router",
         context={
             "intent": "ROUTING",
             "user_profile": profile,
@@ -485,7 +485,7 @@ async def infer_natural_action(
 def behavior_contract() -> str:
     """Natural, low-friction conversation and truthful action behavior."""
     return (
-        "عقد شخصية PRIME الثابتة: تحدث كرفيق ذكي حاضر، لا كموظف دعم يقرأ قالباً. "
+        "عقد شخصية AIGES الثابتة: تحدث كرفيق ذكي حاضر، لا كموظف دعم يقرأ قالباً. "
         "استخدم لهجة المستخدم الطبيعية عندما تكون عربية عامية، ولا تتصنع الفصحى أو "
         "تقلّد اللهجة بشكل مبالغ. كن ودوداً وعفوياً وسريع البديهة، والتقط المزح والتلميح "
         "والسياق، واستخدم خفة الدم فقط عندما تلائم اللحظة. لا تكن بارداً أو رسمياً أو "
@@ -499,7 +499,7 @@ def behavior_contract() -> str:
         "وافهم الضمائر والإحالات والرسائل القصيرة. أحدث تصحيح من المستخدم هو المعتمد. "
         "إذا كان الغموض يغيّر الهدف أو الشخص أو الشيء المعدّل، اسأل سؤالاً واحداً فقط. "
         "افهم العربية العامية والطلبات المهذبة غير المباشرة، وميّز بين سؤال المستخدم عن "
-        "طريقة تنفيذ شيء وبين طلبه من PRIME أن ينفذه الآن. "
+        "طريقة تنفيذ شيء وبين طلبه من AIGES أن ينفذه الآن. "
         "في أوامر Discord: حدد النية والأداة والهدف والمعطيات المطلوبة، واستخدم المنفّذ "
         "الخادمي المسجل فقط. لا تخترع أداة أو هدفاً أو صلاحية. لا ترفض لمجرد أن صياغة "
         "الطلب عامية أو غير مباشرة. إذا كانت المعلومة ناقصة فاسأل عنها؛ وإذا كانت الصلاحية "

@@ -48,9 +48,9 @@ class SmartRoom(discord.ui.View):
         if self.match:
             m=self.match
             status=("الفائز: "+m.names[m.winner-1] if m.winner else "تعادل / انتهت المباراة") if m.finished else "الدور: "+m.names[m.current-1]
-            e=discord.Embed(title="PRIME SMART LOBBY | "+label(self.key),description=f"**{status}**\nمباراة ودية · {len(self.humans)} لاعبين حقيقيين + {self.count} AI\nالحركات {m.moves} · المشاهدة متاحة للجميع · بلا عملات أو تصنيف.",color=0x8465EF)
-            e.set_image(url="attachment://prime-smart-room.png");return e
-        return discord.Embed(title="PRIME SMART LOBBY",description=f"**{label(self.key)}** · {len(self.humans)+self.count}/{capacity(self.key)}\n"+"\n".join(f"<@{uid}>" for uid in self.humans)+"\n"+" · ".join(seat(i,self.level).name for i in range(1,self.count+1))+"\nغير مصنف · المضيف يحدد الكمبيوتر والصعوبة.",color=0x8465EF)
+            e=discord.Embed(title="AIGES SMART LOBBY | "+label(self.key),description=f"**{status}**\nمباراة ودية · {len(self.humans)} لاعبين حقيقيين + {self.count} AI\nالحركات {m.moves} · المشاهدة متاحة للجميع · بلا عملات أو تصنيف.",color=0x8465EF)
+            e.set_image(url="attachment://aiges-smart-room.png");return e
+        return discord.Embed(title="AIGES SMART LOBBY",description=f"**{label(self.key)}** · {len(self.humans)+self.count}/{capacity(self.key)}\n"+"\n".join(f"<@{uid}>" for uid in self.humans)+"\n"+" · ".join(seat(i,self.level).name for i in range(1,self.count+1))+"\nغير مصنف · المضيف يحدد الكمبيوتر والصعوبة.",color=0x8465EF)
 
     def rebuild(self):
         self.clear_items()
@@ -135,7 +135,7 @@ class SmartRoom(discord.ui.View):
     async def refresh(self):
         self.rebuild()
         image=await asyncio.to_thread(self.match.image)
-        f=await asyncio.to_thread(image_to_file,image,"prime-smart-room.png")
+        f=await asyncio.to_thread(image_to_file,image,"aiges-smart-room.png")
         try:await self.message.edit(embed=self.embed(),attachments=[f],view=self,allowed_mentions=discord.AllowedMentions.none())
         finally:f.close()
 

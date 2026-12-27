@@ -91,7 +91,7 @@ def _make_embed(config: dict[str, Any]) -> discord.Embed:
     banner = str(config.get("banner_url") or "").strip()
     if banner:
         embed.set_image(url=banner)
-    embed.set_footer(text="PRIME • Interactive Info Panel")
+    embed.set_footer(text="AIGES • Interactive Info Panel")
     return embed
 
 
@@ -199,7 +199,7 @@ class InteractiveInfoPanel(commands.Cog):
         if banner_path:
             if not os.path.isfile(banner_path):
                 raise ValueError("ملف البانر المحفوظ غير موجود؛ ارفع الصورة مرة أخرى.")
-            banner_name = os.path.basename(str(config.get("banner_url") or "attachment://prime-banner.png").replace("attachment://", ""))
+            banner_name = os.path.basename(str(config.get("banner_url") or "attachment://aiges-banner.png").replace("attachment://", ""))
             banner_file = discord.File(banner_path, filename=banner_name)
             embed.set_image(url=f"attachment://{banner_name}")
         message = None
@@ -218,7 +218,7 @@ class InteractiveInfoPanel(commands.Cog):
         pinned = False
         if config.get("pin_message"):
             try:
-                await message.pin(reason="PRIME interactive information panel")
+                await message.pin(reason="AIGES interactive information panel")
                 pinned = True
             except discord.HTTPException:
                 log.warning("Could not pin interactive info panel guild=%s channel=%s", guild.id, channel.id, exc_info=True)

@@ -94,7 +94,7 @@ SERVICE_EVENT_DEFAULTS = {
     "score": {"title": "⭐ تقييم جديد", "description": "تم تقييم الطلب #{request_id} · {service}\nالتقييم: {score}/5", "color": "#F5B942"},
     "approved": {"title": "✦ تم قبول الطلب", "description": "تهانينا {member}! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "color": "#2ECC71"},
     "rejected": {"title": "✦ نتيجة الطلب", "description": "لم يتم قبول طلب {member} في {service}.\nرقم الطلب: #{request_id}", "color": "#E74C3C"},
-    "operations": {"title": "PRIME • سجل العمليات", "description": "العملية: {event}\nالخدمة: {service}\nالطلب: #{request_id}", "color": "#5865F2"},
+    "operations": {"title": "AIGES • سجل العمليات", "description": "العملية: {event}\nالخدمة: {service}\nالطلب: #{request_id}", "color": "#5865F2"},
 }
 
 
@@ -113,7 +113,7 @@ def normalize_event_notifications(raw: Any = None) -> dict[str, Any]:
             raise ApplicationStoreError("معرّف قناة الإشعار غير صالح.")
         config = {"channel_id": "" if key.startswith("dm_") else channel}
         for field, limit in (("title", 200), ("description", 2000), ("footer", 200)):
-            content = str(value.get(field, defaults.get(field, "PRIME • Community Services")) or "").strip()
+            content = str(value.get(field, defaults.get(field, "AIGES • Community Services")) or "").strip()
             if len(content) > limit or (field == "title" and not content):
                 raise ApplicationStoreError("عنوان أو نص رسالة الإشعار غير صالح.")
             config[field] = content

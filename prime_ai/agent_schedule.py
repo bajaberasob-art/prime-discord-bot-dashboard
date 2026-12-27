@@ -344,7 +344,7 @@ class Scheduler:
             answer = await self.ai.generate_response(
                 self.cog._current_http_session(), guild.id, actor.id, channel.id,
                 PROMPT + json.dumps({"now": stamp(now), "request": request}, ensure_ascii=False),
-                audit_action="P1 schedule", internal=True, mode="ACTION", include_memories=False,
+                audit_action="A1 schedule", internal=True, mode="ACTION", include_memories=False,
                 context={"intent": "SERVER_ACTION", "user_profile": {}}, role_ids=[r.id for r in actor.roles])
         job = parse(answer, request, channel.id, now, guild.text_channels, allow_events=local)
         job.update(guild=guild.id, owner=actor.id, source=channel.id, created=now)
@@ -415,7 +415,7 @@ class Scheduler:
             _, _, _, cfg = await self.check(guild, job)
             if cfg["safety"].get("dry_run", True):
                 raise Notice("وضع المعاينة مفعّل.")
-        await self.ai.record_audit(guild.id, uid, "P1 schedule", action, job.get("id", job["kind"]))
+        await self.ai.record_audit(guild.id, uid, "A1 schedule", action, job.get("id", job["kind"]))
         now = int(time.time())
         if action == "add":
             key = await self.store.add(job, now)
@@ -492,12 +492,12 @@ class Scheduler:
             step["arguments"]["content"] = await self.leaderboard(guild, job["due"])
         if await self.cog._take_action_rate_limits(guild, actor, step["tool"], cfg):
             raise AccessDenied("rate_limit")
-        await self.ai.record_audit(guild.id, actor.id, "P1 scheduled run", "بدء", job["id"])
+        await self.ai.record_audit(guild.id, actor.id, "A1 scheduled run", "بدء", job["id"])
         receipt = await self.runtime.execute_tool(self.cog.bot, guild, actor, source, step)
         if not matches_result(step, receipt):
             raise RuntimeError("unconfirmed_result")
         try:
-            await self.ai.record_audit(guild.id, actor.id, "P1 scheduled run", "تم", job["id"])
+            await self.ai.record_audit(guild.id, actor.id, "A1 scheduled run", "تم", job["id"])
         except Exception:
             LOG.warning("P1 schedule final audit unavailable", exc_info=True)
 

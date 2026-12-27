@@ -40,7 +40,7 @@ class AcademyView(discord.ui.View):
 
     def embed(self):
         if self.match is None:
-            return discord.Embed(title="PRIME AI ACADEMY",description=f"**{label(self.key)}**\nعدد الخصوم الآليين: {self.count} من {capacity(self.key)-1}\nالصعوبة: {LEVEL_NAMES[self.level]}\nاختر اللعبة والعدد، ثم ابدأ. التدريب لا يمنح عملات أو نقاط تصنيف.",color=0x715CE8)
+            return discord.Embed(title="AIGES AI ACADEMY",description=f"**{label(self.key)}**\nعدد الخصوم الآليين: {self.count} من {capacity(self.key)-1}\nالصعوبة: {LEVEL_NAMES[self.level]}\nاختر اللعبة والعدد، ثم ابدأ. التدريب لا يمنح عملات أو نقاط تصنيف.",color=0x715CE8)
         m=self.match
         status=("انتصرت!" if m.winner==1 else f"فاز {m.names[m.winner-1]}" if m.winner else "انتهى التدريب بالتعادل") if m.finished else "دورك الآن"
         description=f"**{status}** · {label(self.key)}\n{self.count} خصم آلي · {LEVEL_NAMES[self.level]} · {m.moves} حركة\nتدريب خاص بلا مكافآت."
@@ -48,8 +48,8 @@ class AcademyView(discord.ui.View):
             hand=m.state.player(1).hand
             description+="\n**أوراقك:** "+ " · ".join(f"{i+1}. {c.label}" for i,c in enumerate(hand[:25]))
             if len(hand)>25:description+=f" … ({len(hand)} ورقة)"
-        embed=discord.Embed(title="PRIME AI ACADEMY",description=description[:4000],color=0x715CE8)
-        embed.set_image(url="attachment://prime-academy.png")
+        embed=discord.Embed(title="AIGES AI ACADEMY",description=description[:4000],color=0x715CE8)
+        embed.set_image(url="attachment://aiges-academy.png")
         return embed
 
     def add_select(self,row,placeholder,options,callback):
@@ -153,7 +153,7 @@ class AcademyView(discord.ui.View):
     async def refresh(self,interaction):
         self.rebuild()
         image=await asyncio.to_thread(self.match.image)
-        file=await asyncio.to_thread(image_to_file,image,"prime-academy.png")
+        file=await asyncio.to_thread(image_to_file,image,"aiges-academy.png")
         try:await interaction.edit_original_response(embed=self.embed(),attachments=[file],view=self)
         finally:file.close()
 

@@ -75,7 +75,7 @@ async def interview(i, op, arg):
                 assigned: allow,
                 target: allow,
             },
-            reason="PRIME interview",
+            reason="AIGES interview",
         )
         async with transaction(g.id, True) as s:
             await s.put("room", room.id, int(start.timestamp()) + 5400)

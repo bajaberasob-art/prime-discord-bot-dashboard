@@ -410,7 +410,7 @@ class Commands:
             from database import get_guild_settings, get_command_policies
             from management_access import management_role_ids
             if not cfg["actions"]["assign_role"]["enabled"]:
-                raise Notice("إعطاء الرتب معطّل في إعدادات برايم.")
+                raise Notice("إعطاء الرتب معطّل في إعدادات إيجوس.")
             rid = item["role_id"]
             roles = await guild.fetch_roles()
             role = next((r for r in roles if str(r.id) == rid), None)
@@ -443,7 +443,7 @@ class Commands:
         if answer is None:
             answer = await self.ai.generate_response(
                 self.cog._current_http_session(), guild.id, actor.id, channel.id,
-                DRAFT + json.dumps(prompt, ensure_ascii=False), audit_action="P1 command draft",
+                DRAFT + json.dumps(prompt, ensure_ascii=False), audit_action="A1 command draft",
                 internal=True, mode="ACTION", include_memories=False, role_ids=[r.id for r in actor.roles],
                 context={"intent": "SERVER_ACTION", "user_profile": {}})
         item = parse(answer, prompt)
@@ -471,7 +471,7 @@ class Commands:
         text = preview.pop("content", "")
         details = f"**معاينة · {mode}** `{item['name']}`"
         if item.get("allowed_channels"):
-            details += f" · مقيّد بـ {len(item['allowed_channels'])} قناة ضمن قنوات P1"
+            details += f" · مقيّد بـ {len(item['allowed_channels'])} قناة ضمن قنوات A1"
         if item.get("allowed_roles"):
             details += f" · مقيّد بـ {len(item['allowed_roles'])} رتبة"
         if item["role_id"]:
@@ -495,7 +495,7 @@ class Commands:
         if mode not in ("حذف", "تعطيل"):
             await self.conflict(guild, item["name"])
             await self.authorize(guild, channel, item)
-        await self.ai.record_audit(guild.id, actor.id, "P1 custom command", "طلب " + mode, item["name"])
+        await self.ai.record_audit(guild.id, actor.id, "A1 custom command", "طلب " + mode, item["name"])
         await self.store.change(guild.id, item, review.expected, mode == "حذف")
 
     async def dispatch(self, message, claim):
@@ -576,13 +576,13 @@ class Commands:
             return "الرتبة معك من قبل."
         if await self.cog._take_action_rate_limits(guild, actor, "assign_role", cfg):
             raise Notice("حدّ توزيع الرتب نشط. حاول بعد قليل.")
-        await self.ai.record_audit(guild.id, actor.id, "P1 self role", "طلب قبول",
+        await self.ai.record_audit(guild.id, actor.id, "A1 self role", "طلب قبول",
                                    f"{item['name']} member={target.id} role={role.id}")
         if not await self.store.get(guild.id, revision=revision):
             raise Notice("تغيّر الأمر. اطلب النسخة الحالية.")
-        await target.add_roles(role, reason=f"P1 {item['name']} self-accept by {target.id}", atomic=True)
+        await target.add_roles(role, reason=f"A1 {item['name']} self-accept by {target.id}", atomic=True)
         try:
-            await self.ai.record_audit(guild.id, actor.id, "P1 self role", "تم القبول",
+            await self.ai.record_audit(guild.id, actor.id, "A1 self role", "تم القبول",
                                        f"{item['name']} member={target.id} role={role.id}")
         except Exception:
             LOG.warning("P1 role was granted but audit update failed", exc_info=True)

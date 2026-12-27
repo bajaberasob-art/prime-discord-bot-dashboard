@@ -224,7 +224,7 @@ def inspect_agent(config, roles, channels, me, commands=(), jobs=(), skills=()):
         check(title + " · قنوات", row.get("allowed_channels", []), channel_ids)
 
     access, safety = config.get("access", {}), config["safety"]
-    policy("وصول P1", access)
+    policy("وصول A1", access)
     for name, ids in (("roles", role_ids), ("channels", channel_ids)):
         blocked = set(access.get("blocked_" + name, []))
         check("حظر الوصول · " + name, blocked, ids)
@@ -243,7 +243,7 @@ def inspect_agent(config, roles, channels, me, commands=(), jobs=(), skills=()):
         cid = talk.get("channel_id")
         channel = by_channel.get(cid)
         if not isinstance(channel, discord.TextChannel):
-            issues.append(Finding(0, "قناة الإدارة مفقودة أو غير نصية", "اختر قناة نصية من إعدادات P1."))
+            issues.append(Finding(0, "قناة الإدارة مفقودة أو غير نصية", "اختر قناة نصية من إعدادات A1."))
         else:
             needed = missing(channel, me, ("view_channel", "send_messages", "read_message_history"))
             if needed:
@@ -268,7 +268,7 @@ def inspect_agent(config, roles, channels, me, commands=(), jobs=(), skills=()):
             elif needed := missing(by_channel[cid], me, required):
                 unavailable.append(cid + " · " + "، ".join(needed))
         if blocked:
-            issues.append(Finding(1, item["name"] + " · تعارض مع قنوات P1", "، ".join(blocked[:5])))
+            issues.append(Finding(1, item["name"] + " · تعارض مع قنوات A1", "، ".join(blocked[:5])))
         if unavailable:
             issues.append(Finding(1, item["name"] + " · صلاحيات البوت الناقصة", " / ".join(unavailable[:5])))
     for job in jobs:
@@ -453,7 +453,7 @@ class Audit:
     async def invite(self, guild, actor, channel):
         if actor.id != guild.owner_id and not actor.guild_permissions.administrator:
             return await channel.send("فحص السيرفر متاح للمالك والأدمن فقط.")
-        await channel.send("🔎 فحص برايم · افتح التقرير داخل القناة. تفاصيله تظهر لك وحدك.",
+        await channel.send("🔎 فحص إيجوس · افتح التقرير داخل القناة. تفاصيله تظهر لك وحدك.",
                            view=Launch(self, actor.id, guild.id, channel.id))
 
     async def repair(self, guild, uid, source, issue, choice=0):
@@ -470,10 +470,10 @@ class Audit:
             if await self.cog._take_action_rate_limits(guild, actor, tool, cfg):
                 raise Changed("حد الإجراءات نشط. انتظر قليلًا.")
             detail = f"{issue.fix} target={issue.target} value={issue.value} choice={choice}"
-            await self.ai.record_audit(guild.id, uid, "P1 audit repair", "طلب إصلاح", detail)
+            await self.ai.record_audit(guild.id, uid, "A1 audit repair", "طلب إصلاح", detail)
             await self.apply(guild, actor, source, cfg, issue, choice)
             try:
-                await self.ai.record_audit(guild.id, uid, "P1 audit repair", "تم الإصلاح", detail)
+                await self.ai.record_audit(guild.id, uid, "A1 audit repair", "تم الإصلاح", detail)
             except Exception:
                 LOG.exception("P1 repair completed, audit update failed")
                 return "تم التغيير لكن تعذّر تسجيل النتيجة. أعد الفحص."
@@ -510,7 +510,7 @@ class Audit:
                 raise Changed("امنح صاحب التذكرة والبوت إذن رؤية صريحًا قبل إخفائها عن الجميع.")
             override = ch.overwrites_for(guild.default_role)
             override.view_channel = False
-            await ch.set_permissions(guild.default_role, overwrite=override, reason=f"P1 ticket privacy by {actor.id}")
+            await ch.set_permissions(guild.default_role, overwrite=override, reason=f"A1 ticket privacy by {actor.id}")
             fresh = await guild.fetch_channel(issue.target)
             if fresh.permissions_for(guild.default_role).view_channel:
                 raise Changed("تعذر تأكيد إخفاء التذكرة عن الجميع. راجع صلاحياتها.")
@@ -525,7 +525,7 @@ class Audit:
             if str(issue.target) in safety.get("protected_channel_ids", []):
                 raise AccessDenied("protected_channel")
             await self.runtime.validate_action_policy(self.cog.bot, guild, actor, source,
-                {"tool": "send_message", "arguments": {"channel_id": str(choice), "content": "P1"}}, cfg)
+                {"tool": "send_message", "arguments": {"channel_id": str(choice), "content": "A1"}}, cfg)
             snapshot = await self.db.get_guild_settings(guild.id)
             required = ["view_channel", "send_messages"]
             if snapshot["settings"].get("welcome_embed_enabled"):
@@ -609,7 +609,7 @@ class Report(Private):
         channels, roles, tickets = self.counts
         totals = "  ·  ".join(f"{name} {sum(i.level == n for i in self.issues)}"
                               for n, name in enumerate(LEVELS))
-        embed = discord.Embed(title="تقرير فحص برايم",
+        embed = discord.Embed(title="تقرير فحص إيجوس",
             description=f"{channels} قناة وقسم · {roles} رتبة · {tickets} تذكرة نشطة\n{totals}",
             color=0xED4245 if any(i.level == 0 for i in self.issues) else 0x5865F2)
         for n, issue in self.visible:

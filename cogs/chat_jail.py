@@ -477,7 +477,7 @@ class ChatJailCog(commands.Cog):
             configured = layouts[member.guild.id]
             if configured and main == configured["main"]:
                 layout = configured
-        await self._restrict_jail_channel(channel, member, main, "PRIME jail isolation", layout)
+        await self._restrict_jail_channel(channel, member, main, "AIGES jail isolation", layout)
 
     async def _reconcile_member_jail(self, member):
         key = (member.guild.id, member.id)
@@ -488,7 +488,7 @@ class ChatJailCog(commands.Cog):
                 if role and role in member.roles:
                     await self._apply_jail_roles(
                         SimpleNamespace(guild=member.guild, user=member.guild.me),
-                        member, "PRIME jail reconciliation", "general",
+                        member, "AIGES jail reconciliation", "general",
                     )
                 return
             # Older records did not save channel permissions. Preserve their
@@ -496,7 +496,7 @@ class ChatJailCog(commands.Cog):
             if not record.get("jail_channel_id"):
                 guild = member.guild
                 channel_id = int(record.get("private_channel_id") or 0)
-                channel = guild.get_channel(channel_id) if channel_id else await self._general_jail_channel(guild, "PRIME jail migration")
+                channel = guild.get_channel(channel_id) if channel_id else await self._general_jail_channel(guild, "AIGES jail migration")
                 if channel is None:
                     logger.warning("Legacy jail channel missing for %s", member.id)
                     return
@@ -526,9 +526,9 @@ class ChatJailCog(commands.Cog):
             extra_roles = [role for role in member.roles
                            if not role.is_default() and not role.managed and role != jail_role]
             if extra_roles:
-                await member.remove_roles(*extra_roles, reason="PRIME jail reconciliation")
+                await member.remove_roles(*extra_roles, reason="AIGES jail reconciliation")
             if jail_role and jail_role not in member.roles:
-                await member.add_roles(jail_role, reason="PRIME jail reconciliation")
+                await member.add_roles(jail_role, reason="AIGES jail reconciliation")
             if any(role.managed and role.permissions.administrator for role in member.roles):
                 logger.warning("Managed administrator role prevents jail isolation for %s", member.id)
                 return

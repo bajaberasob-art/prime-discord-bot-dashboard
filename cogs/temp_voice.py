@@ -291,7 +291,7 @@ class TempVoice(commands.Cog):
             name=name[:100], category=category, overwrites=overwrites,
             user_limit=int(prefs.get("limit", cfg["user_limit"])),
             bitrate=min(cfg["bitrate"] * 1000, guild.bitrate_limit),
-            reason="PRIME temporary voice",
+            reason="AIGES temporary voice",
         )
         state = {"trusted": trusted, "banned": banned, "pinned": False,
                  "privacy": cfg["privacy"], "name": channel.name, "limit": channel.user_limit}
@@ -361,7 +361,7 @@ class TempVoice(commands.Cog):
                     "image/png": "png", "image/jpeg": "jpg",
                     "image/gif": "gif", "image/webp": "webp",
                 }[image["mime"]]
-                filename = f"prime-voice-banner.{ext}"
+                filename = f"aiges-voice-banner.{ext}"
                 stream = io.BytesIO(image["payload"])
                 streams.append(stream)
                 files.append(discord.File(stream, filename=filename))
@@ -425,7 +425,7 @@ class TempVoice(commands.Cog):
                 raise ValueError("البوت يحتاج صلاحية إدارة القنوات.")
             category = guild.get_channel(int(cfg["category_id"])) if cfg["category_id"] else None
             if category is None:
-                category = await guild.create_category("🔊 القنوات التفاعلية", reason="PRIME temp voice setup")
+                category = await guild.create_category("🔊 القنوات التفاعلية", reason="AIGES temp voice setup")
                 cfg["category_id"] = str(category.id)
             hub = guild.get_channel(int(cfg["creation_channel_id"])) if cfg["creation_channel_id"] else None
             if hub is None:
@@ -484,8 +484,7 @@ class TempVoice(commands.Cog):
             raise ValueError("حذف الروم يتطلب تأكيد مالكه أو طلبًا من لوحة الإدارة.")
         if actor_id is not None and room["owner_id"] != int(actor_id):
             member = getattr(guild, "get_member", lambda _member_id: None)(int(actor_id))
-            cfg = await self.config(guild.id)
-            if not member or not self.is_admin(member, cfg):
+            if not member or not self.is_admin(member, await self.config(guild.id)):
                 raise ValueError("زر الحذف متاح لمالك الروم أو أدمن السيرفر فقط.")
         cfg = await self.config(guild.id)
         if str(channel_id) == cfg["creation_channel_id"]:
@@ -511,7 +510,7 @@ class TempVoice(commands.Cog):
             return
         if channel:
             try:
-                await channel.delete(reason="PRIME temporary room cleanup")
+                await channel.delete(reason="AIGES temporary room cleanup")
             except discord.NotFound:
                 pass
         await store.delete_room(guild.id, channel_id)

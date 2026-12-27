@@ -69,7 +69,7 @@ def compile_layout(items):
 async def propose(generate, session, guild, actor, channel, prompt):
     raw = await generate(session, guild.id, actor.id, channel.id,
                          PROMPT + json.dumps(prompt, ensure_ascii=False),
-                         audit_action="P1 server layout", internal=True, mode="ACTION",
+                         audit_action="A1 server layout", internal=True, mode="ACTION",
                          include_memories=False, context={"intent": "SERVER_ACTION", "user_profile": {}},
                          role_ids=[r.id for r in actor.roles])
     try:
@@ -166,7 +166,7 @@ async def create(guild, actor, step, done, config):
     guard(guild, actor, step)
     spec = step["layout"]
     kind, name = spec["kind"], step["arguments"]["name"]
-    reason = f"PRIME P1 layout requested by {actor.id}"
+    reason = f"AIGES A1 layout requested by {actor.id}"
     safety = config["safety"]
     kwargs = {}
     if spec["parent"]:

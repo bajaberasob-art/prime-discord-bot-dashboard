@@ -832,10 +832,10 @@ class PrimeAIUtilityCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Gemini", kwargs["content"])
         self.assertEqual(len(kwargs["embeds"]), 1)
         self.assertEqual(len(kwargs["files"]), 1)
-        self.assertEqual(kwargs["files"][0].filename, "prime-imagine-1.png")
+        self.assertEqual(kwargs["files"][0].filename, "aiges-imagine-1.png")
         self.assertEqual(
             kwargs["embeds"][0].image.url,
-            "attachment://prime-imagine-1.png",
+            "attachment://aiges-imagine-1.png",
         )
         self.assertNotIn("embed", kwargs)
 
@@ -848,7 +848,7 @@ class PrimeAIPromptTests(unittest.TestCase):
         chat_prompt = ai._build_system_prompt(
             settings, [], control=control, mode="CHAT"
         )
-        self.assertIn("وضع التشغيل الحالي: محادثة PRIME العادية", chat_prompt)
+        self.assertIn("وضع التشغيل الحالي: محادثة AIGES العادية", chat_prompt)
         self.assertIn("/ask_ai", chat_prompt)
         self.assertIn("لا تشترط أمراً خاصاً أو نمطاً مختلفاً", chat_prompt)
         self.assertNotIn("أنت لا تملك صلاحية تنفيذ أوامر Discord", chat_prompt)
@@ -939,7 +939,7 @@ class PrimeAIPromptTests(unittest.TestCase):
 
         self.assertIn("طول الإجابة: long", prompt)
         self.assertIn("الطول المفضل: مختصر", prompt)
-        self.assertIn("تفضيلات مستقلة عن شخصية PRIME", prompt)
+        self.assertIn("تفضيلات مستقلة عن شخصية AIGES", prompt)
 
     def test_discord_references_are_sanitized_for_provider(self):
         source = (
@@ -1648,7 +1648,7 @@ class PrimeAIUnderstandingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             conversation,
             [
-                {"role": "assistant", "content": "[PRIME AI]: رد PRIME السابق"},
+                {"role": "assistant", "content": "[AIGES AI]: رد PRIME السابق"},
             ],
         )
         self.assertEqual(context["replied_message"]["speaker"], "عضو آخر")
@@ -3533,7 +3533,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("أسلوب الترحيب: brief and welcoming", system_prompt)
         self.assertIn("أسلوب الرد: helpful and direct", system_prompt)
         self.assertIn("Use gaming terms when useful.", system_prompt)
-        self.assertIn("شخصية PRIME هوية تواصل ثابتة", system_prompt)
+        self.assertIn("شخصية AIGES هوية تواصل ثابتة", system_prompt)
 
         invalid_personality = deepcopy(loaded["config"])
         invalid_personality["personality"]["greeting_style"] = "x" * 81

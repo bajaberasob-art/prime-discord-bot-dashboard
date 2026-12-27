@@ -182,7 +182,7 @@ def register_community_application_routes(
                 return json_error(403, "missing_manage_roles")
             role = await guild.create_role(name=name, colour=discord.Colour(color),
                 permissions=discord.Permissions.none(), hoist=False, mentionable=False,
-                reason="PRIME service catalog role created from dashboard")
+                reason="AIGES service catalog role created from dashboard")
         except (ApplicationStoreError, ValueError, TypeError, AttributeError) as error:
             return json_error(400, "validation", fields={"role": str(error)})
         except discord.HTTPException:
@@ -261,7 +261,7 @@ def register_community_application_routes(
             kind = str(body["kind"])
             config = normalize_service_metadata({"notifications": {kind: body["config"]}})["notifications"][kind]
             member = guild.get_member(int(session["id"])) or await guild.fetch_member(int(session["id"]))
-            sample = {"id": 123, "user_id": member.id, "form_name": "PRIME Test"}
+            sample = {"id": 123, "user_id": member.id, "form_name": "AIGES Test"}
             embed = build_service_event_embed(config, sample, "رسالة تجريبية", score=5, guild=guild)
             files=await attach_service_images(guild.id,config,embed)
             channel_id = body.get("channel_id") or config.get("channel_id")
@@ -393,7 +393,7 @@ def register_community_application_routes(
             return json_error(
                 400,
                 "validation",
-                fields={"review_channel_id": "يحتاج PRIME إلى View Channel وSend Messages وEmbed Links"},
+                fields={"review_channel_id": "يحتاج AIGES إلى View Channel وSend Messages وEmbed Links"},
             )
 
         role_id, error = _snowflake(body.get("accepted_role_id"), "رتبة القبول", optional=True)
@@ -408,7 +408,7 @@ def register_community_application_routes(
             return json_error(
                 400,
                 "validation",
-                fields={"accepted_role_id": "رتبة القبول غير قابلة للإدارة بواسطة PRIME؛ تحقق من Manage Roles وترتيب الرتب"},
+                fields={"accepted_role_id": "رتبة القبول غير قابلة للإدارة بواسطة AIGES؛ تحقق من Manage Roles وترتيب الرتب"},
             )
 
         try:
@@ -416,11 +416,11 @@ def register_community_application_routes(
             if metadata["kind"] == "role_sale" and not safe_sale_role(role, bot_member):
                 raise ApplicationStoreError("اختر رتبة بيع قابلة للإدارة ولا تحمل صلاحيات إدارية أو خطرة.")
             if metadata["kind"] == "personal_role" and not bot_member.guild_permissions.manage_roles:
-                raise ApplicationStoreError("يحتاج PRIME إلى إدارة الرتب لإنشاء رتبة شخصية.")
+                raise ApplicationStoreError("يحتاج AIGES إلى إدارة الرتب لإنشاء رتبة شخصية.")
             _validate_event_channels(guild, body.get("service"), bot_member, channel)
             await verify_asset_refs(guild.id,normalize_service_metadata(body.get("service"))["notifications"])
             if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
-                raise ApplicationStoreError("اختر رتبة اشتراك غير إدارية وقابلة للإدارة بواسطة PRIME.")
+                raise ApplicationStoreError("اختر رتبة اشتراك غير إدارية وقابلة للإدارة بواسطة AIGES.")
             ticket_key = normalize_service_metadata(body.get("service"))["ticket_category"]
             if ticket_key and ticket_key not in {item["key"] for item in await configured_ticket_categories(guild.id)}:
                 raise ApplicationStoreError("اختر تصنيف تذاكر موجوداً.")
@@ -476,7 +476,7 @@ def register_community_application_routes(
             return json_error(
                 400,
                 "validation",
-                fields={"review_channel_id": "يحتاج PRIME إلى View Channel وSend Messages وEmbed Links"},
+                fields={"review_channel_id": "يحتاج AIGES إلى View Channel وSend Messages وEmbed Links"},
             )
 
         role_id, error = _snowflake(body.get("accepted_role_id"), "رتبة القبول", optional=True)
@@ -491,7 +491,7 @@ def register_community_application_routes(
             return json_error(
                 400,
                 "validation",
-                fields={"accepted_role_id": "رتبة القبول غير قابلة للإدارة بواسطة PRIME؛ تحقق من Manage Roles وترتيب الرتب"},
+                fields={"accepted_role_id": "رتبة القبول غير قابلة للإدارة بواسطة AIGES؛ تحقق من Manage Roles وترتيب الرتب"},
             )
 
         try:
@@ -499,11 +499,11 @@ def register_community_application_routes(
             if metadata["kind"] == "role_sale" and not safe_sale_role(role, bot_member):
                 raise ApplicationStoreError("اختر رتبة بيع قابلة للإدارة ولا تحمل صلاحيات إدارية أو خطرة.")
             if metadata["kind"] == "personal_role" and not bot_member.guild_permissions.manage_roles:
-                raise ApplicationStoreError("يحتاج PRIME إلى إدارة الرتب لإنشاء رتبة شخصية.")
+                raise ApplicationStoreError("يحتاج AIGES إلى إدارة الرتب لإنشاء رتبة شخصية.")
             _validate_event_channels(guild, body.get("service"), bot_member, channel)
             await verify_asset_refs(guild.id,normalize_service_metadata(body.get("service"))["notifications"])
             if normalize_service_metadata(body.get("service"))["duration_days"] and not safe_subscription_role(role, bot_member):
-                raise ApplicationStoreError("اختر رتبة اشتراك غير إدارية وقابلة للإدارة بواسطة PRIME.")
+                raise ApplicationStoreError("اختر رتبة اشتراك غير إدارية وقابلة للإدارة بواسطة AIGES.")
             ticket_key = normalize_service_metadata(body.get("service"))["ticket_category"]
             if ticket_key and ticket_key not in {item["key"] for item in await configured_ticket_categories(guild.id)}:
                 raise ApplicationStoreError("اختر تصنيف تذاكر موجوداً.")
@@ -680,7 +680,7 @@ def register_community_application_routes(
                 if decision == "approved" and application.get("service_kind_snapshot") == "personal_role":
                     role, member = await provision_personal_role(guild, application, int(session["id"]))
                 if role is not None and member is not None and role not in member.roles:
-                    await member.add_roles(role, reason=f"PRIME application #{application_id} approved via dashboard")
+                    await member.add_roles(role, reason=f"AIGES application #{application_id} approved via dashboard")
                     role_added = True
                 saved = await finish_application_review(
                     guild.id, application_id, int(session["id"]), decision, role_added=role_added
@@ -690,7 +690,7 @@ def register_community_application_routes(
             except Exception:
                 if role_added and role is not None and member is not None:
                     try:
-                        await member.remove_roles(role, reason=f"Rollback failed PRIME application #{application_id}")
+                        await member.remove_roles(role, reason=f"Rollback failed AIGES application #{application_id}")
                     except (discord.Forbidden, discord.HTTPException):
                         logger.exception("Application role rollback failed for %s", application_id)
                 await abort_application_review(guild.id, application_id, int(session["id"]))
@@ -721,7 +721,7 @@ def register_community_application_routes(
                     message = await channel.fetch_message(int(message_id))
                     embed = message.embeds[0] if message.embeds else discord.Embed()
                     embed.color = discord.Color.green() if decision == "approved" else discord.Color.red()
-                    embed.set_footer(text=f"PRIME Applications • {decision} via dashboard • ID {application_id}")
+                    embed.set_footer(text=f"AIGES Applications • {decision} via dashboard • ID {application_id}")
                     await message.edit(embed=embed, view=None)
                 except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                     logger.warning("Could not update review message for application %s", application_id)
@@ -978,7 +978,7 @@ def register_community_application_routes(
             safe_writer = csv.writer(safe)
             for row in csv.reader(io.StringIO(output.getvalue())):
                 safe_writer.writerow([_safe_csv_cell(cell) for cell in row])
-            filename = f"prime-applications-{guild.id}-{status}.csv"
+            filename = f"aiges-applications-{guild.id}-{status}.csv"
             return web.Response(
                 body=safe.getvalue().encode("utf-8-sig"),
                 content_type="text/csv",

@@ -55,11 +55,11 @@ EVENT_OPTIONS = {
         {"id": "timeout_add", "label": "إضافة Timeout"},
         {"id": "timeout_remove", "label": "إزالة Timeout"},
         {"id": "temp_ban_expired", "label": "انتهاء الحظر المؤقت"},
-        {"id": "command_action", "label": "إجراءات أوامر PRIME الإدارية"},
+        {"id": "command_action", "label": "إجراءات أوامر AIGES الإدارية"},
     ],
     "log_violations": [
         {"id": "warning", "label": "الإنذارات"},
-        {"id": "command_action", "label": "إجراءات إدارة الدردشة من PRIME"},
+        {"id": "command_action", "label": "إجراءات إدارة الدردشة من AIGES"},
     ],
     "log_automod": [
         {"id": "automod_action", "label": "إجراءات AutoMod"},
@@ -76,7 +76,7 @@ EVENT_OPTIONS = {
         {"id": "thread_create", "label": "إنشاء Thread"},
         {"id": "thread_update", "label": "تعديل Thread"},
         {"id": "thread_delete", "label": "حذف Thread"},
-        {"id": "command_action", "label": "تغييرات القنوات من أوامر PRIME"},
+        {"id": "command_action", "label": "تغييرات القنوات من أوامر AIGES"},
     ],
     "log_server": [
         {"id": "guild_update", "label": "إعدادات السيرفر"},
@@ -84,7 +84,7 @@ EVENT_OPTIONS = {
         {"id": "sticker_update", "label": "إنشاء أو تعديل أو حذف Sticker"},
         {"id": "webhook_update", "label": "تغيّر قائمة Webhook؛ التفاصيل من Audit Log"},
         {"id": "integration_update", "label": "تغييرات التكاملات"},
-        {"id": "command_action", "label": "تغييرات السيرفر من أوامر PRIME"},
+        {"id": "command_action", "label": "تغييرات السيرفر من أوامر AIGES"},
     ],
     "log_member": [
         {"id": "member_join", "label": "انضمام عضو"},
@@ -95,7 +95,7 @@ EVENT_OPTIONS = {
         {"id": "avatar_update", "label": "تغيير صورة الحساب"},
         {"id": "guild_avatar_update", "label": "تغيير صورة العضو في السيرفر"},
         {"id": "verification_update", "label": "تحديث حالة التحقق"},
-        {"id": "command_action", "label": "إجراءات الأعضاء من أوامر PRIME"},
+        {"id": "command_action", "label": "إجراءات الأعضاء من أوامر AIGES"},
     ],
     "log_invites": [
         {"id": "invite_create", "label": "إنشاء دعوة"},
@@ -118,7 +118,7 @@ EVENT_OPTIONS = {
         {"id": "voice_mute", "label": "كتم أو إلغاء كتم المايك"},
         {"id": "voice_deafen", "label": "كتم أو إلغاء كتم السماعة"},
         {"id": "voice_disconnect", "label": "فصل إداري من الروم"},
-        {"id": "command_action", "label": "إجراءات الصوت من أوامر PRIME"},
+        {"id": "command_action", "label": "إجراءات الصوت من أوامر AIGES"},
     ],
     "log_react": [
         {"id": "reaction_add", "label": "إضافة تفاعل"},
@@ -132,7 +132,7 @@ EVENT_OPTIONS = {
         {"id": "role_permissions", "label": "تغيير صلاحيات رتبة"},
         {"id": "member_role_add", "label": "إعطاء رتبة لعضو"},
         {"id": "member_role_remove", "label": "سحب رتبة من عضو"},
-        {"id": "command_action", "label": "إجراءات الرتب من أوامر PRIME"},
+        {"id": "command_action", "label": "إجراءات الرتب من أوامر AIGES"},
     ],
     "log_security": [
         {"id": "audit_action", "label": "إجراءات إدارية من Audit Log"},
@@ -706,7 +706,7 @@ class Analytics(commands.Cog):
         )
         icon = getattr(getattr(guild, "icon", None), "url", None)
         guild_name = _safe(getattr(guild, "name", "سيرفر Discord"), 128)
-        footer = f"PRIME • {category_label} • {guild_name}"
+        footer = f"AIGES • {category_label} • {guild_name}"
         if icon:
             embed.set_footer(text=footer, icon_url=str(icon))
         else:

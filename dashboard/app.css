@@ -1456,7 +1456,7 @@ textarea {
 }
 
 /* -------------------------------------------------------------------------
-   PR1ME overview / AMOLED mobile control center
+   AIGES overview / AMOLED mobile control center
    The overview intentionally has its own visual system so the deeper
    configuration screens keep their existing dense workspace treatment.
 ------------------------------------------------------------------------- */
@@ -2018,7 +2018,7 @@ body {
   }
 }
 
-/* PR1ME station-by-station overview skin. Scoped to Dashboard / Index only. */
+/* AIGES station-by-station overview skin. Scoped to Dashboard / Index only. */
 :root {
   --prime-bg-base: #04060a;
   --prime-bg-surface: #0c101a;
@@ -2858,7 +2858,7 @@ body {
   }
 }
 
-/* PR1ME polish pass: interaction, depth, and responsive focus states. */
+/* AIGES polish pass: interaction, depth, and responsive focus states. */
 .overview-pro-view::after {
   content: "";
   position: absolute;
@@ -8821,7 +8821,7 @@ body {
 }
 
 /* ================================================================
-   PRIME AMOLED / BENTO DESIGN SYSTEM
+   AIGES AMOLED / BENTO DESIGN SYSTEM
    Additive visual layer: functional IDs and JavaScript hooks remain intact.
    ================================================================ */
 :root {
@@ -9515,7 +9515,7 @@ textarea:focus {
   }
 }
 
-/* PR1ME Team overview: live operational Bento surface */
+/* AIGES Team overview: live operational Bento surface */
 .dashboard-bento-section {
   display: grid;
   gap: 13px;
@@ -10591,7 +10591,7 @@ textarea:focus {
 }
 
 /* -------------------------------------------------------------------------
-   PRIME ticket control room
+   AIGES ticket control room
    A deliberately compact, AMOLED workspace: hot pink for operator intent,
    cyan for live state, and warm graphite for surfaces.
 ------------------------------------------------------------------------- */
@@ -12273,7 +12273,7 @@ body.leveling-route .nav-item.active[data-nav-view="leveling"] { color: #e6f4ff;
 .leveling-view:has(.lv-card-editor) { max-width: 1180px; }
 .lv-card-editor { display: grid; gap: 16px; }
 .lv-card-editor > .leveling-card:first-child { overflow: hidden; position: relative; border-color: #245078; background: linear-gradient(115deg, #07182a, #081226 54%, #11172d); }
-.lv-card-editor > .leveling-card:first-child::before { content: "PRIME / CARD SYSTEM"; position: absolute; inset-inline-end: 20px; top: 20px; color: #6e9cb0; font: 10px "IBM Plex Mono", monospace; letter-spacing: .12em; }
+.lv-card-editor > .leveling-card:first-child::before { content: "AIGES / CARD SYSTEM"; position: absolute; inset-inline-end: 20px; top: 20px; color: #6e9cb0; font: 10px "IBM Plex Mono", monospace; letter-spacing: .12em; }
 .lv-template-gallery { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding-top: 6px; }
 .lv-template { appearance: none; display: grid; gap: 9px; min-width: 0; padding: 9px; text-align: right; border: 1px solid #203b5a; border-radius: 15px; background: linear-gradient(145deg, #0b1a2b, #091222); color: #cde2f0; cursor: pointer; transition: transform .18s ease, border-color .18s ease, background .18s ease; }
 .lv-template:hover { transform: translateY(-2px); border-color: #4c9dad; }

@@ -37,7 +37,7 @@ async def process_role_expiries(bot):
                     status = "expired"
                 else:
                     status = "uncertain"
-                    await member.remove_roles(role, reason=f"PRIME subscription expired #{row['id']}")
+                    await member.remove_roles(role, reason=f"AIGES subscription expired #{row['id']}")
                     status = "expired"
         except discord.Forbidden:
             status = "failed"

@@ -47,7 +47,7 @@ def preview(req, snapshot=None):
     if req.kind == "ticket_panel":
         return f"لوحة جديدة هنا · فريق الدعم <@&{req.args[0]}> يرى التذاكر الخاصة\n" + " · ".join(req.args[1])
     if req.kind == "undo_panel":
-        return f"سحب لوحة P1 رقم {req.args[0]} هنا. تبقى التذاكر المفتوحة."
+        return f"سحب لوحة A1 رقم {req.args[0]} هنا. تبقى التذاكر المفتوحة."
     if req.kind == "undo_draft":
         return f"سحب مسودة المنتج #{req.args[0]} غير المنشورة من المتجر المشترك."
     kind, name, slug, price = req.args
@@ -85,8 +85,10 @@ async def snapshot(service, guild, channel, actor, req, config):
             cur = await db.execute("""SELECT categories,title,description FROM ticket_panels
                 WHERE guild_id=? AND channel_id=? AND message_id=? AND version=1""", (guild.id, channel.id, mid))
             row = await cur.fetchone()
-        if not row or row[1] != "مركز التذاكر · P1" or row[2] != f"P1:{actor.id}":
-            raise Notice("تقدر تسحب لوحة أنشأتها هنا عبر P1 فقط، بشرط أنها ما تعدّلت.")
+        if not row or (row[1], row[2]) not in {
+                ("مركز التذاكر · A1", f"A1:{actor.id}"),
+                ("مركز التذاكر · P1", f"P1:{actor.id}")}:
+            raise Notice("تقدر تسحب لوحة أنشأتها هنا عبر A1 فقط، بشرط أنها ما تعدّلت.")
         msg = await channel.fetch_message(mid)
         if msg.author.id != guild.me.id or msg.edited_at or msg.content or not msg.embeds or msg.embeds[0].title != row[1]:
             raise AccessDenied("changed_panel")
@@ -113,7 +115,7 @@ async def execute(service, it, actor, req, expected, config):
     current = await snapshot(service, guild, channel, actor, req, config)
     if current != expected:
         raise Notice("تغيّرت الإعدادات. أعد الطلب.")
-    await record_audit(guild.id, actor.id, "P1 "+req.kind, "طلب بعد التأكيد", str(channel.id))
+    await record_audit(guild.id, actor.id, "A1 "+req.kind, "طلب بعد التأكيد", str(channel.id))
     if req.kind == "undo_rename":
         return await rename_history.restore(service.cog.bot, guild, channel, actor, current)
     if req.kind in catalog_prices.ACTIONS:
@@ -136,13 +138,13 @@ async def execute(service, it, actor, req, expected, config):
         await service.db.delete_ticket_panel(guild.id, channel.id, mid)
         return "سُحبت اللوحة وبقيت التذاكر."
     from cogs.community import TicketSelectView
-    title = "مركز التذاكر · P1"
+    title = "مركز التذاكر · A1"
     view = TicketSelectView(current, guild.id)
     sent = await channel.send(embed=discord.Embed(title=title, description="اختر القسم لفتح تذكرة خاصة.", color=0x6366F1),
                               view=view, allowed_mentions=discord.AllowedMentions.none())
     try:
         await service.db.save_ticket_panel(guild.id, channel.id, sent.id, current,
-                                           title=title, description=f"P1:{actor.id}")
+                                           title=title, description=f"A1:{actor.id}")
     except Exception:
         await sent.delete()
         await service.db.delete_ticket_panel(guild.id, channel.id, sent.id)

@@ -59,7 +59,7 @@ async def summary(db, guild, channel, actor, uid):
     except AccessDenied:
         return "\n".join(lines)
     count = await db.member_warning_count(guild.id, user.id)
-    lines.append(f"التحذيرات المسجّلة في برايم · {count}")
+    lines.append(f"التحذيرات المسجّلة في إيجوس · {count}")
     lines.append("التايم أوت الحالي · " + ("نشط" if user.is_timed_out() else "غير نشط"))
     if not (perms.view_audit_log and guild.me.guild_permissions.view_audit_log):
         lines.append("عدد مرات التايم أوت غير متاح دون صلاحية سجل التدقيق.")

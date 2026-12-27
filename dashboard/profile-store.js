@@ -24,15 +24,15 @@
     gold: { label: "ذهبي", className: "rarity-gold" },
     legendary: { label: "أسطوري", className: "rarity-legendary" }
   };
-  const GLYPHS = { background: "▧", card_color: "◉", card_template: "P", flag: "⚑", badge: "✦", shape: "⬡", club_logo: "★" };
+  const GLYPHS = { background: "▧", card_color: "◉", card_template: "A", flag: "⚑", badge: "✦", shape: "⬡", club_logo: "★" };
   const ERRORS = {
     store_session_expired: "انتهت جلسة المتجر. افتحه مرة ثانية من زر «تخصيص البروفايل» داخل Discord.",
     csrf: "تعذر تأكيد الطلب الآمن. حدّث الصفحة وحاول مرة ثانية.",
-    store_disabled: "متجر PRIME متوقف مؤقتاً.",
+    store_disabled: "متجر AIGES متوقف مؤقتاً.",
     item_not_found: "العنصر لم يعد متاحاً في المتجر.",
     already_owned: "العنصر موجود في مقتنياتك بالفعل.",
-    insufficient_coins: "رصيد عملات PRIME ما يكفي لهذا العنصر.",
-    insufficient_gems: "رصيد بلورات PRIME ما يكفي لهذا العنصر.",
+    insufficient_coins: "رصيد عملات AIGES ما يكفي لهذا العنصر.",
+    insufficient_gems: "رصيد بلورات AIGES ما يكفي لهذا العنصر.",
     item_not_owned: "اشترِ العنصر أولاً قبل تجهيزه.",
     equip_conflict: "تعذر تجهيز العنصر بسبب تعارض مع تجهيز موجود.",
     unsupported_item_type: "هذا العنصر لا يدعم التجهيز حالياً.",
@@ -79,9 +79,9 @@
     if (!part) return "";
     try { return decodeURIComponent(part.slice(prefix.length)); } catch (_) { return ""; }
   }
-  function categoryName(type) { return (CATEGORIES[type] || {}).label || "عنصر PRIME"; }
-  function currencyName(currency) { return currency === "gem" ? "بلورات PRIME" : "عملات PRIME"; }
-  function currencyGlyph(currency) { return currency === "gem" ? "◆" : "P"; }
+  function categoryName(type) { return (CATEGORIES[type] || {}).label || "عنصر AIGES"; }
+  function currencyName(currency) { return currency === "gem" ? "بلورات AIGES" : "عملات AIGES"; }
+  function currencyGlyph(currency) { return currency === "gem" ? "◆" : "A"; }
   function rarity(item) { return RARITY[item && item.rarity] || RARITY.common; }
   function isOwned(item) { return Boolean(item && item.owned); }
   function isEquipped(item) { return Boolean(item && item.equipped); }
@@ -196,16 +196,16 @@
     $("#sessionClock").hidden = true;
     const query = new URLSearchParams(window.location.search);
     if (query.get("link") === "invalid") setNotice("الرابط منتهي أو سبق استخدامه. ارجع إلى Discord وافتح المتجر مجدداً من أمر /profile.");
-    else if (query.get("link") === "disabled") setNotice("متجر PRIME متوقف مؤقتاً من الإدارة. حاول لاحقاً.");
+    else if (query.get("link") === "disabled") setNotice("متجر AIGES متوقف مؤقتاً من الإدارة. حاول لاحقاً.");
     else setNotice("جلسة المتجر غير صالحة أو انتهت. افتحه من زر «تخصيص البروفايل» داخل Discord لربط حسابك.");
   }
   function renderWallet() {
     $("#coinBalance").textContent = fmt(state.wallet.coins);
     $("#gemBalance").textContent = fmt(state.wallet.gems);
-    $("#userName").textContent = state.user.name || "عضو PRIME";
+    $("#userName").textContent = state.user.name || "عضو AIGES";
     $("#guildName").textContent = state.guild.name || "مساحة التخصيص";
     $("#userAvatar").src = state.user.avatar_url || "https://cdn.discordapp.com/embed/avatars/0.png";
-    $("#userAvatar").alt = "صورة " + (state.user.name || "عضو PRIME");
+    $("#userAvatar").alt = "صورة " + (state.user.name || "عضو AIGES");
     $("#userAvatar").referrerPolicy = "no-referrer";
     $("#catalogTotal").textContent = fmt(state.items.length);
   }
@@ -451,10 +451,10 @@
     const glyph = document.createElement("span");
     glyph.className = "art-glyph";
     glyph.setAttribute("aria-hidden", "true");
-    glyph.textContent = GLYPHS[item.item_type] || "P";
+    glyph.textContent = GLYPHS[item.item_type] || "A";
     const caption = document.createElement("span");
     caption.className = "art-caption";
-    caption.textContent = "PRIME / COSMETICS";
+    caption.textContent = "AIGES / COSMETICS";
     art.append(frame, glyph);
     if (!detail) art.append(caption);
   }
@@ -509,7 +509,7 @@
     info.className = "product-info";
     const title = document.createElement("span");
     title.className = "product-name";
-    title.textContent = item.name || "عنصر PRIME";
+    title.textContent = item.name || "عنصر AIGES";
     const description = document.createElement("span");
     description.className = "product-description";
     description.textContent = item.description || categoryName(item.item_type);
@@ -568,18 +568,18 @@
     }
     card.style.setProperty("--preview-accent", accent);
     card.style.setProperty("--preview-secondary", secondary);
-    $("#previewName").textContent = state.user.name || "عضو PRIME";
-    $("#previewHandle").textContent = "@" + String(state.user.username || "prime_member").replace(/^@/, "");
+    $("#previewName").textContent = state.user.name || "عضو AIGES";
+    $("#previewHandle").textContent = "@" + String(state.user.username || "aiges_member").replace(/^@/, "");
     $("#previewAvatar").src = state.user.avatar_url || "https://cdn.discordapp.com/embed/avatars/0.png";
     $("#previewCoins").textContent = fmt(state.wallet.coins);
     $("#previewGems").textContent = fmt(state.wallet.gems);
-    $("#previewLevel").textContent = "PRIME";
-    $("#previewBadge").textContent = String(item.name || "PRIME MEMBER").toLocaleUpperCase("en-US").slice(0, 22);
+    $("#previewLevel").textContent = "AIGES";
+    $("#previewBadge").textContent = String(item.name || "AIGES MEMBER").toLocaleUpperCase("en-US").slice(0, 22);
     $("#previewXp").textContent = item.item_type === "card_template" ? "TEMPLATE PREVIEW" : categoryName(item.item_type).toLocaleUpperCase("en-US");
     $("#previewNote").textContent = isTemplate
-      ? "تستخدم القوالب معاينة مولّد PRIME الفعلي حتى تُعرض الصورة الرمزية والخبرة والإحصائيات فوق القالب نفسه."
+      ? "تستخدم القوالب معاينة مولّد AIGES الفعلي حتى تُعرض الصورة الرمزية والخبرة والإحصائيات فوق القالب نفسه."
       : (isOwned(item)
-        ? (isEquipped(item) ? "هذا العنصر مجهّز حالياً. معاينة المظهر تستخدم إعداداته الحالية." : "هذا العنصر ضمن مقتنياتك. اضغط «تجهيز العنصر» لتطبيقه على بطاقة PRIME.")
+        ? (isEquipped(item) ? "هذا العنصر مجهّز حالياً. معاينة المظهر تستخدم إعداداته الحالية." : "هذا العنصر ضمن مقتنياتك. اضغط «تجهيز العنصر» لتطبيقه على بطاقة AIGES.")
         : "معاينة تقريبية بألوان العنصر. جرّبه هنا قبل الشراء؛ لن يتغير بروفايلك حتى تقتنيه وتجهّزه.");
   }
 
@@ -604,8 +604,8 @@
     $("#detailRarity").className = "rarity-pill " + rarity(item).className;
     $("#detailRarity").textContent = rarity(item).label;
     $("#detailType").textContent = categoryName(item.item_type);
-    $("#detailTitle").textContent = item.name || "عنصر PRIME";
-    $("#detailDescription").textContent = item.description || "أضف هذا العنصر لهويتك داخل PRIME.";
+    $("#detailTitle").textContent = item.name || "عنصر AIGES";
+    $("#detailDescription").textContent = item.description || "أضف هذا العنصر لهويتك داخل AIGES.";
     updateLivePreview(item);
     const priceRoot = $("#detailPriceRow");
     priceRoot.replaceChildren(priceNode(item, true));
@@ -673,7 +673,7 @@
     button.disabled = true;
     button.textContent = "جاري إنشاء البطاقة...";
     result.hidden = false;
-    status.textContent = "يتم الآن تشغيل مولّد بطاقات PRIME على بياناتك الحقيقية. لا يتم خصم رصيد أو تغيير تجهيزاتك.";
+    status.textContent = "يتم الآن تشغيل مولّد بطاقات AIGES على بياناتك الحقيقية. لا يتم خصم رصيد أو تغيير تجهيزاتك.";
     image.hidden = true;
     try {
       const response = await fetch("/api/profile-store/preview/" + encodeURIComponent(String(item.item_id)), {
@@ -701,7 +701,7 @@
       state.previewObjectUrl = URL.createObjectURL(blob);
       image.src = state.previewObjectUrl;
       image.hidden = false;
-      status.textContent = "هذه معاينة ناتجة من مولّد بطاقة PRIME الفعلي. لم يتم حفظ أي تغيير.";
+      status.textContent = "هذه معاينة ناتجة من مولّد بطاقة AIGES الفعلي. لم يتم حفظ أي تغيير.";
     } catch (error) {
       status.textContent = errorText(error);
       toast(errorText(error), "error");
@@ -771,7 +771,7 @@
       renderGrid();
       setNotice("", false);
       startSessionClock(state.user.expires_at);
-      if (showMessage) toast("تم تحديث متجر PRIME.");
+      if (showMessage) toast("تم تحديث متجر AIGES.");
       if (state.selectedId && findItem(state.selectedId)) openSheet(state.selectedId);
       return true;
     } catch (error) {

@@ -64,7 +64,7 @@ def _shade():
 def _symbols():
     # Storefront star monogram, wallet, mic, chat, streak, rank.
     paths = [
-        '<path d="M24 3.5 29.4 16l13.1 1.2-9.8 8.8 2.9 12.9L24 32.1 12.4 39l2.9-12.9-9.8-8.8L18.6 16 24 3.5Z" fill="#55e5ff" stroke="none"/><path d="M19 17.5h7.5a5.5 5.5 0 0 1 0 11H19v-11Zm0 0v14" stroke="#07111f"/>',
+        '<path d="M24 3.5 29.4 16l13.1 1.2-9.8 8.8 2.9 12.9L24 32.1 12.4 39l2.9-12.9-9.8-8.8L18.6 16 24 3.5Z" fill="#55e5ff" stroke="none"/><path d="M18 30 24 16 30 30M20 26H28" stroke="#07111f"/>',
         '<rect x="5" y="12" width="38" height="28" rx="6"/><path d="M7 14L33 6v6m10 9H32a5 5 0 0 0 0 10h11"/>',
         '<rect x="17" y="4" width="14" height="26" rx="7"/><path d="M10 22a14 14 0 0 0 28 0M24 36v7m-6 0h12"/>',
         '<path d="M14 7h20q8 0 8 8v14q0 8-8 8H20L8 44v-9q-3-2-3-6V15q0-8 9-8ZM14 18h19M14 26h12"/>',
@@ -106,12 +106,12 @@ def render(profile, avatar_bytes, background_bytes, flag_bytes, badge_bytes):
     icons = _symbols()
     d.rounded_rectangle((34, 30, 243, 96), 32, fill="#090f21")
     card.alpha_composite(icons[0], (46, 40))
-    label(105, 63, "P R I M E", 25, 122, "#ffffff", "lm")
+    label(105, 63, "A I G E S", 25, 122, "#ffffff", "lm")
     card.alpha_composite(_fit_avatar(avatar_bytes, 206, accent), (924, 56))
     d.rounded_rectangle((962, 247, 1110, 294), 23, fill=accent)
     level_color = "#091124" if sum(bytes.fromhex(accent[1:])) > 380 else "#ffffff"
     label(1036, 270, f'LV. {_number(profile.get("level"))}', 27, 130, level_color)
-    label(880, 135, profile.get("display_name") or "PRIME", 59, 392, white, "rm")
+    label(880, 135, profile.get("display_name") or "AIGES", 59, 392, white, "rm")
     label(880, 205, "@"+str(profile.get("username") or "member"), 29, 366, muted, "rm")
     flag = _image_from_bytes(flag_bytes)
     if flag:

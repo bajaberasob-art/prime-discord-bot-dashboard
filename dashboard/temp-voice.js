@@ -455,7 +455,7 @@
       var n = snap.stats, chans = channelLists();
       root.replaceChildren();
       var hero = node("header", { class: "tv-header" }, node("div", {},
-        node("small", { text: "PRIME • VOICE MANAGEMENT" }),
+        node("small", { text: "AIGES • VOICE MANAGEMENT" }),
         node("h1", { text: "الرومات المؤقتة" }),
         node("p", { class: "tv-muted", text: "إعداد نظام إنشاء الرومات وإدارة الأزرار والإحصائيات المباشرة." })));
       var master = node("label", { class: "tv-master" }, node("span", {},

@@ -294,9 +294,9 @@
       if (application.status === "pending" || application.status === "reviewing") {
         const aiReview = el("div", { class: "prime-app-ai-review", role: "status" });
         card.append(el("div", { class: "prime-app-actions" },
-          actionButton("مساعدة PRIME AI", "secondary", () => assistApplication(application, aiReview)),
+          actionButton("مساعدة AIGES AI", "secondary", () => assistApplication(application, aiReview)),
           application.payment_reference && !application.payment_confirmed_by ? actionButton("تأكيد استلام الدفع", "secondary", async () => {
-            if (!confirm("هل تحققت فعلياً من استلام المبلغ خارج PRIME؟")) return;
+            if (!confirm("هل تحققت فعلياً من استلام المبلغ خارج AIGES؟")) return;
             const response = await writeApi(endpoint + "/" + application.id + "/action", { action: "confirm_payment" });
             if (!response.ok) return toast("تعذر تأكيد الدفع", "warn");
             await refresh(true);
@@ -309,7 +309,7 @@
       if (application.status === "rejected" && application.payment_confirmed_by && !application.refunded_at) {
         const reference = textInput("مرجع الاسترداد الخارجي", { maxlength: "200" });
         card.append(reference, actionButton("تسجيل استرداد خارجي مكتمل", "secondary", async () => {
-          if (!reference.value.trim() || !confirm("هل أعدت المبلغ فعلياً خارج PRIME؟")) return;
+          if (!reference.value.trim() || !confirm("هل أعدت المبلغ فعلياً خارج AIGES؟")) return;
           const response = await writeApi(endpoint + "/" + application.id + "/action", { action: "record_refund", reference: reference.value.trim() });
           if (!response.ok) return toast("تعذر تسجيل الاسترداد", "warn");
           await refresh(true);
@@ -452,8 +452,8 @@
       host.replaceChildren();
       host.dir = "rtl";
       const intro = el("header", { class: "prime-app-intro" },
-        el("div", { class: "prime-app-kicker", text: "PRIME • إدارة الخدمات" }),
-        el("h1", { text: "مركز خدمات برايم" }),
+        el("div", { class: "prime-app-kicker", text: "AIGES • إدارة الخدمات" }),
+        el("h1", { text: "مركز خدمات إيجوس" }),
         el("p", { text: "مكان واحد لإنشاء الخدمات ونشرها في ديسكورد ومتابعة طلبات الأعضاء. اختر القسم الذي تحتاجه." }),
       );
       if (loading && !loaded) {
@@ -580,7 +580,7 @@
         score: ["التقييم", "⭐ تقييم جديد", "تم تقييم الطلب #{request_id} · {service}\nالتقييم: {score}/5", "#F5B942"],
         approved: ["المقبولون", "✦ تم قبول الطلب", "تهانينا {member}! تم قبول طلبك في {service}.\nرقم الطلب: #{request_id}", "#2ECC71"],
         rejected: ["المرفوضون", "✦ نتيجة الطلب", "لم يتم قبول طلب {member} في {service}.\nرقم الطلب: #{request_id}", "#E74C3C"],
-        operations: ["العمليات", "PRIME • سجل العمليات", "العملية: {event}\nالخدمة: {service}\nالطلب: #{request_id}", "#5865F2"],
+        operations: ["العمليات", "AIGES • سجل العمليات", "العملية: {event}\nالخدمة: {service}\nالطلب: #{request_id}", "#5865F2"],
       };
       const eventEditors = {};
       const eventPanel = el("div", { class: "prime-app-panel" },
@@ -614,7 +614,7 @@
         const controls = { channel_id: channel, title, description, color, footer, thumbnail, image };
         const readFields = () => fieldRows.value.split("\n").filter(line => line.trim()).map(line => { const [name, value, inline] = line.split("|").map(part => part.trim()); return {name, value, inline: inline === "inline"}; });
         const update = () => {
-          const example = text => text.replace(/\{(member|service|request_id|event|score)\}/g, (_, token) => ({member: "@Member", service: name.value || "خدمة برايم", request_id: "123", event: defaults[0], score: "5"})[token]);
+          const example = text => text.replace(/\{(member|service|request_id|event|score)\}/g, (_, token) => ({member: "@Member", service: name.value || "خدمة إيجوس", request_id: "123", event: defaults[0], score: "5"})[token]);
           preview.style.borderInlineStart = "4px solid " + color.value;
           const previewImage = (value, width) => /^prime-asset:[0-9a-f]{64}$/.test(value) ? el("img", {src:endpoint+"/media/"+value.slice(12),alt:"صورة مرفوعة",style:"max-width:"+width+";max-height:220px;object-fit:contain"}) : null;
           preview.replaceChildren(...[el("strong", { text: example(title.value) }), previewImage(thumbnail.value,"80px"), el("p", { text: example(description.value), style: "white-space:pre-wrap" }), ...readFields().map(item=>el("p",{text:example(item.name||"")+": "+example(item.value||"")})), previewImage(image.value,"100%"), el("small", { text: example(footer.value) })].filter(Boolean));
@@ -637,7 +637,7 @@
       const loadNotifications = (settings = {}) => {
         Object.entries(eventEditors).forEach(([key, editor]) => {
           const defaults = eventDefaults[key];
-          const values = { channel_id: "", title: defaults[1], description: defaults[2], color: defaults[3], footer: "PRIME • Community Services", thumbnail: "", image: "", ...settings[key] };
+          const values = { channel_id: "", title: defaults[1], description: defaults[2], color: defaults[3], footer: "AIGES • Community Services", thumbnail: "", image: "", ...settings[key] };
           Object.entries(editor.controls).forEach(([field, control]) => { control.value = values[field] || ""; });
           editor.fieldRows.value = (values.fields || []).map(item => item.name + " | " + item.value + (item.inline ? " | inline" : "")).join("\n");
           editor.update();
@@ -780,7 +780,7 @@
         el("details",{class:"prime-app-editor-section"},el("summary",{text:"إنشاء رتبة جديدة (اختياري)"}),
           el("div",{class:"prime-app-editor-body"},field("اسم الرتبة",roleName),field("اللون",roleColor),createRole)),
       );
-      const personalHint = el("p",{class:"prime-app-description",text:"يختار العضو اسم رتبته ولونها. بعد موافقة المراجع والتحقق من الدفع إن كانت مدفوعة، ينشئ PRIME رتبة تجميلية خاصة به بلا صلاحيات إدارية."});
+      const personalHint = el("p",{class:"prime-app-description",text:"يختار العضو اسم رتبته ولونها. بعد موافقة المراجع والتحقق من الدفع إن كانت مدفوعة، ينشئ AIGES رتبة تجميلية خاصة به بلا صلاحيات إدارية."});
       const updateKind = (addQuestions = false) => {
         const previous = role.value;
         role.replaceChildren(el("option",{value:"",text:kind.value==="role_sale"?"اختر رتبة للبيع":"بدون رتبة تلقائية"}),
@@ -875,14 +875,14 @@
         ...channelOptions(),
       );
       const panelMessage = el("select",{class:"prime-app-select","aria-label":"رسالة اللوحة"},el("option",{value:"",text:"إنشاء رسالة جديدة"}));
-      const panelTitle = textInput("عنوان اللوحة",{maxlength:"256",value:"مركز خدمات برايم"});
+      const panelTitle = textInput("عنوان اللوحة",{maxlength:"256",value:"مركز خدمات إيجوس"});
       const panelDescription = el("textarea",{class:"prime-app-textarea",rows:"5",maxlength:"4096",text:"تصفح خدمات السيرفر، اختر ما يناسبك، ثم تابع حالة طلبك من زر طلباتي."});
       const panelColor = el("input",{type:"color",value:"#5865f2"});
       const panelPreview = el("div",{class:"prime-app-card","aria-live":"polite"});
       const panelResult = el("div",{"aria-live":"polite"});
       const refreshPanelPreview = () => {
         panelPreview.style.borderInlineStart = "4px solid " + panelColor.value;
-        panelPreview.replaceChildren(el("span",{class:"prime-app-kicker",text:"معاينة رسالة ديسكورد"}),el("strong",{text:panelTitle.value||"مركز خدمات برايم"}),el("p",{text:panelDescription.value,style:"white-space:pre-wrap"}),el("span",{class:"prime-app-button secondary",text:"تصفح الخدمات وتقديم طلب"}));
+        panelPreview.replaceChildren(el("span",{class:"prime-app-kicker",text:"معاينة رسالة ديسكورد"}),el("strong",{text:panelTitle.value||"مركز خدمات إيجوس"}),el("p",{text:panelDescription.value,style:"white-space:pre-wrap"}),el("span",{class:"prime-app-button secondary",text:"تصفح الخدمات وتقديم طلب"}));
       };
       [panelTitle,panelDescription,panelColor].forEach(item=>item.addEventListener("input",refreshPanelPreview));
       refreshPanelPreview();
@@ -952,7 +952,7 @@
           actionButton("نسخة احتياطية JSON", "secondary", () => {
             const data = forms.map(({name, description, review_channel_id, accepted_role_id, cooldown_hours, questions, service, enabled}) => ({name, description, review_channel_id, accepted_role_id, cooldown_hours, questions, service, enabled}));
             const url = URL.createObjectURL(new Blob([JSON.stringify({version: 1, forms: data}, null, 2)], {type: "application/json"}));
-            const link = el("a", {href: url, download: "prime-services-" + guildId + ".json"});
+            const link = el("a", {href: url, download: "aiges-services-" + guildId + ".json"});
             document.body.append(link); link.click(); link.remove(); URL.revokeObjectURL(url);
           }),
         ),
@@ -1095,7 +1095,7 @@
     }
 
     async function assistApplication(application, target) {
-      if (!confirm("سيتم إرسال نص الأسئلة والإجابات فقط إلى مزود PRIME AI المهيأ لتحليلها. لن يُرسل معرّف المتقدم، ولن يتخذ الذكاء الاصطناعي قرار قبول أو رفض. هل تريد المتابعة؟")) return;
+      if (!confirm("سيتم إرسال نص الأسئلة والإجابات فقط إلى مزود AIGES AI المهيأ لتحليلها. لن يُرسل معرّف المتقدم، ولن يتخذ الذكاء الاصطناعي قرار قبول أو رفض. هل تريد المتابعة؟")) return;
       target.textContent = "جارٍ إعداد تحليل مساعد…";
       target.classList.add("is-loading");
       try {
@@ -1104,13 +1104,13 @@
         if (!response.ok) {
           const messages = {
             ai_session_unavailable: "جلسة الذكاء الاصطناعي غير متاحة حالياً.",
-            ai_review_assistance_unavailable: "تعذر إنشاء التحليل. تحقق من إعدادات PRIME AI.",
+            ai_review_assistance_unavailable: "تعذر إنشاء التحليل. تحقق من إعدادات AIGES AI.",
             application_already_decided: "هذا الطلب حُسم بالفعل.",
           };
           throw new Error(messages[data.error] || "تعذر إنشاء المساعدة.");
         }
         target.replaceChildren(
-          el("strong", { text: "تحليل PRIME AI — مساعدة للمراجع فقط" }),
+          el("strong", { text: "تحليل AIGES AI — مساعدة للمراجع فقط" }),
           el("p", { text: data.assistant_review || "لا يوجد تحليل متاح." }),
           el("small", { text: data.disclaimer || "القرار النهائي للمراجع البشري." }),
         );
@@ -1144,7 +1144,7 @@
         if (!response.ok) return toast("تعذر تصدير الطلبات", "warn");
         const blob = await response.blob();
         const url = URL.createObjectURL(blob);
-        const link = el("a", { href: url, download: "prime-applications-" + guildId + "-" + status + ".csv" });
+        const link = el("a", { href: url, download: "aiges-applications-" + guildId + "-" + status + ".csv" });
         document.body.append(link);
         link.click();
         link.remove();

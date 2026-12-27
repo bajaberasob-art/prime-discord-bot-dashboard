@@ -170,9 +170,9 @@ class RankCommands(commands.Cog):
             raise RankUnavailable("هذا الأمر معطل في إعدادات المستويات لهذا السيرفر.")
         controls = controls_with_defaults(settings.get("prime_controls"), settings)
         if family == "rank" and not controls["rank"]["enabled"]:
-            raise RankUnavailable("أمر الرتبة معطل في إعدادات PRIME.")
+            raise RankUnavailable("أمر الرتبة معطل في إعدادات AIGES.")
         if family == "top" and not controls["top"]["enabled"]:
-            raise RankUnavailable("أمر TOP معطل في إعدادات PRIME.")
+            raise RankUnavailable("أمر TOP معطل في إعدادات AIGES.")
         allowed = {int(value) for value in settings.get(f"command_{family}_channels", [])}
         channel = interaction.channel
         channels = {channel.id, getattr(channel, "parent_id", None)}
@@ -235,7 +235,7 @@ class RankCommands(commands.Cog):
             # setting (showCard=false + imageOnly=true) must still produce the card.
             should_render_card = bool(rank_config["showCard"] or rank_config["imageOnly"])
             image = None
-            image_filename = "prime-rank.png"
+            image_filename = "aiges-rank.png"
             if should_render_card:
                 # Respect the explicit dashboard output choice for both slash and
                 # message shortcuts. GIF output is palette-optimized in the renderer;
@@ -243,7 +243,7 @@ class RankCommands(commands.Cog):
                 card_format = str(rank_config.get("cardFormat", "png")).lower()
                 renderer = generate_level_up_gif if card_format == "gif" else generate_rank_card
                 if renderer is generate_level_up_gif:
-                    image_filename = "prime-rank.gif"
+                    image_filename = "aiges-rank.gif"
                 image = await renderer(
                     target, row["text_level"], row["text_xp"], xp_required(row["text_level"]),
                     row["rank"], row["total_members"], card_settings)
@@ -262,7 +262,7 @@ class RankCommands(commands.Cog):
                 "messages": row.get("total_messages", 0),
                 "voice_time": int(row.get("total_voice_seconds", 0) or 0),
                 "streak": row.get("current_streak", 0),
-                "server": getattr(guild, "name", "PRIME"),
+                "server": getattr(guild, "name", "AIGES"),
             }
             content = (
                 render_template(rank_config["customMessage"], values)
@@ -273,7 +273,7 @@ class RankCommands(commands.Cog):
             embed = None
             if content and rank_config["sendEmbed"] and not rank_config["imageOnly"]:
                 embed = discord.Embed(
-                    title="PRIME • بطاقة المستوى",
+                    title="AIGES • بطاقة المستوى",
                     description=content[:4000],
                     color=0x6366F1,
                 )
@@ -305,7 +305,7 @@ class RankCommands(commands.Cog):
         except Exception:
             logger.exception("Rank card command failed guild=%s", getattr(interaction.guild, "id", None))
             await send_interaction_message(
-                interaction, "تعذر إنشاء بطاقة PRIME الآن؛ حاول مجدداً لاحقاً.", ephemeral=True)
+                interaction, "تعذر إنشاء بطاقة AIGES الآن؛ حاول مجدداً لاحقاً.", ephemeral=True)
 
     async def leaderboard_embeds(self, guild, mode, period="all_time", settings=None):
         if mode not in {"text", "voice"}:
@@ -373,11 +373,11 @@ class RankCommands(commands.Cog):
                     value=top_config["embedMessage"][:1024],
                     inline=False,
                 )
-                embed.set_footer(text="ترتيب PRIME الدائم • البوتات والأعضاء المغادرون مستبعدون")
+                embed.set_footer(text="ترتيب AIGES الدائم • البوتات والأعضاء المغادرون مستبعدون")
             embeds.append(embed)
         if not embeds:
             embeds.append(discord.Embed(
-                title="🏆 PRIME TOP",
+                title="🏆 AIGES TOP",
                 description="لا يوجد أعضاء لديهم XP في هذه القائمة بعد.",
                 color=0x12D6FF,
             ))
@@ -387,7 +387,7 @@ class RankCommands(commands.Cog):
     def leaderboard_content(embeds):
         lines = []
         for embed in embeds:
-            name = embed.author.name if embed.author else "PRIME TOP"
+            name = embed.author.name if embed.author else "AIGES TOP"
             description = embed.description or ""
             lines.append(f"**{name}**\n{description}")
         return "\n\n".join(lines)[:1900]

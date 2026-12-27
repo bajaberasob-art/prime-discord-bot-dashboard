@@ -221,7 +221,7 @@ class Provision(unittest.IsolatedAsyncioTestCase):
         req = parse(f"سوي لوحة تذاكر «شكاوى، دعم» لرتبة <@&{ID}>")
         expected = await self.snapshot(req)
         sent = NS(id=ID, edited_at=None, content="", author=self.guild.me, delete=AsyncMock(),
-                  embeds=[NS(title="مركز التذاكر · P1")])
+                  embeds=[NS(title="مركز التذاكر · A1")])
         self.channel.send = AsyncMock(return_value=sent)
         self.channel.fetch_message = AsyncMock(return_value=sent)
         self.channel.get_partial_message.return_value = sent

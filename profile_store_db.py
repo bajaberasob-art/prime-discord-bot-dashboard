@@ -1,6 +1,6 @@
 """Database schema for PRIME's profile-card customization store.
 
-This module deliberately uses PRIME's existing aiosqlite connection manager.
+This module deliberately uses AIGES's existing aiosqlite connection manager.
 The profile store lives in the same SQLite database as the bot's wallet and
 leveling data; it must never silently create a separate database.
 

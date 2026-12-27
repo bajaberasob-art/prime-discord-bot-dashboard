@@ -560,7 +560,7 @@ def _detect_template_avatar_slot(raw_frame: bytes | None) -> dict | None:
     """Infer a likely empty avatar ring from a custom template image.
 
     This is a local image-analysis fallback for user-uploaded templates without explicit
-    layout metadata. The seven bundled PRIME templates use curated coordinates instead.
+    layout metadata. The seven bundled AIGES templates use curated coordinates instead.
     The detector looks for a high-contrast circular contour, favouring the lower-right
     area where profile templates commonly reserve an avatar slot.
     """

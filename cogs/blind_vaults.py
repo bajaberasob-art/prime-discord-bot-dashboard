@@ -133,7 +133,7 @@ class BlindVaultsGame:
         if t is None:t=rule_setting(self,'bid_seconds',10)
         from prime_games.eclipse_multiplayer import frame_file
         image=render_vault_board(self.players,round_number=self.round_number,current_bid=self.round.current_bid,leader_id=self.round.leader_id,seconds_left=t,result=self.result,avatars=self.avatars)
-        return frame_file(image,"prime-blind-vaults.png",victory=bool(self.round.resolved and self.result and self.result.get("content")=="legendary"))
+        return frame_file(image,"aiges-blind-vaults.png",victory=bool(self.round.resolved and self.result and self.result.get("content")=="legendary"))
     def embed(self):
         leader=next((p for p in self.players if p.user_id==self.round.leader_id),None)
         if self.round.resolved and self.result:
