@@ -738,7 +738,7 @@ def _utc_iso(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-async def create_profile_store_session(guild_id: int, user_id: int) -> tuple[str, str]:
+async def create_profile_store_session(guild_id: int, user_id: int, *, replace_hash: str | None = None) -> tuple[str, str]:
     """Create a short-lived, single-use-by-policy browser token and persist only its hash.
 
     The token's one-time consumption is enforced by the Phase 3/4 web endpoint.
@@ -763,6 +763,12 @@ async def create_profile_store_session(guild_id: int, user_id: int) -> tuple[str
             ttl = max(60, min(DEFAULT_SESSION_TTL_SECONDS, ttl))
             expires = now + timedelta(seconds=ttl)
             created_text, expires_text = _utc_iso(now), _utc_iso(expires)
+            if replace_hash:
+                await db.execute(
+                    """DELETE FROM profile_store_sessions
+                       WHERE guild_id=? AND user_id=? AND token_hash=? AND consumed_at IS NULL""",
+                    (int(guild_id), int(user_id), replace_hash),
+                )
             await db.execute(
                 "DELETE FROM profile_store_sessions WHERE expires_at <= ? OR revoked_at IS NOT NULL",
                 (created_text,),
@@ -829,15 +835,9 @@ async def get_profile_card_configuration(guild_id: int, user_id: int) -> dict:
 
         template = await fetch_item(settings.get("template_item_id"))
         if not template:
-            async with db.execute(
-                """
-                SELECT item_id FROM profile_store_items
-                WHERE slug = 'profile-neon-wide' AND item_type = 'card_template'
-                    AND is_active = 1 AND deleted_at IS NULL
-                """
-            ) as cursor:
-                default_template = await cursor.fetchone()
-            template = await fetch_item(default_template["item_id"]) if default_template else None
+            # The default is not an inventory item. Explicit catalog selections
+            # (including profile-neon-wide) keep their own layout and artwork.
+            template = {"builtin_prime": True}
 
         background = await fetch_item(settings.get("background_item_id"))
         flag = await fetch_item(settings.get("flag_item_id"))

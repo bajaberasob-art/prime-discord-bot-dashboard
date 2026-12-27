@@ -1006,6 +1006,9 @@ def render_profile_card(
     """Render one PNG using the selected template's own dimensions and layout."""
     profile = dict(profile or {})
     template = dict(template or {})
+    if template.get("builtin_prime"):
+        from prime_profile_art import render
+        return render(profile, avatar_bytes, background_bytes, flag_bytes, badge_bytes)
     metadata = _apply_smart_template_layout(
         _metadata_for_native_frame(_safe_metadata(template), template_bytes),
         template_bytes,

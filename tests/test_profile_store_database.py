@@ -22,6 +22,20 @@ class ProfileStoreDatabaseTests(unittest.IsolatedAsyncioTestCase):
         database.DB_NAME = self.original_db_name
         self.temp_dir.cleanup()
 
+    async def test_builtin_default_and_link_replacement(self):
+        cfg = await profile_store_db.get_profile_card_configuration(99, 1234)
+        self.assertTrue(cfg["template"]["builtin_prime"])
+        old, _ = await profile_store_db.create_profile_store_session(99, 1234)
+        digest = profile_store_db.hash_session_token(old)
+        await profile_store_db.create_profile_store_session(99, 2222, replace_hash=digest)
+        async with database.connect() as db:
+            async with db.execute("SELECT token_hash FROM profile_store_sessions WHERE user_id=1234") as cur:
+                self.assertEqual((await cur.fetchone())[0], digest)
+        new, _ = await profile_store_db.create_profile_store_session(99, 1234, replace_hash=digest)
+        async with database.connect() as db:
+            async with db.execute("SELECT token_hash FROM profile_store_sessions WHERE user_id=1234") as cur:
+                self.assertEqual([row[0] for row in await cur.fetchall()], [profile_store_db.hash_session_token(new)])
+
     async def test_schema_tables_indexes_and_singleton_defaults(self):
         expected_tables = {
             "profile_store_migrations",

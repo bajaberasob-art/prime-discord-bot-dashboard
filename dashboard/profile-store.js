@@ -26,7 +26,7 @@
   };
   const GLYPHS = { background: "▧", card_color: "◉", card_template: "P", flag: "⚑", badge: "✦", shape: "⬡", club_logo: "★" };
   const ERRORS = {
-    store_session_expired: "انتهت جلسة المتجر. افتحه مرة ثانية من زر «تعديل بطاقة» داخل Discord.",
+    store_session_expired: "انتهت جلسة المتجر. افتحه مرة ثانية من زر «تخصيص البروفايل» داخل Discord.",
     csrf: "تعذر تأكيد الطلب الآمن. حدّث الصفحة وحاول مرة ثانية.",
     store_disabled: "متجر PRIME متوقف مؤقتاً.",
     item_not_found: "العنصر لم يعد متاحاً في المتجر.",
@@ -170,11 +170,34 @@
     if (error && error.message && error.message !== "network_error" && !/fetch failed/i.test(error.message)) return error.message;
     return "تعذّر الاتصال بالمتجر. تأكد من الإنترنت ثم جرّب مرة ثانية.";
   }
+  let clockTimer;
+  function startSessionClock(expires) {
+    clearInterval(clockTimer);
+    const clock = $("#sessionClock");
+    const deadline = Date.parse(expires);
+    clock.hidden = !Number.isFinite(deadline);
+    if (clock.hidden) return;
+    function update() {
+      const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      clock.textContent = left
+        ? "متبقي للجلسة " + Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0")
+        : "انتهت الجلسة";
+      clock.style.color = left <= 120 ? "var(--gold)" : "var(--mint)";
+      if (!left) {
+        clearInterval(clockTimer);
+        setNotice("انتهت الجلسة. ارجع إلى Discord واضغط «تجديد الرابط» أو اكتب بروف من جديد.");
+      }
+    }
+    clockTimer = setInterval(update, 1000);
+    update();
+  }
   function handleSessionNotice() {
+    clearInterval(clockTimer);
+    $("#sessionClock").hidden = true;
     const query = new URLSearchParams(window.location.search);
     if (query.get("link") === "invalid") setNotice("الرابط منتهي أو سبق استخدامه. ارجع إلى Discord وافتح المتجر مجدداً من أمر /profile.");
     else if (query.get("link") === "disabled") setNotice("متجر PRIME متوقف مؤقتاً من الإدارة. حاول لاحقاً.");
-    else setNotice("جلسة المتجر غير صالحة أو انتهت. افتحه من زر «تعديل بطاقة» داخل Discord لربط حسابك.");
+    else setNotice("جلسة المتجر غير صالحة أو انتهت. افتحه من زر «تخصيص البروفايل» داخل Discord لربط حسابك.");
   }
   function renderWallet() {
     $("#coinBalance").textContent = fmt(state.wallet.coins);
@@ -747,6 +770,7 @@
       renderCustomBackground();
       renderGrid();
       setNotice("", false);
+      startSessionClock(state.user.expires_at);
       if (showMessage) toast("تم تحديث متجر PRIME.");
       if (state.selectedId && findItem(state.selectedId)) openSheet(state.selectedId);
       return true;
@@ -820,12 +844,14 @@
   $("#storeLogout").addEventListener("click", async () => {
     try {
       await api("/api/profile-store/logout", { method: "POST", body: {} });
+      clearInterval(clockTimer);
+      $("#sessionClock").hidden = true;
       toast("انتهت جلسة المتجر بأمان. افتحه مجدداً من Discord.");
       state.items = [];
       state.wallet = { coins: 0, gems: 0 };
       renderWallet();
       renderGrid();
-      setNotice("انتهت الجلسة. ارجع إلى Discord وافتح المتجر من زر «تعديل بطاقة».");
+      setNotice("انتهت الجلسة. ارجع إلى Discord وافتح المتجر من زر «تخصيص البروفايل».");
     } catch (error) {
       toast(errorText(error), "error");
     }
