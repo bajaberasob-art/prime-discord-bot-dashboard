@@ -85,6 +85,15 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["bot"], "online")
         self.assertIsInstance(payload["uptime"], int)
 
+    async def test_login_includes_self_contained_tower(self):
+        for path in ("/", "/dashboard"):
+            response = await dashboard.index(request(path))
+            self.assertEqual(response.status, 200)
+            self.assertIn("AIGES CONTROL", response.text)
+            self.assertIn('<svg class="aiges-tower"', response.text)
+            self.assertIn('<g id="floor">', response.text)
+            self.assertGreaterEqual(response.text.count('href="#floor"'), 6)
+
     async def test_login_and_missing_config(self):
         response = await dashboard.login(request())
         query = parse_qs(urlsplit(response.location).query)

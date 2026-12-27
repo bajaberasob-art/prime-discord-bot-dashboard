@@ -6917,8 +6917,8 @@ async def index(req):
         <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>بوابة الإدارة والتحكم السحابية | تسجيل الدخول</title>
-            <link rel="icon" href="data:,">
+            <title>AIGES | تسجيل الدخول</title>
+            <link rel="icon" href="/icon.svg">
             <link rel="preconnect" href="https://fonts.googleapis.com">
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
             <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -7061,16 +7061,11 @@ async def index(req):
                     background: rgba(63, 111, 255, .27);
                     filter: blur(22px);
                 }
-                .hero-art::after {
-                    content: "";
-                    position: absolute;
-                    right: 0;
-                    bottom: 0;
-                    left: 0;
-                    z-index: 2;
-                    height: 34px;
-                    background: linear-gradient(to bottom, transparent, #0b1528);
-                    pointer-events: none;
+                .aiges-tower {
+                    position: relative;
+                    width: 100%;
+                    height: 100%;
+                    min-height: 0;
                 }
                 .smart-tag {
                     position: absolute;
@@ -7375,6 +7370,9 @@ async def index(req):
                     .brand-footer { margin-top: 24px; }
                     .auth-card { padding: 34px 25px 30px; }
                 }
+                @media (max-width: 370px) {
+                    .smart-tag { top: 6px; }
+                }
                 @media (max-width: 430px) {
                     .brand-footer { gap: 7px; }
                     .brand-footer span { min-height: 68px; padding: 8px; font-size: 10px; }
@@ -7400,6 +7398,70 @@ async def index(req):
                         <span>AIGES CONTROL<small>SMART SERVER OPERATIONS</small></span>
                     </div>
                     <div class="hero-art" aria-hidden="true">
+                        <svg class="aiges-tower" viewBox="0 0 430 260" fill="none" focusable="false" xmlns="http://www.w3.org/2000/svg">
+                          <defs>
+                            <linearGradient id="glass">
+                              <stop stop-color="#101d52"/><stop offset=".7" stop-color="#2b53c3"/><stop offset="1" stop-color="#578eff"/>
+                            </linearGradient>
+                            <linearGradient id="shade">
+                              <stop stop-color="#203f98"/><stop offset="1" stop-color="#090f30"/>
+                            </linearGradient>
+                            <linearGradient id="roof" x2="1" y2="1">
+                              <stop stop-color="#beffff"/><stop offset=".55" stop-color="#548bff"/><stop offset="1" stop-color="#694af8"/>
+                            </linearGradient>
+                            <radialGradient id="aura">
+                              <stop stop-color="#208bff" stop-opacity=".65"/><stop offset="1" stop-color="#125bff" stop-opacity="0"/>
+                            </radialGradient>
+                            <filter id="glow" x="-80%" y="-80%" width="260%" height="260%">
+                              <feGaussianBlur stdDeviation="3"/>
+                            </filter>
+                            <g id="floor">
+                              <path d="M-47 0 0 21 47 0V12L0 33 -47 12Z" fill="#070f38" stroke="#486cde"/>
+                              <path d="M-47 0 0 21V28L-47 7Z" fill="url(#glass)"/>
+                              <path d="M0 21 47 0V7L0 28Z" fill="url(#shade)"/>
+                              <path d="M-47 0 0 21 47 0" stroke="#95dfff" stroke-width="1.4"/>
+                              <path d="M-42 10 -7 25.5M6 26 39 11" stroke="#4eeaff" stroke-width="2" stroke-dasharray="5 2 1 2 11 3"/>
+                              <path d="M-47 7 0 28 47 7" stroke="#3994ff" stroke-width="3" filter="url(#glow)"/>
+                            </g>
+                            <g id="plinth">
+                              <path d="M-98 0 0 44 98 0V10L0 54 -98 10Z" fill="url(#shade)" stroke="#557eff"/>
+                              <path d="M-98 0 0-44 98 0 0 44Z" fill="#172f78" stroke="url(#roof)" stroke-width="2"/>
+                              <path d="M-79 0 0-35 79 0 0 35Z" stroke="#4ecaff"/>
+                              <path d="M-98 6 0 50 98 6" stroke="#54dfff" stroke-width="2"/>
+                            </g>
+                            <g id="satellite">
+                              <use href="#plinth" transform="scale(.49)"/>
+                              <use href="#floor" y="-17"/><use href="#floor" y="-33"/><use href="#floor" y="-49"/>
+                              <path d="M-47-49 0-70 47-49 0-28Z" fill="url(#roof)" stroke="#afefff"/>
+                              <path d="M-30-49 0-62 30-49 0-36Z" fill="#152c75" stroke="#b2faff"/>
+                            </g>
+                          </defs>
+                          <ellipse cx="178" cy="135" rx="186" ry="129" fill="url(#aura)"/>
+                          <g transform="translate(179 184)">
+                            <g stroke="#629aff" opacity=".35">
+                              <path d="M-177-60 91 59M-185-30 46 73M-165 10 -23 73M-89 59 153-49M-133 45 116-66M-174 30 44-67M-23 73 223-37M-118-67 172 63M-52-70 214 49"/>
+                              <ellipse rx="160" ry="63" stroke-dasharray="3 5"/>
+                            </g>
+                            <path d="M-22 22 -101-13 -152 10M13 41 121-7 163 12 227-17M59 55 133 22 173 40M-40 45 -109 14 -149 32" stroke="#51ceff" stroke-width="1.5"/>
+                            <g fill="#9cffff"><circle cx="-152" cy="10" r="3"/><circle cx="163" cy="12" r="3"/><circle cx="173" cy="40" r="3"/><circle cx="-149" cy="32" r="3"/></g>
+                            <use href="#satellite" transform="translate(-114 -37) scale(.64)"/>
+                            <use href="#satellite" transform="translate(131 -21) scale(.8)"/>
+                            <use href="#satellite" transform="translate(184 -48) scale(.42)" opacity=".72"/>
+                            <use href="#plinth" y="4"/><use href="#plinth" y="-9" transform="scale(.86)"/>
+                            <use href="#floor" y="-38"/><use href="#floor" y="-54"/><use href="#floor" y="-70"/>
+                            <use href="#floor" y="-86"/><use href="#floor" y="-102"/><use href="#floor" y="-118"/>
+                            <path d="M-47-136 0-115V-92L-47-113Z" fill="url(#glass)" stroke="#94dfff"/>
+                            <path d="M0-115 47-136V-113L0-92Z" fill="url(#shade)" stroke="#548dff"/>
+                            <path d="M-47-136 0-157 47-136 0-115Z" fill="url(#roof)" stroke="#cbffff" stroke-width="2"/>
+                            <path d="M-36-136 0-152 36-136 0-120Z" fill="#102d8b" stroke="#a0ffff"/>
+                            <path d="M-15-130 0-144 15-130M-9-135H9" stroke="#baffff" stroke-width="4"/>
+                            <path d="M-42-126 -6-110M7-110 41-125" stroke="#9dfeff" stroke-width="4" stroke-dasharray="2 3"/>
+                            <path d="M-46-113V-28L0-7 46-28V-113M0-92V-7" stroke="#69eaff" stroke-width="2"/>
+                            <path d="M-46-113V-28L0-7 46-28V-113M0-92V-7" stroke="#358cff" stroke-width="5" filter="url(#glow)"/>
+                            <use href="#satellite" transform="translate(-71 17) scale(.62)"/>
+                            <use href="#satellite" transform="translate(75 14) scale(.52)"/>
+                          </g>
+                        </svg>
                         <span class="smart-tag">مساحة إدارتك الذكية</span>
                     </div>
                     <div class="brand-copy">
