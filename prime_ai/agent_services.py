@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import discord
 
 from interaction_runtime import mark_manual_response
-from . import agent_member, agent_operations, agent_tickets
+from . import agent_member, agent_operations, agent_tickets, local_slash
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
@@ -23,6 +23,7 @@ ADMIN_READS = {
     "role_members": "أعضاء الرتبة",
 }
 SERVICE_LINKS = {
+    **{path: route.title for path, route in local_slash.ROUTES.items()},
     **{"admin " + key: title for key, title in ADMIN_READS.items()},
     "warnings": "عدد التحذيرات للمشرف المخوّل",
     "admin dossier": "ملخص العقوبات دون الملاحظات الخاصة",
@@ -57,7 +58,9 @@ LOCAL_READS = {
     "roles": ("fetch_roles", "رتب السيرفر"),
     "member_count": ("fetch_server_data", "عدد أعضاء السيرفر"),
 }
-READS = {*LOCAL_READS, *REPORTS, "review_application", "bracket"}
+SLASH = {"slash:" + path: path for path in local_slash.ROUTES}
+READS = {*(kind for kind, path in SLASH.items() if not local_slash.ROUTES[path].write),
+         *LOCAL_READS, *REPORTS, "review_application", "bracket"}
 
 
 class Notice(Exception):
@@ -115,6 +118,9 @@ def parse(prompt):
             return Request(kind, (int(re.search(r"<@&([0-9]+)>", norm(prompt))[1]),))
         return Request(kind)
     text = norm(prompt).strip(" ؟?!،.")
+    if slash := local_slash.parse(prompt, norm):
+        path, args = slash
+        return Request("slash:" + path, args)
     if operation := agent_operations.parse(text):
         return operation
     if ticket := agent_tickets.parse(text):
@@ -250,6 +256,8 @@ class Services:
         perms = channel.permissions_for(actor)
         if not perms.view_channel or not perms.send_messages:
             raise AccessDenied()
+        if kind in SLASH:
+            await local_slash.authorize(self.cog.bot, guild, channel, actor, config, SLASH[kind])
         if kind in ("applications", "sales", "forms", "form_toggle", "cancel_event") and not perms.manage_guild:
             raise AccessDenied()
         if kind in ("event", "award") and (uid != guild.owner_id or not self.cog.bot.get_cog("CommunityEvents")):
@@ -397,7 +405,14 @@ class Services:
             if req.kind in agent_operations.WRITES:
                 snapshot = await agent_operations.snapshot(self, guild, actor, channel, req)
             view = Review(self, message, req, snapshot)
-            if req.kind == "form_toggle":
+            if req.kind in SLASH:
+                path = SLASH[req.kind]
+                route = local_slash.ROUTES[path]
+                text = f"{route.title} · `/{path}`"
+                if req.args and route.argument not in {"query", "text", "maps_list"}:
+                    text += " · " + clean(req.args[0][1])
+                text += " · راجع الطلب قبل التأكيد." if route.write else " · اضغط للعرض."
+            elif req.kind == "form_toggle":
                 text = f"{'تفعيل' if req.args[1] else 'إيقاف'} نموذج التقديم #{req.args[0]} في هذا السيرفر."
             elif req.kind == "cancel_event":
                 text = f"إلغاء الفعالية #{req.args[0]} · {clean(snapshot['title'])}. لا يمكن التراجع هنا."
@@ -439,6 +454,9 @@ class Services:
         if req.kind in agent_tickets.ACTIONS:
             return await agent_tickets.execute(self, it, req, snapshot)
         actor = await self.authorize(guild, channel, it.user.id, req.kind, consume=True)
+        if req.kind in SLASH:
+            await local_slash.invoke(self.cog.bot, it, actor, SLASH[req.kind], req.args)
+            return None
         if req.kind in LOCAL_READS:
             from guild_directory import Directory, member_breakdown, page
             title = LOCAL_READS[req.kind][1]

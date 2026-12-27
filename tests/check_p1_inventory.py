@@ -68,6 +68,15 @@ async def run(csv_path=None):
             # setup_hook, login, sync, or any callback from a command.
             for module in extension_names():
                 await bot.load_extension(module)
+            from prime_ai import local_slash
+            for path, route in local_slash.ROUTES.items():
+                command = local_slash.registered(bot, path)
+                accepted = {param.name for param in command.parameters}
+                required = {param.name for param in command.parameters if param.required}
+                supplied = {route.argument} if route.argument else set()
+                assert required <= supplied <= accepted, (path, required, supplied, accepted)
+                assert not command.default_permissions, path
+            print("Validated local slash bindings", len(local_slash.ROUTES))
             reviewed = command_catalog.build_reviewed_command_catalog(bot)
             rows = agent_tools.inventory(bot, discord.Object(id=111111111111111111), reviewed)
             print("extensions", len(bot.extensions), "slash", sum(r.startswith("global /") for r in rows),
