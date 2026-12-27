@@ -113,3 +113,59 @@ class LocalPlans(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(previous.view_channel)
             await cog._enforce_jail_channel(room, member, dict(record, jail_type="solo", private_channel_id=5))
             self.assertFalse(previous.view_channel)
+
+    def test_pronouns_and_new_private_category(self):
+        user = "123456789012345678"
+        role = "123456789012345679"
+        group = local.layout("سوي قسم الإدارة خاص برتبة جديدة اسمها مشرفين وفيه شات وروم صوتي اجتماع")
+        self.assertEqual(group[-1]["layout"], {"kind": "voice", "role": 1, "parent": 2})
+        plan = local.actions(f"عط <@{user}> رتبة <@&{role}> وغير لقبه إلى المسؤول", 8)
+        self.assertEqual(plan[1]["arguments"]["user_id"], user)
+        plan = local.actions(f"غير اسم <#{user}> إلى أخبار واقفلها", 8)
+        self.assertEqual(plan[1]["arguments"]["channel_id"], user)
+        self.assertIsNone(local.actions("سوي قناة باسم جديد ثم اقفل القناة", 8))
+
+    def test_slots(self):
+        from prime_ai.agent_actions import clarification, timeout_turn
+        uid = "123456789012345678"
+        for question, value, expected in [
+            ("غير اسم الروم", "«الروم العام»", "rename_channel"),
+            ("عدل وصف القناة", "«تواصل معنا»", "set_channel_topic"),
+            (f"غير لقب <@{uid}>", "مشرف", "set_member_nickname"),
+            (f"عط <@{uid}> رتبة", f"<@&{uid}>", "assign_role"),
+            (f"شيل رتبة من <@{uid}>", f"<@&{uid}>", "remove_role"),
+        ]:
+            token, _, _ = clarification(question, None, uid)
+            self.assertIsNone(clarification("اي", token, uid)[2])
+            self.assertIsNone(clarification("احذف القناة", token, uid)[2])
+            candidate = clarification(value, token, uid)[2]
+            self.assertEqual(local.agent_actions.explicit_action(candidate, uid)["tool"], expected)
+        self.assertEqual(timeout_turn("ساعتين", "p1:timeout:" + uid), (uid, 120))
+
+    def test_sections_rebase_and_reject_partial(self):
+        plan = local.layout("سوي قسم الدعم فيه دردشة ونتائج، وقسم الإدارة خاص برتبة جديدة اسمها مشرفين وفيه شات وروم صوتي اجتماع")
+        self.assertEqual(plan[-1]["layout"], {"kind": "voice", "role": 4, "parent": 5})
+        self.assertIsNone(local.layout("سوي قسم الدعم كامل وقسم الإدارة بدون تحديد"))
+        self.assertIsNone(local.layout("سوي قسم الدعم كامل وقسم السجن كامل"))
+
+    async def test_followup_bound_to_review(self):
+        from cogs.ai_tools import prime_ai_control as control
+        cog = NS(_run_action_request=AsyncMock(return_value="review"), _record_message_turn=AsyncMock(),
+                 _agent_decision=AsyncMock(side_effect=AssertionError()))
+        uid = "123456789012345678"
+        msg = NS(content="غير اسم الروم", id=4, guild=NS(id=1), author=NS(id=2), channel=NS(id=int(uid)),
+                 mentions=[], reply=AsyncMock())
+        async def turn(pending):
+            await AITools._reply_to_turn(cog, msg, msg.content, {}, pending, [], None, 5, False, True, "CHAT", None)
+        with patch.object(control, "save_pending_action_context", AsyncMock()) as save:
+            await turn(None)
+            token = save.await_args.args[3]
+            save.assert_awaited_once_with(1, int(uid), 2, "p1:arg:rename:" + uid, expires_in=180)
+            msg.content = "اي"
+            await turn(token)
+            cog._run_action_request.assert_not_awaited()
+            msg.content = "«أخبار السيرفر»"
+            await turn(token)
+            self.assertTrue(cog._run_action_request.await_args.kwargs["require_review"])
+            self.assertIn(uid, cog._run_action_request.await_args.args[3])
+            cog._agent_decision.assert_not_called()

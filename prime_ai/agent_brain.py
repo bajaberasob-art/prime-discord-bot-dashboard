@@ -118,6 +118,12 @@ async def decide(generate, session, message, prompt, *, pending, history, tools,
         return CANCEL
     if negated:
         return CANCEL if pending else Decision("CHAT")
+    if not pending and not reply_member:
+        from .agent_persona import _GREET, _normalize
+        if _GREET.fullmatch(_normalize(prompt).strip()):
+            return Decision("CHAT")
+        if re.fullmatch(r"(?:افحص|شيك على|راجع) (?:السيرفر|السرفر|مشاكل السيرفر)", prompt.strip()):
+            return parse_decision('{"route":"AUDIT"}', tools, read_tools=read_tools or {})
     data = {
         "tools": tools,
         "read_tools": read_tools or {},
@@ -132,7 +138,7 @@ async def decide(generate, session, message, prompt, *, pending, history, tools,
     }
     answer = await generate(
         session, message.guild.id, message.author.id, message.channel.id,
-        json.dumps(data, ensure_ascii=False),
+        json.dumps(data, ensure_ascii=False, separators=(",", ":")),
         audit_action="P1 Agent routing", internal=True, mode="ACTION", agent_routing=True,
         include_memories=False, context={"intent": "ROUTING", "user_profile": {}},
         role_ids=[role.id for role in message.author.roles],

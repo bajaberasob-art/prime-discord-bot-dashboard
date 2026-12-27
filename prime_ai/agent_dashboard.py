@@ -18,7 +18,7 @@ import prime_ai_runtime as runtime
 import prime_ai_service as ai
 from . import agent_audit as audit, agent_builder as builder, agent_commands as commands
 from . import agent_schedule as schedule, agent_services as services, agent_tools as tools
-from . import command_catalog, providers
+from . import command_catalog, providers, local_plans
 from .errors import AccessDenied
 
 
@@ -76,6 +76,9 @@ def command_from_form(guild, uid, body, old):
         raise Notice("اختر رتبة العضوية.")
     payload = {key: body[key] for key in ("title", "text", "icon", "button")}
     item = commands.parse(json.dumps(payload, ensure_ascii=False), name + (f" زر <@&{rid}>" if rid else ""))
+    item["banner"] = commands.banner(body.get("banner", (old or {}).get("banner", "")))
+    if item["banner"] and not item["title"]:
+        raise Notice("أضف عنوانًا للإمبد لاستخدام البنر.")
     cooldown, roles = body["cooldown"], body["allowed_roles"]
     if type(cooldown) is not int or not 0 <= cooldown <= 86400:
         raise Notice("فترة الانتظار من صفر إلى 86400 ثانية.")
@@ -130,7 +133,7 @@ def job_from_form(guild, uid, channel, body, now):
     if body["repeat"] == "once":
         when = when.replace("T", " ")
     raw = dict(kind=body["kind"], text=body["text"], repeat=body["repeat"], when=when, target="here")
-    job = schedule.parse(json.dumps(raw, ensure_ascii=False), "هنا", channel.id, now)
+    job = schedule.parse(json.dumps(raw, ensure_ascii=False), "هنا", channel.id, now, allow_events=True)
     return dict(job, owner=uid, source=channel.id, guild=guild.id, created=now)
 
 
@@ -174,6 +177,18 @@ async def diagnostics(service, guild, uid, channel, body):
     ]}
 
 
+def layout_steps(body):
+    if "layout_prompt" not in body:
+        return builder.compile_layout(body["items"])
+    prompt = body["layout_prompt"]
+    if "items" in body or not isinstance(prompt, str):
+        raise Notice("اختر طريقة بناء واحدة.")
+    steps = local_plans.layout(prompt)
+    if not steps:
+        raise Notice("ما فهمت المخطط بالكامل. راجع الوصف أو استخدم التحرير اليدوي.")
+    return steps
+
+
 async def run(bot, guild, uid, operation, body):
     actor = await administrator(guild, uid)
     if operation == "inventory":
@@ -190,7 +205,7 @@ async def run(bot, guild, uid, operation, body):
                             f" · {len(aliases)} اسمًا من إعدادات السيرفر · {len(entries)} اختصارًا مفعّلًا")}
     if operation == "build" and body.get("action") == "preview":
         cfg = (await control.get_control_settings(guild.id))["config"]
-        steps = builder.compile_layout(body["items"])
+        steps = layout_steps(body)
         return {"message": builder.preview(builder.page(steps, [], cfg))}
     cog = bot.get_cog("AITools")
     if not cog:
@@ -225,13 +240,13 @@ async def run(bot, guild, uid, operation, body):
         return {"message": await cog.services.report(guild, actor, body["kind"])}
     if operation == "build":
         if body.get("action") == "review":
-            builder.compile_layout(body["items"])
+            steps = layout_steps(body)
             turn, cfg = await cog.media.fresh(guild, channel, uid, write=True)
             if await control.get_pending_action_context(guild.id, channel.id, uid):
                 raise Notice("أكمل طلب التوضيح في القناة قبل إرسال مخطط جديد.")
             return {"message": await cog._run_action_request(
                 guild, turn.author, channel, "مخطط لوحة P1", cfg, source="p1_agent",
-                forced_tool="build_layout", layout_items=body["items"])}
+                forced_tool="build_layout", local_steps=steps)}
     if operation == "preview":
         prompt = body["prompt"]
         if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= ai.MAX_TEST_PROMPT:

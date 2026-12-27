@@ -334,11 +334,13 @@ class GeminiProvider:
                             reason_code = "_" + raw_reason.lower()
                 except (aiohttp.ClientError, ValueError, TypeError, AttributeError):
                     pass
-                raise AIProviderUnavailable(
+                failure = AIProviderUnavailable(
                     f"gemini_status_{response.status}{reason_code}",
                     retryable=response.status in RETRYABLE_PROVIDER_STATUSES,
                     status_code=response.status,
                 )
+                failure.retry_after = getattr(response, "headers", {}).get("Retry-After")
+                raise failure
             try:
                 tokens_used = None
                 if streaming:
@@ -591,11 +593,13 @@ class OpenRouterFreeProvider:
             ),
         ) as response:
             if response.status != 200:
-                raise AIProviderUnavailable(
+                failure = AIProviderUnavailable(
                     f"openrouter_status_{response.status}",
                     retryable=response.status in FALLBACK_PROVIDER_STATUSES,
                     status_code=response.status,
                 )
+                failure.retry_after = getattr(response, "headers", {}).get("Retry-After")
+                raise failure
             try:
                 data = await response.json(content_type=None)
             except (aiohttp.ClientError, ValueError, TypeError) as error:
@@ -657,13 +661,33 @@ async def complete_with_retries(
                 session, payload, timeout_seconds=timeout_seconds,
             )
         except AIProviderUnavailable as error:
-            if not error.retryable or attempt >= retries:
+            if error.status_code == 429 or not error.retryable or attempt >= retries:
                 raise
         except (aiohttp.ClientError, asyncio.TimeoutError):
             if attempt >= retries:
                 raise
         await asyncio.sleep(min(0.5 * (2 ** attempt), 2.0))
     raise AIProviderUnavailable("provider_request_failed")
+
+
+_ROUTE_BACKOFF = WeakKeyDictionary()
+
+
+def _suspend_route(name, model, error):
+    status = getattr(error, "status_code", None)
+    if status == 429:
+        try:
+            delay = float(getattr(error, "retry_after", None))
+        except (TypeError, ValueError):
+            delay = 30
+        delay = min(3600, max(1, delay))
+    elif status in {408, 425, 500, 502, 503, 504} or isinstance(error, (aiohttp.ClientError, asyncio.TimeoutError)):
+        delay = 8
+    else:
+        return
+    loop = asyncio.get_running_loop()
+    routes = _ROUTE_BACKOFF.setdefault(loop, {})
+    routes[name, model] = max(routes.get((name, model), (0, 0)), (loop.time()+delay, status or 504))
 
 
 async def request_with_gemini_openrouter_fallback(
@@ -726,6 +750,12 @@ async def request_with_gemini_openrouter_fallback(
             raise AIProviderUnavailable("gemini_fallback_disabled")
         raise AIProviderUnavailable("no_free_provider_configured")
 
+    routes = _ROUTE_BACKOFF.get(loop, {})
+    available = [a for a in attempts if routes.get(a[:2], (0,))[0] <= loop.time()]
+    if not available:
+        _, status = min(routes[a[:2]] for a in attempts)
+        raise AIProviderUnavailable("provider_cooldown", status_code=status)
+    attempts = available
     total_budget = max(3.0, min(float(timeout_seconds), 90.0))
     deadline = loop.time() + total_budget
     last_error = None
@@ -773,6 +803,9 @@ async def request_with_gemini_openrouter_fallback(
                 return answer.strip(), tokens, name, model
             except (AIProviderUnavailable, aiohttp.ClientError, asyncio.TimeoutError) as error:
                 last_error = error
+                if name != "Groq" or getattr(error, "status_code", None) != 429:
+                    # Groq already tracks the server's Retry-After on its adapter.
+                    _suspend_route(name, model, error)
                 try:
                     error.provider_name = name
                     error.provider_model = model

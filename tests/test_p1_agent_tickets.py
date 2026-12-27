@@ -145,3 +145,39 @@ class TicketActions(unittest.IsolatedAsyncioTestCase):
         with patch("command_policy_service.ensure_command_policy", AsyncMock(side_effect=PermissionError)):
             with self.assertRaises(PermissionError):
                 await self.svc.authorize(self.guild, self.channel, self.actor.id, "wallet")
+
+    async def test_close_rechecks_and_requires_typed_confirmation(self):
+        self.support.close_ticket_from_interaction = AsyncMock()
+        review = await self.offer("اغلق التذكرة")
+        await review.respond(self.it)
+        modal = self.it.response.send_modal.await_args.args[0]
+        self.support.close_ticket_from_interaction.assert_not_awaited()
+        modal.entry._value = "إغلاق"
+        self.it.response.is_done = lambda: True
+        await modal.on_submit(self.it)
+        self.support.close_ticket_from_interaction.assert_awaited_once()
+        self.assertEqual(self.support._ticket_action_allowed.await_args.args[-1], "close")
+
+    async def test_digest_private_history(self):
+        from datetime import datetime, timezone
+        self.row["user_id"] = 3
+        async def history(*, limit):
+            self.assertEqual(limit, 50)
+            yield NS(author=NS(id=3, bot=False), content="طلب خاص", created_at=datetime.now(timezone.utc))
+        self.channel.history = history
+        view = await self.offer("لخص التذكرة")
+        self.assertNotIn("طلب خاص", self.message.reply.await_args.args[0])
+        await view.respond(self.it)
+        self.assertTrue(self.it.followup.send.await_args.kwargs["ephemeral"])
+        self.assertIn("طلب خاص", self.it.followup.send.await_args.args[0])
+
+    async def test_multi_review(self):
+        self.svc.authorize = AsyncMock(return_value=(self.actor, self.cfg))
+        await self.svc.handle(self.message, "اعرض القنوات والرتب وعدد الأعضاء")
+        self.assertEqual(self.message.reply.await_count, 3)
+        self.assertEqual(self.svc.authorize.await_count, 3)
+        self.message.reply.reset_mock()
+        self.svc.authorize.side_effect = [(self.actor, self.cfg), AccessDenied("revoked")]
+        await self.svc.handle(self.message, "اعرض القنوات والرتب")
+        self.message.reply.assert_awaited_once()
+        self.assertNotIn("view", self.message.reply.await_args.kwargs)

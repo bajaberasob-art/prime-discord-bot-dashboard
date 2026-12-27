@@ -85,6 +85,8 @@ async def run(csv_path=None):
                 required = {param.name for param in command.parameters if param.required}
                 supplied = route.parameters if hasattr(route, "parameters") else ({route.argument} if route.argument else set())
                 assert required <= supplied <= accepted, (path, required, supplied, accepted)
+                from prime_ai.slash_phrases import EXTRA_FIELDS
+                assert EXTRA_FIELDS.get(path, set()) <= accepted - required, path
                 assert not command.default_permissions, path
                 for example in examples[path]:
                     request = agent_services.parse(example)

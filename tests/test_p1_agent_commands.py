@@ -257,3 +257,26 @@ class TestCustom(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(cmd.Notice):
             await self.service.commit(self.channel.send.call_args.kwargs["view"])
         self.assertFalse(await self.store.listing(3))
+
+    async def test_local_literal_draft(self):
+        await self.service.draft(self.message, "سوي أمر .رد يرسل «هلا {user}»", False)
+        self.ai.generate_response.assert_not_awaited()
+        self.assertEqual(await self.store.listing(3), [])
+        await self.service.commit(self.channel.send.call_args.kwargs["view"])
+        self.assertEqual((await self.store.get(3, name=".رد"))["text"], "هلا {user}")
+
+    async def test_lookup_and_banner(self):
+        self.guild.fetch_member.side_effect = lambda uid: self.user if uid == self.user.id else self.owner
+        self.user.display_name = "زائر"
+        options = cmd.reply_options("lookup", [dict(label="الدعم", text="هلا {user}")])
+        image = "https://cdn.discordapp.com/attachments/123/456/test.png"
+        await self.store.change(3, dict(self.spec, reply_mode="lookup", replies=options, banner=image), None)
+        item = (await self.store.listing(3))[0]
+        view = cmd.command_view(item)
+        self.assertIsInstance(view.children[-1], cmd.LookupButton)
+        self.assertEqual(cmd.render(self.guild, item)["embed"].image.url, image)
+        with self.assertRaises(cmd.Notice):
+            cmd.banner("https://cdn.discordapp.com.example.org/attachments/123/456/test.png")
+        self.assertEqual(await self.service.choice(self.interaction, item["revision"], "lookup", " الدعم "), "هلا زائر")
+        with self.assertRaises(cmd.Notice):
+            await self.service.choice(self.interaction, item["revision"], "lookup", "missing")

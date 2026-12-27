@@ -162,3 +162,41 @@ class Extended(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(AccessDenied):
                 await service.execute(self.it, req, ())
             cmd.callback.assert_awaited_once()
+
+    def test_optional_parameters(self):
+        uid = "123456789012345678"
+        for phrase, path, values in [
+            ("توب الصوتي", "top", {"mode": "voice"}),
+            (f"بطاقة مستوى <@{uid}>", "rank", {"member": uid}),
+            (f"اسجن <@{uid}> بسبب «إزعاج»", "jail jail", {"member": uid, "reason": "إزعاج"}),
+            ("امسح رسائل 10 البوتات", "clear", {"amount": 10, "bots_only": True}),
+            (f"انشر اعلان «عنوان» «رسالة» في <#{uid}>", "announce",
+             {"title": "عنوان", "content": "رسالة", "channel": uid}),
+        ]:
+            request = services.parse(phrase)
+            self.assertEqual(request.kind, "slash:" + path)
+            self.assertEqual(dict(request.args), values)
+        self.assertIsNone(services.parse(f"اسجن <@{uid}> بسبب «@everyone»"))
+        self.assertIsNone(services.parse(f"اسجن <@{uid}> بسبب «تنبيه» واحظره"))
+
+    async def test_local_draft_before_malformed_slash_hint(self):
+        svc = services.Services(NS(), NS())
+        msg = NS(reply=AsyncMock())
+        self.assertFalse(await svc.handle(msg, "ذكرني بعد ربع ساعة «اجتماع»"))
+        msg.reply.assert_not_awaited()
+
+    async def test_pending_slash_target_is_typed_and_reviewed(self):
+        from unittest.mock import patch
+        service = services.Services(NS(), NS())
+        service.handle = AsyncMock(return_value=True)
+        msg = NS(guild=self.guild, channel=self.channel, author=self.actor, reply=AsyncMock())
+        with patch("prime_ai_control.save_pending_action_context", AsyncMock()) as save, patch(
+                "prime_ai_control.clear_pending_action_context", AsyncMock()) as clear:
+            self.assertTrue(await service.target_followup(msg, "اسجن", None))
+            save.assert_awaited_once_with(2, 3, 1, "p1:slash:jail jail", expires_in=180)
+            for invalid in ("اي", "<@&123456789012345678>", "<@123456789012345678> واحظره"):
+                await service.target_followup(msg, invalid, "p1:slash:jail jail")
+            service.handle.assert_not_awaited()
+            await service.target_followup(msg, "<@123456789012345678>", "p1:slash:jail jail")
+            service.handle.assert_awaited_once_with(msg, "jail jail <@123456789012345678>")
+            clear.assert_awaited_once_with(2, 3, 1)

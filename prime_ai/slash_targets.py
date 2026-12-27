@@ -60,7 +60,10 @@ async def resolve(command, it, actor, path, args, config):
     route = phrases.ROUTES[path]
     safety = config.get("safety", {})
     values = dict(args)
-    if set(values) != route.parameters:
+    extras = set(values) - route.parameters
+    if (len(values) != len(args) or not route.parameters.issubset(values)
+            or not extras.issubset(phrases.EXTRA_FIELDS.get(path, set()))
+            or len(extras) > 1 or ("bots_only" in extras and values["bots_only"] is not True)):
         raise AccessDenied("invalid_arguments")
 
     def check_channel(target):
@@ -127,6 +130,10 @@ async def resolve(command, it, actor, path, args, config):
         elif key in phrases.CHANNELS:
             target = guild.get_channel(int(raw))
             check_channel(target)
+            if path == "announce" and not all(
+                    target.permissions_for(m).send_messages and target.permissions_for(m).manage_messages
+                    for m in (actor, guild.me)):
+                raise AccessDenied("announce_target_policy")
             if param.channel_types and target.type not in param.channel_types:
                 raise AccessDenied("channel_type")
             values[key] = target

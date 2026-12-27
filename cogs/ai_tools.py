@@ -28,7 +28,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -636,6 +636,11 @@ class AITools(commands.Cog):
         await self._background_tasks.close()
         self._retention_task = None
         self._policy_store.clear()
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member):
+        if not member.bot and member.joined_at:
+            await self.scheduler.member_joined(member)
 
     async def restore_pending_action_views(self):
         async with self._restore_lock:
@@ -2551,14 +2556,18 @@ class AITools(commands.Cog):
             reply_id = author.id
         key = (message.guild.id, message.channel.id, message.author.id)
         try:
-            catalog = await self._agent_catalog(message.guild.id, config)
-            tools, reads = agent_tools.offers(catalog, config, message.author)
-            decision = await agent_brain.decide(
-                prime_ai_service.generate_response, self._current_http_session(),
-                message, prompt, pending=pending, history=history, tools=tools,
-                reply_member=bool(reply_id), read_tools=reads,
-                negated=prime_ai_runtime.is_negated_action_request(prompt),
-            )
+            decision = None
+            if not pending and not referenced and not prime_ai_runtime.is_negated_action_request(prompt):
+                decision = local_drafts.route(prompt)
+            if decision is None:
+                catalog = await self._agent_catalog(message.guild.id, config)
+                tools, reads = agent_tools.offers(catalog, config, message.author)
+                decision = await agent_brain.decide(
+                    prime_ai_service.generate_response, self._current_http_session(),
+                    message, prompt, pending=pending, history=history, tools=tools,
+                    reply_member=bool(reply_id), read_tools=reads,
+                    negated=prime_ai_runtime.is_negated_action_request(prompt),
+                )
         except (prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
             return None
         except Exception as error:
@@ -3030,6 +3039,16 @@ class AITools(commands.Cog):
                 and prime_ai_runtime.classify_intent(prompt) == "UNKNOWN"
                 and not any(char.isalnum() for char in prompt)):
             return
+        if pending_action and pending_action.startswith("p1:slash:"):
+            if not agent_actions.standalone(message, prompt, bot_id):
+                await message.reply("أرسل المنشن المطلوب في رسالة مستقلة أو اكتب إلغاء.", mention_author=False)
+                return
+            await self.services.target_followup(message, prompt, pending_action)
+            return
+        if (not pending_action and agent_actions.standalone(message, prompt, bot_id)
+                and agent_services.slash_phrases.incomplete_target(prompt, agent_services.norm, agent_services.PHRASES)
+                and await self.services.target_followup(message, prompt, None)):
+            return
         if not pending_action and await self.services.handle(
                 message, prompt, **({"referenced": referenced} if referenced and agent_services.profile_target(prompt) == "reply" else {})):
             return
@@ -3046,6 +3065,9 @@ class AITools(commands.Cog):
             if not pending_action and natural_settings.get("enabled", True) and agent_actions.standalone(message, prompt, bot_id):
                 local = bool(agent_actions.explicit_action(prompt, message.channel.id)
                              or agent_actions.timeout_turn(prompt, None))
+            if not local:
+                local = bool(agent_actions.clarification(prompt, pending_action, message.channel.id)
+                             or (not pending_action and local_drafts.route(prompt)))
             if history_limit and retention_days > 0 and not local:
                 conversation_topic = await prime_ai_persistence.resolve_topic_key(
                     message.guild.id,
@@ -3093,6 +3115,24 @@ class AITools(commands.Cog):
         standalone = agent_actions.standalone(message, prompt, bot_id)
         if enabled and standalone and not pending_action:
             direct = agent_actions.explicit_action(prompt, message.channel.id)
+        clarify = agent_actions.clarification(prompt, pending_action, message.channel.id)
+        if clarify and (pending_action or (enabled and standalone)) and not direct:
+            key = (message.guild.id, message.channel.id, message.author.id)
+            token, note, complete = clarify
+            if not enabled or token is None:
+                await prime_ai_control.clear_pending_action_context(*key)
+                note = "ألغيت الطلب."
+            elif not pending_action:
+                await prime_ai_control.save_pending_action_context(*key, token, expires_in=180)
+            elif complete and standalone and turn_message_id:
+                prompt = complete
+                direct = agent_actions.explicit_action(prompt, message.channel.id)
+                require_review = True
+                note = None
+            if note:
+                if receipt:
+                    return await receipt.finish("تفاصيل الطلب", note)
+                return await message.reply(note, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
         # Never expose a pending target to a provider, or inherit instant execution.
         timeout = agent_actions.timeout_turn(prompt, pending_action) if not direct else None
         if timeout and (pending_action or (enabled and standalone)):

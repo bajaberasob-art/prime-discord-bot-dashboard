@@ -275,9 +275,36 @@ def inspect_agent(config, roles, channels, me, commands=(), jobs=(), skills=()):
         if job["state"] in {"done", "missed"}:
             continue
         check("قنوات المهمة " + job["id"], [job["source"], job["channel"]], channel_ids)
+        target = by_channel.get(str(job["channel"]))
+        if target and job["state"] == "active":
+            required = ("view_channel", "manage_roles") if job.get("kind") == "lock" else ("view_channel", "send_messages")
+            if needed := missing(target, me, required):
+                issues.append(Finding(1, "صلاحيات مهمة " + job["id"], "، ".join(needed)))
+            for cid in {str(job["source"]), str(job["channel"])}:
+                if cid in access.get("blocked_channels", []) or cid in safety.get("protected_channel_ids", []) or (
+                        access.get("allowed_channels") and cid not in access["allowed_channels"]):
+                    issues.append(Finding(1, "تعارض سياسة المهمة " + job["id"], cid))
         if job["state"] == "uncertain":
             issues.append(Finding(1, "مهمة تحتاج مراجعة", job["id"] + " · تحقّق من النتيجة قبل استئنافها."))
     return issues
+
+
+def inspect_jail(guild, layout, channels):
+    if not layout:
+        return
+    by_id = {ch.id: ch for ch in channels}
+    if not isinstance(by_id.get(layout["category"]), discord.CategoryChannel):
+        yield Finding(0, "قسم السجن المرتبط مفقود", str(layout["category"]))
+    for cid in layout["rooms"]:
+        room = by_id.get(int(cid))
+        if not isinstance(room, discord.TextChannel) or room.category_id != layout["category"]:
+            yield Finding(0, "قناة السجن مفقودة أو منقولة", cid)
+        elif (room.overwrites_for(guild.default_role).view_channel is not False or
+              any(target != guild.me and isinstance(target, discord.Role) and overwrite.view_channel is True
+                  for target, overwrite in room.overwrites.items())):
+            yield Finding(0, "راجع خصوصية قناة السجن", cid)
+        elif needed := missing(room, guild.me, ("view_channel", "manage_roles")):
+            yield Finding(1, "تعذر ضبط عزل السجن", cid + " · " + "، ".join(needed))
 
 
 def inspect_forms(guild, forms, channels, roles):
@@ -341,6 +368,8 @@ async def scan(guild, db, *, messages=True, agent=None):
     if agent is not None:
         cfg, commands, jobs, skills = agent
         issues.extend(inspect_agent(cfg, roles, channels, guild.me, commands, jobs, skills))
+        if hasattr(db, "get_jail_layout"):
+            issues.extend(inspect_jail(guild, await db.get_jail_layout(gid), channels))
         if cfg.get("agent", {}).get("applications", False):
             from community_applications_store import get_application_forms
             try:

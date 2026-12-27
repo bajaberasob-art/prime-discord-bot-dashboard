@@ -29,7 +29,7 @@ class Bot(harness.FakeBot):
         return super().get_cog(name)
 
 
-async def check_viewport(browser, server, output, width):
+async def check_viewport(browser, server, output, width, previews):
     owner = width != 390
     harness.FakeGuild.owner_id = 100000000000000010 if owner else 99
     ws.RATE_BUCKETS.clear()
@@ -111,11 +111,30 @@ async def check_viewport(browser, server, output, width):
     await page.locator('[data-action="save-control"]').click()
     await page.locator(".p1-dock").wait_for(state="hidden")
     assert await limit.input_value() == str(width)
+    await navigate("jobs")
+    await page.locator('.p1-tabs [data-destination="schedule"]').click()
+    await page.locator('select:has(option[value="join"])').select_option("join")
+    assert not await page.locator('.p1-content input[type="datetime-local"]').count()
+    await page.locator('.p1-content textarea').first.wait_for()
     await navigate("build")
     await page.locator(".p1-layout-row input").first.fill("العاب")
+    # Production accepts five dashboard build requests per minute per user.
+    if len(previews) >= 5:
+        await asyncio.sleep(max(0, previews[-5]+61-asyncio.get_running_loop().time()))
     await page.get_by_text("معاينة المخطط", exact=True).click()
     await page.locator("[data-review]").wait_for()
+    previews.append(asyncio.get_running_loop().time())
     assert "العاب" in await page.locator(".p1-result").inner_text()
+    await asyncio.sleep(ws.SAVE_LIMIT[1])
+    await page.locator('select:has(option[value="manual"]):has(option[value="local"])').select_option("local")
+    await page.locator('.p1-content textarea').first.fill("جهز نظام السجن كامل")
+    # Production accepts five dashboard build requests per minute per user.
+    if len(previews) >= 5:
+        await asyncio.sleep(max(0, previews[-5]+61-asyncio.get_running_loop().time()))
+    await page.get_by_text("معاينة المخطط", exact=True).click()
+    await page.locator("[data-review]").wait_for()
+    previews.append(asyncio.get_running_loop().time())
+    assert "يقرؤون فقط" in await page.locator(".p1-result").inner_text()
     await navigate("commands")
     await page.locator('.p1-tabs button[data-destination="editor"]').click()
     options = page.locator(".p1-options")
@@ -129,6 +148,10 @@ async def check_viewport(browser, server, output, width):
     await preview.locator("select").select_option("0")
     await preview.get_by_text("كل مساء", exact=True).wait_for()
     assert await page.evaluate("document.documentElement.scrollWidth-window.innerWidth") <= 1
+    await options.locator("select").select_option("lookup")
+    await preview.locator("input").fill("مواعيد الدعم")
+    await preview.get_by_text("بحث في الردود", exact=True).click()
+    await preview.get_by_text("كل مساء", exact=True).wait_for()
     await preview.scroll_into_view_if_needed()
     await page.screenshot(path=output / f"editor{width}.png")
     await page.close()
@@ -156,8 +179,9 @@ async def run():
             browser = await pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH", "/usr/bin/chromium"))
             output = Path(os.getenv("P1_SCREENSHOTS", folder))
             output.mkdir(exist_ok=True)
+            previews = []
             for width in (1450, 390, 320):
-                await check_viewport(browser, server, output, width)
+                await check_viewport(browser, server, output, width, previews)
             await browser.close()
 
 

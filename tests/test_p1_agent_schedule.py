@@ -214,3 +214,39 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
             await self.service.fire(job(id="deadbeef", kind="lock", text=""))
             policy.assert_awaited_once()
         self.assertEqual(self.runtime.execute_tool.call_args.args[-1]["arguments"]["mode"], "read_only")
+
+    async def test_local_join_once_and_restart(self):
+        message = NS(guild=self.guild, author=self.actor, channel=self.channel)
+        await self.service.plan(message, "عند انضمام عضو أرسل هنا «أهلا وسهلا»")
+        review = self.channel.send.call_args.kwargs["view"]
+        self.ai.generate_response.assert_not_awaited()
+        await self.service.commit(self.guild, 2, review.job, "add")
+        self.assertEqual(await self.store.due(NOW+100), [])
+        member = NS(id=3, guild=self.guild, bot=False, joined_at=datetime.fromtimestamp(NOW, s.ZONE))
+        await asyncio.gather(self.service.member_joined(member), self.service.member_joined(member))
+        self.service.store = s.Store(self.connect)
+        await self.service.member_joined(member)
+        self.runtime.execute_tool.assert_awaited_once()
+        self.assertEqual(self.runtime.execute_tool.await_args.args[-1]["arguments"]["content"], "أهلا وسهلا")
+        self.cfg["safety"]["dry_run"] = True
+        member.id = 4
+        await self.service.member_joined(member)
+        self.runtime.execute_tool.assert_awaited_once()
+        self.assertEqual((await self.store.listing(1))[0]["state"], "paused")
+
+    async def test_local_schedule_literal(self):
+        for request, kind, period in [
+            ("انشر التوب هنا كل يوم 21:30", "top", s.DAY),
+            ("اقفل هنا كل جمعة الساعة ٩ مساءً", "lock", s.DAY*7),
+            ("ذكرني بعد ربع ساعة «اجتماع ١»", "remind", 0),
+            ("انشر هنا يوميا 19:30 «الفعالية»", "post", s.DAY),
+        ]:
+            answer = s.local_drafts.schedule(request)
+            result = s.parse(answer, request, CID, NOW)
+            self.assertEqual((result["kind"], result["period"]), (kind, period))
+            if not period:
+                self.assertEqual(result["text"], "اجتماع ١")
+        for invalid in ("لا تقفل هنا كل يوم 12:30", "اقفل كل يوم 14:30", "اقفل هنا كل جمعة الساعة 9"):
+            self.assertIsNone(s.local_drafts.schedule(invalid))
+        with self.assertRaises(s.Notice):
+            s.parse(s.local_drafts.schedule("عند انضمام عضو ارسل «نص»"), "طلب آخر", CID, NOW)

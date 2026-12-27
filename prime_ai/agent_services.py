@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import discord
 
 from interaction_runtime import mark_manual_response
-from . import agent_member, agent_operations, agent_tickets, local_slash, slash_phrases, slash_targets
+from . import local_drafts, agent_member, agent_operations, agent_tickets, local_slash, slash_phrases, slash_targets
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
@@ -59,7 +59,7 @@ LOCAL_READS = {
     "member_count": ("fetch_server_data", "عدد أعضاء السيرفر"),
 }
 SLASH = {"slash:" + path: path for path in local_slash.ALL_ROUTES}
-READS = {*(kind for kind, path in SLASH.items() if not local_slash.ALL_ROUTES[path].write),
+READS = {"ticket_digest", *(kind for kind, path in SLASH.items() if not local_slash.ALL_ROUTES[path].write),
          *LOCAL_READS, *REPORTS, "review_application", "bracket"}
 
 
@@ -380,10 +380,77 @@ class Services:
                 return await events.event_prize(db, guild.id, event, uid)
         return ()
 
+    async def target_followup(self, message, prompt, pending):
+        import prime_ai_control as control
+        key = (message.guild.id, message.channel.id, message.author.id)
+        if pending:
+            if not pending.startswith("p1:slash:"):
+                return False
+            path = pending.removeprefix("p1:slash:")
+            slot = slash_phrases.incomplete_target(path, norm, PHRASES)
+            if not slot or norm(prompt).strip(" .") in {"الغاء", "الغ", "لا", "خلاص", "cancel"}:
+                await control.clear_pending_action_context(*key)
+                await message.reply("ألغيت الطلب.", mention_author=False)
+                return True
+            candidate = path + " " + prompt
+            if re.fullmatch(r"<(?:@!?|@&|#)[0-9]{15,22}>", prompt):
+                parsed = slash_phrases.parse(candidate, norm, PHRASES)
+                if parsed and parsed[0] == path:
+                    await control.clear_pending_action_context(*key)
+                    # Build a fresh review via the normal service path, with no instant execution.
+                    return await self.handle(message, candidate)
+        else:
+            slot = slash_phrases.incomplete_target(prompt, norm, PHRASES)
+            if not slot:
+                return False
+            await control.save_pending_action_context(*key, "p1:slash:" + slot[0], expires_in=180)
+        await message.reply(slot[1], mention_author=False, allowed_mentions=NONE)
+        return True
+
+    async def independent_reviews(self, message, prompt):
+        """Prepare all reviews before posting any. Every callback retains its own checks."""
+        from .agent_plans import limit
+        if len(prompt) > 1500 or any(c in prompt for c in '"«»|\n'):
+            return False
+        parts = re.split(r"\s*[،,؛;]\s*و?| +و(?=الرتب|القنوات|الرومات|البوتات|عدد |اعرض |ورني |هات )", prompt)
+        if len(parts) < 2 or any(not part for part in parts):
+            return False
+        if len(parts) > 5:
+            return False
+        requests = [parse(part) for part in parts]
+        if not all(r and (r.kind in SLASH or r.kind in REPORTS or r.kind in LOCAL_READS)
+                   and r.kind != "member_profile" for r in requests):
+            return False
+        if len(set(requests)) != len(requests):
+            raise Notice("في الطلب إجراء مكرر. لم أفتح أي مراجعة.")
+        previews = []
+        for req in requests:
+            _, config = await self.authorize(message.guild, message.channel, message.author.id,
+                                             req.kind, include_config=True)
+            if len(requests) > limit(config):
+                raise Notice(f"الحد الحالي {limit(config)} طلبات مستقلة.")
+            path = SLASH.get(req.kind)
+            if path in slash_phrases.ROUTES:
+                text = slash_phrases.preview(path, req.args, message.channel.id)
+            elif path:
+                route = local_slash.ALL_ROUTES[path]
+                text = f"{route.title} · `/{path}` · راجع الهدف في الرسالة الأصلية."
+            else:
+                text = REPORTS.get(req.kind) or LOCAL_READS[req.kind][1]
+            previews.append((text, Review(self, message, req, ())))
+        for i, (text, view) in enumerate(previews, 1):
+            await message.reply(f"طلب مستقل {i} من {len(previews)} · {text}", view=view,
+                                mention_author=False, allowed_mentions=NONE)
+        return True
+
     async def handle(self, message, prompt, *, referenced=None):
         try:
+            if await self.independent_reviews(message, prompt):
+                return True
             req = parse(prompt)
             if not req:
+                if local_drafts.route(prompt):
+                    return False
                 # Keep malformed operational arguments out of model context.
                 try:
                     slash_phrases.parse(prompt, norm, PHRASES, explain=True)
@@ -431,6 +498,8 @@ class Services:
                 text = f"إلغاء الفعالية #{req.args[0]} · {clean(snapshot['title'])}. لا يمكن التراجع هنا."
             elif req.kind in LOCAL_READS:
                 text = LOCAL_READS[req.kind][1] + " · اضغط لعرض النتيجة لك وحدك."
+            elif req.kind == "ticket_digest":
+                text = agent_tickets.ACTIONS[req.kind][1]
             elif req.kind in READS:
                 text = "افتح التقرير هنا. النتيجة تظهر لك وحدك."
             elif req.kind in agent_tickets.ACTIONS:
@@ -599,6 +668,8 @@ class Review(discord.ui.View):
         self.used = True
         self.stop()
         path = SLASH.get(self.req.kind)
+        if not cancel and self.req.kind == "close_ticket":
+            return await it.response.send_modal(VerifySlash(self, "إغلاق"))
         if not cancel and path in slash_phrases.ROUTES and (
                 slash_phrases.ROUTES[path].mode in {"admin", "owner"} or path == "services service_coupon"):
             return await it.response.send_modal(VerifySlash(self, path))

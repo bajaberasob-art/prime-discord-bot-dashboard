@@ -483,11 +483,24 @@
       form.replies ??= [];
       const refresh = () => {
         preview.replaceChildren(el("strong", "", form.title || form.name || "معاينة الرد"), el("p", "p1-result", form.text || ""));
+        if (/^https:\/\/cdn\.discordapp\.com\/(attachments|icons|banners)\//.test(form.banner || "")) {
+          const img = el("img", "");
+          img.alt = "معاينة البنر"; img.loading = "lazy"; img.referrerPolicy = "no-referrer";
+          img.style.maxWidth = "100%"; img.src = form.banner;
+          preview.append(img);
+        }
         if (form.button) preview.append(el("span", "p1-chip", form.button + " · " + (state.roles.find(r => r.id === form.role_id)?.name || "اختر رتبة")));
         const response = el("p", "p1-result");
         if (!form.replies.length) return;
         const options = el("div", "p1-actions");
-        if (form.reply_mode === "menu") {
+        if (form.reply_mode === "lookup") {
+          const query = el("input", "p1-control-input");
+          query.placeholder = "اسم الخيار"; query.maxLength = 50;
+          options.append(query, actionButton("بحث في الردود", () => {
+            const match = form.replies.find(r => r.label.trim().toLowerCase() === query.value.trim().toLowerCase());
+            response.textContent = match?.text || "اختر من " + form.replies.map(r => r.label).join("، ");
+          }));
+        } else if (form.reply_mode === "menu") {
           const select = el("select", "p1-control-input");
           select.setAttribute("aria-label", "معاينة قائمة الردود");
           select.append(new Option("اختر لعرض الرد", ""));
@@ -504,6 +517,7 @@
       const grid = el("div", "p1-control-grid");
       grid.append(input("name", "اسم الأمر مثل .قوانين", {max: 29, disabled: !!form.revision, dir: "ltr"}),
         input("title", "عنوان الإمبد · اختياري", {max: 120}),
+        input("banner", "رابط بنر الإمبد", {max:700, dir:"ltr", help:"صورة من cdn.discordapp.com فقط. قد تنتهي صلاحية رابط المرفق."}),
         input("icon", "أيقونة السيرفر داخل الإمبد", {type: "checkbox"}),
         input("cooldown", "الانتظار لكل عضو بالثواني", {type:"number", value: 0, help:"صفر يعطّل الانتظار الإضافي."}),
         input("button", "نص زر القبول", {max: 50}), input("role_id", "رتبة الزر", {choices: [["", "بدون رتبة"], ...roleChoices()]}),
@@ -515,7 +529,7 @@
       const choices = el("div", "p1-item p1-options");
       choices.append(el("strong", "", "ردود إضافية"), el("p", "p1-help",
         "تظهر الإجابة لمن اختارها داخل القناة فقط. لا تمنح هذه الخيارات رتبًا ولا تنفّذ أوامر."),
-        input("reply_mode", "طريقة العرض", {choices: [["buttons","أزرار"],["menu","قائمة منسدلة"]], onchange: refresh}));
+        input("reply_mode", "طريقة العرض", {choices: [["buttons","أزرار"],["menu","قائمة منسدلة"],["lookup","نموذج بحث باسم الخيار"]], onchange: refresh}));
       const changed = () => { form.changed = true; refresh(); };
       form.replies.forEach((reply, i) => {
         const row = el("div", "p1-item");
@@ -547,21 +561,23 @@
       const form = panelState("schedule");
       const box = card("جدولة مهمة", "توقيت الرياض وعدن UTC+3. تُطبّق حدود P1 حتى 30 مهمة نشطة أو معلّقة.");
       const grid = el("div", "p1-control-grid");
+      const event = form.kind === "join";
       grid.append(channelField(form, "schedule", "قناة التنفيذ"), field(form, "kind", "المهمة", {
-        choices: [["post","إعلان"],["remind","تذكير"],["lock","قفل الكتابة للجميع"],["top","ترتيب أعلى خمسة"]], onchange: render, draft:true}),
+        choices: [["post","إعلان"],["remind","تذكير"],["lock","قفل الكتابة للجميع"],["top","ترتيب أعلى خمسة"],["join","عند انضمام عضو جديد"]], onchange: render, draft:true}));
+      if (!event) grid.append(
         field(form, "repeat", "التكرار", {choices: [["once","مرة واحدة"],["daily","يوميًا"],["weekly","أسبوعيًا"]],
           onchange: () => { form.time = ""; render(); }, draft:true}));
-      if (form.repeat === "weekly") grid.append(field(form, "day", "اليوم", {choices:
+      if (!event && form.repeat === "weekly") grid.append(field(form, "day", "اليوم", {choices:
         ["الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت","الأحد"].map((day,i) => [String(i),day]), draft:true}));
-      grid.append(field(form, "time", "الموعد", {type: form.repeat === "once" ? "datetime-local" : "time", draft:true}));
+      if (!event) grid.append(field(form, "time", "الموعد", {type: form.repeat === "once" ? "datetime-local" : "time", draft:true}));
       box.append(grid);
-      const needsText = ["post", "remind"].includes(form.kind);
+      const needsText = ["post", "remind", "join"].includes(form.kind);
       if (needsText) box.append(field(form, "text", "نص الرسالة دون منشن", {rows: 4, max:1200, draft:true}));
       box.append(actionButton("اعتماد المهمة", () => {
-        const when = (form.repeat === "weekly" ? form.day + " " : "") + form.time;
+        const when = event ? "" : (form.repeat === "weekly" ? form.day + " " : "") + form.time;
         const summary = Array.from(box.querySelectorAll("select"), s => s.selectedOptions[0]?.text).join(" · ");
-        if (confirm("جدولة " + summary + " · " + form.time + "؟")) run("schedule", "jobs",
-          {...form, when, action:"add", text: needsText ? form.text : ""}, saved => {
+        if (confirm("جدولة " + summary + " · " + (event ? "لكل عضو بشري جديد" : form.time) + "؟")) run("schedule", "jobs",
+          {...form, repeat:event ? "event" : form.repeat, when, action:"add", text: needsText ? form.text : ""}, saved => {
             forms.schedule = {}; delete results.jobs; setToast(saved.message,"success"); navigate("jobs");
           });
       }, true, results.schedule?.busy), outcome("schedule"));
@@ -579,7 +595,13 @@
         if (review) review.disabled = true;
       };
       box.append(channelField(form, "build", "قناة إرسال طلب المراجعة"));
-      items.forEach((row, i) => {
+      box.append(field(form, "template", "طريقة البناء", {choices: [["manual","تحرير يدوي"],["local","طلب عربي محلي"]],
+        onchange: () => {invalidate(); render();}, draft:true}));
+      const local = form.template === "local";
+      if (local) box.append(field(form, "prompt", "وصف الهيكل", {rows:3, max:800, draft:true,
+        help:"جرّب «جهز نظام السجن كامل» أو «سوي قسم المسابقات فيه شات ونتائج وروم صوتي نهائي». المعاينة محلية.",
+        oninput:invalidate}));
+      if (!local) items.forEach((row, i) => {
         const group = el("div", "p1-layout-row");
         const refs = kind => [["0", "بدون"], ...items.slice(0, i).flatMap((r,n) =>
           r[0] === kind ? [[String(n+1), "رقم " + (n+1) + " · " + r[1]]] : [])];
@@ -600,12 +622,12 @@
         box.append(group);
       });
       const buttons = el("div", "p1-actions");
-      const make = action => run("build", "build", {channel:form.channel, items:clone(items), action}, data => {
+      const make = action => run("build", "build", {channel:form.channel, ...(local ? {layout_prompt:form.prompt} : {items:clone(items)}), action}, data => {
         data.preview = action === "preview";
       });
-      buttons.append(actionButton("إضافة عنصر", () => {items.push(["text","",0,0]); invalidate(); render();}, false, items.length >= 12),
-        actionButton("إزالة الأخير", () => {items.pop(); invalidate(); render();}, false, items.length <= 1),
-        actionButton("معاينة المخطط", () => make("preview"), true, results.build?.busy));
+      if (!local) buttons.append(actionButton("إضافة عنصر", () => {items.push(["text","",0,0]); invalidate(); render();}, false, items.length >= 12),
+        actionButton("إزالة الأخير", () => {items.pop(); invalidate(); render();}, false, items.length <= 1));
+      buttons.append(actionButton("معاينة المخطط", () => make("preview"), true, results.build?.busy));
       box.append(buttons, outcome("build"));
       if (results.build?.preview) {
         const review = actionButton("إرسال للمراجعة في القناة", () => {

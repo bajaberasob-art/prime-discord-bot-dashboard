@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import discord
 
+from . import local_drafts
 from .agent_brain import _unique
 from .agent_routing import agent_enabled
 from .agent_security import guard_targets
@@ -21,9 +22,11 @@ from .linked_commands import ensure_command_policy_binding
 LOG = logging.getLogger(__name__)
 ZONE = timezone(timedelta(hours=3))
 DAY = 86400
-PERIODS = {"once": 0, "daily": DAY, "weekly": 7 * DAY}
-REPEATS = {0: "مرة واحدة", DAY: "يوميًا", 7 * DAY: "أسبوعيًا"}
-KINDS = {"post": "إعلان", "remind": "تذكير بالقناة", "lock": "قفل الكتابة للجميع",
+# Event jobs are indexed separately from the chronological queue.
+EVENT_DUE = 253402214400
+PERIODS = {"event": -1, "once": 0, "daily": DAY, "weekly": 7 * DAY}
+REPEATS = {-1: "عند انضمام عضو", 0: "مرة واحدة", DAY: "يوميًا", 7 * DAY: "أسبوعيًا"}
+KINDS = {"join": "ترحيب بعضو جديد", "post": "إعلان", "remind": "تذكير بالقناة", "lock": "قفل الكتابة للجميع",
          "top": "أعلى 5 بنقاط الكتابة والصوت خلال 7 أيام"}
 STATES = {"active": "نشطة", "paused": "متوقفة", "running": "قيد التنفيذ",
           "done": "اكتملت", "missed": "فات الموعد", "uncertain": "تحقق من النتيجة"}
@@ -79,7 +82,7 @@ class Clarify(Notice):
     pass
 
 
-def parse(raw, request, source, now, channels=()):
+def parse(raw, request, source, now, channels=(), *, allow_events=False):
     try:
         if not isinstance(raw, str) or len(raw) > 4000:
             raise ValueError
@@ -93,7 +96,10 @@ def parse(raw, request, source, now, channels=()):
             raise ValueError
         kind, text = data["kind"], data["text"].strip()
         period = PERIODS[data["repeat"]]
-        if kind not in KINDS or bool(text) != (kind in {"post", "remind"}) or len(text) > 1200:
+        if (period == -1 or kind == "join") and not (
+                allow_events and kind == "join" and period == -1 and data["when"] == ""):
+            raise ValueError
+        if kind not in KINDS or bool(text) != (kind in {"post", "remind", "join"}) or len(text) > 1200:
             raise ValueError
         if re.search(r"@everyone|@here|<[@#]", text, re.I):
             raise Notice("اكتب نص الإعلان بدون منشن.")
@@ -113,7 +119,7 @@ def parse(raw, request, source, now, channels=()):
             target = source
         else:
             raise Clarify("منشن قناة واحدة لتحديد الوجهة.")
-        due = occurrence(data["when"], period, now)
+        due = EVENT_DUE if period == -1 else occurrence(data["when"], period, now)
         return dict(kind=kind, text=text, channel=target, due=due, period=period)
     except Notice:
         raise
@@ -122,6 +128,8 @@ def parse(raw, request, source, now, channels=()):
 
 
 def describe(job):
+    if job["kind"] == "join":
+        return f"عند انضمام عضو بشري · <#{job['channel']}>\n{job['text']}"
     return (f"{KINDS[job['kind']]} · <#{job['channel']}> · {REPEATS[job['period']]}\n"
             f"{stamp(job['due'])} بتوقيت عدن والرياض (UTC+3)\n{job['text']}")
 
@@ -140,6 +148,9 @@ class Store:
                 id TEXT PRIMARY KEY, guild INTEGER NOT NULL, spec TEXT NOT NULL,
                 due INTEGER NOT NULL, state TEXT NOT NULL, changed INTEGER NOT NULL,
                 revision INTEGER NOT NULL DEFAULT 0, last TEXT NOT NULL DEFAULT '')""")
+            await db.execute("""CREATE TABLE IF NOT EXISTS p1_join_receipts (
+                job TEXT NOT NULL, member INTEGER NOT NULL, joined INTEGER NOT NULL,
+                PRIMARY KEY(job, member, joined))""")
             await db.execute("CREATE INDEX IF NOT EXISTS p1_schedule_due ON p1_schedule(state,due)")
             await db.execute("CREATE INDEX IF NOT EXISTS p1_schedule_guild ON p1_schedule(guild)")
             await db.commit()
@@ -191,6 +202,31 @@ class Store:
             await db.commit()
             return cur.rowcount == 1
 
+    async def join_jobs(self, guild_id):
+        async with self.connect() as db:
+            cur = await db.execute("SELECT * FROM p1_schedule WHERE guild=? AND state='active' AND due=?",
+                                   (guild_id, EVENT_DUE))
+            return [self.unpack(row) for row in await cur.fetchall()]
+
+    async def record_join(self, job, state, now, last):
+        if state != "active":
+            return await self.change(job, state, now, last=last)
+        # Updating a receipt must not invalidate concurrent joins or a pending pause.
+        async with self.connect() as db:
+            await db.execute("UPDATE p1_schedule SET last=? WHERE guild=? AND id=? AND revision=? AND state='active'",
+                             (last, job["guild"], job["id"], job["revision"]))
+            await db.commit()
+
+    async def claim_join(self, job, member):
+        joined = int(member.joined_at.timestamp()*1000000)
+        async with self.connect() as db:
+            cur = await db.execute("""INSERT OR IGNORE INTO p1_join_receipts(job,member,joined)
+                SELECT id,?,? FROM p1_schedule WHERE guild=? AND id=? AND revision=?
+                AND state='active' AND due=?""", (member.id, joined, member.guild.id,
+                                                  job["id"], job["revision"], EVENT_DUE))
+            await db.commit()
+            return cur.rowcount == 1
+
     async def due(self, now):
         async with self.connect() as db:
             cur = await db.execute("SELECT * FROM p1_schedule WHERE state='active' AND due<=? ORDER BY due LIMIT 50",
@@ -199,6 +235,7 @@ class Store:
 
     async def maintain(self, now):
         async with self.connect() as db:
+            await db.execute("DELETE FROM p1_join_receipts WHERE joined<?", ((now-7*DAY)*1000000,))
             # A crash after a Discord write must never trigger a blind replay.
             await db.execute("UPDATE p1_schedule SET state='uncertain',revision=revision+1 "
                              "WHERE state='running' AND changed<?", (now-600,))
@@ -252,12 +289,15 @@ class Scheduler:
         if actor.id != guild.owner_id and not actor.guild_permissions.administrator:
             raise Notice("جدولة الإجراءات متاحة للأدمن والمالك فقط.")
         now = int(time.time())
-        answer = await self.ai.generate_response(
-            self.cog._current_http_session(), guild.id, actor.id, channel.id,
-            PROMPT + json.dumps({"now": stamp(now), "request": request}, ensure_ascii=False),
-            audit_action="P1 schedule", internal=True, mode="ACTION", include_memories=False,
-            context={"intent": "SERVER_ACTION", "user_profile": {}}, role_ids=[r.id for r in actor.roles])
-        job = parse(answer, request, channel.id, now, guild.text_channels)
+        answer = local_drafts.schedule(request)
+        local = answer is not None
+        if not local:
+            answer = await self.ai.generate_response(
+                self.cog._current_http_session(), guild.id, actor.id, channel.id,
+                PROMPT + json.dumps({"now": stamp(now), "request": request}, ensure_ascii=False),
+                audit_action="P1 schedule", internal=True, mode="ACTION", include_memories=False,
+                context={"intent": "SERVER_ACTION", "user_profile": {}}, role_ids=[r.id for r in actor.roles])
+        job = parse(answer, request, channel.id, now, guild.text_channels, allow_events=local)
         job.update(guild=guild.id, owner=actor.id, source=channel.id, created=now)
         _, _, _, cfg = await self.check(guild, job)
         if cfg["safety"].get("dry_run", True):
@@ -279,7 +319,7 @@ class Scheduler:
         if action == "list":
             jobs = [j for j in jobs if j["source"] == channel.id]
             rows = [f"`{j['id']}` · {STATES[j['state']]} · {KINDS[j['kind']]} · <#{j['channel']}> · "
-                    f"{stamp(j['due'])} · {REPEATS[j['period']]} {j['last']}" for j in jobs]
+                    f"{stamp(j['due']) if j['kind'] != 'join' else 'تلقائي'} · {REPEATS[j['period']]} {j['last']}" for j in jobs]
             if not rows:
                 raise Notice("ما فيه مهام محفوظة من هذه القناة.")
             for i in range(0, len(rows), 10):
@@ -330,6 +370,8 @@ class Scheduler:
         now = int(time.time())
         if action == "add":
             key = await self.store.add(job, now)
+            if job["kind"] == "join":
+                return f"تم حفظ ترحيب الأعضاء برقم `{key}`"
             return f"تم الحفظ برقم `{key}` · {stamp(job['due'])} UTC+3"
         if action == "resume" and job["due"] <= now:
             raise Notice("انتهى الموعد أثناء المراجعة.")
@@ -398,9 +440,30 @@ class Scheduler:
         except Exception:
             LOG.warning("P1 schedule final audit unavailable", exc_info=True)
 
+    async def member_joined(self, member):
+        now = int(time.time())
+        if member.bot or not member.joined_at or abs(now-member.joined_at.timestamp()) > 300:
+            return
+        for job in await self.store.join_jobs(member.guild.id):
+            if (job["kind"] != "join" or job["state"] != "active"
+                    or member.joined_at.timestamp() < job["created"]):
+                continue
+            if not await self.store.claim_join(job, member):
+                continue
+            state, last = "active", "✅"
+            try:
+                await self.fire(job)
+            except (AccessDenied, InvalidToolPlan, discord.Forbidden, discord.NotFound) as error:
+                state = "active" if str(error) == "rate_limit" else "paused"
+                last = "لم يُرسل بسبب الحدود أو الصلاحيات"
+            except Exception:
+                LOG.exception("Unconfirmed join announcement %s", job["id"])
+                state, last = "uncertain", "تحقق قبل الاستئناف"
+            await self.store.record_join(job, state, now, last)
+
     async def run_one(self, job):
         now = int(time.time())
-        if job["state"] != "active" or job["due"] > now:
+        if job["kind"] == "join" or job["state"] != "active" or job["due"] > now:
             return
         if not await self.store.change(job, "running", now):
             return

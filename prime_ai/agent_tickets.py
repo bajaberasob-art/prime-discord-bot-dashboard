@@ -10,6 +10,8 @@ from .agent_security import guard_targets
 from .errors import AccessDenied
 
 ACTIONS = {
+    "close_ticket": ("close", "إغلاق التذكرة وحفظ السجل وحذف القناة. نظام التذاكر يحاول إرسال التقييم لصاحبها بالخاص"),
+    "ticket_digest": (None, "ملخص محلي لآخر 50 رسالة في التذكرة، يظهر لك وحدك"),
     "claim": ("claim", "استلام التذكرة حصريًا لك"),
     "unclaim": ("claim", "ترك التذكرة وإعادتها لفريق الدعم"),
     "escalate": ("priority", "رفع أولوية التذكرة وتنبيه المشرفين"),
@@ -21,6 +23,10 @@ TICKET = r"(?:(?:هذي|هذه|هذا) )?(?:ال)?(?:تذكر[هة]|تكت|تي�
 def parse(text):
     from .agent_services import Request
 
+    if re.fullmatch(r"(?:ممكن |لو سمحت )?(?:اغلق|اقفل|قفل|سكر) " + TICKET, text):
+        return Request("close_ticket")
+    if re.fullmatch(r"(?:لخص|لخص لي|ملخص|اعرض ملخص) " + TICKET, text):
+        return Request("ticket_digest")
     match = re.fullmatch(r"(?:ممكن |لو سمحت )?(استلم|امسك|اترك|فك استلام|صعد|ارفع اولوي[هة]) " + TICKET, text)
     if match:
         return Request({"استلم": "claim", "امسك": "claim", "اترك": "unclaim",
@@ -42,6 +48,11 @@ async def context(service, guild, actor, channel, req):
     if not await community._ticket_action_allowed(actor, row, permission):
         raise AccessDenied("ticket_policy")
     perms = channel.permissions_for(guild.me)
+    if req.kind in {"ticket_digest", "close_ticket"} and not (
+            perms.read_message_history and channel.permissions_for(actor).read_message_history):
+        raise AccessDenied("ticket_history")
+    if req.kind == "ticket_digest":
+        return community, (row["id"], row["status"], row.get("user_id")), {}
     if not (perms.manage_channels and perms.view_channel and perms.send_messages and perms.embed_links):
         raise AccessDenied("ticket_bot_permissions")
     _, snapshot = await service.cog._load_runtime_policies(guild.id)
@@ -106,12 +117,28 @@ async def execute(service, it, req, expected):
         community, current, cfg = await context(service, it.guild, actor, it.channel, req)
         if expected != current:
             raise Notice("تغيّرت التذكرة بعد المراجعة. أعد الطلب.")
+        if req.kind == "ticket_digest":
+            messages = [m async for m in it.channel.history(limit=50) if not m.author.bot]
+            if not messages:
+                return "ما فيه رسائل أعضاء ضمن آخر 50 رسالة."
+            def excerpt(message):
+                content = " ".join(message.content.split())[:220] or "مرفق أو رسالة بلا نص"
+                return discord.utils.escape_markdown(discord.utils.escape_mentions(content))
+            owner = [m for m in messages if m.author.id == current[2]]
+            lines = [f"تذكرة #{current[0]} · {len(messages)} رسالة بشرية ضمن آخر 50 رسالة"]
+            if owner:
+                lines.append("آخر كلام صاحب التذكرة · " + excerpt(owner[0]))
+            lines.append("آخر المستجدات")
+            lines.extend(f"<t:{int(m.created_at.timestamp())}:R> · {excerpt(m)}" for m in reversed(messages[:3]))
+            return "\n".join(lines)[:1900]
         if await service.cog._take_action_rate_limits(it.guild, actor, "ticket", cfg):
             raise Notice("انتظر قليلًا قبل طلب إجراء آخر.")
         await record_audit(it.guild.id, actor.id, "P1 ticket", "طلب " + req.kind, str(current[0]))
         proxy = InteractionProxy(it, deferred=True)
         proxy.user = actor
-        if req.kind == "transfer":
+        if req.kind == "close_ticket":
+            await community.close_ticket_from_interaction(proxy, "إغلاق بطلب فريق الدعم عبر P1")
+        elif req.kind == "transfer":
             await community.transfer_ticket_category_from_interaction(proxy, current[-1])
         elif req.kind == "claim":
             await community.claim_ticket_from_interaction(proxy)

@@ -12,10 +12,50 @@ _SEPARATOR = re.compile(r"\s*[,،+]\s*|\s+و(?:\s+|(?=شات|فعاليات|[إ�
 _DEFAULT = ["شات السجن", "فعاليات السجن", "إعلانات السجن"]
 
 
+def _private_layout(text):
+    match = re.fullmatch(_START + r"(?:قسم|كاتيجوري) (?:باسم )?([\w-]+) خاص (?:برتب[هة]|لرتب[هة]) (?:جديد[هة] )?(?:باسم |اسمها )?([\w-]+)[،,]? (?:و?فيه|و?تحته|و?حط فيه) (.+)", text)
+    if not match or re.search(r"سجن|jail|صلاحيات|موجود[هة]|منشن", text, re.I):
+        return None
+    category, role, children = match.groups()
+    rows = [["role", role, 0, 0], ["category", category, 0, 1]]
+    for name in _SEPARATOR.split(children):
+        room = re.fullmatch(r"(?:و(?=روم|قناة|صوتي|شات))?(?:(?:روم|قنا[هة]) )?(?:(صوتي[هة]?) )?([\w-]+)", name)
+        if not room:
+            return None
+        rows.append(["voice" if room[1] else "text", room[2], 2, 0])
+    return agent_builder.compile_layout(rows)
+
+
 def layout(prompt):
+    """Compile several category clauses atomically and rebase their references."""
+    if len(prompt) > 800:
+        return None
+    clauses = re.split(r"(?:[،,؛;] *| +ثم +| +و)(?:و)?(?=(?:" + _START +
+                       r")?(?:قسم|كاتيجوري|تصنيف|category) )", prompt.strip(), flags=re.I)
+    if len(clauses) == 1:
+        return _section(prompt)
+    if len(clauses) > 6 or not re.match(_START, clauses[0], re.I):
+        return None
+    rows = []
+    for clause in clauses:
+        steps = _section(clause if re.match(_START, clause, re.I) else "سوي " + clause)
+        if not steps or any(s["layout"].get("jail") for s in steps):
+            return None
+        base = len(rows)
+        for step in steps:
+            spec = step["layout"]
+            rows.append([spec["kind"], step["arguments"]["name"],
+                         spec["parent"] and base + spec["parent"],
+                         spec["role"] and base + spec["role"]])
+    return agent_builder.compile_layout(rows)
+
+
+def _section(prompt):
     if len(prompt) > 800:
         return None
     text = " ".join(prompt.strip(" .").replace("سوِّ", "سو").replace("سوِّ", "سو").split())
+    if local := _private_layout(text):
+        return local
     bind = _BIND.search(text)
     body = text[:bind.start()] if bind else text
     template = re.fullmatch(_START + r"(?:قسم|كاتيجوري) (البطولات|الفعاليات|الدعم) (?:كامل|متكامل|بقنواته)", body)
@@ -84,7 +124,22 @@ def actions(prompt, channel_id):
     parts.append(prompt[start:])
     if len(parts) < 2:
         return None
-    steps = [agent_actions.explicit_action(part.strip(), channel_id) for part in parts]
+    steps = []
+    for part in parts:
+        part = part.strip()
+        if steps and steps[-1] and steps[-1]["tool"] in {"rename_channel", "set_channel_topic", "set_channel_mode"}:
+            cid = steps[-1]["arguments"]["channel_id"]
+            if part in {"افتحها", "افتحه", "اقفلها", "اقفله", "قفلها", "قفله"}:
+                part = ("افتح" if part.startswith("افتح") else "اقفل") + f" القناة <#{cid}>"
+            elif hit := re.fullmatch(r"(?:غير|عدّل|عدل) (اسم|وصف|موضوع)(?:ها|ه) (?:الى|إلى) (.+)", part):
+                part = f"غير {hit[1]} القناة <#{cid}> إلى {hit[2]}"
+        if steps and steps[-1] and steps[-1]["tool"] in {"assign_role", "remove_role", "set_member_nickname"}:
+            uid = steps[-1]["arguments"]["user_id"]
+            if hit := re.fullmatch(r"(?:غير|عدل) (?:اسمه|لقبه) (?:الى|إلى) (.+)", part):
+                part = f"غير لقب <@{uid}> إلى {hit[1]}"
+            elif hit := re.fullmatch(r"(?:عطه|عطيه) (?:رتب[هة] )?(<@&[0-9]{15,22}>)", part):
+                part = f"عط <@{uid}> رتبة {hit[1]}"
+        steps.append(agent_actions.explicit_action(part, channel_id))
     # An implicit channel after creation could mean the new channel, not the current one.
     if any(s and s["tool"] == "create_channel" for s in steps) and any(
         s and "channel_id" in s["arguments"] and "<#" not in part for part, s in zip(parts, steps)

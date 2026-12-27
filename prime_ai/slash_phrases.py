@@ -257,6 +257,29 @@ def arguments(route, tokens, normalize):
     return tuple(values)
 
 
+# Optional fields are opt-in per reviewed path; never forward arbitrary kwargs.
+WITH_REASON = {"jail jail", "jail solo_jail", "mute", "vmute", "sanctions vban",
+               "sanctions softban", "sanctions tempban", "sanctions masskick",
+               "sanctions massban", "sanctions massmute"}
+EXTRA_FIELDS = {**{path: {"reason"} for path in WITH_REASON},
+                "announce": {"channel"}, "rank": {"member"}, "clear": {"member", "bots_only"}}
+
+
+def extended_arguments(path, route, tokens, normalize):
+    if path in WITH_REASON and len(tokens) >= 3 and normalize(tokens[-2]) in {"بسبب", "السبب", "reason"}:
+        return arguments(route, tokens[:-2], normalize) + (("reason", _value("reason", tokens[-1])),)
+    if path == "announce" and len(tokens) == 4 and normalize(tokens[2]) == "في":
+        return arguments(route, tokens[:2], normalize) + (("channel", _value("channel", tokens[3])),)
+    if path == "rank" and len(tokens) == 1:
+        return (("member", _value("member", tokens[0])),)
+    if path == "clear" and len(tokens) == 2:
+        count = arguments(route, tokens[:1], normalize)
+        if normalize(tokens[1]) in {"البوتات", "bots"}:
+            return count + (("bots_only", True),)
+        return count + (("member", _value("member", tokens[1])),)
+    return arguments(route, tokens, normalize)
+
+
 def aliases(normalize):
     index = {}
     for path, route in ROUTES.items():
@@ -278,12 +301,16 @@ def parse(prompt, normalize, index, *, explain=False):
         tokens = tokens[1:]
     elif normalize(" ".join(tokens[:2])) == "لو سمحت":
         tokens = tokens[2:]
+    if normalize(" ".join(tokens)) in {"توب الصوت", "توب الصوتي", "متصدري الصوت", "top voice"}:
+        return "top", (("mode", "voice"),)
+    if tokens and normalize(" ".join(tokens[:-1])) in {"رانك", "رتبة المستوى", "بطاقة مستوي", "مستوي العضو"}:
+        tokens = ["rank", tokens[-1]]
     for count in range(min(len(tokens), 7), 0, -1):
         path = index.get(normalize(" ".join(tokens[:count])))
         if path:
             route = ROUTES[path]
             try:
-                return path, arguments(route, tokens[count:], normalize)
+                return path, extended_arguments(path, route, tokens[count:], normalize)
             except ValueError:
                 if explain:
                     if path == "services service_coupon":
@@ -342,3 +369,19 @@ def preview(path, args, channel_id):
     else:
         lines.append("اضغط للعرض.")
     return "\n".join(lines)
+
+
+def incomplete_target(prompt, normalize, index):
+    """Only store the canonical path for single-target commands, never raw content."""
+    path = index.get(normalize(prompt))
+    if not path:
+        return None
+    fields = [name.split(":")[-1] for name in ROUTES[path].fields if "=" not in name]
+    if len(fields) != 1:
+        return None
+    kind = fields[0]
+    hint = ("العضو" if kind in MEMBERS else "القناة" if kind in CHANNELS else
+            "الرتبة" if kind in ROLES else None)
+    if hint:
+        return path, f"منشن {hint} المطلوبة لأمر `/{path}` أو اكتب إلغاء." if kind not in MEMBERS else (
+            f"منشن العضو المطلوب لأمر `/{path}` أو اكتب إلغاء.")
