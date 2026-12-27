@@ -10232,7 +10232,7 @@
     });
     const slug = el("input", {
       type: "text", dir: "ltr", autocomplete: "off", spellcheck: "false",
-      maxlength: "40", placeholder: "prime-arena", value: pub.slug,
+      maxlength: "40", placeholder: "aiges-arena", value: pub.slug,
       "aria-label": "معرّف رابط لوحة الترتيب",
       onInput: (event) => {
         const clean = event.currentTarget.value.toLowerCase().replace(/[^a-z0-9-]/g, "");

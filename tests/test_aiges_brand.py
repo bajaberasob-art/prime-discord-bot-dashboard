@@ -1,6 +1,7 @@
 """User-visible identity and compatibility of previously stored settings."""
 import io
 import unittest
+from pathlib import Path
 from copy import deepcopy
 
 from PIL import Image
@@ -13,6 +14,17 @@ from prime_level_controls import controls_with_defaults
 
 
 class AigesIdentity(unittest.TestCase):
+    def test_dashboard_brand_and_entry_points(self):
+        dashboard = Path(__file__).resolve().parents[1] / "dashboard"
+        for page in ("index.html", "profile-store.html", "profile-store-admin.html"):
+            self.assertIn("<title>AIGES", (dashboard / page).read_text(encoding="utf-8"))
+        voice = (dashboard / "temp-voice.js").read_text(encoding="utf-8")
+        self.assertIn("AIGES Voice", voice)
+        self.assertNotIn("لونا فويس", voice)
+        app = (dashboard / "app.js").read_text(encoding="utf-8")
+        self.assertIn('placeholder: "aiges-arena"', app)
+        self.assertNotIn("prime-arena", app)
+
     def test_maskable_icons(self):
         for size in (192, 512):
             with Image.open(io.BytesIO(web_server.pwa_png(size))) as icon:
