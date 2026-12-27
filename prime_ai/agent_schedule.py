@@ -87,6 +87,16 @@ def parse(raw, request, source, now, channels=(), *, allow_events=False):
         if not isinstance(raw, str) or len(raw) > 4000:
             raise ValueError
         data = json.loads(raw, object_pairs_hook=_unique)
+        conditions = {}
+        if allow_events and isinstance(data, dict) and data.get("kind") == "join":
+            for key in ("age_days", "above", "below"):
+                if key in data:
+                    value = data.pop(key)
+                    if type(value) is not int or not 1 <= value <= (9999 if key == "age_days" else 99999999):
+                        raise ValueError
+                    conditions[key] = value
+            if "above" in conditions and "below" in conditions:
+                raise ValueError
         if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
             raise ValueError
         if set(data) == {"missing"}:
@@ -120,16 +130,30 @@ def parse(raw, request, source, now, channels=(), *, allow_events=False):
         else:
             raise Clarify("منشن قناة واحدة لتحديد الوجهة.")
         due = EVENT_DUE if period == -1 else occurrence(data["when"], period, now)
-        return dict(kind=kind, text=text, channel=target, due=due, period=period)
+        return dict(kind=kind, text=text, channel=target, due=due, period=period, **conditions)
     except Notice:
         raise
     except (KeyError, ValueError, OverflowError, RecursionError) as exc:
         raise Notice("حدّد مهمة واحدة وموعدًا قادمًا خلال سنة، مثل كل جمعة الساعة 9 مساءً.") from exc
 
 
+def matches_join(job, member):
+    if "age_days" in job and (member.joined_at - member.created_at).total_seconds() < job["age_days"] * DAY:
+        return False
+    count = getattr(member.guild, "member_count", None)
+    if "above" in job and (count is None or count <= job["above"]):
+        return False
+    if "below" in job and (count is None or count >= job["below"]):
+        return False
+    return True
+
+
 def describe(job):
     if job["kind"] == "join":
-        return f"عند انضمام عضو بشري · <#{job['channel']}>\n{job['text']}"
+        rules = "".join(f" · {label} {job[key]}" for key, label in (
+            ("age_days", "أقل عمر للحساب بالأيام"), ("above", "عدد الأعضاء أكبر من"),
+            ("below", "عدد الأعضاء أقل من")) if key in job)
+        return f"عند انضمام عضو بشري{rules} · <#{job['channel']}>\n{job['text']}"
     return (f"{KINDS[job['kind']]} · <#{job['channel']}> · {REPEATS[job['period']]}\n"
             f"{stamp(job['due'])} بتوقيت عدن والرياض (UTC+3)\n{job['text']}")
 
@@ -180,6 +204,7 @@ class Store:
                     raise Notice("الحد 30 مهمة نشطة أو معلقة لكل سيرفر.")
                 for row in rows:
                     if (all(row[k] == job[k] for k in ("channel", "kind", "text", "period"))
+                            and all(row.get(k) == job.get(k) for k in ("age_days", "above", "below"))
                             and abs(row["due"] - job["due"]) < 60):
                         raise Notice("المهمة مسجلة مسبقًا برقم " + row["id"])
                 await db.execute("INSERT INTO p1_schedule(id,guild,spec,due,state,changed) VALUES(?,?,?,?,'active',?)",
@@ -447,6 +472,8 @@ class Scheduler:
         for job in await self.store.join_jobs(member.guild.id):
             if (job["kind"] != "join" or job["state"] != "active"
                     or member.joined_at.timestamp() < job["created"]):
+                continue
+            if not matches_join(job, member):
                 continue
             if not await self.store.claim_join(job, member):
                 continue

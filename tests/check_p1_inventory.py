@@ -79,6 +79,8 @@ async def run(csv_path=None):
             registered = {cmd.qualified_name for cmd in bot.tree.walk_commands() if not hasattr(cmd, "commands")}
             assert registered == examples.keys(), registered.symmetric_difference(examples)
 
+            from prime_ai.slash_edits import FIELDS, ATTACHMENTS
+            options = 0
             for path, route in local_slash.ALL_ROUTES.items():
                 command = local_slash.registered(bot, path)
                 accepted = {param.name for param in command.parameters}
@@ -87,6 +89,12 @@ async def run(csv_path=None):
                 assert required <= supplied <= accepted, (path, required, supplied, accepted)
                 from prime_ai.slash_phrases import EXTRA_FIELDS
                 assert EXTRA_FIELDS.get(path, set()) <= accepted - required, path
+                coverage = supplied | EXTRA_FIELDS.get(path, set()) | FIELDS.get(path, set())
+                if path in ATTACHMENTS:
+                    coverage.add(ATTACHMENTS[path])
+                coverage |= {"help": {"category"}, "game ranked": {"game_key"}, "game xo": {"mode"}}.get(path, set())
+                assert accepted == coverage, (path, accepted ^ coverage)
+                options += len(accepted - required)
                 assert not command.default_permissions, path
                 for example in examples[path]:
                     request = agent_services.parse(example)
@@ -106,6 +114,7 @@ async def run(csv_path=None):
                         if param.type == discord.AppCommandOptionType.boolean:
                             assert type(value) is bool, path
 
+            print("Optional parameters accounted for", options)
             print("Validated local slash bindings", len(local_slash.ALL_ROUTES))
             reviewed = command_catalog.build_reviewed_command_catalog(bot)
             rows = agent_tools.inventory(bot, discord.Object(id=111111111111111111), reviewed)

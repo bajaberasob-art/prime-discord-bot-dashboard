@@ -3025,7 +3025,11 @@ class AITools(commands.Cog):
             media_source = None
         if media_source is not None:
             if not await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
-                await self.media.handle(message, media_source, prompt, mode)
+                if (media_source is message and isinstance(message, discord.Message)
+                        and agent_services.slash_edits.attached(prompt, agent_services.norm, agent_services.PHRASES)):
+                    await self.services.handle(message, prompt, attached=True)
+                else:
+                    await self.media.handle(message, media_source, prompt, mode)
             return
         if not prompt:
             prompt = "هلا"

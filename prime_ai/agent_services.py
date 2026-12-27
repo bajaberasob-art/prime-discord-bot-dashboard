@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import discord
 
 from interaction_runtime import mark_manual_response
-from . import local_drafts, agent_member, agent_operations, agent_tickets, local_slash, slash_phrases, slash_targets
+from . import slash_edits, provision, local_drafts, agent_member, agent_operations, agent_tickets, local_slash, slash_phrases, slash_targets
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
@@ -58,8 +58,8 @@ LOCAL_READS = {
     "roles": ("fetch_roles", "رتب السيرفر"),
     "member_count": ("fetch_server_data", "عدد أعضاء السيرفر"),
 }
-SLASH = {"slash:" + path: path for path in local_slash.ALL_ROUTES}
-READS = {"ticket_digest", *(kind for kind, path in SLASH.items() if not local_slash.ALL_ROUTES[path].write),
+SLASH = {"slash:" + path: path for path in local_slash.ALL_ROUTES} | slash_edits.WRITES
+READS = {"member_wallet", "profile_card", "ticket_digest", *(kind for kind, path in SLASH.items() if kind not in slash_edits.WRITES and not local_slash.ALL_ROUTES[path].write),
          *LOCAL_READS, *REPORTS, "review_application", "bracket"}
 
 
@@ -116,6 +116,16 @@ def profile_target(prompt):
 
 
 def parse(prompt):
+    try:
+        edit = slash_edits.parse(prompt, norm)
+    except ValueError as exc:
+        raise Notice("راجع خيارات التعديل. لم يتم تنفيذ أي تغيير.") from exc
+    if edit:
+        return Request("edit:" + edit[0], edit[1])
+    if setup := provision.parse(prompt):
+        return setup
+    if target := re.fullmatch(r"(محفظة|رصيد|بطاقة بروفايل) <@!?([0-9]{15,22})>", norm(prompt)):
+        return Request("profile_card" if target[1] == "بطاقة بروفايل" else "member_wallet", (int(target[2]),))
     if target := profile_target(prompt):
         return Request("member_profile", (target,))
     if kind := local_read(prompt):
@@ -161,17 +171,26 @@ def parse(prompt):
     match = re.fullmatch(r"(?:شغل|افتح|ابدا|start|play)(?: لي)? (?:لعبة |لعبه )?(.{1,64}?)(?: (?:ل ?)?(\d{1,3})(?: (?:اشخاص|لاعبين|لاعب|players))?)?", text)
     if match:
         name, count = match.groups()
+        if re.match(r"(?:بطولة|سكريم|اعلام ضد الكمبيوتر)(?: |$)", name):
+            return None
         return Request("game", (name, int(count) if count else None))
     match = re.fullmatch(r"(?:سوي|سو|انشئ|جهز)(?: لي)? فعالي[هة] (.+)", text)
     if match and ("|" in text or "جائز" in text or "متجر" in text):
         parts = prompt.split("|")
-        if len(parts) == 3:
+        if len(parts) in {3, 6}:
             title = re.sub(r"^.*?فعالي[هة]\s+", "", parts[0].strip()).strip()
             item = re.fullmatch(r"(?:منتج *#?)?([1-9]\d{0,8})", norm(parts[2]))
             if item and re.fullmatch(r"[\w -]{3,100}", title) and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", norm(parts[1])):
                 try:
                     when = datetime.fromisoformat(norm(parts[1]) + "+03:00")
-                    return Request("event", (title, when, int(item[1])))
+                    extra = ()
+                    if len(parts) == 6:
+                        from .agent_commands import safe_text
+                        description, location, capacity = (p.strip() for p in parts[3:])
+                        if not re.fullmatch(r"[0-9٠-٩]{1,5}", capacity) or int(capacity) > 10000:
+                            raise Notice("السعة بين 0 و10000.")
+                        extra = (safe_text(description, 400), safe_text(location, 200), int(capacity))
+                    return Request("event", (title, when, int(item[1]), *extra))
                 except ValueError:
                     pass
         raise Notice(HELP)
@@ -253,6 +272,8 @@ class Services:
                    "cancel_event": "events", "season": "games", "matches": "games", "sales": "store", "products": "store", "game": "games",
                    "award": "events", "event": "events", "upcoming": "events",
                    "bracket": "games", "standings": "games", "wealth": "economy", "wallet": "economy"}.get(kind, kind)
+        service = {"member_wallet": "economy", "profile_card": "store"}.get(kind, service)
+        service = provision.SERVICES.get(kind, service)
         if kind in agent_tickets.ACTIONS:
             service = "tickets"
         if kind not in LOCAL_READS and not config.get("agent", {}).get(service, True):
@@ -261,6 +282,8 @@ class Services:
         perms = channel.permissions_for(actor)
         if not perms.view_channel or not perms.send_messages:
             raise AccessDenied()
+        if kind in slash_edits.WRITES and actor.id != guild.owner_id:
+            raise AccessDenied("owner_only")
         if kind in SLASH:
             await local_slash.authorize(self.cog.bot, guild, channel, actor, config, SLASH[kind])
         if kind in ("applications", "sales", "forms", "form_toggle", "cancel_event") and not perms.manage_guild:
@@ -273,7 +296,7 @@ class Services:
             if (safety.get("dry_run", True) or not safety.get("mass_action_protection", True)
                     or not safety.get("prompt_injection_protection", True)):
                 raise Notice("تنفيذ الطلبات متوقف في إعدادات الحماية.")
-        command = {"bracket": "bracket", "standings": "standings", "wealth": "leaderboard",
+        command = {"member_wallet": "wallet", "profile_card": "profile", "bracket": "bracket", "standings": "standings", "wealth": "leaderboard",
                    "forms": "application_forms", "form_toggle": "application_form_toggle",
                    "review_application": "application_view", "cancel_event": "event_cancel",
                    "wallet": "wallet", "upcoming": "events", "applications": "applications_pending",
@@ -300,7 +323,7 @@ class Services:
             await ensure_command_policy_binding(guild, actor, channel, command)
         return (actor, config) if include_config else actor
 
-    async def report(self, guild, actor, kind):
+    async def report(self, guild, actor, kind, *, member_label=None):
         if kind == "wealth":
             rows = []
             for index, entry in enumerate(await self.db.get_economy_leaderboard(guild.id, 10), 1):
@@ -359,7 +382,8 @@ class Services:
         subtitle = {"wealth": "أول 10 حسب إجمالي الرصيد", "standings": "أول 10 فرق حسب النقاط",
                     "applications":"ضمن أول 15 طلبًا حسب الأولوية", "sales":"أول 10 حسب عدد المشتريات المدفوعة في السيرفر",
                     "tickets":"حتى 15 تذكرة حسب الأولوية", "products":"أول 20 منتجًا"}.get(kind, "")
-        return ("**" + REPORTS[kind] + "**\n" + subtitle + "\n" + ("\n".join(rows) or "ما فيه نتائج متاحة لك."))[:1950]
+        title = ("محفظة " + member_label) if member_label else REPORTS[kind]
+        return ("**" + title + "**\n" + subtitle + "\n" + ("\n".join(rows) or "ما فيه نتائج متاحة لك."))[:1950]
 
     async def snapshot(self, guild, request):
         if request.kind == "game":
@@ -369,7 +393,7 @@ class Services:
             from cogs import community_events as events
             async with self.db.connect() as db:
                 if request.kind == "event":
-                    title, when, item = request.args
+                    title, when, item = request.args[:3]
                     if when <= datetime.now(timezone.utc):
                         raise Notice("اختر موعدًا في المستقبل.")
                     return await events.prize_item(db, item)
@@ -443,11 +467,17 @@ class Services:
                                 mention_author=False, allowed_mentions=NONE)
         return True
 
-    async def handle(self, message, prompt, *, referenced=None):
+    async def handle(self, message, prompt, *, referenced=None, attached=False):
         try:
-            if await self.independent_reviews(message, prompt):
-                return True
-            req = parse(prompt)
+            if attached:
+                if len(message.attachments) != 1 or message.edited_at:
+                    raise Notice("أرسل مرفقًا واحدًا مع الطلب في رسالة جديدة.")
+                path, args = slash_edits.attached(prompt, norm, PHRASES)
+                req = Request("slash:" + path, args)
+            else:
+                if await self.independent_reviews(message, prompt):
+                    return True
+                req = parse(prompt)
             if not req:
                 if local_drafts.route(prompt):
                     return False
@@ -475,12 +505,17 @@ class Services:
             if snapshot is None:
                 return False
             actor = await self.authorize(guild, channel, message.author.id, req.kind)
+            if req.kind in provision.SERVICES:
+                _, cfg = await self.cog._load_runtime_policies(guild.id)
+                snapshot = await provision.snapshot(self, guild, channel, actor, req, cfg["config"])
             if req.kind in ("event", "award"):
                 snapshot = await self.snapshot(guild, req)
             if req.kind in agent_tickets.ACTIONS:
                 _, snapshot, _ = await agent_tickets.context(self, guild, actor, channel, req)
             if req.kind in agent_operations.WRITES:
                 snapshot = await agent_operations.snapshot(self, guild, actor, channel, req)
+            if attached:
+                snapshot = (message.id, message.attachments[0].id)
             view = Review(self, message, req, snapshot)
             if req.kind in SLASH:
                 path = SLASH[req.kind]
@@ -489,15 +524,19 @@ class Services:
                 if path in slash_phrases.ROUTES:
                     text = slash_phrases.preview(path, req.args, message.channel.id)
                 elif req.args and route.argument not in {"query", "text", "maps_list"}:
-                    text += " · " + clean(req.args[0][1])
+                    text += " · " + " · ".join(clean(value) for _, value in req.args)
                 if path not in slash_phrases.ROUTES:
                     text += " · راجع الطلب قبل التأكيد." if route.write else " · اضغط للعرض."
+            elif req.kind in provision.SERVICES:
+                text = discord.utils.escape_markdown(provision.preview(req))
             elif req.kind == "form_toggle":
                 text = f"{'تفعيل' if req.args[1] else 'إيقاف'} نموذج التقديم #{req.args[0]} في هذا السيرفر."
             elif req.kind == "cancel_event":
                 text = f"إلغاء الفعالية #{req.args[0]} · {clean(snapshot['title'])}. لا يمكن التراجع هنا."
             elif req.kind in LOCAL_READS:
                 text = LOCAL_READS[req.kind][1] + " · اضغط لعرض النتيجة لك وحدك."
+            elif req.kind in {"member_wallet", "profile_card"}:
+                text = ("محفظة" if req.kind == "member_wallet" else "بطاقة بروفايل") + f" <@{req.args[0]}> · تظهر لك وحدك."
             elif req.kind == "ticket_digest":
                 text = agent_tickets.ACTIONS[req.kind][1]
             elif req.kind in READS:
@@ -511,12 +550,17 @@ class Services:
                 if snapshot[3]:
                     text += f" · السعة القصوى {snapshot[3]} لاعبين"
             elif req.kind == "event":
-                title, when, item = req.args
+                title, when, item = req.args[:3]
                 text = f"نشر فعالية **{clean(title)}** هنا · <t:{int(when.timestamp())}:F>\nجائزة لفائز واحد · #{item} {clean(snapshot[0])}"
+                if len(req.args) == 6:
+                    desc, location, capacity = req.args[3:]
+                    text += f"\n{discord.utils.escape_markdown(desc)}\n{discord.utils.escape_markdown(location)} · السعة {capacity or 'مفتوحة'}"
             else:
                 event, uid = req.args
                 text = (f"إنهاء الفعالية #{event} ومنح <@{uid}> المنتج #{snapshot[0]} "
                         f"**{clean(snapshot[1])}** مجانًا. لا يمكن التراجع من هنا.")
+            if attached:
+                text += "\nسيُستخدم المرفق المرسل مع طلبك."
             await message.reply(text, view=view, mention_author=False, allowed_mentions=NONE)
             return True
         except Notice as exc:
@@ -531,19 +575,30 @@ class Services:
         await message.reply(text, mention_author=False, allowed_mentions=NONE)
         return True
 
-    async def execute(self, it, req, snapshot):
+    async def execute(self, it, req, snapshot, *, form=None):
         guild, channel = it.guild, it.channel
+        if req.kind in provision.SERVICES:
+            actor, config = await self.authorize(guild, channel, it.user.id, req.kind,
+                                                 consume=True, include_config=True)
+            return await provision.execute(self, it, actor, req, snapshot, config)
         if req.kind in agent_tickets.ACTIONS:
             return await agent_tickets.execute(self, it, req, snapshot)
         if SLASH.get(req.kind) in slash_phrases.ROUTES:
             actor, config = await self.authorize(guild, channel, it.user.id, req.kind,
                                                  consume=True, include_config=True)
             path = SLASH[req.kind]
-            if slash_phrases.ROUTES[path].write:
+            if req.kind in slash_edits.WRITES or slash_phrases.ROUTES[path].write:
                 wait = await self.cog._take_action_rate_limits(guild, actor, slash_targets.EQUIVALENT.get(path, path), config)
                 if wait:
                     raise Notice("انتظر قليلًا قبل طلب إجراء آخر.")
-            await local_slash.invoke(self.cog.bot, it, actor, path, req.args, config=config)
+            kwargs = {}
+            if path in slash_edits.ATTACHMENTS and snapshot:
+                kwargs["attachment"] = await slash_edits.attachment(channel, actor, path, snapshot, config)
+            if form is not None:
+                kwargs["form"] = form
+            if req.kind in slash_edits.WRITES:
+                kwargs["edit"] = True
+            await local_slash.invoke(self.cog.bot, it, actor, path, req.args, config=config, **kwargs)
             return None
         actor = await self.authorize(guild, channel, it.user.id, req.kind, consume=True)
         if req.kind in SLASH:
@@ -598,6 +653,18 @@ class Services:
             await it.followup.send(embed=discord.Embed(title=title, description=body), view=view,
                                    ephemeral=True, allowed_mentions=NONE)
             return None
+        if req.kind in {"member_wallet", "profile_card"}:
+            member = await guild.fetch_member(req.args[0])
+            if member.guild.id != guild.id or member.id != req.args[0]:
+                raise AccessDenied("member_changed")
+            if req.kind == "member_wallet":
+                return await self.report(guild, member, "wallet", member_label=clean(member.display_name))
+            cog = self.cog.bot.get_cog("ProfileCommands")
+            if not cog:
+                raise Notice("بطاقات البروفايل متوقفة.")
+            await cog._send_profile(guild=guild, target=member, requester_id=actor.id,
+                                    send_method=lambda **kw: it.followup.send(ephemeral=True, **kw))
+            return
         if req.kind == "bracket":
             from cogs.tournaments import _bracket_embed
             tournament_id, = req.args
@@ -630,10 +697,13 @@ class Services:
             return f"تمت إضافة الجائزة لمخزون الفائز وإنهاء الفعالية #{event}."
         if req.kind != "event":
             raise AccessDenied()
-        title, when, item = req.args
+        title, when, item = req.args[:3]
         description = f"جائزة لفائز واحد من متجر البروفايل · #{item} {clean(snapshot[0])}"
+        desc, location, capacity = req.args[3:] or ("", "", 0)
+        if desc:
+            description = desc + "\n" + description
         row = await events.create_event(guild.id, title, description, when.isoformat(),
-                                        "", 0, actor.id, prize=(item, snapshot[0]))
+                                        location, capacity, actor.id, prize=(item, snapshot[0]))
         eid = row["id"]
         sent = None
         try:
@@ -655,7 +725,9 @@ class Review(discord.ui.View):
         self.binding = message.guild.id, message.channel.id, message.author.id
         self.service, self.req, self.snapshot = service, req, snapshot
         self.used = False
-        if SLASH.get(req.kind) in slash_phrases.ROUTES:
+        if req.kind in slash_edits.WRITES:
+            self.confirm.label = "مراجعة التعديل"
+        elif SLASH.get(req.kind) in slash_phrases.ROUTES:
             if not slash_phrases.ROUTES[SLASH[req.kind]].write:
                 self.confirm.label = "متابعة"
         elif req.kind in READS:
@@ -668,17 +740,29 @@ class Review(discord.ui.View):
         self.used = True
         self.stop()
         path = SLASH.get(self.req.kind)
+        if not cancel and path == "services application_form_create":
+            from cogs.applications import ApplicationQuestionBuilderModal
+            values = dict(self.req.args)
+            modal = ApplicationQuestionBuilderModal(values["name"], values["description"],
+                values["review_channel"], values.get("accepted_role"), values.get("cooldown_hours", 72))
+            modal.p1_review = self
+            return await it.response.send_modal(modal)
+        if not cancel and self.req.kind in provision.SERVICES:
+            return await it.response.send_modal(VerifySlash(self, "سحب" if self.req.kind.startswith("undo_") else "إنشاء"))
         if not cancel and self.req.kind == "close_ticket":
             return await it.response.send_modal(VerifySlash(self, "إغلاق"))
         if not cancel and path in slash_phrases.ROUTES and (
-                slash_phrases.ROUTES[path].mode in {"admin", "owner"} or path == "services service_coupon"):
+                self.req.kind in slash_edits.WRITES or slash_phrases.ROUTES[path].mode in {"admin", "owner"} or path == "services service_coupon"):
             return await it.response.send_modal(VerifySlash(self, path))
         await it.response.defer(thinking=True, ephemeral=True)
         await self.deliver(it, cancel)
 
-    async def deliver(self, it, cancel=False):
+    async def deliver(self, it, cancel=False, *, form=None):
         try:
-            text = "تم إلغاء الطلب." if cancel else await self.service.execute(it, self.req, self.snapshot)
+            if form is not None:
+                text = await self.service.execute(it, self.req, self.snapshot, form=form)
+            else:
+                text = "تم إلغاء الطلب." if cancel else await self.service.execute(it, self.req, self.snapshot)
         except Notice as exc:
             text = str(exc)
         except (AccessDenied, PermissionError, discord.Forbidden):

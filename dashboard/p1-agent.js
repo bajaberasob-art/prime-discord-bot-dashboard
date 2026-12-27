@@ -564,6 +564,10 @@
       const event = form.kind === "join";
       grid.append(channelField(form, "schedule", "قناة التنفيذ"), field(form, "kind", "المهمة", {
         choices: [["post","إعلان"],["remind","تذكير"],["lock","قفل الكتابة للجميع"],["top","ترتيب أعلى خمسة"],["join","عند انضمام عضو جديد"]], onchange: render, draft:true}));
+      if (event) grid.append(
+        field(form, "age_days", "أقل عمر للحساب بالأيام", {type:"number", draft:true, help:"اختياري، من 1 إلى 9999 يومًا."}),
+        field(form, "above", "عدد الأعضاء أكبر من", {type:"number", draft:true, help:"اختياري، اختر حدًا واحدًا لعدد الأعضاء."}),
+        field(form, "below", "عدد الأعضاء أقل من", {type:"number", draft:true}));
       if (!event) grid.append(
         field(form, "repeat", "التكرار", {choices: [["once","مرة واحدة"],["daily","يوميًا"],["weekly","أسبوعيًا"]],
           onchange: () => { form.time = ""; render(); }, draft:true}));
@@ -576,7 +580,9 @@
       box.append(actionButton("اعتماد المهمة", () => {
         const when = event ? "" : (form.repeat === "weekly" ? form.day + " " : "") + form.time;
         const summary = Array.from(box.querySelectorAll("select"), s => s.selectedOptions[0]?.text).join(" · ");
-        if (confirm("جدولة " + summary + " · " + (event ? "لكل عضو بشري جديد" : form.time) + "؟")) run("schedule", "jobs",
+        const rules = [["age_days","أقل عمر بالأيام"],["above","العدد أكبر من"],["below","العدد أقل من"]]
+          .filter(([key]) => form[key] != null).map(([key,label]) => label + " " + form[key]).join(" · ");
+        if (confirm("جدولة " + summary + " · " + (event ? rules || "لكل عضو بشري جديد" : form.time) + "؟")) run("schedule", "jobs",
           {...form, repeat:event ? "event" : form.repeat, when, action:"add", text: needsText ? form.text : ""}, saved => {
             forms.schedule = {}; delete results.jobs; setToast(saved.message,"success"); navigate("jobs");
           });

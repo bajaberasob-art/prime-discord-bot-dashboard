@@ -20,6 +20,14 @@ _SUMMON = re.compile(r"(?:استدع|استدعي|استدعي لي|منشن|ن�
 
 def explicit_action(prompt, channel_id):
     text = prompt.strip()
+    if hit := re.fullmatch(r"(.+?) بسبب «([^«»@<>\r\n]{1,200})»", text):
+        if " بسبب " in hit[1]:
+            return None
+        step = explicit_action(hit[1], channel_id)
+        if step and step["tool"] in {"kick_member", "ban_member", "timeout_member", "unban_member"}:
+            step["arguments"]["reason"] = hit[2]
+            return step
+        return None
     if hit := re.fullmatch(r"(?:احذف القناة|امسح الروم|حذف قناة) +<#([0-9]{15,22})>", text):
         return {"tool": "delete_channel", "arguments": {"channel_id": hit[1]}}
     if hit := re.fullmatch(r"(?:فك الحظر عن|فك الباند عن|الغ حظر|unban) +([0-9]{15,22})", text):

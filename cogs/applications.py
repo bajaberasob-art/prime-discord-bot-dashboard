@@ -140,6 +140,15 @@ class ApplicationQuestionBuilderModal(discord.ui.Modal):
         if interaction.guild is None:
             return await interaction.response.send_message("هذا الإعداد متاح داخل السيرفر فقط.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
+        review = getattr(self, "p1_review", None)
+        if review is not None:
+            if review.binding != (interaction.guild_id, interaction.channel_id, interaction.user.id) or getattr(self, "submitted", False):
+                return await interaction.edit_original_response(content="انتهى الطلب أو يخص عضوًا آخر.")
+            self.submitted = True
+            return await review.deliver(interaction, form=self)
+        await self.save_questions(interaction)
+
+    async def save_questions(self, interaction):
         try:
             questions = parse_question_lines(str(self.questions_input.value))
             form = await create_application_form(
@@ -1091,6 +1100,11 @@ class Applications(commands.Cog):
                 "رتبة القبول غير قابلة للإدارة بواسطة PRIME. ارفع رتبة البوت فوقها وامنحه Manage Roles.",
                 ephemeral=True,
             )
+        # P1 already collected the questions on its private confirmation modal.
+        # All permissions, role and channel checks above run at submit time.
+        form = getattr(interaction, "p1_submitted_form", None)
+        if isinstance(form, ApplicationQuestionBuilderModal):
+            return await form.save_questions(interaction)
         await interaction.response.send_modal(
             ApplicationQuestionBuilderModal(
                 str(name), str(description), review_channel.id,

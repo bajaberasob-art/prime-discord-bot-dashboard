@@ -114,6 +114,7 @@ async def check_viewport(browser, server, output, width, previews):
     await navigate("jobs")
     await page.locator('.p1-tabs [data-destination="schedule"]').click()
     await page.locator('select:has(option[value="join"])').select_option("join")
+    assert await page.locator('.p1-content input[type="number"]').count() == 3
     assert not await page.locator('.p1-content input[type="datetime-local"]').count()
     await page.locator('.p1-content textarea').first.wait_for()
     await navigate("build")

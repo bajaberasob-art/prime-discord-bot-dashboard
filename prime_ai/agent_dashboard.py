@@ -133,6 +133,10 @@ def job_from_form(guild, uid, channel, body, now):
     if body["repeat"] == "once":
         when = when.replace("T", " ")
     raw = dict(kind=body["kind"], text=body["text"], repeat=body["repeat"], when=when, target="here")
+    if body["kind"] == "join":
+        for key in ("age_days", "above", "below"):
+            if body.get(key) is not None:
+                raw[key] = body[key]
     job = schedule.parse(json.dumps(raw, ensure_ascii=False), "هنا", channel.id, now, allow_events=True)
     return dict(job, owner=uid, source=channel.id, guild=guild.id, created=now)
 

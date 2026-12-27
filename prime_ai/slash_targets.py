@@ -29,7 +29,7 @@ ALL_MEMBERS = {"admin massrole", "admin roleall", "admin removeroleall", "admin 
                "admin reset_points", "sanctions clearbans", "sanctions unbanall"}
 VOICE = {"sanctions vlock", "sanctions vunlock", "scrim_split", "radio", "scrim_teams", "sanctions disconnectall"}
 HISTORY = {"transcript", "summarize", "tools firstmsg", "tools editsnipe", "tools snipe"}
-CHOICES = {("admin massrole", "action"), ("admin massrole", "scope"), ("memory save", "scope"),
+CHOICES = {("memory save", "memory_type"), ("admin massrole", "action"), ("admin massrole", "scope"), ("memory save", "scope"),
            ("services applications_export", "status")}
 
 
@@ -55,16 +55,37 @@ def authorize(guild, channel, actor, path, config):
         raise AccessDenied("restricted_directory")
 
 
-async def resolve(command, it, actor, path, args, config):
+async def resolve(command, it, actor, path, args, config, *, edit=False):
     guild, channel = it.guild, it.channel
     route = phrases.ROUTES[path]
     safety = config.get("safety", {})
     values = dict(args)
     extras = set(values) - route.parameters
+    allowed = phrases.EXTRA_FIELDS.get(path, set())
+    if edit:
+        from .slash_edits import FIELDS
+        if actor.id != guild.owner_id or path not in FIELDS or not extras:
+            raise AccessDenied("owner_only")
+        allowed = FIELDS[path]
+        if path == "announce":
+            import prime_ai_runtime as runtime
+            if extras != {"mention"} or values["mention"] is not True or not all(
+                    channel.permissions_for(m).mention_everyone for m in (actor, guild.me)):
+                raise AccessDenied("mention_everyone")
+            await runtime.action_access(guild, actor, channel, "summon_everyone", config)
     if (len(values) != len(args) or not route.parameters.issubset(values)
-            or not extras.issubset(phrases.EXTRA_FIELDS.get(path, set()))
-            or len(extras) > 1 or ("bots_only" in extras and values["bots_only"] is not True)):
+            or not extras.issubset(allowed)
+            or (len(extras) > 1 and not edit and path not in phrases.OPTIONS) or ("bots_only" in extras and values["bots_only"] is not True)):
         raise AccessDenied("invalid_arguments")
+
+    if path == "memory save":
+        scope = "CHANNEL" if "channel" in values else "ROLE" if "role" in values else "SERVER"
+        if values.get("scope") != scope or {"role", "channel"} <= extras:
+            raise AccessDenied("invalid_scope")
+    if path == "report_member" and "evidence_url" in values:
+        import re
+        if not re.fullmatch(phrases.FORMATS["evidence_url"], values["evidence_url"]):
+            raise AccessDenied("invalid_evidence")
 
     def check_channel(target):
         if not target or target.guild.id != guild.id or not target.permissions_for(actor).view_channel:
@@ -89,7 +110,7 @@ async def resolve(command, it, actor, path, args, config):
         target = await guild.fetch_member(int(uid))
         if target.id != int(uid) or target.guild.id != guild.id:
             raise AccessDenied("member_changed")
-        if route.write and path not in {"report_member", "pay", "rob", "tournament result"}:
+        if (route.write or edit) and path not in {"report_member", "pay", "rob", "tournament result"}:
             check_member(target)
             voice = getattr(getattr(target, "voice", None), "channel", None)
             if voice and (path.startswith("sanctions v") or path in {"vkick", "vmute", "vunmute", "deafen", "undeafen"}):
@@ -144,6 +165,11 @@ async def resolve(command, it, actor, path, args, config):
             if not route.write:
                 values[key] = role
                 continue
+            if key == "accepted_role" and (not actor.guild_permissions.manage_roles or
+                    role.permissions.administrator or role.permissions.manage_roles or
+                    role.permissions.manage_guild or role.permissions.manage_channels or
+                    role.permissions.ban_members or role.permissions.kick_members or role.permissions.moderate_members):
+                raise AccessDenied("application_role")
             if (role.managed or role.is_default() or role >= guild.me.top_role
                     or (actor.id != guild.owner_id and role >= actor.top_role)):
                 raise AccessDenied("role_hierarchy")

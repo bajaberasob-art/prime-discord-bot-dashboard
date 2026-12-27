@@ -66,6 +66,15 @@ def schedule(request):
         return None
     raw = request.strip()
     text = raw.translate(_DIGITS)
+    conditions = {}
+    if conditional := re.fullmatch(r"(?:اذا انضم عضو|عند انضمام عضو)(?: جديد)?(?: عمر حسابه (?:على الاقل |من )?([0-9]{1,4}) (?:يوم|ايام))?(?: وعدد الاعضاء (اقل من|اكثر من) ([0-9]{1,8}))?[,،]? ((?:ارسل|انشر) .+)", text):
+        if conditional[1]:
+            conditions["age_days"] = int(conditional[1])
+        if conditional[2]:
+            conditions["below" if conditional[2] == "اقل من" else "above"] = int(conditional[3])
+        if conditions:
+            raw = "عند انضمام عضو " + raw[conditional.start(4):]
+            text = raw.translate(_DIGITS)
     if hit := _JOIN.fullmatch(text):
         target, kind, repeat, when = hit[1], "join", "event", ""
     elif hit := _SCHEDULE.fullmatch(text):
@@ -84,7 +93,7 @@ def schedule(request):
     literal = raw[slice(*hit.span(index))] if index in (hit.re.groups-1, hit.re.groups) else ""
     if bool(literal) != (kind in {"join", "post", "remind"}):
         return None
-    return json.dumps(dict(kind=kind, text=literal, repeat=repeat, when=when,
+    return json.dumps(dict(kind=kind, text=literal, repeat=repeat, when=when, **conditions,
                            target="mention" if target and target.startswith("<") else "here"), ensure_ascii=False)
 
 

@@ -172,10 +172,13 @@ ROUTES = {
     "warn": Spec("Moderation", ("حذر العضو", "اعط انذار"), ('member', 'reason'), "write", ""),
 }
 
-MEMBERS = {"member", "target", "winner"}
-CHANNELS = {"channel", "source", "destination", "target_voice", "review_channel"}
-ROLES = {"role", "verified_role"}
+MEMBERS = {"related_member", "member", "target", "winner"}
+CHANNELS = {"category", "channel", "source", "destination", "target_voice", "review_channel"}
+ROLES = {"source_role", "accepted_role", "role", "verified_role"}
 BOUNDS = {
+    "cooldown_hours": (0, 720), "team_size": (1, 16), "max_slots": (1, 128),
+    "max_players": (2, 100), "expires_in_days": (0, 3650), "importance": (1, 5),
+    "bots": (1, 7), "images": (1, 2),
     "limit": (1, 100), "summary": (20, 100), "seconds": (0, 21600), "position": (0, 500),
     "size": (2, 100), "minutes": (1, 10080), "stars": (1, 5), "levels": (1, 100),
     "amount": (1, 99999999), "duration_days": (1, 36500), "round_number": (1, 16),
@@ -184,6 +187,11 @@ BOUNDS = {
                                         "service_id", "application_id", "tournament_id")},
 }
 FORMATS = {
+    "memory_type": r"FACT|PREFERENCE|DECISION|RULE|CONTEXT",
+    "game_key": r"xo|connect4|rps|quiz|memory|dice|word",
+    "level": r"easy|medium|hard|mixed", "aspect_ratio": r"1:1|16:9|9:16|3:2|2:3",
+    "plan_id": r"[A-Za-z0-9_-]{1,64}", "emoji_name": r"[A-Za-z0-9_]{2,32}",
+    "evidence_url": r"https://(?:cdn\.discordapp\.com/attachments/[0-9]+/[0-9]+/[^\s<>]+|discord\.com/channels/[0-9]+/[0-9]+/[0-9]+)",
     "subscription_id": r"[A-Za-z0-9_-]{1,64}", "snow": r"[0-9]{15,22}",
     "match_id": r"[1-9][0-9]{0,17}", "hex_code": r"#[a-fA-F0-9]{6}",
     "sticker": r"https://cdn\.discordapp\.com/stickers/[0-9]{15,22}\.png",
@@ -258,15 +266,60 @@ def arguments(route, tokens, normalize):
 
 
 # Optional fields are opt-in per reviewed path; never forward arbitrary kwargs.
-WITH_REASON = {"jail jail", "jail solo_jail", "mute", "vmute", "sanctions vban",
+WITH_REASON = {"chat emergency", "chat nuke", "subscription cancel", "jail jail", "jail solo_jail", "mute", "vmute", "sanctions vban",
                "sanctions softban", "sanctions tempban", "sanctions masskick",
                "sanctions massban", "sanctions massmute"}
 EXTRA_FIELDS = {**{path: {"reason"} for path in WITH_REASON},
                 "announce": {"channel"}, "rank": {"member"}, "clear": {"member", "bots_only"}}
 
 
+# Suffixes are consumed only outside quoted literals. Keys are bound to one path.
+OPTIONS = {
+    "services application_form_create": {"رتبة": "accepted_role", "انتظار": "cooldown_hours"},
+    "services service_rate": {"تعليق": "feedback"},
+    "channels create_voice": {"تحت": "category"},
+    "game tournament_match": {"لعبة": "game_key"},
+    "game party_ai": {"عدد": "count:bots", "مستوى": "level"},
+    "imagine": {"عدد": "count:images", "ابعاد": "aspect_ratio"},
+    "scrim_open": {"الفريق": "team_size", "المقاعد": "max_slots"},
+    "tournament_open": {"السعة": "max_players"},
+    "memory save": {"ايام": "expires_in_days", "اهمية": "importance", "نوع": "memory_type",
+                    "قناة": "channel", "رتبة": "role", "عضو": "related_member"},
+    "report_member": {"دليل": "evidence_url"},
+    "subscription grant": {"خطة": "plan_id"},
+    "tools steal_emoji": {"باسم": "name:emoji_name"},
+}
+for _path, _options in OPTIONS.items():
+    EXTRA_FIELDS[_path] = {field.split(":")[0] for field in _options.values()}
+
+
+def named_options(path, route, tokens, normalize):
+    fields = {normalize(label): field for label, field in OPTIONS[path].items()}
+    extras = {}
+    while len(tokens) >= 2 and (field := fields.get(normalize(tokens[-2]))):
+        key, _, kind = field.partition(":")
+        if key in extras:
+            raise ValueError(key)
+        value = tokens[-1]
+        if key == "level":
+            value = {"سهل": "easy", "متوسط": "medium", "صعب": "hard", "مختلط": "mixed"}.get(value, value)
+        if key == "memory_type":
+            value = {"حقيقة": "FACT", "تفضيل": "PREFERENCE", "قرار": "DECISION",
+                     "قاعدة": "RULE", "سياق": "CONTEXT"}.get(value, value)
+        extras[key] = _value(kind or key, value)
+        tokens = tokens[:-2]
+    base = dict(arguments(route, tokens, normalize))
+    if path == "memory save":
+        if "channel" in extras and "role" in extras:
+            raise ValueError("scope")
+        base["scope"] = "CHANNEL" if "channel" in extras else "ROLE" if "role" in extras else "SERVER"
+    return tuple(base.items()) + tuple(sorted(extras.items()))
+
+
 def extended_arguments(path, route, tokens, normalize):
-    if path in WITH_REASON and len(tokens) >= 3 and normalize(tokens[-2]) in {"بسبب", "السبب", "reason"}:
+    if path in OPTIONS:
+        return named_options(path, route, tokens, normalize)
+    if path in WITH_REASON and len(tokens) >= 2 and normalize(tokens[-2]) in {"بسبب", "السبب", "reason"}:
         return arguments(route, tokens[:-2], normalize) + (("reason", _value("reason", tokens[-1])),)
     if path == "announce" and len(tokens) == 4 and normalize(tokens[2]) == "في":
         return arguments(route, tokens[:2], normalize) + (("channel", _value("channel", tokens[3])),)
@@ -358,7 +411,10 @@ def preview(path, args, channel_id):
         lines.append("قد يُحذف حتى ١٠ آلاف رسالة. الحذف نهائي.")
     if path == "chat nuke":
         lines.append("سيُحذف سجل هذه القناة بالكامل ويتغيّر معرّفها.")
-    if route.mode == "provider":
+    from .slash_edits import FIELDS
+    if path in FIELDS and (set(dict(args)) - route.parameters) & (FIELDS[path] - {"channel"}):
+        lines.append("تعديل للمالك فقط. راجع القيم ثم اكتب اسم الأمر للتأكيد.")
+    elif route.mode == "provider":
         lines.append("قد يستهلك هذا الطلب رصيد مزوّد الذكاء. اضغط للمتابعة.")
     elif path == "services service_coupon":
         lines.append("أدخل الكوبون في النموذج الخاص بعد الضغط.")
