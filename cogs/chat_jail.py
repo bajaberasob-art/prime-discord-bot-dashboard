@@ -24,6 +24,7 @@ from database import (
     get_guild_settings,
     get_command_policies,
     get_jailed_user,
+    get_jail_layout,
     get_logging_channels,
     jail_user,
     list_jailed_users,
@@ -298,7 +299,20 @@ class ChatJailCog(commands.Cog):
     def _saved_roles(member: discord.Member) -> list[int]:
         return [role.id for role in member.roles if not role.is_default() and not role.managed]
 
-    async def _general_jail_channel(self, guild, reason):
+    @staticmethod
+    def _room_mode(channel, layout):
+        if (not isinstance(channel, discord.TextChannel)
+                or channel.category_id != layout["category"]
+                or channel.overwrites_for(channel.guild.default_role).view_channel is not False):
+            return None
+        return layout["rooms"].get(str(channel.id))
+
+    async def _general_jail_channel(self, guild, reason, layout=None):
+        if layout:
+            for key, mode in layout["rooms"].items():
+                if self._room_mode(guild.get_channel(int(key)), layout) != mode:
+                    raise RuntimeError("Configured jail room missing, moved or public")
+            return guild.get_channel(layout["main"])
         channel = discord.utils.find(
             lambda item: item.name == "prime-jail"
             and item.overwrites_for(guild.default_role).view_channel is False,
@@ -330,23 +344,30 @@ class ChatJailCog(commands.Cog):
             "view_channel": overwrite.view_channel,
             "send_messages": overwrite.send_messages,
             "send_messages_in_threads": overwrite.send_messages_in_threads,
+            "create_public_threads": overwrite.create_public_threads,
+            "create_private_threads": overwrite.create_private_threads,
             "connect": overwrite.connect,
             "speak": overwrite.speak,
             "read_message_history": overwrite.read_message_history,
         }
 
     @staticmethod
-    async def _restrict_jail_channel(channel, member, jail_channel_id, reason):
-        allowed = channel.id == jail_channel_id
+    async def _restrict_jail_channel(channel, member, jail_channel_id, reason, layout=None):
+        mode = ChatJailCog._room_mode(channel, layout) if layout else (
+            "chat" if channel.id == jail_channel_id else None
+        )
+        allowed = mode in {"chat", "read"}
         overwrite = channel.overwrites_for(member)
         values = {
             "view_channel": allowed,
-            "send_messages": allowed,
+            "send_messages": mode == "chat",
             "send_messages_in_threads": False,
             "connect": False,
             "speak": False,
             "read_message_history": allowed,
         }
+        if mode == "read":
+            values.update(create_public_threads=False, create_private_threads=False)
         if all(getattr(overwrite, key) is value for key, value in values.items()):
             return
         for key, value in values.items():
@@ -403,7 +424,9 @@ class ChatJailCog(commands.Cog):
             jail_role = await guild.create_role(name="Jailed", reason=reason)
         if jail_role >= bot_member.top_role or jail_role.managed or jail_role.permissions.administrator:
             return None
-        jail_channel = (private_channel or guild.get_channel(private_channel_id)) if private_channel_id else await self._general_jail_channel(guild, reason)
+        layout = None if private_channel_id else await get_jail_layout(guild.id)
+        jail_channel = ((private_channel or guild.get_channel(private_channel_id)) if private_channel_id
+                        else await self._general_jail_channel(guild, reason, layout))
         if jail_channel is None:
             raise RuntimeError("jail channel unavailable")
         saved = [role_id for role_id in self._saved_roles(member) if role_id != jail_role.id]
@@ -417,7 +440,7 @@ class ChatJailCog(commands.Cog):
                         jail_channel.id, jail_role.id)
         try:
             for channel in channels:
-                await self._restrict_jail_channel(channel, member, jail_channel.id, reason)
+                await self._restrict_jail_channel(channel, member, jail_channel.id, reason, layout)
             manageable = [role for role in member.roles if role.id in saved]
             if manageable:
                 await member.remove_roles(*manageable, reason=reason)
@@ -437,17 +460,24 @@ class ChatJailCog(commands.Cog):
             raise
         return saved
 
-    async def _enforce_jail_channel(self, channel, member, record):
+    async def _enforce_jail_channel(self, channel, member, record, *, layouts=None):
         if isinstance(channel, discord.CategoryChannel):
             return
         snapshot = json.loads(record.get("permission_snapshot") or "{}")
         if str(channel.id) not in snapshot:
             snapshot[str(channel.id)] = self._jail_snapshot(channel, member)
             await update_jail_snapshot(member.guild.id, member.id, json.dumps(snapshot))
-        await self._restrict_jail_channel(
-            channel, member, int(record.get("jail_channel_id") or record.get("private_channel_id") or 0),
-            "PRIME jail isolation",
-        )
+        main = int(record.get("jail_channel_id") or record.get("private_channel_id") or 0)
+        layout = None
+        if not record.get("private_channel_id") and record.get("jail_type") == "general":
+            if layouts is None:
+                layouts = {}
+            if member.guild.id not in layouts:
+                layouts[member.guild.id] = await get_jail_layout(member.guild.id)
+            configured = layouts[member.guild.id]
+            if configured and main == configured["main"]:
+                layout = configured
+        await self._restrict_jail_channel(channel, member, main, "PRIME jail isolation", layout)
 
     async def _reconcile_member_jail(self, member):
         key = (member.guild.id, member.id)
@@ -502,8 +532,9 @@ class ChatJailCog(commands.Cog):
             if any(role.managed and role.permissions.administrator for role in member.roles):
                 logger.warning("Managed administrator role prevents jail isolation for %s", member.id)
                 return
+            layouts = {}
             for channel in self._jail_channels(member.guild):
-                await self._enforce_jail_channel(channel, member, record)
+                await self._enforce_jail_channel(channel, member, record, layouts=layouts)
                 # Keep the accumulated snapshot when more than one channel is new.
                 record = await get_jailed_user(*key)
 
@@ -548,7 +579,8 @@ class ChatJailCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_guild_channel_update(self, before, after):
-        if before.overwrites == after.overwrites:
+        if (before.overwrites == after.overwrites
+                and getattr(before, "category_id", None) == getattr(after, "category_id", None)):
             return
         # Category synchronisation can replace a child's member overwrite.
         channels = list(after.channels) if isinstance(after, discord.CategoryChannel) else [after]

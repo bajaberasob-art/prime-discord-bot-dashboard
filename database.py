@@ -1706,6 +1706,12 @@ async def init_db() -> None:
                 );
             """)
             await db.execute("""
+                CREATE TABLE IF NOT EXISTS prime_jail_layouts (
+                    guild_id INTEGER PRIMARY KEY,
+                    layout TEXT NOT NULL
+                );
+            """)
+            await db.execute("""
                 CREATE TABLE IF NOT EXISTS jailed_users (
                     guild_id INTEGER NOT NULL,
                     user_id INTEGER NOT NULL,
@@ -8152,6 +8158,21 @@ async def get_text_mutes(guild_id: int) -> list[dict[str, Any]]:
             (int(guild_id),),
         ) as cur:
             return [dict(row) for row in await cur.fetchall()]
+
+
+async def bind_jail_layout(guild_id: int, layout: dict) -> None:
+    # Never replace another administrator's layout during concurrent approvals.
+    async with connect() as db:
+        await db.execute("INSERT INTO prime_jail_layouts (guild_id, layout) VALUES (?, ?)",
+                         (int(guild_id), json.dumps(layout)))
+        await db.commit()
+
+
+async def get_jail_layout(guild_id: int) -> Optional[dict]:
+    async with connect() as db:
+        async with db.execute("SELECT layout FROM prime_jail_layouts WHERE guild_id = ?", (int(guild_id),)) as cur:
+            row = await cur.fetchone()
+            return json.loads(row[0]) if row else None
 
 
 async def jail_user(

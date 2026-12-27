@@ -116,16 +116,27 @@ def preview(steps):
         line = f"{mark} {n}. {KINDS[spec['kind']]} · `{step['arguments']['name']}`"
         if spec["parent"]:
             line += f" · تحت القسم {spec['parent']}"
-        if spec["role"]:
+        if spec.get("jail"):
+            line += {"private": " · مخفي عن الجميع عدا الإدارة والبوت",
+                     "read": " · السجناء يقرؤون فقط", "chat": " · السجناء يقرؤون ويكتبون"}[spec["jail"]]
+        elif spec["role"]:
             line += f" · خاص بالرتبة {spec['role']} والإدارة والبوت"
         elif spec["kind"] != "role":
             line += " · صلاحيات افتراضية"
         lines.append(line)
+    if all_steps[-1]["layout"].get("bind_jail"):
+        lines.append("بعد اكتمال البناء تُربط القنوات بالسجن العام للحالات الجديدة فقط. لا يُسجن أحد الآن.")
     return "\n".join(lines)
 
 
 async def check_policy(guild, actor, channel, step):
     guard(guild, actor, step)
+    if step["layout"].get("bind_jail"):
+        import database
+        await ensure_command_policy_binding(guild, actor, channel, "jail")
+        await ensure_command_policy_binding(guild, actor, channel, "jail jail")
+        if await database.get_jail_layout(guild.id):
+            raise InvalidToolPlan("build_existing")
     if step["tool"] == "create_channel":
         await ensure_command_policy_binding(guild, actor, channel, "create_channel")
 
@@ -142,7 +153,7 @@ def guard(guild, actor, step):
         raise AccessDenied("bot_missing_manage_roles")
     if kind != "role" and not perms.manage_channels:
         raise AccessDenied("bot_missing_manage_channels")
-    if spec["role"] and not (perms.manage_roles and perms.view_channel):
+    if (spec["role"] or spec.get("jail")) and not (perms.manage_roles and perms.view_channel):
         raise AccessDenied("bot_missing_manage_roles")
     collection = {"role": guild.roles, "category": guild.categories,
                   "voice": guild.voice_channels, "text": guild.text_channels}[kind]
@@ -167,9 +178,17 @@ async def create(guild, actor, step, done, config):
                 or str(parent.id) in config.get("access", {}).get("blocked_channels", [])
                 or not parent.permissions_for(guild.me).manage_channels):
             raise AccessDenied("protected_channel")
-        if not ref["layout"]["role"] and parent.overwrites:
+        if spec.get("jail"):
+            if not ref["layout"].get("jail") or not _private(parent, guild):
+                raise AccessDenied("protected_channel")
+        elif not ref["layout"]["role"] and parent.overwrites:
             raise AccessDenied("protected_channel")
         kwargs["category"] = parent
+    if spec.get("jail"):
+        kwargs["overwrites"] = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True),
+        }
     if spec["role"]:
         ref = done[spec["role"]-1]
         role = next((r for r in await guild.fetch_roles() if r.id == int(ref["created"])), None)
@@ -189,10 +208,44 @@ async def create(guild, actor, step, done, config):
                   "text": guild.create_text_channel}[kind]
         obj = await method(name, reason=reason, **kwargs)
     if (obj.name != name or obj.guild.id != guild.id or not obj.id
+            or (spec.get("jail") and not _private(obj, guild))
             or (kind == "role" and obj.permissions.value)
             or (spec["parent"] and obj.category_id != kwargs["category"].id)
             or (spec["role"] and (obj.overwrites_for(guild.default_role).view_channel is not False
                                   or obj.overwrites_for(role).view_channel is not True))):
         raise RuntimeError("layout_result_unconfirmed")
     done.append({"layout": spec, "arguments": step["arguments"], "created": str(obj.id)})
+    if spec.get("bind_jail"):
+        await _bind_jail(guild, done, config)
     return f"created_{'role' if kind == 'role' else 'channel'}_id={obj.id}"
+
+
+def _private(channel, guild):
+    return (channel.overwrites_for(guild.default_role).view_channel is False
+            and channel.overwrites_for(guild.me).view_channel is True
+            and all(target == guild.me or overwrite.view_channel is not True
+                    for target, overwrite in channel.overwrites.items()))
+
+
+async def _bind_jail(guild, done, config):
+    """Re-fetch every approved resource across pages before publishing one binding."""
+    import database
+    blocked = set(config["safety"].get("protected_channel_ids", []))
+    blocked.update(config.get("access", {}).get("blocked_channels", []))
+    category = int(done[0]["created"])
+    rooms = {}
+    for index, entry in enumerate(done):
+        obj = await guild.fetch_channel(int(entry["created"]))
+        if (obj.guild.id != guild.id or str(obj.id) in blocked or not _private(obj, guild)
+                or obj.name != entry["arguments"]["name"] or not obj.permissions_for(guild.me).manage_roles):
+            raise AccessDenied("protected_channel")
+        if not index:
+            if not isinstance(obj, discord.CategoryChannel):
+                raise InvalidToolPlan("build_reference")
+            continue
+        mode = entry["layout"]["jail"]
+        if not isinstance(obj, discord.TextChannel) or obj.category_id != category or mode not in {"chat", "read"}:
+            raise InvalidToolPlan("build_reference")
+        rooms[str(obj.id)] = mode
+    main = next(int(key) for key, mode in rooms.items() if mode == "chat")
+    await database.bind_jail_layout(guild.id, {"category": category, "main": main, "rooms": rooms})

@@ -28,7 +28,7 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -1498,6 +1498,7 @@ class AITools(commands.Cog):
         forced_tool: str | None = None,
         agent_plan: tuple[str, ...] = (),
         layout_items: list | None = None,
+        local_steps=None,
         normalized_request: str | None = None,
         receipt=None,
         direct_message_id=None,
@@ -1548,7 +1549,9 @@ class AITools(commands.Cog):
             if building:
                 if actor.id != guild.owner_id and not actor.guild_permissions.administrator:
                     return "بناء الهيكل متاح لمالك السيرفر والأدمن فقط."
-                if layout_items is not None:
+                if local_steps:
+                    plan = {"steps": local_steps}
+                elif layout_items is not None:
                     # Image proposals are creation-only. No second model may reinterpret them.
                     plan = {"steps": agent_builder.compile_layout(layout_items)}
                 else:
@@ -1556,6 +1559,10 @@ class AITools(commands.Cog):
                         prime_ai_service.generate_response, self._current_http_session(),
                         guild, actor, channel, action_prompt
                     )
+            elif local_steps:
+                plan = {"intent": "SERVER_ACTION", "skill": "actions",
+                        "steps": [prime_ai_runtime._validate_tool_step(s) for s in local_steps],
+                        "permissions": {t: prime_ai_control.ACTION_REGISTRY[t]["discord_permission"] for t in agent_plan}}
             elif direct:
                 step = prime_ai_runtime._validate_tool_step(direct)
                 plan = {"intent": "SERVER_ACTION", "skill": "actions", "steps": [step],
@@ -1641,6 +1648,8 @@ class AITools(commands.Cog):
                 f"source={source} · actions="
                 + ",".join(step["tool"] for step in plan["steps"])[:250],
             )
+            if building:
+                actions = agent_builder.preview(agent_builder.page(plan["steps"], [], config))
             return (
                 f"وضع المعاينة مفعّل. الخطة: {actions}. "
                 "لم يُنفّذ أي تغيير؛ عطّل المعاينة وفق سياسة الخادم للسماح بالتنفيذ."
@@ -1972,6 +1981,8 @@ class AITools(commands.Cog):
                     LOGGER.exception("[P1] Could not offer next layout page")
                     return message + " تعذر عرض الدفعة التالية. لم تُنفذ بقية الخطة."
                 return message + "\n" + notice
+            if done[-1]["layout"].get("bind_jail"):
+                return message + " تم ربط قنوات السجن بأمر السجن العام للحالات الجديدة."
             return message + " اكتمل بناء الهيكل."
         if success:
             completed_names = []
@@ -3103,7 +3114,21 @@ class AITools(commands.Cog):
                 if receipt:
                     return await receipt.finish("تايم أوت", note)
                 return await message.reply(note, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
-        if direct:
+        local_steps = None
+        if enabled and standalone and not pending_action and not direct:
+            try:
+                local_steps = local_plans.layout(prompt) or local_plans.actions(prompt, message.channel.id)
+            except prime_ai_runtime.InvalidToolPlan:
+                note = "أحتاج أسماء واضحة ومختلفة، والحد 12 عنصرًا. ما تغيّر شيء."
+                if receipt:
+                    return await receipt.finish("مراجعة الهيكل", note)
+                return await message.reply(note, mention_author=False)
+        if local_steps:
+            if "layout" in local_steps[0]:
+                decision = agent_brain.Decision("BUILD", "build_layout", request=prompt)
+            else:
+                decision = agent_brain.Decision("PLAN", tools=tuple(s["tool"] for s in local_steps), request=prompt)
+        elif direct:
             decision = agent_brain.Decision("ACTION", direct["tool"], request=prompt)
         else:
             decision = await self._agent_decision(
@@ -3159,6 +3184,7 @@ class AITools(commands.Cog):
                     forced_tool=forced_tool,
                     agent_plan=agent_plan,
                     normalized_request=normalized_action_request, receipt=receipt,
+                    **({"local_steps": local_steps} if local_steps else {}),
                     **({"direct_message_id": turn_message_id} if direct else {}),
                     **({"require_review": True} if require_review else {}),
                 )

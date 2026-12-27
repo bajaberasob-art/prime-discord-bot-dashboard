@@ -133,3 +133,9 @@ class ChatJailTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(overwrite.view_channel)
         self.assertTrue(overwrite.send_messages)
         self.assertFalse(overwrite.connect)
+
+    async def test_layout_storage(self):
+        layout = {"main": 2, "rooms": {"2": "chat", "3": "read"}, "category": 1}
+        await database.bind_jail_layout(700, layout)
+        self.assertIsNone(await database.get_jail_layout(701))
+        self.assertEqual(await database.get_jail_layout(700), layout)
