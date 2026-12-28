@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 import database
 from cogs.community_events import (
+    attach_event_message,
+    review_rewards,
     cancel_event,
     create_event,
     ensure_community_events_schema,
@@ -99,6 +101,35 @@ class CommunityEventsStoreTests(unittest.IsolatedAsyncioTestCase):
             (await database.get_or_create_user(10, 700))["balance"],
             initial_balances[10] + 250,
         )
+
+    async def test_review_cannot_pay_substituted_recipient_or_other_channel(self):
+        from types import SimpleNamespace as NS
+        from prime_ai import agent_services as services
+
+        event = await create_event(700, "فعالية", "", (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),
+                                   "", 0, 100)
+        eid = event["id"]
+        await attach_event_message(700, eid, 901, 902)
+        await toggle_event_rsvp(700, eid, 11)
+        await toggle_event_rsvp(700, eid, 12)
+        request = services.parse(f"كافئ حضور الفعالية {eid} 250")
+        msg = NS(guild=NS(id=700), channel=NS(id=900))
+        with self.assertRaises(services.Notice):
+            await services.reward_review(msg, request)
+        msg.channel.id = 901
+        reviewed, summary = await services.reward_review(msg, request)
+        self.assertIn("2 مستفيد", summary)
+        self.assertIn("500", summary)
+        await toggle_event_rsvp(700, eid, 11)
+        await toggle_event_rsvp(700, eid, 13)
+        initial = (await database.get_or_create_user(13, 700))["balance"]
+        with self.assertRaises(ValueError):
+            await payout_event_rewards(700, eid, 250, 100, expected=reviewed)
+        self.assertEqual((await database.get_or_create_user(13, 700))["balance"], initial)
+        current = await review_rewards(700, eid)
+        self.assertEqual(await payout_event_rewards(700, eid, 250, 100, expected=current), 2)
+        with self.assertRaises(ValueError):
+            await payout_event_rewards(700, eid, 250, 100, expected=current)
 
     async def test_event_can_be_cancelled_only_once(self) -> None:
         event = await create_event(

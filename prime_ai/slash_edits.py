@@ -39,11 +39,28 @@ def parse(prompt, norm):
             else:
                 raise ValueError("setting")
         return "subscription settings", tuple(sorted(values.items()))
-    if verb == "انشر اعلان للجميع" and len(rest) == 2:
-        return "announce", arguments(ROUTES["announce"], rest, norm) + (("mention", True),)
-    if norm(" ".join(tokens[:2])) == "وزع رتبة" and len(tokens) == 6 and norm(" ".join(tokens[3:5])) == "لحاملي رتبة":
-        return "admin massrole", (("role", _value("role", tokens[2])), ("action", "add"),
-                                  ("scope", "role"), ("source_role", _value("role", tokens[5])))
+    if verb == "انشر اعلان للجميع":
+        if len(rest) not in {2, 4} or (len(rest) == 4 and norm(rest[2]) != "في"):
+            raise ValueError("announce")
+        args = arguments(ROUTES["announce"], rest[:2], norm) + (("mention", True),)
+        if len(rest) == 4:
+            args += (("channel", _value("channel", rest[3])),)
+        return "announce", args
+    action = {"وزع رتبة": "add", "اسحب رتبة": "remove"}.get(norm(" ".join(tokens[:2])))
+    if action and len(tokens) >= 4:
+        scope = norm(" ".join(tokens[3:]))
+        scopes = ({"للجميع": "all", "للبوتات": "bots"} if action == "add"
+                  else {"من الجميع": "all", "من البوتات": "bots"})
+        source = "لحاملي رتبة" if action == "add" else "من حاملي رتبة"
+        if scope in scopes:
+            return "admin massrole", (("role", _value("role", tokens[2])), ("action", action),
+                                      ("scope", scopes[scope]))
+        if norm(" ".join(tokens[3:-1])) == source:
+            role, origin = _value("role", tokens[2]), _value("role", tokens[-1])
+            if role == origin:
+                raise ValueError("source_role")
+            return "admin massrole", (("role", role), ("action", action),
+                                      ("scope", "role"), ("source_role", origin))
 
 
 ATTACHMENTS = {"admin role_icon": "image", "imagine": "reference_image", "ask_ai": "attachment"}

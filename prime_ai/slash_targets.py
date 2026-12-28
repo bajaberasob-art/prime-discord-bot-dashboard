@@ -6,6 +6,7 @@ from .errors import AccessDenied
 
 # A second spelling of an existing action must never bypass its dashboard switch.
 EQUIVALENT = {
+    "admin setnick": "set_member_nickname",
     "admin massrole": "assign_role", "admin roleall": "assign_role", "admin temprole": "assign_role",
     "admin removeroleall": "remove_role", "admin strip_roles": "remove_role",
     "admin role_color": "edit_role", "admin role_icon": "edit_role",
@@ -31,6 +32,12 @@ VOICE = {"sanctions vlock", "sanctions vunlock", "scrim_split", "radio", "scrim_
 HISTORY = {"transcript", "summarize", "tools firstmsg", "tools editsnipe", "tools snipe"}
 CHOICES = {("memory save", "memory_type"), ("admin massrole", "action"), ("admin massrole", "scope"), ("memory save", "scope"),
            ("services applications_export", "status")}
+
+
+def equivalent(path, args):
+    if path == "admin massrole" and dict(args).get("action") == "remove":
+        return "remove_role"
+    return EQUIVALENT.get(path, path)
 
 
 def authorize(guild, channel, actor, path, config):
@@ -64,20 +71,28 @@ async def resolve(command, it, actor, path, args, config, *, edit=False):
     allowed = phrases.EXTRA_FIELDS.get(path, set())
     if edit:
         from .slash_edits import FIELDS
-        if actor.id != guild.owner_id or path not in FIELDS or not extras:
+        if actor.id != guild.owner_id or path not in FIELDS or (not extras and path != "admin massrole"):
             raise AccessDenied("owner_only")
         allowed = FIELDS[path]
         if path == "announce":
             import prime_ai_runtime as runtime
-            if extras != {"mention"} or values["mention"] is not True or not all(
+            if values.get("mention") is not True or not all(
                     channel.permissions_for(m).mention_everyone for m in (actor, guild.me)):
                 raise AccessDenied("mention_everyone")
-            await runtime.action_access(guild, actor, channel, "summon_everyone", config)
+            _, mention_policy, _ = await runtime.action_access(guild, actor, channel, "summon_everyone", config)
+            scope = mention_policy.get("allowed_channels")
+            if scope and str(values.get("channel", channel.id)) not in scope:
+                raise AccessDenied("mention_scope")
     if (len(values) != len(args) or not route.parameters.issubset(values)
             or not extras.issubset(allowed)
-            or (len(extras) > 1 and not edit and path not in phrases.OPTIONS) or ("bots_only" in extras and values["bots_only"] is not True)):
+            or (len(extras) > 1 and not edit and path not in phrases.OPTIONS and path != "clear")
+            or ("bots_only" in extras and values["bots_only"] is not True)):
         raise AccessDenied("invalid_arguments")
 
+    if path == "admin massrole":
+        if ((values["scope"] == "role") != ("source_role" in values)
+                or values["role"] == values.get("source_role")):
+            raise AccessDenied("invalid_scope")
     if path == "memory save":
         scope = "CHANNEL" if "channel" in values else "ROLE" if "role" in values else "SERVER"
         if values.get("scope") != scope or {"role", "channel"} <= extras:
@@ -155,6 +170,9 @@ async def resolve(command, it, actor, path, args, config, *, edit=False):
                     target.permissions_for(m).send_messages and target.permissions_for(m).manage_messages
                     for m in (actor, guild.me)):
                 raise AccessDenied("announce_target_policy")
+            if path == "announce" and values.get("mention") and not all(
+                    target.permissions_for(m).mention_everyone for m in (actor, guild.me)):
+                raise AccessDenied("mention_everyone")
             if param.channel_types and target.type not in param.channel_types:
                 raise AccessDenied("channel_type")
             values[key] = target
@@ -185,6 +203,8 @@ async def resolve(command, it, actor, path, args, config, *, edit=False):
             if ((param.min_value is not None and raw < param.min_value)
                     or (param.max_value is not None and raw > param.max_value)):
                 raise AccessDenied("invalid_range")
+    if path == "clear" and values.get("bots_only") and "member" in values and not values["member"].bot:
+        raise AccessDenied("not_a_bot")
     if path in {"sanctions moveall", "sanctions disconnectall", "scrim_split"}:
         sources = ([values["source"]] if path == "sanctions moveall" else [actor.voice.channel])
         for source in sources:
@@ -194,7 +214,19 @@ async def resolve(command, it, actor, path, args, config, *, edit=False):
                     check_member(member)
     if path in EQUIVALENT:
         import prime_ai_runtime as runtime
-        tool = EQUIVALENT[path]
+        from .linked_commands import ensure_command_policy_binding
+        tool = equivalent(path, args)
+        if path == "admin massrole":
+            key = "take_role" if tool == "remove_role" else "give_role"
+            await ensure_command_policy_binding(guild, actor, channel, key)
+        if path == "announce":
+            destination = values.get("channel", channel)
+            if destination.id != channel.id:
+                await ensure_command_policy_binding(guild, actor, destination, "announce")
+            if values.get("mention"):
+                await ensure_command_policy_binding(guild, actor, channel, "summon")
+                if destination.id != channel.id:
+                    await ensure_command_policy_binding(guild, actor, destination, "summon")
         _, policy, _ = await runtime.action_access(guild, actor, channel, tool, config)
         target = values.get("channel", channel)
         if policy.get("allowed_channels") and (str(target.id) not in policy["allowed_channels"]

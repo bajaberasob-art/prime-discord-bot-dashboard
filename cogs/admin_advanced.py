@@ -778,6 +778,9 @@ class AdminAdvancedCog(commands.Cog):
         target = channel or interaction.channel
         if not hasattr(target, "send"):
             return await self._error(interaction, "announce", "القناة المحددة لا تدعم الإعلانات.", category="log_channel")
+        if mention and not all(target.permissions_for(member).mention_everyone
+                               for member in (interaction.user, interaction.guild.me)):
+            return await self._error(interaction, "announce", "صلاحية منشن الجميع مطلوبة في قناة الإعلان.", category="log_channel")
         icon = getattr(getattr(interaction.guild, "icon", None), "url", None)
         embed = discord.Embed(title=f"📣 {title}", description=content, color=0x3B82F6, timestamp=discord.utils.utcnow())
         if icon:
@@ -785,9 +788,9 @@ class AdminAdvancedCog(commands.Cog):
         embed.set_footer(text=f"إعلان رسمي • {interaction.guild.name}")
         try:
             await target.send(
-                content=interaction.guild.default_role.mention if mention else None,
+                content="@everyone" if mention else None,
                 embed=embed,
-                allowed_mentions=discord.AllowedMentions(everyone=mention, roles=mention),
+                allowed_mentions=discord.AllowedMentions(everyone=mention, roles=False, users=False),
             )
         except (discord.Forbidden, discord.HTTPException):
             return await self._error(interaction, "announce", "تعذر إرسال الإعلان إلى القناة المحددة.", category="log_channel")

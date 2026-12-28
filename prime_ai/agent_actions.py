@@ -30,6 +30,8 @@ def explicit_action(prompt, channel_id):
         if " بسبب " in hit[1]:
             return None
         step = explicit_action(hit[1], channel_id)
+        if not step and (duration := timeout_turn(hit[1], None)) and duration[1]:
+            step = {"tool": "timeout_member", "arguments": {"user_id": duration[0], "minutes": duration[1]}}
         if step and step["tool"] in {"kick_member", "ban_member", "timeout_member", "unban_member"}:
             step["arguments"]["reason"] = hit[2]
             return step
@@ -114,6 +116,8 @@ def directory_action(text):
         return {"tool": "remove_role", "arguments": {"user_id": hit[2], "role_id": hit[1]}}
     if hit := re.fullmatch(rf"(?:غير|غيّر|بدل) +(?:لقب|اسم) +{_MEMBER} +(?:الى|إلى) +{_NAME}", text):
         return {"tool": "set_member_nickname", "arguments": {"user_id": hit[1], "nickname": hit[2] or hit[3] or hit[4]}}
+    if hit := re.fullmatch(rf"(?:سوي|سو|انشئ|أنشئ|افتح) +(?:قنا[هة]|روم) +(?:باسم|اسمها|اسمه) +{_NAME} +(?:تحت|داخل) +(?:قسم +)?{_CHANNEL}", text):
+        return {"tool": "create_channel", "arguments": {"name": hit[1] or hit[2] or hit[3], "category_id": hit[4]}}
     if hit := re.fullmatch(rf"(?:سوي|سو|انشئ|أنشئ|افتح) +(قنا[هة]|روم|رتب[هة]) +(?:باسم|اسمها|اسمه) +{_NAME}", text):
         if text.startswith("افتح") and hit[1].startswith("رت"):
             return None

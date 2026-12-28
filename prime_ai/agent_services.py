@@ -31,13 +31,13 @@ SERVICE_LINKS = {
     "leaderboard": "متصدرو الاقتصاد",
     "standings": "ترتيب فرق البطولات",
     "wallet": "عرض رصيد صاحب الطلب",
-    "profile": "منتجات متجر البروفايل فقط",
+    "profile": "بطاقة العضو ومنتجات المتجر",
     "game list": "الألعاب المفعلة",
     "game season": "ترتيب الموسم",
     "game history": "آخر مباريات صاحب الطلب",
     "events": "الفعاليات القادمة",
-    "event_create": "فعالية مرتبطة بمنتج",
-    "event_reward": "جائزة منتج لفائز مسجل",
+    "event_create": "فعالية حضور أو فعالية مرتبطة بمنتج",
+    "event_reward": "مكافأة الحضور أو جائزة منتج لفائز مسجل",
     "event_cancel": "إلغاء من قناة الإعلان",
     "services applications_pending": "التقديمات المعلقة المصرح بها",
     "services application_view": "عرض للمراجع فقط",
@@ -124,6 +124,8 @@ def parse(prompt):
         return Request("edit:" + edit[0], edit[1])
     if setup := provision.parse(prompt):
         return setup
+    if norm(prompt) in {"بروفايلي", "بطاقة بروفايلي", "بطاقتي الشخصية"}:
+        return Request("profile_card", ("self",))
     if target := re.fullmatch(r"(محفظة|رصيد|بطاقة بروفايل) <@!?([0-9]{15,22})>", norm(prompt)):
         return Request("profile_card" if target[1] == "بطاقة بروفايل" else "member_wallet", (int(target[2]),))
     if target := profile_target(prompt):
@@ -171,7 +173,7 @@ def parse(prompt):
     match = re.fullmatch(r"(?:شغل|افتح|ابدا|start|play)(?: لي)? (?:لعبة |لعبه )?(.{1,64}?)(?: (?:ل ?)?(\d{1,3})(?: (?:اشخاص|لاعبين|لاعب|players))?)?", text)
     if match:
         name, count = match.groups()
-        if re.match(r"(?:بطولة|سكريم|اعلام ضد الكمبيوتر)(?: |$)", name):
+        if "ضد الكمبيوتر" in name or re.match(r"(?:بطولة|سكريم)(?: |$)", name):
             return None
         return Request("game", (name, int(count) if count else None))
     match = re.fullmatch(r"(?:سوي|سو|انشئ|جهز)(?: لي)? فعالي[هة] (.+)", text)
@@ -257,12 +259,47 @@ async def applications(guild, actor):
     return lines
 
 
+def bind_context(req, message):
+    """Freeze relative targets before showing the review, including in batches."""
+    if req.kind == "profile_card" and req.args == ("self",):
+        return Request(req.kind, (message.author.id,))
+    if req.kind not in SLASH:
+        return req
+    args = []
+    for key, value in req.args:
+        if key == "member" and value == "self":
+            value = str(message.author.id)
+        if key == "channel" and value == "here":
+            value = str(message.channel.id)
+        if key == "channel" and value == "voice":
+            voice = getattr(getattr(message.author, "voice", None), "channel", None)
+            if voice is None:
+                raise Notice("ادخل قناة صوتية أو حدّد القناة بالمنشن.")
+            value = str(voice.id)
+        args.append((key, value))
+    return Request(req.kind, tuple(args))
+
+
+async def reward_review(message, req):
+    from cogs.community_events import review_rewards
+    args = dict(req.args)
+    try:
+        state = await review_rewards(message.guild.id, args["event_id"])
+    except ValueError as exc:
+        raise Notice(str(exc)) from exc
+    if state.channel_id != message.channel.id or not state.message_id:
+        raise Notice("اطلب المكافأة في قناة إعلان الفعالية.")
+    count = len(state.recipients)
+    return state, (f"\n{clean(state.title)} · {count} مستفيد · الإجمالي {count * args['amount']:,} عملة."
+                   " سيتم إنهاء الفعالية ولا يمكن التراجع.")
+
+
 class Services:
     def __init__(self, cog, db):
         self.cog, self.db = cog, db
         self.ticket_busy = set()
 
-    async def authorize(self, guild, channel, uid, kind, *, consume=False, include_config=False):
+    async def authorize(self, guild, channel, uid, kind, *, consume=False, include_config=False, args=()):
         from .linked_commands import ensure_command_policy_binding
         write = kind not in READS
         # The CRM permission matrix authorizes ticket staff independently.
@@ -285,7 +322,9 @@ class Services:
         if kind in slash_edits.WRITES and actor.id != guild.owner_id:
             raise AccessDenied("owner_only")
         if kind in SLASH:
-            await local_slash.authorize(self.cog.bot, guild, channel, actor, config, SLASH[kind])
+            if kind == "slash:event_reward" and not config.get("agent", {}).get("economy", True):
+                raise AccessDenied("economy_disabled")
+            await local_slash.authorize(self.cog.bot, guild, channel, actor, config, SLASH[kind], args=args)
         if kind in ("applications", "sales", "forms", "form_toggle", "cancel_event") and not perms.manage_guild:
             raise AccessDenied()
         if kind in ("event", "award") and (uid != guild.owner_id or not self.cog.bot.get_cog("CommunityEvents")):
@@ -445,12 +484,13 @@ class Services:
         if not all(r and (r.kind in SLASH or r.kind in REPORTS or r.kind in LOCAL_READS)
                    and r.kind != "member_profile" for r in requests):
             return False
+        requests = [bind_context(req, message) for req in requests]
         if len(set(requests)) != len(requests):
             raise Notice("في الطلب إجراء مكرر. لم أفتح أي مراجعة.")
         previews = []
         for req in requests:
             _, config = await self.authorize(message.guild, message.channel, message.author.id,
-                                             req.kind, include_config=True)
+                                             req.kind, include_config=True, args=req.args)
             if len(requests) > limit(config):
                 raise Notice(f"الحد الحالي {limit(config)} طلبات مستقلة.")
             path = SLASH.get(req.kind)
@@ -461,7 +501,11 @@ class Services:
                 text = f"{route.title} · `/{path}` · راجع الهدف في الرسالة الأصلية."
             else:
                 text = REPORTS.get(req.kind) or LOCAL_READS[req.kind][1]
-            previews.append((text, Review(self, message, req, ())))
+            snapshot = ()
+            if path == "event_reward":
+                snapshot, summary = await reward_review(message, req)
+                text += summary
+            previews.append((text, Review(self, message, req, snapshot)))
         for i, (text, view) in enumerate(previews, 1):
             await message.reply(f"طلب مستقل {i} من {len(previews)} · {text}", view=view,
                                 mention_author=False, allowed_mentions=NONE)
@@ -487,6 +531,7 @@ class Services:
                 except ValueError as exc:
                     raise Notice(str(exc)) from exc
                 return False
+            req = bind_context(req, message)
             guild, channel = message.guild, message.channel
             if req.kind == "member_profile":
                 uid = req.args[0]
@@ -504,7 +549,7 @@ class Services:
             snapshot = await self.snapshot(guild, req) if req.kind == "game" else ()
             if snapshot is None:
                 return False
-            actor = await self.authorize(guild, channel, message.author.id, req.kind)
+            actor = await self.authorize(guild, channel, message.author.id, req.kind, args=req.args)
             if req.kind in provision.SERVICES:
                 _, cfg = await self.cog._load_runtime_policies(guild.id)
                 snapshot = await provision.snapshot(self, guild, channel, actor, req, cfg["config"])
@@ -516,6 +561,8 @@ class Services:
                 snapshot = await agent_operations.snapshot(self, guild, actor, channel, req)
             if attached:
                 snapshot = (message.id, message.attachments[0].id)
+            if req.kind == "slash:event_reward":
+                snapshot, summary = await reward_review(message, req)
             view = Review(self, message, req, snapshot)
             if req.kind in SLASH:
                 path = SLASH[req.kind]
@@ -523,6 +570,8 @@ class Services:
                 text = f"{route.title} · `/{path}`"
                 if path in slash_phrases.ROUTES:
                     text = slash_phrases.preview(path, req.args, message.channel.id)
+                    if path == "event_reward":
+                        text += summary
                 elif req.args and route.argument not in {"query", "text", "maps_list"}:
                     text += " · " + " · ".join(clean(value) for _, value in req.args)
                 if path not in slash_phrases.ROUTES:
@@ -585,13 +634,15 @@ class Services:
             return await agent_tickets.execute(self, it, req, snapshot)
         if SLASH.get(req.kind) in slash_phrases.ROUTES:
             actor, config = await self.authorize(guild, channel, it.user.id, req.kind,
-                                                 consume=True, include_config=True)
+                                                 consume=True, include_config=True, args=req.args)
             path = SLASH[req.kind]
             if req.kind in slash_edits.WRITES or slash_phrases.ROUTES[path].write:
-                wait = await self.cog._take_action_rate_limits(guild, actor, slash_targets.EQUIVALENT.get(path, path), config)
+                wait = await self.cog._take_action_rate_limits(guild, actor, slash_targets.equivalent(path, req.args), config)
                 if wait:
                     raise Notice("انتظر قليلًا قبل طلب إجراء آخر.")
             kwargs = {}
+            if path == "event_reward":
+                kwargs["reward_snapshot"] = snapshot
             if path in slash_edits.ATTACHMENTS and snapshot:
                 kwargs["attachment"] = await slash_edits.attachment(channel, actor, path, snapshot, config)
             if form is not None:
@@ -600,7 +651,7 @@ class Services:
                 kwargs["edit"] = True
             await local_slash.invoke(self.cog.bot, it, actor, path, req.args, config=config, **kwargs)
             return None
-        actor = await self.authorize(guild, channel, it.user.id, req.kind, consume=True)
+        actor = await self.authorize(guild, channel, it.user.id, req.kind, consume=True, args=req.args)
         if req.kind in SLASH:
             await local_slash.invoke(self.cog.bot, it, actor, SLASH[req.kind], req.args)
             return None

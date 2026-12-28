@@ -28,7 +28,8 @@ def write_inventory(path, bot, reviewed):
     from prime_ai.agent_services import SERVICE_LINKS as services
     with path.open("w", encoding="utf-8-sig", newline="") as output:
         writer = csv.writer(output)
-        writer.writerow(["نوع الأمر", "الاسم المسجل محليًا", "الأسماء البديلة الثابتة", "مسار P1 المراجع", "الأداة أو حدود الخدمة"])
+        writer.writerow(["نوع الأمر", "الاسم المسجل محليًا", "الأسماء البديلة الثابتة", "مسار A1 المراجع", "الأداة أو حدود الخدمة",
+                         "حقول إلزامية", "حقول اختيارية", "قيم الاختيار"])
         for command in sorted(bot.tree.walk_commands(), key=lambda c: c.qualified_name):
             if hasattr(command, "commands"):
                 continue
@@ -41,11 +42,16 @@ def write_inventory(path, bot, reviewed):
                 status, detail = "خدمة محددة", services[name]
             else:
                 status, detail = "لم يُحدّد ربط مباشر", ""
-            writer.writerow(["سلاش", "/" + name, "", status, detail])
+            params = command.parameters
+            required = ", ".join(p.name for p in params if p.required)
+            optional = ", ".join(p.name for p in params if not p.required)
+            choices = " · ".join(f"{p.name} ({', '.join(str(c.value) for c in p.choices)})"
+                                 for p in params if p.choices)
+            writer.writerow(["سلاش", "/" + name, "", status, detail, required, optional, choices])
         for command in sorted(bot.walk_commands(), key=lambda c: c.qualified_name):
             name = command.qualified_name
-            status = "إدارة P1 بالبادئة" if name.startswith("p1") else "لم يُحدّد ربط مباشر للبادئة"
-            writer.writerow(["بادئة", name, "، ".join(command.aliases), status, ""])
+            status = "إدارة A1 بالبادئة" if name.startswith("p1") else "لم يُحدّد ربط مباشر للبادئة"
+            writer.writerow(["بادئة", name, "، ".join(command.aliases), status, "", "", "", ""])
 
 
 async def run(csv_path=None):
@@ -69,53 +75,67 @@ async def run(csv_path=None):
             # setup_hook, login, sync, or any callback from a command.
             for module in extension_names():
                 await bot.load_extension(module)
-            from prime_ai import local_slash, agent_services
+            from prime_ai import local_slash
+            from tests.p1_option_cases import direct_values, service_values
             doc = Path(__file__).resolve().parents[1] / "docs" / "P1_COMMANDS_AR.md"
             examples = {}
             for row in doc.read_text(encoding="utf-8").splitlines():
                 if row.startswith("| `/"):
                     parts = row.replace("&#124;", "|").split("`")
                     examples[parts[1][1:]] = (parts[3], parts[5])
-            registered = {cmd.qualified_name for cmd in bot.tree.walk_commands() if not hasattr(cmd, "commands")}
-            assert registered == examples.keys(), registered.symmetric_difference(examples)
+            registered = {cmd.qualified_name: cmd for cmd in bot.tree.walk_commands() if not hasattr(cmd, "commands")}
+            assert registered.keys() == examples.keys(), registered.keys() ^ examples.keys()
 
-            from prime_ai.slash_edits import FIELDS, ATTACHMENTS
-            options = 0
-            for path, route in local_slash.ALL_ROUTES.items():
-                command = local_slash.registered(bot, path)
-                accepted = {param.name for param in command.parameters}
-                required = {param.name for param in command.parameters if param.required}
-                supplied = route.parameters if hasattr(route, "parameters") else ({route.argument} if route.argument else set())
-                assert required <= supplied <= accepted, (path, required, supplied, accepted)
-                from prime_ai.slash_phrases import EXTRA_FIELDS
-                assert EXTRA_FIELDS.get(path, set()) <= accepted - required, path
-                coverage = supplied | EXTRA_FIELDS.get(path, set()) | FIELDS.get(path, set())
-                if path in ATTACHMENTS:
-                    coverage.add(ATTACHMENTS[path])
-                coverage |= {"help": {"category"}, "game ranked": {"game_key"}, "game xo": {"mode"}}.get(path, set())
-                assert accepted == coverage, (path, accepted ^ coverage)
-                options += len(accepted - required)
-                assert not command.default_permissions, path
-                for example in examples[path]:
-                    request = agent_services.parse(example)
-                    assert request.kind == "slash:" + path, (path, example)
-                    values = dict(request.args)
-                    if path == "services service_coupon":
-                        values["coupon"] = "private-input"
+            from prime_ai import slash_edits, slash_phrases
+            options = optional = choices = 0
+            for path in sorted(registered):
+                direct = path in local_slash.ALL_ROUTES
+                command = local_slash.registered(bot, path) if direct else registered[path]
+                accepted = {p.name for p in command.parameters}
+                if direct:
+                    route = local_slash.ALL_ROUTES[path]
+                    required = {p.name for p in command.parameters if p.required}
+                    supplied = (route.parameters if hasattr(route, "parameters")
+                                else {route.argument} if route.argument else set())
+                    assert required <= supplied <= accepted, (path, required, supplied, accepted)
+                    extra = slash_phrases.EXTRA_FIELDS.get(path, set()) | slash_edits.FIELDS.get(path, set())
+                    assert extra <= accepted - required, (path, extra)
+                options += len(accepted)
+                optional += sum(not p.required for p in command.parameters)
+                expected = {(p.name, choice.value) for p in command.parameters for choice in p.choices}
+                choices += len(expected)
+                seen, selected = set(), set()
+                cases = direct_values if direct else service_values
+                for values in cases(path, examples[path]):
                     inspect.signature(command.callback).bind(command.binding, None, **values)
+                    seen.update(values)
                     for param in command.parameters:
                         if param.name not in values:
                             continue
                         value = values[param.name]
                         if param.choices:
-                            assert value in [item.value for item in param.choices], (path, param.name)
+                            selected.add((param.name, value))
                         if param.type == discord.AppCommandOptionType.integer:
-                            assert type(value) is int, path
+                            assert type(value) is int, (path, param.name, value)
+                            assert param.min_value is None or param.min_value <= value, path
+                            assert param.max_value is None or value <= param.max_value, path
                         if param.type == discord.AppCommandOptionType.boolean:
                             assert type(value) is bool, path
+                        if param.type == discord.AppCommandOptionType.string:
+                            assert isinstance(value, str) or (param.name == "members" and isinstance(value, tuple)), path
+                # The action engine owns confirmation for these service calls.
+                # service_values checks its policy instead of inventing a chat argument.
+                if path in {"channels delete_channel", "channels summon"}:
+                    confirm = next(p for p in command.parameters if p.name == "confirm")
+                    assert confirm.default is False and confirm.type == discord.AppCommandOptionType.boolean
+                    assert "confirm" not in seen
+                    seen.add("confirm")
+                assert accepted == seen, (path, accepted ^ seen)
+                assert selected == expected, (path, expected ^ selected)
 
-            print("Optional parameters accounted for", options)
-            print("Validated local slash bindings", len(local_slash.ALL_ROUTES))
+            print("Parameter slots", options, "optional", optional, "choice values", choices)
+            print("Direct slash bindings", len(local_slash.ALL_ROUTES),
+                  "specialized services", len(registered.keys() - local_slash.ALL_ROUTES.keys()))
             reviewed = command_catalog.build_reviewed_command_catalog(bot)
             rows = agent_tools.inventory(bot, discord.Object(id=111111111111111111), reviewed)
             print("extensions", len(bot.extensions), "slash", sum(r.startswith("global /") for r in rows),

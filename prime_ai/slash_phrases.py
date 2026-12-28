@@ -1,6 +1,7 @@
 """Typed, local routes. Each row names a specific Cog and a bounded slash invocation."""
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 
 # Identifiers and message contents must not be case-folded with the verb.
 @dataclass(frozen=True)
@@ -30,6 +31,9 @@ class Spec:
 
 # Explicit scope. No lookup of arbitrary callbacks based on model or user input.
 ROUTES = {
+    "event_create": Spec("CommunityEvents", ("أنشئ فعالية حضور", "سوي فعالية حضور"), ("title", "starts_at"), "owner", "events"),
+    "event_reward": Spec("CommunityEvents", ("كافئ حضور الفعالية", "وزع مكافأة الفعالية"), ("event_id", "amount:reward"), "owner", "events"),
+    "admin setnick": Spec("AdminAdvancedCog", ("امسح لقب", "استرجع لقب"), ("member",), "admin", ""),
     "rank": Spec("RankCommands", ("بطاقة مستواي", "ورني رانكي"), (), "read", ""),
     "top": Spec("RankCommands", ("متصدري الشات", "توب الكتابة"), ("mode=text",), "read", ""),
     "tools channelinfo": Spec("ToolsChannelsCog", ("تفاصيل القناة", "معلومات الروم"), ("channel",), "read", ""),
@@ -161,7 +165,7 @@ ROUTES = {
     "tools steal_emoji": Spec("ToolsChannelsCog", ("انسخ ايموجي", "اضف رمز تعبيري"), ('emoji',), "write", ""),
     "tournament result": Spec("Tournaments", ("سجل نتيجة البطولة", "اعتمد نتيجة البطولة"), ('tournament_id', 'round_number', 'match_number', 'winner', 'score'), "write", "games"),
     "tournament_open": Spec("Tournaments", ("افتح بطولة", "انشئ بطولة"), ('title',), "write", "games"),
-    "transcript": Spec("AITools", ("صدر سجل المحادثة", "حمل سجل الشات"), ('limit',), "read", ""),
+    "transcript": Spec("AITools", ("صدر سجل المحادثة", "حمل سجل الشات"), ("limit:transcript_limit",), "read", ""),
     "undeafen": Spec("SanctionsVoiceCog", ("فك منع السماع", "رجع السمع للعضو"), ('member',), "write", ""),
     "unmute": Spec("SanctionsVoiceCog", ("فك الميوت الكتابي", "الغ الكتم الكتابي"), ('member',), "write", ""),
     "untimeout": Spec("Moderation", ("فك التايم اوت", "الغ التايم اوت"), ('member',), "write", ""),
@@ -176,6 +180,8 @@ MEMBERS = {"related_member", "member", "target", "winner"}
 CHANNELS = {"category", "channel", "source", "destination", "target_voice", "review_channel"}
 ROLES = {"source_role", "accepted_role", "role", "verified_role"}
 BOUNDS = {
+    "event_id": (1, 2147483647), "capacity": (0, 10000), "reward": (1, 1000000),
+    "transcript_limit": (1, 200),
     "cooldown_hours": (0, 720), "team_size": (1, 16), "max_slots": (1, 128),
     "max_players": (2, 100), "expires_in_days": (0, 3650), "importance": (1, 5),
     "bots": (1, 7), "images": (1, 2),
@@ -206,7 +212,17 @@ UNITS = {"ثانية": "s", "ثواني": "s", "ثوان": "s", "دقيقة": "m
          "ساعة": "h", "ساعات": "h", "يوم": "d", "ايام": "d"}
 
 
+CHOICE_NAMES = {
+    "status": {"الكل": "all", "المعلقة": "pending", "المراجعة": "reviewing",
+               "المقبولة": "approved", "المرفوضة": "rejected"},
+    "event": {"الجديد": "created", "التجديد": "renewal", "قرب_الانتهاء": "expiring", "الانتهاء": "expired"},
+    "game_key": {"اكس_او": "xo", "كونكت": "connect4", "حجر_ورقة_مقص": "rps",
+                 "أسئلة": "quiz", "اسئلة": "quiz", "ذاكرة": "memory", "نرد": "dice", "كلمة": "word"},
+}
+
+
 def _value(kind, token):
+    token = CHOICE_NAMES.get(kind, {}).get(token, token)
     if kind in BOUNDS:
         low, high = BOUNDS[kind]
         if re.fullmatch(r"-?[0-9٠-٩]{1,10}", token) and low <= int(token) <= high:
@@ -226,6 +242,16 @@ def _value(kind, token):
             return token
     elif token.startswith(('«', '"')):
         literal = token[1:-1].strip()
+        if kind == "starts_at":
+            from datetime import datetime, timedelta, timezone
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-][0-9]{2}:[0-5][0-9])?", literal):
+                raise ValueError(kind)
+            when = datetime.fromisoformat(literal.replace("Z", "+00:00"))
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone(timedelta(hours=3)))
+            return when.isoformat()
+        if kind == "location" and len(literal) > 200:
+            raise ValueError(kind)
         if (literal and len(literal) <= (64 if kind == "match_ref" else 400)
                 and not re.search(r"@everyone|@here|<@|[\u202a-\u202e\u2066-\u2069]", literal, re.I)):
             return literal
@@ -270,11 +296,12 @@ WITH_REASON = {"chat emergency", "chat nuke", "subscription cancel", "jail jail"
                "sanctions softban", "sanctions tempban", "sanctions masskick",
                "sanctions massban", "sanctions massmute"}
 EXTRA_FIELDS = {**{path: {"reason"} for path in WITH_REASON},
-                "announce": {"channel"}, "rank": {"member"}, "clear": {"member", "bots_only"}}
+                "admin setnick": {"new_nick"}, "announce": {"channel"}, "rank": {"member"}, "clear": {"member", "bots_only"}}
 
 
 # Suffixes are consumed only outside quoted literals. Keys are bound to one path.
 OPTIONS = {
+    "event_create": {"الوصف": "description", "المكان": "location", "السعة": "capacity"},
     "services application_form_create": {"رتبة": "accepted_role", "انتظار": "cooldown_hours"},
     "services service_rate": {"تعليق": "feedback"},
     "channels create_voice": {"تحت": "category"},
@@ -309,6 +336,8 @@ def named_options(path, route, tokens, normalize):
         extras[key] = _value(kind or key, value)
         tokens = tokens[:-2]
     base = dict(arguments(route, tokens, normalize))
+    if path == "event_create" and not 3 <= len(base["title"]) <= 100:
+        raise ValueError("title")
     if path == "memory save":
         if "channel" in extras and "role" in extras:
             raise ValueError("scope")
@@ -316,7 +345,13 @@ def named_options(path, route, tokens, normalize):
     return tuple(base.items()) + tuple(sorted(extras.items()))
 
 
+DEFAULT_LIMITS = {"chat clean_commands": 100, "chat clean_bots": 100, "chat cleanup": 100,
+                  "chat clear_user": 50, "summarize": 50, "transcript": 100}
+
+
 def extended_arguments(path, route, tokens, normalize):
+    if path in DEFAULT_LIMITS and len(tokens) == len(route.fields) - 1:
+        tokens = [*tokens, str(DEFAULT_LIMITS[path])]
     if path in OPTIONS:
         return named_options(path, route, tokens, normalize)
     if path in WITH_REASON and len(tokens) >= 2 and normalize(tokens[-2]) in {"بسبب", "السبب", "reason"}:
@@ -325,6 +360,8 @@ def extended_arguments(path, route, tokens, normalize):
         return arguments(route, tokens[:2], normalize) + (("channel", _value("channel", tokens[3])),)
     if path == "rank" and len(tokens) == 1:
         return (("member", _value("member", tokens[0])),)
+    if path == "clear" and len(tokens) == 3 and normalize(tokens[2]) in {"البوتات", "bots"}:
+        return arguments(route, tokens[:1], normalize) + (("member", _value("member", tokens[1])), ("bots_only", True))
     if path == "clear" and len(tokens) == 2:
         count = arguments(route, tokens[:1], normalize)
         if normalize(tokens[1]) in {"البوتات", "bots"}:
@@ -343,6 +380,26 @@ def aliases(normalize):
     return index
 
 
+@lru_cache(maxsize=2)
+def party_aliases(normalize):
+    from prime_games.party_data import GAMES
+    return {normalize(name): key for key, label in GAMES.items() for name in (key, *label.split(" · "))}
+
+
+def party_arguments(tokens, normalize):
+    # Only the registered game names are valid. Parse suffixes separately so
+    # a quoted literal or unmatched trailing text cannot change the game.
+    names = party_aliases(normalize)
+    for end in range(2, len(tokens) - 1):
+        if normalize(" ".join(tokens[end:end + 2])) == "ضد الكمبيوتر":
+            key = names.get(normalize(" ".join(tokens[1:end])))
+            if key:
+                route = replace(ROUTES["game party_ai"], fields=("game_key=" + key,))
+                return named_options("game party_ai", route, tokens[end + 2:], normalize)
+            break
+    raise ValueError("game_key")
+
+
 def parse(prompt, normalize, index, *, explain=False):
     if len(prompt) > 1200 or "\n" in prompt or "\r" in prompt:
         return None
@@ -354,7 +411,31 @@ def parse(prompt, normalize, index, *, explain=False):
         tokens = tokens[1:]
     elif normalize(" ".join(tokens[:2])) == "لو سمحت":
         tokens = tokens[2:]
-    if normalize(" ".join(tokens)) in {"توب الصوت", "توب الصوتي", "متصدري الصوت", "top voice"}:
+    phrase = normalize(" ".join(tokens))
+    try:
+        if phrase.startswith("شغل ") and " ضد الكمبيوتر" in phrase and not phrase.startswith("شغل اعلام "):
+            return "game party_ai", party_arguments(tokens, normalize)
+        if normalize(" ".join(tokens[:3])) in {"حدد لقب العضو", "اضبط لقب العضو"}:
+            if len(tokens) != 5 or len(nick := _value("new_nick", tokens[4])) > 32:
+                raise ValueError("new_nick")
+            return "admin setnick", (("member", _value("member", tokens[3])), ("new_nick", nick))
+        if phrase == "نقاط فعالياتي":
+            return "admin event_points", (("member", "self"),)
+        if phrase in {"تفاصيل هذه القناة", "معلومات هذا الروم"}:
+            return "tools channelinfo", (("channel", "here"),)
+        if phrase in {"انسخ هذه القناة", "كرر هذا الروم"}:
+            return "channels clone_channel", (("channel", "here"),)
+        if normalize(" ".join(tokens[:-1])) in {"رتب هذه القناة", "رتب صوتي الحالي"}:
+            voice = phrase.startswith("رتب صوتي")
+            return ("channels move_voice" if voice else "channels move_channel",
+                    (("channel", "voice" if voice else "here"), ("position", _value("position", tokens[-1]))))
+        if normalize(" ".join(tokens[:-1])) == "انقل الي صوتي":
+            return "sanctions vmove", (("member", _value("member", tokens[-1])), ("channel", "voice"))
+    except ValueError:
+        if explain:
+            raise ValueError("راجع اسم اللعبة أو الهدف والخيارات في الطلب.") from None
+        return None
+    if phrase in {"توب الصوت", "توب الصوتي", "متصدري الصوت", "top voice"}:
         return "top", (("mode", "voice"),)
     if tokens and normalize(" ".join(tokens[:-1])) in {"رانك", "رتبة المستوى", "بطاقة مستوي", "مستوي العضو"}:
         tokens = ["rank", tokens[-1]]
@@ -394,12 +475,23 @@ def parse(prompt, normalize, index, *, explain=False):
 def preview(path, args, channel_id):
     import discord
     route = ROUTES[path]
-    lines = [f"**{route.title}** · `/{path}` · <#{channel_id}>"]
+    title = route.title
+    if path == "admin massrole":
+        title = "إضافة رتبة" if dict(args)["action"] == "add" else "سحب رتبة"
+        title += " · " + {"all": "الجميع", "bots": "البوتات", "role": "حاملو رتبة المصدر"}[dict(args)["scope"]]
+    if path == "admin setnick" and "new_nick" in dict(args):
+        title = "تغيير لقب العضو"
+    if path == "game party_ai":
+        from prime_games.party_data import GAMES
+        title = GAMES[dict(args)["game_key"]] + " ضد الكمبيوتر"
+    if path == "announce" and dict(args).get("mention"):
+        title += " · تنبيه للجميع"
+    lines = [f"**{title}** · `/{path}` · <#{channel_id}>"]
     for key, value in args:
         if key in MEMBERS:
             lines.append(f"<@{value}>")
         elif key in ROLES:
-            lines.append(f"<@&{value}>")
+            lines.append(("المصدر · " if key == "source_role" else "") + f"<@&{value}>")
         elif key in CHANNELS:
             lines.append(f"{key} · <#{value}>")
         elif key == "members":
