@@ -992,15 +992,16 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "aiges-dashboard-shell-v94";
+    return """const CACHE = "aiges-dashboard-shell-v95";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
   "./static/p1-agent.css?v=p1-agent-v2-18",
   "./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2",
   "./static/subscriptions.css?v=subs-1",
-  "./static/announcement-space.css?v=announcements-3",
+  "./static/announcement-space.css?v=announcements-4",
   "./static/announcement-space.js?v=announcements-3",
+  "./static/dm-broadcast.js?v=1",
   "./static/temp-voice.css?v=temp-voice-5",
   "./static/temp-voice.js?v=aiges-6",
   "./static/interactive-info-panel.css?v=iip-3",
@@ -1027,7 +1028,7 @@ const STATIC = [
   "./static/plex-ar-700.woff2",
   "./static/aigon.css?v=4",
   "./static/aigon.js?v=5",
-  "./static/app.js?v=aiges-17",
+  "./static/app.js?v=aiges-18",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -1789,10 +1790,12 @@ async def api_guild_stats(req):
 
 
 from announcement_dashboard import register_routes as register_announcement_routes
+from dm_broadcast_dashboard import register_routes as register_dm_broadcast_routes
 from temp_voice_dashboard import register_routes as register_temp_voice_routes
 from interactive_info_dashboard import register_routes as register_interactive_info_routes
 
 register_announcement_routes(routes)
+register_dm_broadcast_routes(routes)
 register_temp_voice_routes(routes)
 register_interactive_info_routes(routes)
 
@@ -6892,6 +6895,7 @@ async def static_asset(req):
         "subscriptions.css": "text/css",
         "announcement-space.css": "text/css",
         "announcement-space.js": "application/javascript",
+        "dm-broadcast.js": "application/javascript",
         "temp-voice.css": "text/css",
         "temp-voice.js": "application/javascript",
         "interactive-info-panel.css": "text/css",

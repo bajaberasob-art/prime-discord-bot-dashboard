@@ -884,6 +884,7 @@
     subscriptions: { label: "الاشتراكات", icon: "◈", hint: "Subscription Control" },
     clan: { label: "الكلان والتنافس", icon: "♛", hint: "Clan Ops" },
     broadcast: { label: "استوديو البث", icon: "✦", hint: "Broadcast Studio" },
+    dmBroadcast: { label: "البث بالخاص", icon: "✉", hint: "Discord DMs" },
     announcements: { label: "📢 المساحة الإعلانية", icon: "📢", hint: "Auto Reactions" },
     interactiveInfo: { label: "لوحة الأزرار التفاعلية", icon: "▣", hint: "Ephemeral Info Panel" },
     tempVoice: { label: "الرومات المؤقتة", icon: "◉", hint: "Temporary Voice" },
@@ -906,7 +907,7 @@
   const workspaceGroups = [
     { id: "home", label: "الرئيسية", views: ["overview"] },
     { id: "management", label: "الإدارة والحماية", views: ["controlCenter", "studio", "moderation", "security", "reputation"] },
-    { id: "automation", label: "الأوامر والتفاعل", views: ["commands", "interactiveInfo", "broadcast", "announcements"] },
+    { id: "automation", label: "الأوامر والتفاعل", views: ["commands", "interactiveInfo", "broadcast", "dmBroadcast", "announcements"] },
     { id: "community", label: "الخدمات والمجتمع", views: ["tickets", "applications", "onboarding", "tempVoice", "community"] },
     { id: "play", label: "الترفيه والاقتصاد", views: ["gaming", "clan", "economy", "subscriptions"] },
     { id: "identity", label: "الهوية والتصميم", views: ["leveling", "appearance"] },
@@ -1425,6 +1426,7 @@
     subscriptions: "M2 5H22V19H2ZM2 10H22M6 15H10",
     clan: "M3 6 8 11 12 4 16 11 21 6 19 17H5ZM6 21H18",
     broadcast: "M9 8 16 12 9 16ZM5 6Q0 12 5 18M19 6Q24 12 19 18",
+    dmBroadcast: "M3 5H21V19H3ZM3 6L12 13L21 6",
     announcements: "M3 9H8L20 4V18L8 14H3ZM6 14 8 21H11L10 15M8 9V14",
     interactiveInfo: "M3 3H20V10M3 3V18H9M11 11 21 15 17 17 15 21Z",
     tempVoice: "M8 11V6A4 4 0 0 1 16 6V11A4 4 0 0 1 8 11ZM4 11A8 8 0 0 0 20 11M12 19V22",
@@ -12035,6 +12037,10 @@
   function renderPage() {
     const main = $("#main");
     disposeSubscriptionMagic();
+    if (typeof state.dmBroadcastCleanup === "function") {
+      state.dmBroadcastCleanup();
+      state.dmBroadcastCleanup = null;
+    }
     if (typeof state.announcementCleanup === "function") {
       state.announcementCleanup();
       state.announcementCleanup = null;
@@ -12125,6 +12131,15 @@
     else if (view === "subscriptions") main.append(subscriptionDashboardView());
     else if (view === "clan") main.append(clanOpsView());
     else if (view === "broadcast") main.append(broadcastView());
+    else if (view === "dmBroadcast") {
+      const host = el("section", { id: "view-dm-broadcast" });
+      main.append(host);
+      if (state.guild && window.PrimeDMBroadcast) {
+        state.dmBroadcastCleanup = window.PrimeDMBroadcast.mount(host, {
+          guildId: String(state.guild.id), api, readJson, writeApi, navigate: navigateView,
+        });
+      } else host.append(el("p", { class: "notice", text: "تعذر فتح البث بالخاص. اختر سيرفرًا وأعد تحميل اللوحة." }));
+    }
     else if (view === "announcements") {
       const host = el("section", { id: "view-announcements" });
       main.append(host);

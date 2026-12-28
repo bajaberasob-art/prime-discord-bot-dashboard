@@ -104,3 +104,18 @@
 .announcement-space .as-chstat li { padding: 6px 10px; border-radius: 10px; background: var(--as-raised); border-inline-start: 3px solid var(--green, #22c55e); }
 .announcement-space .as-chstat li.is-bad { border-inline-start-color: var(--red, #ef4444); }
 .announcement-space .as-chstat small { color: var(--as-muted); }
+
+.dm-broadcast .dm-form, .dm-broadcast .dm-history { display: grid; gap: 12px; min-width: 0; }
+.dm-broadcast .dm-columns { align-items: start; }
+.dm-broadcast .as-field[hidden] { display: none; }
+.dm-broadcast .as-field > span { font-weight: 600; color: var(--as-muted); }
+.dm-broadcast :is(.dm-form input, .dm-form textarea) {
+  width: 100%; padding: 10px 12px; min-height: 44px; box-sizing: border-box;
+  border: 1px solid var(--as-line); border-radius: 10px; font: inherit;
+  background: var(--bg, #070706); color: var(--as-text);
+}
+.dm-broadcast .dm-form textarea { resize: vertical; }
+.dm-broadcast .dm-preview { border-inline-start: 3px solid var(--as-accent); }
+.dm-broadcast .dm-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.dm-broadcast .btn { justify-self: start; min-height: 44px; }
+.dm-broadcast .as-status a { color: var(--as-accent); }
