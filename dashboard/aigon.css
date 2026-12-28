@@ -40,3 +40,5 @@
 .ag-market .ag-custom-colors summary{cursor:pointer;color:#f4ce82}
 .ag-market .ag-custom-colors .ag-tools{align-items:end;margin-block:10px}
 .ag-market .ag-custom-colors input[type=color]{height:40px;width:70px;background:#0c0b0e;border:1px solid #fff3;border-radius:10px}
+.ag-market .ag-gradient-sample{display:grid;place-items:center;padding:14px;background:#101015;border-radius:12px;margin-block:8px}
+.ag-market .ag-gradient-sample strong{font:bold 28px Georgia,serif;letter-spacing:.07em;background-clip:text;color:transparent}

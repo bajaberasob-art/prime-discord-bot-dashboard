@@ -8,7 +8,7 @@ import discord
 
 import database
 from application_personal_roles import safe_sale_role, validate_personal_role
-from . import COLORS, store
+from . import store
 from .store import ShopError
 
 log = logging.getLogger(__name__)
@@ -19,7 +19,9 @@ def label(guild, key, rule=None):
         return "رتبة شخصية"
     if key.startswith("r"):
         return getattr(guild.get_role(int(key[1:])), "name", "رتبة غير متاحة")
-    return f"لون {key} · {store.color_code(key, rule)}"
+    primary = store.color_code(key, rule)
+    secondary = (rule or {}).get("secondary_hex")
+    return f"لون {key} · {primary}" + (f" / {secondary}" if secondary else "")
 
 
 async def check_role(guild, role):
@@ -33,11 +35,28 @@ async def check_role(guild, role):
         raise ShopError("لا يمكن بيع رتبة إدارة أو دعم.")
 
 
-def personal_data(name, number):
-    if not number.isdecimal() or not 1 <= int(number) <= len(COLORS):
-        raise ShopError("اختر رقمًا من 1 إلى 90.")
+def gradients_available(guild):
+    return "ENHANCED_ROLE_COLORS" in getattr(guild, "features", ())
+
+
+def check_gradient(guild, rule):
+    if rule.get("secondary_hex") and not gradients_available(guild):
+        raise ShopError("تدرّج ألوان الرتب يحتاج ميزة Enhanced Role Colors في Discord.")
+
+
+def personal_palette(items, number):
+    key = str(int(number))
+    rule = items.get(key, {})
+    if not rule.get("enabled") or rule.get("requires_role"):
+        raise ShopError("اختر لونًا متاحًا للجميع لرتبتك الشخصية.")
+    return rule
+
+
+def personal_data(name, number, rule=None):
+    if not number.isdecimal() or not 1 <= int(number) <= 999:
+        raise ShopError("اختر رقم اللون من لوحة المتجر.")
     try:
-        return validate_personal_role({"personal_role_name": name, "personal_role_color": COLORS[int(number)-1]})
+        return validate_personal_role({"personal_role_name": name, "personal_role_color": store.color_code(str(int(number)), rule)})
     except ValueError as exc:
         raise ShopError(str(exc)) from exc
 
@@ -47,6 +66,12 @@ class Market:
         self.locks = defaultdict(asyncio.Lock)
 
     async def resolve(self, guild, uid, key, roles, personal, rule=None):
+        rule = rule or {}
+        if key == "personal":
+            rule = personal_palette((await store.shop(guild.id))["items"], personal[1])
+        check_gradient(guild, rule)
+        secondary = rule.get("secondary_hex")
+        secondary_value = int(secondary[1:], 16) if secondary else None
         if not guild.me or not guild.me.guild_permissions.manage_roles:
             raise ShopError("يحتاج البوت صلاحية إدارة الرتب.")
         if key.startswith("r"):
@@ -62,19 +87,23 @@ class Market:
             role = discord.utils.get(await guild.fetch_roles(), id=roles[slot])
         if role:
             await check_role(guild, role)
-            if key.isdecimal() and role.colour.value != int(store.color_code(key, rule)[1:], 16):
-                raise ShopError("تغيّر لون الرتبة في Discord. راجع الإدارة.")
+            if key.isdecimal():
+                primary_value = int(store.color_code(key, rule)[1:], 16)
+                current_secondary = getattr(getattr(role, "secondary_colour", None), "value", None)
+                if role.colour.value != primary_value or current_secondary != secondary_value:
+                    raise ShopError("تغيّر لون الرتبة في Discord. راجع الإدارة.")
             return role
         if len(guild.roles) >= 250:
             raise ShopError("وصل السيرفر لحد الرتب.")
         if key == "personal":
-            name, value = personal_data(*personal)
+            name, value = personal_data(*personal, rule)
             if any(name.casefold() == r.name.casefold() for r in guild.roles):
                 raise ShopError("اسم الرتبة مستخدم، اختر اسمًا آخر.")
         else:
             name, value = f"AIGES · {key.zfill(2)}", int(store.color_code(key, rule)[1:], 16)
+        style = {"secondary_colour": discord.Colour(secondary_value)} if secondary is not None else {}
         role = await guild.create_role(name=name, colour=discord.Colour(value), permissions=discord.Permissions.none(),
-                                       hoist=False, mentionable=False, reason=f"AIGON / {slot}")
+                                       hoist=False, mentionable=False, reason=f"AIGON / {slot}", **style)
         await store.bind(guild.id, slot, role.id)
         return role
 
@@ -92,10 +121,13 @@ class Market:
                      roles.get(f"p{uid}" if key == "personal" else key))
             shop = await store.shop(guild.id)
             rule = shop["items"].get(key, {})
-            if key == "personal" and personal:
-                palette_rule = shop["items"].get(str(int(personal[1])), {})
-                if palette_rule.get("requires_role"):
-                    raise ShopError("اختر لونًا غير حصري لرتبتك الشخصية.")
+            if key == "personal":
+                if not personal:
+                    raise ShopError("حدد اسم الرتبة ولونها.")
+                palette_rule = personal_palette(shop["items"], personal[1])
+                check_gradient(guild, palette_rule)
+            else:
+                check_gradient(guild, rule)
             renewing = (key.startswith("r") and rule.get("days") and known in held
                         and await store.lease(guild.id, uid, known))
             if known in held and not renewing:

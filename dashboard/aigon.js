@@ -112,9 +112,10 @@
       if (mode === "colors" && keys.length === 1) {
         const color = hexFor(current);
         const dot = el("i");
-        dot.style.backgroundColor = color;
+        const secondary = entry.secondary_hex;
+        dot.style.background = secondary ? `linear-gradient(115deg, ${color}, ${secondary})` : color;
         head.prepend(dot);
-        head.querySelector("strong").append(el("small",{text:color,dir:"ltr"}));
+        head.querySelector("strong").append(el("small",{text:secondary ? color + " → " + secondary : color,dir:"ltr"}));
       }
       editor.append(head, box("form", label("السعر بالآيغون · AG",price), label("المستوى المطلوب",level)),
         label("نوع المستوى",track), label("اسمح بالشراء المبكر وأعفِ المؤهل من السعر",waive),
@@ -198,19 +199,47 @@
           });
           tile.setAttribute("aria-label",name(key));
           tile.style.backgroundColor = hex;
+          const secondary = data.items[key].secondary_hex;
+          if (secondary) tile.style.backgroundImage = `linear-gradient(115deg, ${hex}, ${secondary})`;
           const linear = hex.match(/[a-f\d]{2}/gi).map(v => ((parseInt(v,16)/255+.055)/1.055)**2.4);
           tile.style.color = linear.reduce((a,v,j) => a+v*[.2126,.7152,.0722][j],0) > .19 ? "#090a0e" : "white";
           swatches.set(key,tile); grid.append(tile);
         });
         const number = el("input", {type:"number", min:91, max:999, step:1, inputmode:"numeric", placeholder:"91"});
         const color = el("input", {type:"color", value:"#c493e5"});
+        const gradient = el("input", {type:"checkbox"});
+        const second = el("input", {type:"color", value:"#3f66ed"});
+        const secondField = label("اللون الثاني", second);
+        secondField.hidden = true;
+        const sample = box("gradient-sample", el("strong", {text:"AIGES", dir:"ltr"}));
+        function previewStyle() {
+          secondField.hidden = !gradient.checked;
+          sample.firstChild.style.backgroundImage = gradient.checked
+            ? `linear-gradient(105deg, ${color.value}, ${second.value})`
+            : `linear-gradient(${color.value}, ${color.value})`;
+        }
+        for (const input of [color,second,gradient]) input.addEventListener("input", previewStyle);
+        previewStyle();
+        const preset = (title, primary, secondary) => btn(title, () => {
+          gradient.checked = true;
+          color.value = primary;
+          second.value = secondary;
+          previewStyle();
+        });
+        const presets = box("tools", preset("ذهبي وعنبري", "#FFF0A0", "#BD6D21"),
+          preset("فيروزي وأزرق", "#65F4D0", "#5080FF"), preset("وردي وبنفسجي", "#FF96D8", "#9460FF"));
         const add = btn("إضافة لون خاص", () => {
           const key = String(number.valueAsNumber);
           if (!number.value || !number.validity.valid || data.items[key] || colorKeys.length >= 130) {
             notice("أدخل رقمًا غير مستخدم من 91 إلى 999. الحد 40 لونًا خاصًا.", true);
             return;
           }
-          data.items[key] = {...rule(), hex:color.value.toUpperCase()};
+          if (gradient.checked && color.value === second.value) {
+            notice("اختر درجتين مختلفتين للتدرّج.", true);
+            return;
+          }
+          data.items[key] = {...rule(), hex:color.value.toUpperCase(),
+            ...(gradient.checked ? {secondary_hex:second.value.toUpperCase()} : {})};
           mark();
           selectTab("colors");
           current = key;
@@ -218,7 +247,10 @@
           edit();
         });
         const custom = el("details", {class:"ag-custom-colors"}, el("summary", {text:"إضافة لون خاص"}),
-          box("tools", label("رقم اللون", number), label("درجة اللون", color), add),
+          box("tools", label("رقم اللون", number), label("اللون الأساسي", color),
+            label("تدرّج لونين", gradient), secondField, add),
+          sample, presets,
+          !data.gradients ? el("small",{class:"ag-hint",text:"سيرفرك يحتاج ميزة ألوان الرتب المحسّنة في Discord قبل نشر التدرّج. تقدر تحفظه الآن."}) : null,
           el("small", {text:"الرقم ودرجته ثابتان بعد الحفظ. يظهر اللون للأعضاء المؤهلين في قائمة الألوان الإضافية."}));
         board.append(box("tools",group,all),grid,custom);
       } else if (tab === "roles") {

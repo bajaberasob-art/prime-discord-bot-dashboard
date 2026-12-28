@@ -3,7 +3,7 @@ from aiohttp import web
 import discord
 
 from . import COLORS, store
-from .market import check_role
+from .market import check_gradient, check_role, gradients_available
 from .panel import publish
 from .store import ShopError
 
@@ -22,7 +22,7 @@ def register(routes, authorize, read_body, economy):
     @routes.get(url)
     async def read(request):
         guild = await scope(request, False)
-        return web.json_response(dict(**await store.shop(guild.id), colors=COLORS))
+        return web.json_response(dict(**await store.shop(guild.id), colors=COLORS, gradients=gradients_available(guild)))
 
     @routes.get(url + "/orders")
     async def orders(request):
@@ -69,6 +69,9 @@ def register(routes, authorize, read_body, economy):
                                 raise ShopError("اختر رتبة مستقلة عن الألوان والرتب الشخصية.")
                             await check_role(guild, guild.get_role(int(key[1:])))
                 if body["action"] == "publish":
+                    for rule in items.values():
+                        if rule["enabled"]:
+                            check_gradient(guild, rule)
                     raw = str(body.get("channel", ""))
                     channel = guild.get_channel(int(raw)) if raw.isdecimal() and len(raw) <= 20 else None
                     if not isinstance(channel, discord.TextChannel) or channel.guild.id != guild.id:

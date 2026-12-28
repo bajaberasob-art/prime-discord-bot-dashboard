@@ -250,3 +250,29 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent["file"].filename, "extra-colors.png")
         self.assertEqual(sent["file"].fp.read(8), b"\x89PNG\r\n\x1a\n")
         sent["file"].close()
+
+    async def test_native_gradient_is_sent_and_requires_discord_feature_before_debit(self):
+        self.items["91"] = dict(self.items["1"], hex="#6FF4CE", secondary_hex="#5380FF")
+        await store.save(10,20,1,self.items)
+        market = Market()
+        with self.assertRaisesRegex(ShopError, "Enhanced Role Colors"):
+            await market.checkout(self.guild,30,7,"91",2,40)
+        self.assertEqual(await self.balance(), 100)
+        self.guild.create_role.assert_not_awaited()
+        self.guild.features = ["ENHANCED_ROLE_COLORS"]
+        await market.checkout(self.guild,30,7,"91",2,40)
+        payload = self.guild.create_role.await_args.kwargs
+        self.assertEqual(payload["colour"].value, 0x6FF4CE)
+        self.assertEqual(payload["secondary_colour"].value, 0x5380FF)
+        self.assertEqual(await self.balance(), 60)
+        self.items["91"]["secondary_hex"] = "#000001"
+        with self.assertRaises(ShopError):
+            await store.save(10,20,2,self.items)
+
+    async def test_personal_role_uses_the_selected_public_gradient(self):
+        self.guild.features = ["ENHANCED_ROLE_COLORS"]
+        self.items["personal"] = dict(self.items["1"])
+        self.items["91"] = dict(self.items["1"], hex="#6FF4CE", secondary_hex="#5380FF")
+        await store.save(10,20,1,self.items)
+        await Market().checkout(self.guild,30,7,"personal",2,40,("Sky","91"))
+        self.assertEqual(self.guild.create_role.await_args.kwargs["secondary_colour"].value, 0x5380FF)

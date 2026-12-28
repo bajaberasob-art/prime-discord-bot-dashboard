@@ -68,7 +68,7 @@ def validate(items):
         if not custom and key not in {"personal", *map(str, range(1, 91))}:
             if not key.startswith("r") or key[1:].startswith("0") or not key[1:].isascii() or not key[1:].isdigit() or not 15 <= len(key[1:]) <= 20:
                 raise ShopError("معرّف رتبة غير صالح.")
-        if (not isinstance(rule, dict) or set(rule) - {"auto", "hex", "requires_role", "days"} != {"enabled", "price", "level", "track", "waive"}
+        if (not isinstance(rule, dict) or set(rule) - {"auto", "hex", "secondary_hex", "requires_role", "days"} != {"enabled", "price", "level", "track", "waive"}
                 or type(rule.get("auto", False)) is not bool
                 or type(rule["enabled"]) is not bool or type(rule["waive"]) is not bool
                 or type(rule["price"]) is not int or not 0 <= rule["price"] <= 1_000_000_000
@@ -80,6 +80,11 @@ def validate(items):
         if custom != ("hex" in rule) or (custom and not (
                 isinstance(rule["hex"], str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", rule["hex"]))):
             raise ShopError("اللون الإضافي يحتاج رمز HEX ورقمًا من 91 إلى 999.")
+        secondary = rule.get("secondary_hex")
+        if "secondary_hex" in rule and (not custom or not isinstance(secondary, str)
+                or not re.fullmatch(r"#[0-9A-Fa-f]{6}", secondary)
+                or secondary.casefold() == rule["hex"].casefold()):
+            raise ShopError("اختر درجتين مختلفتين للتدرّج.")
         required_role = rule.get("requires_role", "")
         if not isinstance(required_role, str) or (required_role and not (
                 key.isdecimal() and re.fullmatch(r"[1-9][0-9]{14,19}", required_role))):
@@ -121,7 +126,8 @@ async def save(gid, editor, revision, items, *, panel=None):
         if type(revision) is not int or old["revision"] != revision:
             raise ShopError("تغيّرت الإعدادات. أعد تحميل اللوحة.")
         for key, rule in old["items"].items():
-            if "hex" in rule and items.get(key, {}).get("hex") != rule["hex"]:
+            if "hex" in rule and any(items.get(key, {}).get(field) != rule.get(field)
+                                     for field in ("hex", "secondary_hex")):
                 raise ShopError("رقم اللون المخصص ثابت بعد حفظه. عطّله وأضف رقمًا جديدًا.")
         channel, message = panel or (old["channel"] or None, old["message"] or None)
         await db.execute("""INSERT INTO aigon_shops(guild,revision,catalog,channel,message,editor)

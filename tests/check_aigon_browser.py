@@ -17,6 +17,7 @@ from aigon.market import Market
 
 async def run():
     bot = harness.FakeBot()
+    harness.FakeGuild.features = ["ENHANCED_ROLE_COLORS"]
     harness.FakeGuild.owner_id = 100000000000000010
     economy = SimpleNamespace(market=Market())
     original = bot.get_cog
@@ -60,12 +61,14 @@ async def run():
                 if width == 1440:
                     await panel.locator(".ag-custom-colors summary").click()
                     await panel.locator(".ag-custom-colors input[type=number]").fill("91")
+                    await panel.get_by_role("button", name="فيروزي وأزرق", exact=True).click()
                     await panel.get_by_role("button", name="إضافة لون خاص", exact=True).click()
                     await panel.get_by_label("رتبة الوصول للون").select_option(str(harness.ROLES[1].id))
                     await panel.get_by_text("حفظ الإعدادات",exact=True).click()
                     await panel.get_by_text("حُفظت الإعدادات",exact=True).wait_for()
                     color = (await store.shop(guild_id))["items"]["91"]
-                    assert color["hex"] == "#C493E5" and color["requires_role"] == str(harness.ROLES[1].id)
+                    assert color["hex"] == "#65F4D0" and color["secondary_hex"] == "#5080FF"
+                    assert color["requires_role"] == str(harness.ROLES[1].id)
                 await panel.screenshot(path=f"aigon-{width}.png")
                 await panel.get_by_text("سجل العمليات",exact=True).click()
                 await panel.get_by_text("عملية 2026",exact=True).wait_for()

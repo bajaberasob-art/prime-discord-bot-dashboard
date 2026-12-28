@@ -17,11 +17,23 @@ def preview(keys, items):
     font = ImageFont.truetype(str(FONT), 27)
     for index, key in enumerate(keys):
         hex_code = color_code(key, items[key])
-        red, green, blue = bytes.fromhex(hex_code[1:])
+        start = tuple(bytes.fromhex(hex_code[1:]))
+        secondary = items[key].get("secondary_hex")
+        end = tuple(bytes.fromhex(secondary[1:])) if secondary else start
+        red, green, blue = [(first + last)/2 for first,last in zip(start,end)]
         luminance = (.2126 * red + .7152 * green + .0722 * blue) / 255
         ink = "#141218" if luminance > 0.53 else "#ffffff"
         x, y = 12 + index % columns * 100, 12 + index // columns * 72
-        draw.rounded_rectangle((x, y, x+91, y+64), radius=12, fill=hex_code)
+        if secondary:
+            line = Image.new("RGB", (92, 1))
+            for column in range(92):
+                line.putpixel((column, 0), tuple(round(first + (last-first)*column/91)
+                                                   for first,last in zip(start,end)))
+            mask = Image.new("L", (92, 65))
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, 91, 64), radius=12, fill=255)
+            image.paste(line.resize(mask.size), (x,y), mask)
+        else:
+            draw.rounded_rectangle((x, y, x+91, y+64), radius=12, fill=hex_code)
         draw.text((x+46, y+32), key, fill=ink, font=font, anchor="mm")
     output = BytesIO()
     image.save(output, "PNG")

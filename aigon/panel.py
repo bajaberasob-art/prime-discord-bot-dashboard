@@ -4,7 +4,7 @@ import discord
 
 from interaction_runtime import mark_manual_response
 from . import ASSETS, COLORS, store
-from .market import label, personal_data
+from .market import check_gradient, gradients_available, label, personal_data, personal_palette
 from .store import ShopError
 
 log = logging.getLogger(__name__)
@@ -65,17 +65,19 @@ async def offer(it, panel_id, key, personal=None):
         title = label(it.guild, key, rule)
         number = key if key.isdecimal() else None
         if personal:
-            name, _ = personal_data(*personal)
+            number = str(int(personal[1]))
+            rule = personal_palette(data["items"], number)
+            name, _ = personal_data(*personal, rule)
             title = f"رتبة شخصية · {name}"
-            number = personal[1]
-            if data["items"].get(str(int(number)), {}).get("requires_role"):
-                raise ShopError("اختر لونًا غير حصري لرتبتك الشخصية.")
+        check_gradient(it.guild, rule)
         title = discord.utils.escape_markdown(title)
         hex_code = store.color_code(number, rule) if number else None
         color = int(hex_code[1:], 16) if hex_code else GOLD
         body = f"**{title}**\n" + (f"المطلوب من محفظتك **{cost:,} AG**" if cost else "متاح لك دون خصم")
         if number:
             body += f"\nرقم اللون {int(number)} · {hex_code}"
+        if rule.get("secondary_hex"):
+            body += f" → {rule['secondary_hex']}"
         if key.isdecimal():
             body += "\nيستبدل لون المتجر الحالي وتبقى ألوانك في مقتنياتك."
         if rule.get("days"):
@@ -99,7 +101,7 @@ class Pick(discord.ui.Modal):
         if personal:
             self.name_input = discord.ui.TextInput(label="اسم الرتبة", max_length=60)
             self.add_item(self.name_input)
-        number_label = "رقم اللون من 1 إلى 90" if personal else "رقم اللون من لوحتك"
+        number_label = "رقم اللون من لوحتك"
         self.number = discord.ui.TextInput(label=number_label, placeholder="1", max_length=3)
         self.add_item(self.number)
 
@@ -173,7 +175,8 @@ class Panel(discord.ui.View):
         roles = {str(role.id) for role in it.user.roles}
         items = it.extras["aigon"]["items"]
         keys = sorted((key for key, rule in items.items() if key.isdecimal() and rule["enabled"]
-                       and (rule.get("hex") or rule.get("requires_role")) and store.eligible(rule, roles)), key=int)
+                       and (rule.get("hex") or rule.get("requires_role")) and store.eligible(rule, roles)
+                       and (not rule.get("secondary_hex") or gradients_available(it.guild))), key=int)
         if not keys:
             return await reply(it, "لا توجد ألوان إضافية متاحة لرتبك حاليًا.")
         from .swatches import preview
