@@ -622,12 +622,37 @@
       buttonStyle,
     };
   }
+  const signatureThemes = [
+    {
+      label: "Royal Gold", preset: "aiges-gold", primary: "#d4af37", secondary: "#f5d78e",
+      background: "#080808", surface: "#121212", surfaceAlt: "#1d1d1c",
+      text: "#f5f2eb", muted: "#a3a3a3", border: "#302a18",
+    },
+    {
+      label: "Obsidian", preset: "aiges-obsidian", primary: "#c2a873", secondary: "#e2d6bf",
+      background: "#000000", surface: "#090909", surfaceAlt: "#161513",
+      text: "#f8f7f3", muted: "#aeaaa0", border: "#302d28",
+    },
+    {
+      label: "Platinum", preset: "aiges-platinum", primary: "#ccd4df", secondary: "#99acc6",
+      background: "#080a0d", surface: "#11151b", surfaceAlt: "#1e242e",
+      text: "#f5f8fc", muted: "#adb8c9", border: "#333c49",
+    },
+    {
+      label: "Ivory", preset: "aiges-ivory", primary: "#805510", secondary: "#9a671b",
+      background: "#f6f2e9", surface: "#fffdfa", surfaceAlt: "#efe7d7",
+      text: "#261f14", muted: "#695e4f", border: "#d8cbb4",
+    },
+    {
+      label: "Midnight", preset: "aiges-midnight", primary: "#f1c772", secondary: "#90b4e0",
+      background: "#060d1b", surface: "#101c30", surfaceAlt: "#192b44",
+      text: "#f4f6fb", muted: "#a6b7d1", border: "#304260",
+    },
+  ].map(({label, ...colors}) => ({
+    id: colors.preset, label, theme: {...colors, buttonStyle: "solid"},
+  }));
   function systemDashboardTheme() {
-    return {
-      preset: "aiges-gold", primary: "#edbe69", secondary: "#ffdf9e",
-      background: "#070706", surface: "#12110f", surfaceAlt: "#211e19",
-      text: "#fffaf2", muted: "#c7bba6", border: "#383126", buttonStyle: "solid",
-    };
+    return {...signatureThemes[0].theme};
   }
   function tokenFontStack(name) {
     return (state.themeTokens?.typography?.fontFamily?.[name]?.$value || [])
@@ -656,11 +681,12 @@
       );
       return { id, label, theme };
     });
-    return [{ id: "aiges-gold", label: "ذهبي AIGES", theme: systemDashboardTheme() }, ...presets];
+    return [...signatureThemes, ...presets];
   }
   function applyDashboardTheme(theme) {
     theme = theme || systemDashboardTheme();
     const root = document.documentElement;
+    root.dataset.aigesPalette = theme.preset;
     root.classList.toggle("aiges-gold", theme.preset === "aiges-gold");
     const mapped = {
       "--bg": theme.background,
@@ -914,7 +940,7 @@
   function refreshFavoriteViews() {
     const favorites = favoriteViews();
     document.querySelectorAll(".pc3-favorites-list").forEach(host => {
-      host.replaceChildren(...(favorites.length ? favorites.map(navButton) : [el("small", { class: "pc3-favorites-empty", text: "ثبّت أقسامك من أعلى الصفحة." })]));
+      host.replaceChildren(...(favorites.length ? favorites.map(navButton) : [el("small", { class: "pc3-favorites-empty", text: "ثبّت قسمًا من أدوات إضافية." })]));
     });
     document.querySelectorAll("[data-pc3-favorite]").forEach(button => {
       const pinned = favorites.includes(button.dataset.pc3Favorite);
@@ -1019,7 +1045,7 @@
     const favorites = favoriteViews();
     return el("section", { class: "pc3-favorites" },
       el("h3", { text: "المفضلة" }),
-      el("div", { class: "pc3-favorites-list" }, ...(favorites.length ? favorites.map(navButton) : [el("small", { class: "pc3-favorites-empty", text: "ثبّت أقسامك من أعلى الصفحة." })])),
+      el("div", { class: "pc3-favorites-list" }, ...(favorites.length ? favorites.map(navButton) : [el("small", { class: "pc3-favorites-empty", text: "ثبّت قسمًا من أدوات إضافية." })])),
     );
   }
   // Personal presentation controls never write guild settings.
@@ -1239,10 +1265,10 @@
         el("strong", { text: viewLabels[view]?.label || view }),
       ),
       el("div", { class: "pc3-workspace-actions" },
-        el("button", { class: "pc3-tool-button", type: "button", "data-pc3-favorite": view, "aria-pressed": String(favoriteViews().includes(view)), text: favoriteViews().includes(view) ? "★ مثبت" : "☆ تثبيت", onClick: () => toggleFavorite(view) }),
         el("button", { class: "pc3-tool-button", type: "button", text: "بحث الأقسام", onClick: openCommandPalette, title:"Ctrl+K" }),
-        el("button",{class:"pc3-tool-button pc3-focus-toggle",type:"button",text:app.classList.contains("pc3-focus")?"إنهاء التركيز":"تركيز","aria-pressed":String(app.classList.contains("pc3-focus")),onClick:pc3ToggleFocus}),
         el("details",{class:"pc31-action-menu"},el("summary",{class:"pc3-tool-button",text:"أدوات إضافية ▾"}),el("div",{class:"pc31-action-list",onClick:e=>{if(e.target.closest("button"))e.currentTarget.parentElement.open=false;}},
+        el("button", { class: "pc3-tool-button", type: "button", "data-pc3-favorite": view, "aria-pressed": String(favoriteViews().includes(view)), text: favoriteViews().includes(view) ? "★ مثبت" : "☆ تثبيت", onClick: () => toggleFavorite(view) }),
+        el("button",{class:"pc3-tool-button pc3-focus-toggle",type:"button",text:app.classList.contains("pc3-focus")?"إنهاء التركيز":"تركيز","aria-pressed":String(app.classList.contains("pc3-focus")),onClick:pc3ToggleFocus}),
         el("button",{class:"pc3-tool-button",type:"button",text:"مراجعة التعديلات",onClick:pc3CompareDraft}),
         el("button",{class:"pc3-tool-button",type:"button",text:"سجل التعديلات",onClick:pc3OpenHistory}),
         el("button",{class:"pc3-tool-button",type:"button",text:"هوية اللوحة",onClick:pc3EditBrand}),
@@ -1390,6 +1416,7 @@
     input.focus();
   }
   const navPaths = {
+    chat: "M4 4H20Q22 4 22 6V16Q22 18 20 18H9L4 22V18Q2 18 2 16V6Q2 4 4 4ZM7 9H17M7 13H13",
     overview: "M3 10 12 3 21 10V21H15V14H9V21H3Z",
     controlCenter: "M3 3H10V13H3ZM14 3H21V9H14ZM3 17H10V21H3ZM14 13H21V21H14Z",
     reputation: "M12 2 15 9 22 10 17 15 18 22 12 18 6 22 7 15 2 10 9 9Z",
@@ -1561,8 +1588,8 @@
       { class: "page", id: "main" },
       el(
         "div",
-        { class: "loading" },
-        el("div", { class: "skeleton" }),
+        { class: "loading royal-loading", role: "status" },
+        el("span", { class: "royal-monogram", "aria-hidden": "true", text: "A" }),
         el("p", { text: "جارٍ تحميل إعدادات السيرفر…" }),
       ),
     );
@@ -6034,6 +6061,13 @@
       ctx.fill();
     });
   }
+  const trafficMetrics = [
+    ["members", "الأعضاء", "legend-members"],
+    ["messages", "الرسائل", "legend-messages"],
+    ["joins", "الانضمام", "legend-joins"],
+    ["leaves", "المغادرة", "legend-leaves"],
+    ["latency", "الاستجابة", "legend-latency"],
+  ];
   function drawOverviewTrafficChart(canvas) {
     if (!canvas) return;
     const series = overviewSeriesData();
@@ -6050,20 +6084,16 @@
     const right = width - 8;
     const top = 12;
     const bottom = height - 25;
-    const configs = [
-      ["members", "الأعضاء", "#edbe69"],
-      ["messages", "الرسائل", "#21d7a4"],
-      ["joins", "الانضمام", "#8f86ff"],
-      ["leaves", "المغادرة", "#ff6b89"],
-      ["latency", "الاستجابة", "#62c9ff"],
-    ];
+    const styles = getComputedStyle(canvas);
+    const configs = trafficMetrics.map(([key, label]) =>
+      [key, label, styles.getPropertyValue("--chart-" + key).trim()]);
     const values = configs.flatMap(([key]) => series.map((point) => point[key]).filter(Number.isFinite));
     const max = Math.max(...values, 1);
     const xAt = (index) => series.length === 1
       ? (left + right) / 2
       : left + (index / (series.length - 1)) * (right - left);
     const yAt = (value) => bottom - (value / max) * (bottom - top);
-    ctx.strokeStyle = "#ffffff12";
+    ctx.strokeStyle = styles.getPropertyValue("--line").trim();
     ctx.lineWidth = 1;
     for (let row = 0; row < 4; row += 1) {
       const y = top + ((bottom - top) * row) / 3;
@@ -6082,6 +6112,17 @@
       })).filter((point) => Number.isFinite(point.value));
       if (!line.length) return;
       points.push({ key, label, color, line });
+      if (key === "members" && line.length > 1) {
+        const fade = ctx.createLinearGradient(0, top, 0, bottom);
+        fade.addColorStop(0, color + "44");
+        fade.addColorStop(1, color + "00");
+        ctx.fillStyle = fade;
+        ctx.beginPath();
+        ctx.moveTo(line[0].x, bottom);
+        line.forEach(p => ctx.lineTo(p.x, p.y));
+        ctx.lineTo(line[line.length - 1].x, bottom);
+        ctx.fill();
+      }
       ctx.beginPath();
       line.forEach((point, index) => index ? ctx.lineTo(point.x, point.y) : ctx.moveTo(point.x, point.y));
       ctx.strokeStyle = color;
@@ -6096,7 +6137,7 @@
         ctx.fill();
       });
     });
-    ctx.fillStyle = "#7690a9";
+    ctx.fillStyle = styles.getPropertyValue("--muted").trim();
     ctx.font = "10px system-ui";
     series.forEach((point, index) => {
       if (index === 0 || index === series.length - 1 || series.length < 8) {
@@ -6124,12 +6165,12 @@
     drawLine(
       $("#latency-chart"),
       series.map((point) => Number(point.latency_ms)).filter(Number.isFinite),
-      "#38bdf8",
+      getComputedStyle(document.documentElement).getPropertyValue("--chart-latency").trim(),
     );
     drawLine(
       $("#members-chart"),
       series.map((point) => Number(point.members)).filter(Number.isFinite),
-      "#34d399",
+      getComputedStyle(document.documentElement).getPropertyValue("--chart-members").trim(),
     );
     drawOverviewTrafficChart($("#overview-traffic-chart"));
     document.querySelectorAll(".overview-live-counter").forEach((counter) => {
@@ -6375,7 +6416,7 @@
         type: "button",
         onClick: () => navigateView(view),
       },
-      el("span", { class: "overview-pro-kpi-icon", text: icon, "aria-hidden": "true" }),
+      el("span", { class: "overview-pro-kpi-icon", "aria-hidden": "true" }, navGlyph(view, icon)),
       el("span", { class: "overview-pro-kpi-copy" },
         el("small", { text: label }),
         el("strong", {
@@ -6421,13 +6462,7 @@
       "aria-label": "مخطط قياسات النشاط",
     });
     const series = overviewSeriesData();
-    const availableMetrics = [
-      ["members", "الأعضاء", "legend-members"],
-      ["messages", "الرسائل", "legend-messages"],
-      ["joins", "الانضمام", "legend-joins"],
-      ["leaves", "المغادرة", "legend-leaves"],
-      ["latency", "الاستجابة", "legend-latency"],
-    ].filter(([key]) => series.some((point) => Number.isFinite(point[key])));
+    const availableMetrics = trafficMetrics.filter(([key]) => series.some((point) => Number.isFinite(point[key])));
     const hasTraffic = availableMetrics.length > 0;
     return el(
       "section",
@@ -6631,17 +6666,12 @@
       "section",
       { class: "analytics-toolbar" },
       el("div", { class: "analytics-toolbar-copy" },
-        el("span", { class: "overview-kicker", text: "AIGES ANALYTICS / COMMAND CENTER" }),
-        el("strong", { text: "قراءة أعمق لسلوك السيرفر" }),
-        el("small", { text: "كل قيمة هنا مأخوذة من Discord أو SQLite، بدون بيانات تجريبية." }),
+        el("strong", { text: "نشاط السيرفر" }),
+        el("details", { class: "royal-explain" },
+          el("summary", { "aria-label": "مصدر الإحصائيات", text: "؟" }),
+          el("p", { text: "تعتمد الأرقام على سجلات السيرفر وبيانات Discord خلال الفترة المحددة. تظهر شرطة عند غياب البيانات." })),
       ),
       el("div", { class: "analytics-toolbar-actions" },
-        el("span", {
-          class: `analytics-live-badge ${state.analytics?.status_banner?.healthy === false ? "offline" : ""}`,
-          text: state.analyticsLoading
-            ? "SYNCING"
-            : `LIVE • ${overviewTime(Date.now())}`,
-        }),
         el("div", { class: "analytics-range-tabs", role: "tablist", "aria-label": "الفترة الزمنية" },
           ...ranges.map(([value, label]) => el("button", {
             class: state.analyticsRange === value ? "active" : "",
@@ -6662,17 +6692,18 @@
   }
   function overviewAnalyticsSummaryStrip() {
     const summary = state.analytics?.summary || {};
-    const trend = Number(summary.activity_trend_pct);
+    const trend = summary.activity_trend_pct == null ? NaN : Number(summary.activity_trend_pct);
     const trendText = Number.isFinite(trend) ? `${trend > 0 ? "+" : ""}${trend}%` : "—";
     return el(
       "div",
       { class: "analytics-summary-strip" },
       [
-        ["إجمالي الرسائل", analyticsNumber(summary.total_messages), "رسالة في الفترة", "pink"],
-        ["الكتّاب النشطون", analyticsNumber(summary.active_chatters), `${analyticsNumber(summary.active_chatters_pct)}% من الأعضاء`, "cyan"],
-        ["اتجاه النشاط", trendText, "مقارنة بالفترة السابقة", trend >= 0 ? "green" : "red"],
-        ["وقت الصوت", analyticsDuration(summary.total_voice_seconds), "جلسات مسجلة", "purple"],
-      ].map(([label, value, hint, tone]) => el("div", { class: `analytics-summary-item tone-${tone}` },
+        ["chat", "إجمالي الرسائل", analyticsNumber(summary.total_messages), "رسالة في الفترة", "pink"],
+        ["community", "الكتّاب النشطون", analyticsNumber(summary.active_chatters), summary.active_chatters_pct == null ? "خلال الفترة" : `${analyticsNumber(summary.active_chatters_pct)}% من الأعضاء`, "cyan"],
+        ["analytics", "اتجاه النشاط", trendText, "مقارنة بالفترة السابقة", !Number.isFinite(trend) ? "neutral" : trend >= 0 ? "green" : "red"],
+        ["tempVoice", "وقت الصوت", summary.total_voice_seconds == null ? "—" : analyticsDuration(summary.total_voice_seconds), "جلسات مسجلة", "purple"],
+      ].map(([glyph, label, value, hint, tone]) => el("div", { class: `analytics-summary-item tone-${tone}` },
+        navGlyph(glyph, ""),
         el("span", { text: label }),
         el("strong", { text: value }),
         el("small", { text: hint }),
@@ -6828,7 +6859,7 @@
     const views = pinned.length ? pinned : ["commands", "tickets", "applications", "gaming", "security", "ai"];
     return el("section", { class: "pc3-quick-access" },
       el("header", { class: "pc3-section-heading" },
-        el("div", {}, el("h2", { text: pinned.length ? "أقسامك المثبتة" : "وصول سريع" }), el("p", { text: "انتقل مباشرة إلى المساحة التي تحتاجها." })),
+        el("div", {}, el("h2", { text: pinned.length ? "أقسامك المثبتة" : "وصول سريع" })),
         el("button", { type: "button", class: "pc3-tool-button", text: "كل الأقسام", onClick: openCommandPalette }),
       ),
       el("div", { class: "pc3-quick-grid" }, ...views.map(view =>
@@ -6842,39 +6873,31 @@
   }
   function enhancedOverviewView() {
     const counts = state.stats?.counts || {};
-    const members = Number(state.guild?.members ?? counts.members ?? 0);
-    const incidents = state.incidents.length;
+    const members = state.guild?.members ?? counts.members ?? "—";
     const series = overviewSeriesData();
     const latest = series[series.length - 1];
     const updatedAt = state.stats?.updated_at || latest?.timestamp;
     return el(
       "section",
       { class: "overview-view overview-pro-view" },
-      el("div", { class: "overview-brand-lockup" },
-        el("strong", { text: "AIGES" }),
-        el("span", { text: "◌" }),
-        el("small", { text: "AIGES TEAM CONTROL" }),
-      ),
-      overviewAnalyticsToolbar(),
       el("section", { class: "overview-command-center" },
         el("div", { class: "command-center-grid" },
           el("div", {},
-            el("span", { class: "overview-kicker", text: "COMMAND CENTER / LIVE" }),
+            el("span", { class: "overview-kicker", text: "AIGES   /   COMMAND CENTER" }),
             el("h1", { text: "مركز القيادة" }),
-            el("p", { text: "كل ما يهمك عن مجتمعك، في شاشة واحدة واضحة وسريعة." }),
             el("div", { class: "overview-live-meta" },
               el("span", { class: `overview-live-chip ${state.online ? "" : "offline"}` }, state.online ? "● LIVE" : "○ OFFLINE"),
-              el("span", { text: `آخر تحديث ${overviewTime(updatedAt)}` }),
-              el("span", { text: latest ? latest.label : "بانتظار القياسات" }),
+              el("span", { text: updatedAt ? `آخر تحديث ${overviewTime(updatedAt)}` : "بانتظار القياسات" }),
             ),
           ),
-          el("div", { class: "command-center-orb", "aria-hidden": "true" }, el("span", { text: state.online ? "A" : "!" })),
+          el("div", { class: "command-center-orb", "aria-hidden": "true" }, el("span", { class: "royal-monogram", text: "A" })),
         ),
         el("div", { class: "overview-command-actions" },
           el("button", { type: "button", text: "تحديث الآن", onClick: () => refreshDashboardStats(state.guild.id, true) }),
           el("button", { type: "button", text: "تخصيص العرض", onClick: pc3CustomizeOverview }),
         ),
       ),
+      overviewAnalyticsToolbar(),
       overviewAnalyticsSummaryStrip(),
       overviewQuickAccess(),
       el("div", { class: "overview-pro-kpis" },
@@ -11822,6 +11845,10 @@
     try {
       const response = await writeApi("api/user/theme", { theme: state.themeDraft });
       const data = await readJson(response, {});
+      if (response.status === 429) {
+        toast(`جرّب حفظ المظهر بعد ${data.retry_after} ثانية.`, "warn");
+        return;
+      }
       if (!response.ok || !data.ok || !data.theme) {
         toast(data.error === "validation" ? "تحقق من ألوان المظهر ثم حاول مجدداً" : "تعذر حفظ المظهر");
         return;
@@ -11889,14 +11916,14 @@
         class: "theme-preset",
         "data-theme-preset": id,
         "aria-pressed": String(currentTheme.preset === id),
-        style: `--swatch-primary:${theme.primary};--swatch-secondary:${theme.secondary}`,
+        style: `--swatch-primary:${theme.primary};--swatch-secondary:${theme.secondary};--swatch-bg:${theme.background}`,
         onClick: event => setThemeDraft(clone(theme), event),
       },
         el("span", { class: "theme-preset-swatches", "aria-hidden": "true" },
           el("i"), el("i"), el("i")),
         el("span", { class: "theme-preset-copy" },
           el("strong", { text: label }),
-          el("small", { text: "AIGES · AMOLED" })))));
+          el("small", { text: id.startsWith("aiges-") ? "AIGES · SIGNATURE" : "AIGES · CLASSIC" })))));
     const colorControls = el("div", { class: "theme-color-grid" },
       ...THEME_COLOR_FIELDS.map(([key, label]) => {
         const input = el("input", {
@@ -11956,27 +11983,27 @@
             el("span", { text: "مركز القيادة" }),
             el("span", { class: "theme-preview-avatar", text: "A" })),
           el("div", { class: "theme-preview-stats" },
-            el("div", {}, el("small", { text: "الأعضاء" }), el("strong", { text: "1,284" })),
+            el("div", {}, el("small", { text: "الأعضاء" }), el("strong", { text: analyticsNumber(state.guild?.members ?? state.stats?.counts?.members) })),
             el("div", {}, el("small", { text: "حالة البوت" }),
-              el("strong", { class: "theme-preview-online", text: "متصل" }))),
+              el("strong", { class: "theme-preview-online", text: state.session.bot_ready ? "متصل" : "—" }))),
           el("div", { class: "theme-preview-card" },
             el("span", { class: "theme-preview-accent" }),
             el("div", {}, el("strong", { text: "أدوات السيرفر" }),
               el("small", { text: "إدارة AIGES من مساحة واحدة" })),
-            el("button", { type: "button", class: "theme-preview-action", text: "فتح الإعدادات" })))));
+            el("span", { class: "theme-preview-action", text: "زر أساسي" })))));
     const page = el("section", { class: "theme-settings-view" },
       el("header", { class: "theme-settings-heading" },
         el("div", {},
           el("span", { class: "theme-kicker", text: "AIGES / PERSONAL STYLE" }),
           el("h1", { text: "المظهر الشخصي" }),
-          el("p", { text: "اختر مظهراً للوحة، عدّل الألوان والأزرار، وشاهد التغيير فوراً. تفضيلاتك مرتبطة بحسابك فقط." })),
+          el("p", { text: "تخصيص الألوان والأزرار لحسابك فقط." })),
         el("span", { class: "theme-account-badge", text: "خاص بحسابك" })),
       el("div", { class: "theme-settings-layout" },
         el("div", { class: "theme-settings-main" },
           el("section", { class: "theme-editor-panel" },
             el("div", { class: "theme-section-heading" },
               el("div", {}, el("h2", { text: "المظاهر الجاهزة" }),
-                el("p", { text: "اختر ذهبي AIGES أو جرّب تركيبة أخرى." })),
+                el("p", { text: "اختر مظهرًا لمعاينته قبل الحفظ." })),
               el("span", { class: "theme-count", text: String(presets.length) })),
             presetGrid),
           el("section", { class: "theme-editor-panel" },

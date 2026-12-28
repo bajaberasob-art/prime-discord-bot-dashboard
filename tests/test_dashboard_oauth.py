@@ -5,7 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from aiohttp.test_utils import make_mocked_request
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 import web_server as dashboard
 
@@ -96,6 +97,30 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertIn("سيرفرك، تحت سيطرتك.", response.text)
             self.assertIn("./static/login.js", response.text)
+
+    async def test_signature_assets_are_available_without_a_session(self):
+        app = web.Application(middlewares=[dashboard.private_responses])
+        app.add_routes(dashboard.routes)
+        worker = dashboard.service_worker_source()
+        async with TestClient(TestServer(app)) as client:
+            for name in ("royal.css?v=1", "royal-marble.webp", "royal-wings.webp",
+                         "plex-ar-400.woff2", "plex-ar-600.woff2", "plex-ar-700.woff2"):
+                with self.subTest(name=name):
+                    self.assertIn(f'"./static/{name}"', worker)
+                    response = await client.get(f"/static/{name}")
+                    self.assertEqual(response.status, 200)
+                    data = await response.read()
+                    if name.endswith(".woff2"):
+                        self.assertEqual(response.content_type, "font/woff2")
+                        self.assertTrue(data.startswith(b"wOF2"))
+                    elif name.endswith(".webp"):
+                        self.assertEqual(response.content_type, "image/webp")
+                        self.assertEqual(data[8:12], b"WEBP")
+                    else:
+                        self.assertEqual(response.content_type, "text/css")
+                        self.assertIn(b"prefers-reduced-motion", data)
+            for name in ("private.webp", "private.woff2"):
+                self.assertEqual((await client.get(f"/static/{name}")).status, 404)
 
     async def test_public_login_status(self):
         guild = SimpleNamespace(member_count=7, unavailable=False, id=123)

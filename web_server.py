@@ -992,7 +992,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "aiges-dashboard-shell-v93";
+    return """const CACHE = "aiges-dashboard-shell-v94";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
@@ -1019,7 +1019,13 @@ const STATIC = [
   "./static/control-v3.css?v=control-v3-10",
   "./static/community-os.js?v=1",
   "./static/community-os.css?v=1",
-  "./static/app.js?v=aiges-15",
+  "./static/royal.css?v=1",
+  "./static/royal-wings.webp",
+  "./static/royal-marble.webp",
+  "./static/plex-ar-400.woff2",
+  "./static/plex-ar-600.woff2",
+  "./static/plex-ar-700.woff2",
+  "./static/app.js?v=aiges-16",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -6853,6 +6859,12 @@ async def api_status(req):
 @routes.get('/static/{name}')
 async def static_asset(req):
     name = req.match_info["name"]
+    if name in {"royal-wings.webp", "royal-marble.webp", "plex-ar-400.woff2", "plex-ar-600.woff2", "plex-ar-700.woff2"}:
+        return web.FileResponse(DASHBOARD_DIR / name, headers={
+            "Content-Type": "image/webp" if name.endswith(".webp") else "font/woff2",
+            "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        })
     if name.startswith("arcade-") and name.endswith(".png"):
         from prime_games.banner_assets import banner_path
         path = banner_path(name[len("arcade-"):-len(".png")])
@@ -6860,6 +6872,7 @@ async def static_asset(req):
             raise web.HTTPNotFound()
         return web.FileResponse(path, headers={"Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600"})
     types = {
+        "royal.css": "text/css",
         "login.js": "application/javascript",
         "app.css": "text/css",
         "p1-agent.css": "text/css",
