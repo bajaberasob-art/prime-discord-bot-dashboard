@@ -623,12 +623,11 @@
     };
   }
   function systemDashboardTheme() {
-    return buildDashboardTheme(
-      "dark",
-      themeTokenValue("dark", "primary"),
-      themeTokenValue("dark", "secondary"),
-      "prime-default",
-    );
+    return {
+      preset: "aiges-gold", primary: "#edbe69", secondary: "#ffdf9e",
+      background: "#070706", surface: "#12110f", surfaceAlt: "#211e19",
+      text: "#fffaf2", muted: "#c7bba6", border: "#383126", buttonStyle: "solid",
+    };
   }
   function tokenFontStack(name) {
     return (state.themeTokens?.typography?.fontFamily?.[name]?.$value || [])
@@ -648,7 +647,7 @@
     root.style.setProperty("--prime-spacing-base", spacing);
   }
   function dashboardThemePresets() {
-    return THEME_PRESET_SOURCES.map(([id, label, primaryRole, secondaryRole]) => {
+    const presets = THEME_PRESET_SOURCES.map(([id, label, primaryRole, secondaryRole]) => {
       const theme = buildDashboardTheme(
         "dark",
         themeTokenValue("dark", primaryRole),
@@ -657,22 +656,12 @@
       );
       return { id, label, theme };
     });
+    return [{ id: "aiges-gold", label: "ذهبي AIGES", theme: systemDashboardTheme() }, ...presets];
   }
   function applyDashboardTheme(theme) {
+    theme = theme || systemDashboardTheme();
     const root = document.documentElement;
-    if (!theme) {
-      root.classList.remove("dashboard-theme-enabled");
-      delete root.dataset.dashboardButtonStyle;
-      [
-        "--bg", "--surface", "--surface-2", "--line", "--text", "--muted",
-        "--blue", "--blurple", "--overview-ink", "--overview-muted",
-        "--overview-panel", "--overview-panel-raised", "--overview-border",
-        "--overview-blue", "--overview-cyan", "--prime-bg-base",
-        "--prime-bg-surface", "--prime-bg-card", "--prime-indigo",
-        "--prime-purple", "--prime-border", "--theme-action-foreground",
-      ].forEach((name) => root.style.removeProperty(name));
-      return;
-    }
+    root.classList.toggle("aiges-gold", theme.preset === "aiges-gold");
     const mapped = {
       "--bg": theme.background,
       "--surface": theme.surface,
@@ -6062,7 +6051,7 @@
     const top = 12;
     const bottom = height - 25;
     const configs = [
-      ["members", "الأعضاء", "#f58cb0"],
+      ["members", "الأعضاء", "#edbe69"],
       ["messages", "الرسائل", "#21d7a4"],
       ["joins", "الانضمام", "#8f86ff"],
       ["leaves", "المغادرة", "#ff6b89"],
@@ -11987,8 +11976,8 @@
           el("section", { class: "theme-editor-panel" },
             el("div", { class: "theme-section-heading" },
               el("div", {}, el("h2", { text: "المظاهر الجاهزة" }),
-                el("p", { text: "20 تركيبة مبنية على ألوان AIGES Design System." })),
-              el("span", { class: "theme-count", text: "20" })),
+                el("p", { text: "اختر ذهبي AIGES أو جرّب تركيبة أخرى." })),
+              el("span", { class: "theme-count", text: String(presets.length) })),
             presetGrid),
           el("section", { class: "theme-editor-panel" },
             el("div", { class: "theme-section-heading" },

@@ -1,11 +1,11 @@
 /* PRIME announcement space — scoped; theme variables only. */
 .announcement-space {
-  --as-surface: var(--surface, #0a0e17);
-  --as-raised: var(--surface-2, #111827);
-  --as-line: color-mix(in srgb, var(--line, #1e293b) 80%, transparent);
-  --as-text: var(--text, #f1f5f9);
-  --as-muted: color-mix(in srgb, var(--muted, #94a3b8) 92%, var(--text, #f1f5f9));
-  --as-accent: var(--blue, #3b82f6);
+  --as-surface: var(--surface, #12110f);
+  --as-raised: var(--surface-2, #191713);
+  --as-line: color-mix(in srgb, var(--line, #2c2821) 80%, transparent);
+  --as-text: var(--text, #fffaf2);
+  --as-muted: color-mix(in srgb, var(--muted, #c7bba6) 92%, var(--text, #fffaf2));
+  --as-accent: var(--blue, #f1c875);
   display: grid; gap: 14px; min-width: 0; max-width: 100%; overflow-x: clip;
   color: var(--as-text);
   padding-bottom: calc(120px + env(safe-area-inset-bottom));
@@ -37,7 +37,7 @@
 .announcement-space .as-field label { font-size: 13px; color: var(--as-muted); font-weight: 600; }
 .announcement-space :is(select, input[type="search"]) {
   width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--as-line);
-  border-radius: 10px; background: var(--bg, #05070b); color: var(--as-text); font: inherit; box-sizing: border-box;
+  border-radius: 10px; background: var(--bg, #070706); color: var(--as-text); font: inherit; box-sizing: border-box;
 }
 .announcement-space .as-switch { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; cursor: pointer; }
 .announcement-space .as-switch input { width: 22px; height: 22px; accent-color: var(--as-accent); }

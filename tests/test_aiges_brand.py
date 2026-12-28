@@ -29,7 +29,7 @@ class AigesIdentity(unittest.TestCase):
         for size in (192, 512):
             with Image.open(io.BytesIO(web_server.pwa_png(size))) as icon:
                 self.assertEqual(icon.size, (size, size))
-                self.assertEqual(icon.getpixel((size // 2, size // 2))[:3], (85, 229, 255))
+                self.assertEqual(icon.getpixel((size // 2, size // 2))[:3], (237, 190, 105))
 
     def test_existing_default_and_custom_identity(self):
         for old, expected in (("P1", "A1"), ("مساعد الفريق", "مساعد الفريق")):

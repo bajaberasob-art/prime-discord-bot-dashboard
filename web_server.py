@@ -985,14 +985,14 @@ def pwa_png(size: int) -> bytes:
 
 def pwa_svg() -> str:
     return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-<rect width="48" height="48" fill="#090f21"/>
-<path d="M24 4 29.4 16.5l13.1 1.2-9.8 8.8 2.9 12.9L24 32.6 12.4 39.5l2.9-12.9-9.8-8.8L18.6 16.5Z" fill="#55e5ff"/>
-<path d="M18 30 24 16 30 30M20 26H28" stroke="#07111f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect width="48" height="48" fill="#070706"/>
+<path d="M24 4 29.4 16.5l13.1 1.2-9.8 8.8 2.9 12.9L24 32.6 12.4 39.5l2.9-12.9-9.8-8.8L18.6 16.5Z" fill="#edbe69"/>
+<path d="M18 30 24 16 30 30M20 26H28" stroke="#12110f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 </svg>"""
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "aiges-dashboard-shell-v92";
+    return """const CACHE = "aiges-dashboard-shell-v93";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
