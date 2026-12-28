@@ -159,6 +159,7 @@
             return box("order", box("order-main", el("strong",{text:product}),
               el("span",{text:order.member_name || "عضو " + order.buyer}),
               ...(order.days ? [el("small",{text:order.days + " يومًا"})] : []),
+              ...(order.payer ? [el("small",{text:"هدية من العضو " + order.payer})] : []),
               el("small",{text:"عملية " + order.id}),
               el("small",{text:new Date(order.created * 1000).toLocaleString("ar")})),
               box("order-meta", el("strong",{text:orderStates[order.state]}), el("span",{text:amount})));
@@ -171,13 +172,32 @@
       }
       fetchOrders();
     }
+    async function showTreasury() {
+      const content = box("orders", "جارٍ تحميل الخزينة…");
+      board.append(content);
+      try {
+        const response = await api(url + "/treasury", {cache:"no-store"});
+        if (!response.ok) throw Error();
+        const summary = await response.json();
+        const missions = summary.missions.map(mission => box("order",
+          box("order-main", el("strong",{text:"مستوى " + (mission.track === "text" ? "كتابي " : "صوتي ") + mission.level}),
+            el("small",{text:"مهمة " + mission.id})),
+          el("strong",{text:mission.reward.toLocaleString() + " AG"})));
+        content.replaceChildren(el("h3",{text:"رصيد الخزينة · " + summary.balance.toLocaleString() + " AG"}),
+          btn("تحديث الرصيد والمهام", () => selectTab("treasury")),
+          el("h3",{text:"المهام النشطة"}), ...(missions.length ? missions : ["لا توجد مهام نشطة."]));
+      } catch {
+        content.replaceChildren("تعذّر تحميل الخزينة.", btn("إعادة المحاولة", () => selectTab("treasury")));
+      }
+    }
     function selectTab(tab) {
       mode = tab; multi = false; swatches.clear(); board.replaceChildren();
       for (const b of nav.children) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
-      const history = tab === "orders";
+      const history = tab === "orders" || tab === "treasury";
       board.parentElement.classList.toggle("ag-history", history);
       editor.hidden = history;
-      if (history) { showHistory(); return; }
+      if (tab === "orders") { showHistory(); return; }
+      if (tab === "treasury") { showTreasury(); return; }
       if (tab === "colors") {
         current = "1"; selected = new Set([current]);
         const group = btn("تحديد عدة ألوان", () => {
@@ -276,7 +296,7 @@
       edit();
     }
     const nav = box("nav");
-    for (const [key,title] of [["colors","الألوان"],["roles","الرتب"],["personal","الرتبة الشخصية"],["orders","سجل العمليات"]]) {
+    for (const [key,title] of [["colors","الألوان"],["roles","الرتب"],["personal","الرتبة الشخصية"],["orders","سجل العمليات"],["treasury","الخزينة والمهام"]]) {
       const b = btn(title,()=>selectTab(key)); b.dataset.mode = key; nav.append(b);
     }
     const stop = btn("إيقاف اللوحة",()=>submit("stop"));

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import discord
 
 from interaction_runtime import mark_manual_response
-from . import agent_applications, slash_edits, provision, local_drafts, agent_member, agent_operations, agent_tickets, local_slash, slash_phrases, slash_targets
+from . import agent_aigon, agent_applications, slash_edits, provision, local_drafts, agent_member, agent_operations, agent_tickets, local_slash, slash_phrases, slash_targets
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
@@ -59,7 +59,7 @@ LOCAL_READS = {
     "member_count": ("fetch_server_data", "عدد أعضاء السيرفر"),
 }
 SLASH = {"slash:" + path: path for path in local_slash.ALL_ROUTES} | slash_edits.WRITES
-READS = {"product_info", "member_wallet", "profile_card", "ticket_digest", *(kind for kind, path in SLASH.items() if kind not in slash_edits.WRITES and not local_slash.ALL_ROUTES[path].write),
+READS = {*agent_aigon.READS, "product_info", "member_wallet", "profile_card", "ticket_digest", *(kind for kind, path in SLASH.items() if kind not in slash_edits.WRITES and not local_slash.ALL_ROUTES[path].write),
          *LOCAL_READS, *REPORTS, "review_application", "bracket"}
 
 
@@ -122,7 +122,7 @@ def parse(prompt):
         raise Notice("راجع خيارات التعديل. لم يتم تنفيذ أي تغيير.") from exc
     if edit:
         return Request("edit:" + edit[0], edit[1])
-    if setup := agent_applications.parse(prompt) or provision.parse(prompt):
+    if setup := agent_aigon.parse(prompt) or agent_applications.parse(prompt) or provision.parse(prompt):
         return setup
     if norm(prompt) in {"بروفايلي", "بطاقة بروفايلي", "بطاقتي الشخصية"}:
         return Request("profile_card", ("self",))
@@ -306,7 +306,8 @@ class Services:
         write = kind not in READS
         # The CRM permission matrix authorizes ticket staff independently.
         turn, config = await self.cog.media.fresh(
-            guild, channel, uid, write=write and kind not in agent_tickets.ACTIONS and kind not in agent_applications.ACTIONS)
+            guild, channel, uid, write=write and kind not in agent_tickets.ACTIONS and kind not in agent_applications.ACTIONS
+            and kind not in agent_aigon.MEMBER_WRITES)
         service = {"forms": "applications", "form_toggle": "applications", "review_application": "applications",
                    "cancel_event": "events", "season": "games", "matches": "games", "sales": "store", "products": "store", "game": "games",
                    "award": "events", "event": "events", "upcoming": "events",
@@ -335,6 +336,8 @@ class Services:
             raise AccessDenied()
         if write:
             safety = config["safety"]
+            if kind in agent_aigon.WRITES and not safety.get("enabled"):
+                raise Notice("تنفيذ الطلبات متوقف في إعدادات الحماية.")
             guard_targets(guild, actor, guild.me, kind, {}, channel, safety)
             if (safety.get("dry_run", True) or not safety.get("mass_action_protection", True)
                     or not safety.get("prompt_injection_protection", True)):
@@ -817,6 +820,8 @@ class Review(discord.ui.View):
             modal.p1_review = self
             return await it.response.send_modal(modal)
         if not cancel and self.req.kind in provision.SERVICES and self.req.kind not in READS:
+            if self.req.kind in agent_aigon.WRITES:
+                return await it.response.send_modal(VerifySlash(self, "تأكيد آيغون"))
             keyword = "سحب" if self.req.kind.startswith("undo_") else "إنشاء"
             if self.req.kind == "undo_rename":
                 keyword = "استرجاع"

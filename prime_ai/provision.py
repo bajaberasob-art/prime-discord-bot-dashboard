@@ -4,11 +4,11 @@ import hashlib
 import discord
 import aiosqlite
 
-from . import catalog_items, catalog_prices, rename_history
+from . import agent_aigon, catalog_items, catalog_prices, rename_history
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
-SERVICES = {"undo_rename": "undo_rename", **dict.fromkeys(catalog_prices.ACTIONS | catalog_items.ACTIONS.keys(), "store"), "undo_draft": "store", "ticket_panel": "tickets", "store_draft": "store", "undo_panel": "tickets"}
+SERVICES = {**agent_aigon.SERVICES, "undo_rename": "undo_rename", **dict.fromkeys(catalog_prices.ACTIONS | catalog_items.ACTIONS.keys(), "store"), "undo_draft": "store", "ticket_panel": "tickets", "store_draft": "store", "undo_panel": "tickets"}
 TYPES = {"خلفية": "background", "شارة": "badge", "لون": "card_color", "علم": "flag",
          "قالب": "card_template", "شكل": "shape", "شعار": "club_logo"}
 
@@ -44,6 +44,8 @@ def parse(prompt):
 
 
 def preview(req, snapshot=None):
+    if req.kind in agent_aigon.SERVICES:
+        return agent_aigon.preview(req, snapshot)
     if req.kind == "undo_rename":
         return f"استرجاع اسم <#{req.args[0]}> السابق. راجع الاسم في نافذة التأكيد الخاصة."
     if req.kind in catalog_items.ACTIONS:
@@ -63,6 +65,11 @@ def preview(req, snapshot=None):
 
 async def snapshot(service, guild, channel, actor, req, config):
     from .agent_services import Notice
+    if req.kind in agent_aigon.SERVICES:
+        try:
+            return await agent_aigon.snapshot(service, guild, channel, actor, req, config)
+        except agent_aigon.store.ShopError as exc:
+            raise Notice(str(exc)) from exc
     if not actor.guild_permissions.administrator:
         raise AccessDenied("admin_required")
     if req.kind == "undo_rename":
@@ -133,6 +140,11 @@ async def snapshot(service, guild, channel, actor, req, config):
 async def execute(service, it, actor, req, expected, config):
     from .agent_services import Notice
     from prime_ai_service import record_audit
+    if req.kind in agent_aigon.SERVICES:
+        try:
+            return await agent_aigon.execute(service,it,actor,req,expected,config)
+        except agent_aigon.store.ShopError as exc:
+            raise Notice(str(exc)) from exc
     guild, channel = it.guild, it.channel
     action = "rename_channel" if req.kind == "undo_rename" else req.kind
     if req.kind == "product_info":

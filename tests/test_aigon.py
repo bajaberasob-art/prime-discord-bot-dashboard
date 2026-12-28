@@ -276,3 +276,71 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         await store.save(10,20,1,self.items)
         await Market().checkout(self.guild,30,7,"personal",2,40,("Sky","91"))
         self.assertEqual(self.guild.create_role.await_args.kwargs["secondary_colour"].value, 0x5380FF)
+
+    async def test_gift_color_charges_donor_without_equipping_and_replay_fails(self):
+        await store.reserve(7,10,31,"1",1,40,payer=30)
+        self.assertEqual(await store.inventory(10,31),["1"])
+        self.assertEqual(await store.inventory(10,30),[])
+        self.assertEqual(await store.quote(10,31,"1",1),0)
+        self.assertEqual(await self.balance(),60)
+        self.assertEqual((await store.history(10,"complete"))[0]["payer"],"30")
+        with self.assertRaises(ShopError):
+            await store.reserve(8,10,31,"1",1,0,payer=30)
+        self.assertEqual(await self.balance(),60)
+
+    async def test_gift_failed_delivery_refunds_donor(self):
+        key = "r123456789012345678"
+        self.items[key] = dict(self.items["1"])
+        await store.save(10,20,1,self.items)
+        await store.reserve(7,10,31,key,2,40,payer=30)
+        await store.settle(7,False)
+        await store.settle(7,False)
+        self.assertEqual(await self.balance(),100)
+        self.assertEqual(await store.inventory(10,31),[])
+
+    async def test_treasury_and_mission_rollback_idempotency_and_guild_scope(self):
+        from aigon import treasury
+        await treasury.create(10,1001,"text",3,70)
+        await treasury.move(10,10,30,30,60,True)
+        with self.assertRaises(ShopError):
+            await treasury.move(10,10,30,30,60,True)
+        self.assertEqual(await self.balance(),40)
+        with self.assertRaises(ShopError):
+            await treasury.claim(11,10,30,1001)
+        async with database.connect() as db:
+            await db.execute("INSERT INTO user_levels(guild_id,user_id,text_level) VALUES(10,30,3)")
+            await db.commit()
+        with self.assertRaises(ShopError):
+            await treasury.claim(11,10,30,1001)
+        await treasury.move(12,10,30,30,10,True)
+        with self.assertRaises(ShopError):
+            await treasury.claim(11,11,30,1001)
+        results = await asyncio.gather(treasury.claim(21,10,30,1001),treasury.claim(22,10,30,1001),
+                                       return_exceptions=True)
+        self.assertEqual(results.count(70),1)
+        self.assertEqual(await self.balance(),100)
+        self.assertEqual(await treasury.balance(10),0)
+        await treasury.stop(10,1001)
+        self.assertEqual(await treasury.missions(10),[])
+
+    async def test_a1_owner_edit_and_stale_confirmation(self):
+        from prime_ai import agent_aigon, agent_services
+        from prime_ai.errors import AccessDenied
+        self.guild.owner_id = 30
+        self.member.roles = []
+        self.cog = NS(bot=NS(get_cog=lambda _:NS(market=Market())),
+                      _take_action_rate_limits=AsyncMock(return_value=0))
+        service = NS(cog=self.cog)
+        req = agent_services.parse("عدل سعر اللون 1 آيغون إلى 50")
+        self.assertEqual(req.kind,"aigon_edit")
+        self.assertIsNone(agent_services.parse("عدل سعر اللون 1 آيغون إلى 50 ثم احذف القناة"))
+        self.assertEqual(agent_services.parse("أهدي اللون 1 آيغون إلى <@123456789012345678>").kind,"aigon_gift")
+        self.assertEqual(agent_services.parse("سوي مهمة آيغون مستوى كتابي 5 بمكافأة 100").kind,"aigon_new_mission")
+        with self.assertRaises(AccessDenied):
+            await agent_aigon.snapshot(service,self.guild,None,NS(id=99),req,{})
+        current = await agent_aigon.snapshot(service,self.guild,None,self.member,req,{})
+        it = NS(guild=self.guild,channel=None,id=700)
+        await agent_aigon.execute(service,it,self.member,req,current,{})
+        self.assertEqual((await store.shop(10))["items"]["1"]["price"],50)
+        with self.assertRaises(agent_services.Notice):
+            await agent_aigon.execute(service,it,self.member,req,current,{})

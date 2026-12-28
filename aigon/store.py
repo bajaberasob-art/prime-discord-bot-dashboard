@@ -13,6 +13,7 @@ class ShopError(ValueError):
 
 
 async def initialize():
+    from .treasury import SCHEMA as TREASURY_SCHEMA
     async with database.connect() as db:
         await db.executescript("""
         CREATE TABLE IF NOT EXISTS aigon_shops(
@@ -34,9 +35,12 @@ async def initialize():
         CREATE INDEX IF NOT EXISTS aigon_guild_history ON aigon_orders(guild,created DESC,id DESC);
         CREATE INDEX IF NOT EXISTS aigon_owned ON aigon_orders(guild,buyer,product,state);
         """)
+        await db.executescript(TREASURY_SCHEMA)
         columns = await db.execute_fetchall("PRAGMA table_info(aigon_orders)")
         if "days" not in {column[1] for column in columns}:
             await db.execute("ALTER TABLE aigon_orders ADD COLUMN days INTEGER NOT NULL DEFAULT 0")
+        if "payer" not in {column[1] for column in columns}:
+            await db.execute("ALTER TABLE aigon_orders ADD COLUMN payer INTEGER")
         await db.commit()
 
 
@@ -178,23 +182,31 @@ async def quote(gid, uid, key, revision, role_ids=()):
         return cost
 
 
-async def reserve(oid, gid, uid, key, revision, cost, role_ids=()):
+async def reserve(oid, gid, uid, key, revision, cost, role_ids=(), *, payer=None):
     async with database.connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
         current_price, days = await _offer(db, gid, uid, key, revision, role_ids)
         if current_price != cost:
             raise ShopError("تغيّر السعر أو المستوى. اختر من جديد.")
-        cur = await db.execute("""INSERT OR IGNORE INTO aigon_orders(id,guild,buyer,product,cost,state,days)
-                                VALUES(?,?,?,?,?,'reserved',?)""", (oid,gid,uid,key,cost,days))
+        if payer is not None and not days:
+            already_owned = await one(db, """SELECT 1 FROM aigon_orders WHERE guild=? AND buyer=? AND product=?
+                                           AND state='complete' AND days=0""", (gid,uid,key))
+            if already_owned:
+                raise ShopError("العضو يملك هذا المنتج سابقًا.")
+        cur = await db.execute("""INSERT OR IGNORE INTO aigon_orders(id,guild,buyer,product,cost,state,days,payer)
+                                VALUES(?,?,?,?,?,'reserved',?,?)""", (oid,gid,uid,key,cost,days,payer))
         if not cur.rowcount:
             raise ShopError("الطلب مكرّر أو لديك عملية قيد التحقق.")
         if cost:
             cur = await db.execute("""UPDATE users SET balance=balance-?
-                WHERE guild_id=? AND user_id=? AND balance>=?""", (cost,gid,uid,cost))
+                WHERE guild_id=? AND user_id=? AND balance>=?""", (cost,gid,payer or uid,cost))
             if not cur.rowcount:
                 raise ShopError("رصيد المحفظة لا يكفي. تحقق من رصيدك عبر /wallet.")
             await db.execute("""INSERT INTO economy_transactions(guild_id,from_user_id,amount,kind)
-                              VALUES(?,?,?,'aigon_purchase')""", (gid,uid,cost))
+                              VALUES(?,?,?,'aigon_purchase')""", (gid,payer or uid,cost))
+        if payer is not None and key.isdecimal():
+            # A gifted color enters inventory. Only the recipient can activate it.
+            await db.execute("UPDATE aigon_orders SET state='complete' WHERE id=?", (oid,))
         await db.commit()
 
 
@@ -217,7 +229,7 @@ async def settle(oid, delivered):
         if delivered and row["state"] != "sending":
             raise ShopError("لم يبدأ التسليم.")
         if not delivered and row["cost"]:
-            gid, user, amount = row["guild"], row["buyer"], row["cost"]
+            gid, user, amount = row["guild"], row["payer"] or row["buyer"], row["cost"]
             await db.execute("""INSERT INTO users(guild_id,user_id,balance) VALUES(?,?,?)
                 ON CONFLICT(user_id,guild_id) DO UPDATE SET balance=balance+excluded.balance""", (gid,user,amount))
             await db.execute("""INSERT INTO economy_transactions(guild_id,to_user_id,amount,kind)
@@ -301,10 +313,10 @@ async def history(guild_id, status):
         raise ShopError("حالة الطلب غير صالحة.")
     async with database.connect(aiosqlite.Row) as db:
         rows = await db.execute_fetchall(
-            "SELECT id,buyer,product,cost,role,state,created,days FROM aigon_orders WHERE guild=?"
+            "SELECT id,buyer,payer,product,cost,role,state,created,days FROM aigon_orders WHERE guild=?"
             + conditions[status] + " ORDER BY created DESC,id DESC LIMIT 50", (guild_id,),
         )
     return [
-        dict(row, id=str(row["id"]), buyer=str(row["buyer"]), role=str(row["role"] or ""))
+        dict(row, id=str(row["id"]), buyer=str(row["buyer"]), payer=str(row["payer"] or ""), role=str(row["role"] or ""))
         for row in rows
     ]

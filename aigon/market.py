@@ -107,11 +107,15 @@ class Market:
         await store.bind(guild.id, slot, role.id)
         return role
 
-    async def checkout(self, guild, uid, oid, key, revision, cost, personal=None):
+    async def checkout(self, guild, uid, oid, key, revision, cost, personal=None, *, payer=None):
         lock = self.locks[guild.id]
         if oid > 0 and lock.locked():
             raise ShopError("المتجر ينفذ عملية أخرى. جرّب بعد لحظات.")
         async with lock:
+            if payer is not None:
+                donor = await guild.fetch_member(payer)
+                if payer == uid or donor.bot or donor.guild.id != guild.id or key == "personal":
+                    raise ShopError("اختر عضوًا آخر ومنتجًا يقبل الإهداء.")
             member = await guild.fetch_member(uid)
             if member.bot or member.guild.id != guild.id:
                 raise ShopError("هذا المتجر لأعضاء السيرفر فقط.")
@@ -130,11 +134,13 @@ class Market:
                 check_gradient(guild, rule)
             renewing = (key.startswith("r") and rule.get("days") and known in held
                         and await store.lease(guild.id, uid, known))
-            if known in held and not renewing:
+            if known in held and (not renewing or payer is not None):
                 raise ShopError("هذه الرتبة مفعلة لديك بالفعل.")
             if key == "personal" and known and guild.get_role(known):
                 raise ShopError("لديك رتبة شخصية مسجّلة. راجع الإدارة لاستعادتها.")
-            await store.reserve(oid, guild.id, uid, key, revision, cost, {str(rid) for rid in held})
+            await store.reserve(oid, guild.id, uid, key, revision, cost, {str(rid) for rid in held}, payer=payer)
+            if payer is not None and key.isdecimal():
+                return f"أُضيف اللون {key} إلى مقتنيات العضو. التكلفة {cost:,} AG."
             try:
                 role = await self.resolve(guild, uid, key, roles, personal, rule)
                 await store.sending(oid, role.id, revision)
@@ -154,7 +160,7 @@ class Market:
             text = f"{action} · {label(guild, key, rule)} · {cost:,} AG"
             if expires:
                 text += f"\nتنتهي المدة <t:{expires}:F>."
-            if key.isdecimal():
+            if key.isdecimal() and payer is None:
                 try:
                     await self.remove_colors(member, roles, keep=role.id)
                 except (discord.HTTPException, ShopError):

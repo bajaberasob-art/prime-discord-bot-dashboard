@@ -2,7 +2,7 @@
 from aiohttp import web
 import discord
 
-from . import COLORS, store
+from . import COLORS, store, treasury
 from .market import check_gradient, check_role, gradients_available
 from .panel import publish
 from .store import ShopError
@@ -23,6 +23,12 @@ def register(routes, authorize, read_body, economy):
     async def read(request):
         guild = await scope(request, False)
         return web.json_response(dict(**await store.shop(guild.id), colors=COLORS, gradients=gradients_available(guild)))
+
+    @routes.get(url + "/treasury")
+    async def treasury_status(request):
+        guild = await scope(request, False)
+        missions = [dict(row, id=str(row["id"])) for row in await treasury.missions(guild.id)]
+        return web.json_response({"balance": await treasury.balance(guild.id), "missions": missions})
 
     @routes.get(url + "/orders")
     async def orders(request):
