@@ -182,7 +182,7 @@ class TournamentEntryView(discord.ui.View):
                 ephemeral=True,
             )
         await itx.followup.send(
-            f"✅ بدأت البطولة {self.tournament_id} وحُفظت المواجهات. سجّل النتائج بالأمر /tournament result.",
+            f"✅ بدأت البطولة {self.tournament_id} وحُفظت المواجهات. سجّل النتائج بالأمر /manage result.",
             ephemeral=True,
         )
 

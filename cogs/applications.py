@@ -370,7 +370,7 @@ class ApplicationSubmissionModal(discord.ui.Modal):
         if not published:
             await interaction.followup.send(
                 "تم حفظ طلبك بنجاح، لكن تعذر نشره في قناة المراجعة. "
-                "أبلغ الإدارة لعرضه يدوياً عبر /services applications_pending ثم /services application_view.",
+                "أبلغ الإدارة لعرضه يدوياً عبر /manage applications_pending ثم /manage application_view.",
                 ephemeral=True,
             )
 

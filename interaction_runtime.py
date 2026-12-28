@@ -207,6 +207,14 @@ def _callback_manages_response(callback: Callable[..., Any]) -> bool:
     return any(getattr(candidate, _MANUAL_RESPONSE, False) is True for candidate in (callback, nested)) or _callback_opens_modal(callback)
 
 
+def command_manages_response(command: app_commands.Command) -> bool:
+    return _callback_manages_response(getattr(command, "callback", None))
+
+
+def command_opens_modal(command: app_commands.Command) -> bool:
+    return _callback_opens_modal(getattr(command, "callback", None))
+
+
 def _callback_opens_modal(callback: Callable[..., Any]) -> bool:
     """Modal launches cannot be preceded by deferReply in Discord's protocol."""
     candidates = [callback]

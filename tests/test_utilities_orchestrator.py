@@ -535,7 +535,7 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         message.author.send = AsyncMock()
         command = SimpleNamespace(qualified_name="sanctions timeout")
         interaction = ShortcutInteraction(message, command)
-        await interaction.response.send_message("تم الكتم", ephemeral=True)
+        await interaction.response.send_message("تم الكتم")
         message.author.send.assert_not_awaited()
         self.assertEqual(message.channel.sent[0][0], "تم الكتم")
 
@@ -643,8 +643,31 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(executed, [])
         self.assertEqual(len(message.channel.sent), 1)
-        self.assertIn("دون كشفها", message.channel.sent[0][0])
+        self.assertIn("قنوات محددة", message.channel.sent[0][0])
         message.author.send.assert_not_awaited()
+
+    async def test_moved_command_preserves_existing_dashboard_scope_and_alias(self):
+        from command_policy_service import CommandPolicyDenied, ensure_command_policy
+        from database import save_command_policy
+
+        await save_command_policy(
+            700, "services application_view", True, allowed_channels=[301], aliases=["راجع"],
+        )
+        current = await self.cog._load_command_controls(700, refresh=True)
+        self.assertNotIn("services application_view", current)
+        self.assertIn("manage application_view", current)
+        actor = FakeAuthor(administrator=True)
+        with self.assertRaisesRegex(CommandPolicyDenied, "command_channel_restricted"):
+            await ensure_command_policy(700, "manage application_view", actor, 302)
+
+        command = SimpleNamespace(name="application_view", qualified_name="manage application_view")
+        self.bot.tree.walk_commands = lambda: [command]
+        self.assertIs(self.cog._registered_command("services application_view"), command)
+        itx = ShortcutInteraction(FakeMessage("راجع", author=actor), command)
+        itx.channel_id = 302
+        self.assertFalse(await self.cog.app_command_interceptor(itx))
+        itx.channel_id = 301
+        self.assertTrue(await self.cog.app_command_interceptor(itx))
 
     async def test_bare_command_keyword_shows_adaptive_help_when_arguments_are_missing(self):
         command = SimpleNamespace(

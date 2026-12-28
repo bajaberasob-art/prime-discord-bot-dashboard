@@ -69,19 +69,20 @@ def payload(name, description, *, options=None):
 
 
 class CommandRegistrationTests(unittest.IsolatedAsyncioTestCase):
-    def test_application_children_are_published_through_services_only(self):
+    def test_application_management_children_are_published_through_manage_only(self):
         from routed_command_tree import SLASH_COMMAND_GROUPS
 
         children = {
             "application_form_create", "application_forms", "application_form_toggle",
             "applications_pending", "application_view", "applications_export",
         }
-        self.assertLessEqual(children, SLASH_COMMAND_GROUPS["Applications"]["services"])
+        self.assertLessEqual(children, SLASH_COMMAND_GROUPS["Applications"]["manage"])
+        self.assertFalse(children.intersection(SLASH_COMMAND_GROUPS["Applications"]["services"]))
         self.assertFalse(children.intersection(PRIME_SELECTIVE_COMMANDS))
 
     def test_selective_allowlist_includes_community_application_event_and_report_commands(self):
         expected = {
-            "apply", "services", "sanctions", "event_create", "events", "event_cancel",
+            "apply", "services", "manage", "sanctions", "event_create", "events", "event_cancel",
             "event_reward", "report_member", "reports_pending", "report_view",
         }
         self.assertTrue(expected.issubset(set(PRIME_SELECTIVE_COMMANDS)))
@@ -156,18 +157,18 @@ class CommandRegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bot.tree.fetch_count, 1)
 
     async def test_group_migration_only_removes_verified_obsolete_roots(self):
-        services = payload("services", "PRIME services")
-        bot = self.make_bot({"services": services}, [
+        manage = payload("manage", "PRIME administration")
+        bot = self.make_bot({"manage": manage}, [
             payload("application_form_create", "Old form"),
             payload("service_coupon", "Old coupon"),
             payload("rank", "Unrelated"),
         ])
-        bot.tree.commands["services"].commands = [SimpleNamespace(name="application_form_create")]
-        self.assertTrue(await publish_command_groups(bot, ("services",)))
+        bot.tree.commands["manage"].commands = [SimpleNamespace(name="application_form_create")]
+        self.assertTrue(await publish_command_groups(bot, ("manage",)))
         self.assertTrue(bot.tree.remote[0].deleted)
         self.assertFalse(bot.tree.remote[1].deleted)
         self.assertFalse(bot.tree.remote[2].deleted)
-        self.assertEqual([item[1]["name"] for item in bot.http.global_upserts], ["services"])
+        self.assertEqual([item[1]["name"] for item in bot.http.global_upserts], ["manage"])
 
     async def test_missing_local_group_fails_safely_without_upserting(self):
         bot = self.make_bot({}, [])

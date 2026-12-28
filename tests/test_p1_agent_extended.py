@@ -8,6 +8,7 @@ import discord
 
 from prime_ai import agent_actions, agent_services as services, local_slash, slash_phrases, slash_targets
 from prime_ai.errors import AccessDenied
+from routed_command_tree import LEGACY_SLASH_PATHS
 
 
 def examples():
@@ -15,7 +16,8 @@ def examples():
     for row in doc.read_text(encoding="utf-8").splitlines():
         if row.startswith("| `/"):
             parts = row.replace("&#124;", "|").split("`")
-            yield parts[1][1:], parts[3], parts[5]
+            path = parts[1][1:]
+            yield LEGACY_SLASH_PATHS.get(path, path), parts[3], parts[5]
 
 
 def resolve(text):

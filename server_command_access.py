@@ -2,7 +2,7 @@
 import discord
 
 # Discord applies default permissions at the root of a command group.
-ADMIN_GROUPS = {"admin", "channels", "chat", "jail", "sanctions", "security"}
+ADMIN_GROUPS = {"admin", "channels", "chat", "jail", "manage", "memory", "sanctions", "security", "subscription"}
 ADMIN_COMMANDS = {
     "announce", "backup_structure", "give_points", "take_points", "اعطاء_نقاط", "سحب_نقاط",
     "give_level", "take_level", "giveaway", "event_create", "event_reward", "event_cancel",

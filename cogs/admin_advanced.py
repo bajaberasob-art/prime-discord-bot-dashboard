@@ -10,6 +10,7 @@ import re
 from typing import Any, Iterable
 
 import discord
+from command_policy_service import command_response_policy
 from channel_actions import summon as send_summon
 from command_response_service import CommandOutcome, response_presentation, set_command_outcome, safe_response_mentions
 from discord import app_commands
@@ -111,9 +112,6 @@ class AdminAdvancedCog(commands.Cog):
             task.cancel()
         self._delete_tasks.clear()
 
-    async def _policy(self, guild_id: int, command_name: str) -> dict[str, Any]:
-        return (await get_command_policies(int(guild_id))).get(command_name.lower(), {})
-
     @staticmethod
     def _render(template: str, values: dict[str, Any], fallback: str) -> str:
         if not template:
@@ -150,7 +148,7 @@ class AdminAdvancedCog(commands.Cog):
     ) -> Any:
         set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
         try:
-            policy = await self._policy(interaction.guild.id, command_name)
+            policy = await command_response_policy(interaction, command_name)
         except Exception:
             logger.exception("Unable to load response policy for %s", command_name)
             policy = {}
@@ -198,7 +196,7 @@ class AdminAdvancedCog(commands.Cog):
                     title,
                     log_description or description,
                     author=interaction.user,
-                    fields=field_values,
+                    fields=field_values if log_description is None else (),
                     color=color,
                     event_type="command_action",
                 )
@@ -221,7 +219,6 @@ class AdminAdvancedCog(commands.Cog):
             text,
             category=category,
             color=0xEF4444,
-            ephemeral=True,
             failed=True,
         )
 
@@ -332,10 +329,9 @@ class AdminAdvancedCog(commands.Cog):
             interaction,
             "summon",
             "📩 تم إرسال الاستدعاء",
-            "أُرسل الاستدعاء على الخاص للعضو المحدد.",
+            "أُرسل الاستدعاء للعضو المحدد.",
             category="log_member",
             color=0x22C55E,
-            ephemeral=True,
         )
 
     @app_commands.command(name="delwarn", description="حذف تحذير من سجل العضو")
@@ -437,12 +433,6 @@ class AdminAdvancedCog(commands.Cog):
         step_warnings = await get_member_warnings(interaction.guild.id, member.id)
         legacy_warnings = await get_warnings(member.id, interaction.guild.id)
         notes = await get_mod_notes(interaction.guild.id, member.id)
-        embed = discord.Embed(
-            title=f"📁 الملف الإداري — {member.display_name}",
-            description=f"{member.mention} (`{member.id}`)",
-            color=0x3B82F6,
-            timestamp=discord.utils.utcnow(),
-        )
         warning_lines = []
         warning_keys: set[tuple[str, str]] = set()
         for row in step_warnings:
@@ -461,17 +451,20 @@ class AdminAdvancedCog(commands.Cog):
             f"`#{row['id']}` {row['note_text']} — {str(row['created_at'])[:16]}"
             for row in notes[:8]
         ]
-        embed.add_field(name="⚠️ التحذيرات", value="\n".join(warning_lines)[:1024] or "لا توجد تحذيرات.", inline=False)
-        embed.add_field(name="🔒 الملاحظات السرية", value="\n".join(note_lines)[:1024] or "لا توجد ملاحظات.", inline=False)
-        embed.add_field(name="🎭 الرتب", value=", ".join(role.mention for role in member.roles if not role.is_default())[:1024] or "لا توجد", inline=False)
         return await self._respond(
             interaction,
             "dossier",
-            "📁 ملف العضو",
-            "تم تجميع ملف العضو الإداري.",
+            f"📁 الملف الإداري — {member.display_name}",
+            f"{member.mention} (`{member.id}`)",
             category="log_violations",
             color=0x3B82F6,
-            fields=[("👤 العضو", member.mention, True), ("التحذيرات", str(len(warning_lines)), True), ("الملاحظات", str(len(notes)), True)],
+            fields=[
+                ("⚠️ التحذيرات", "\n".join(warning_lines) or "لا توجد تحذيرات.", False),
+                ("🔒 الملاحظات السرية", "\n".join(note_lines) or "لا توجد ملاحظات.", False),
+                ("🎭 الرتب", ", ".join(role.mention for role in member.roles if not role.is_default()) or "لا توجد", False),
+            ],
+            ephemeral=True,
+            log_description=f"تمت معاينة الملف الإداري للعضو `{member.id}`.",
         )
 
     @app_commands.command(name="note", description="إضافة ملاحظة سرية")
@@ -506,6 +499,7 @@ class AdminAdvancedCog(commands.Cog):
             category="log_violations",
             color=0x3B82F6,
             ephemeral=True,
+            log_description=f"تمت معاينة الملاحظات الإدارية للعضو `{member.id}`.",
         )
 
     @app_commands.command(name="delnote", description="حذف ملاحظة إدارية")

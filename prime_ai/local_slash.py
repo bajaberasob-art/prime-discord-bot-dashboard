@@ -199,7 +199,10 @@ def parse(prompt, normalize):
 
 
 def registered(bot, path):
+    from routed_command_tree import MOVED_SLASH_PATHS
+
     route = ALL_ROUTES[path]
+    path = MOVED_SLASH_PATHS.get(path, path)
     root, _, leaf = path.partition(" ")
     command = bot.tree.get_command(root)
     if leaf:

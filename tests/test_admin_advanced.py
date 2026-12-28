@@ -1,6 +1,8 @@
 import datetime as dt
 import os
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from cogs.admin_advanced import AdminAdvancedCog
 from cogs.chat_jail import ChatJailCog
@@ -44,6 +46,21 @@ class AdminAdvancedTests(unittest.IsolatedAsyncioTestCase):
         expected_metadata = set(names) | {"warn", "warnings"}
         self.assertTrue(expected_metadata.issubset(MASTER_COMMANDS_REGISTRY))
         self.assertEqual(MASTER_COMMANDS_REGISTRY["dossier"]["default_aliases"][0], "mod_log")
+
+    async def test_dossier_shows_notes_privately_without_copying_them_to_the_audit_log(self):
+        await database.add_mod_note(700, 12, 14, "Sensitive note")
+        analytics = SimpleNamespace(_log=AsyncMock())
+        cog = AdminAdvancedCog(SimpleNamespace(get_cog=lambda name: analytics))
+        actor = SimpleNamespace(id=14, mention="<@14>")
+        member = SimpleNamespace(id=12, mention="<@12>", display_name="Member", roles=[])
+        interaction = SimpleNamespace(guild=SimpleNamespace(id=700, name="Guild"), user=actor,
+                                      response=SimpleNamespace(is_done=lambda: True),
+                                      followup=SimpleNamespace(send=AsyncMock()))
+        await AdminAdvancedCog.dossier.callback(cog, interaction, member)
+        payload = interaction.followup.send.await_args.kwargs
+        self.assertTrue(payload["ephemeral"])
+        self.assertTrue(any("Sensitive note" in field.value for field in payload["embed"].fields))
+        self.assertNotIn("Sensitive note", str(analytics._log.await_args))
         self.assertIn("لقب", MASTER_COMMANDS_REGISTRY["setnick"]["default_aliases"])
         self.assertIn("نداء", MASTER_COMMANDS_REGISTRY["summon"]["default_aliases"])
 

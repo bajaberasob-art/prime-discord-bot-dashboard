@@ -15,7 +15,7 @@ logger = logging.getLogger("CommandRegistration")
 PRIME_SELECTIVE_COMMANDS = (
     "game", "arcade", "tournament", "mafia", "musical_chairs", "roulette_royale",
     "uno_visual", "buckshot", "bank_heist", "blind_vaults", "connect4_power",
-    "tools", "channels", "apply", "services", "sanctions", "event_create", "events", "event_cancel",
+    "tools", "channels", "apply", "services", "manage", "sanctions", "event_create", "events", "event_cancel",
     "event_reward", "report_member", "reports_pending", "report_view",
 )
 
@@ -69,23 +69,24 @@ async def publish_command_groups(
                 return await bot.http.upsert_global_command(bot.application_id, payload)
             return await bot.http.upsert_guild_command(bot.application_id, int(guild.id), payload)
 
-        # Only migrate the explicitly routed children of the newly grouped
-        # services and sanctions. Never remove unrelated or still-local roots.
+        # Only migrate explicitly routed children of these published groups.
         migrating = {}
         for groups in SLASH_COMMAND_GROUPS.values():
             for root, children in groups.items():
-                if root not in {"services", "sanctions"} or root not in local_commands:
+                if root not in {"services", "manage", "sanctions"} or root not in local_commands:
                     continue
                 command = local_commands[root]
                 declared = {child.name for child in getattr(command, "commands", [])}
-                migrating[root] = sorted(child for child in children & declared
-                                         if child in existing and bot.tree.get_command(child) is None)
+                migrating.setdefault(root, set()).update(
+                    child for child in children & declared
+                    if child in existing and bot.tree.get_command(child) is None
+                )
 
-        for name in sorted(local_commands, key=lambda key: key not in migrating):
+        for name in sorted(local_commands, key=lambda key: (key != "manage", key not in migrating)):
             command = local_commands[name]
             payload = command.to_dict(bot.tree)
             previous = existing.get(name)
-            obsolete = list(migrating.get(name, []))
+            obsolete = sorted(migrating.get(name, ()))
             changed = not previous or _signature(previous.to_dict()) != _signature(payload)
             evicted = None
             if changed:

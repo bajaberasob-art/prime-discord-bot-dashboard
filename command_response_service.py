@@ -29,7 +29,7 @@ create_voice delete_voice rename_voice move_voice undo_action
 
 
 # Sensitive moderation notes and data views must remain protected.
-PUBLIC_RECEIPT_ACTIONS = (COMPACT_ACTIONS - {"note", "delnote", "summon"}) | {"clear", "lockdown", "warn"}
+PUBLIC_RECEIPT_ACTIONS = (COMPACT_ACTIONS - {"note", "delnote"}) | {"clear", "lockdown", "warn"}
 
 
 class CommandOutcome(str, Enum):
@@ -66,12 +66,11 @@ def response_presentation(policy, title, description, *, values=None, failed=Fal
     if failed:
         return {"title": title, "description": description, "compact": not fields and not has_media and len(description) <= 1995,
                 "content": ("⚠️ " + description)[:2000],
-                "ephemeral": not public_receipt, "auto_delete_seconds": 0}
+                "ephemeral": ephemeral or not public_receipt, "auto_delete_seconds": 0}
     data = {"text": description, "title": title, **(values or {})}
     rendered = render_command_template(str(policy.get("response_template") or ""), data, description)
     style = str(policy.get("response_style") or "default").lower()
     # Data-rich replies need their fields/media even when compact mode is selected.
-    leaf = str(command_key or "").strip().lower().split(" ")[-1]
     action_default = style == "default" and leaf in COMPACT_ACTIONS
     # For factory action receipts, keep the reason and other details in text.
     # Explicit compact mode for data views still preserves rich fields.
@@ -82,7 +81,7 @@ def response_presentation(policy, title, description, *, values=None, failed=Fal
     compact = not has_media and len(content) <= 2000 and (
         action_default or (style == "compact" and not fields)
     )
-    private = bool(ephemeral or style == "silent") and not public_receipt
+    private = bool(ephemeral or (style == "silent" and not public_receipt))
     try:
         delay = min(300, max(0, int(policy.get("auto_delete_seconds") or 0)))
     except (ValueError, TypeError):

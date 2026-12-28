@@ -78,6 +78,55 @@ class InteractionAcknowledgementTests(unittest.IsolatedAsyncioTestCase):
         await proxy.response.send_message("private", ephemeral=True)
         interaction.followup.send.assert_awaited_once_with("private", ephemeral=True)
 
+    async def test_shortcut_delivers_public_receipt_but_never_publishes_private_content(self):
+        from cogs.utilities import ShortcutInteraction
+
+        channel = SimpleNamespace(id=1, send=AsyncMock())
+        message = SimpleNamespace(id=2, channel=channel, guild=SimpleNamespace(id=3), author=SimpleNamespace())
+        command = SimpleNamespace(name="summon", qualified_name="channels summon")
+        shortcut = ShortcutInteraction(message, command)
+        self.assertEqual(shortcut.guild_id, message.guild.id)
+        await shortcut.response.send_message("done")
+        self.assertEqual(channel.send.await_args.args, ("done",))
+        await shortcut.followup.send("protected", ephemeral=True)
+        self.assertIn("/channels summon", channel.send.await_args.args[0])
+        self.assertNotIn("protected", channel.send.await_args.args[0])
+
+    async def test_policy_does_not_acknowledge_modals_or_autocomplete_as_messages(self):
+        from cogs.utilities import Utilities
+        from interaction_runtime import mark_modal_callback, wrap_application_command
+
+        cog = Utilities(SimpleNamespace(tree=SimpleNamespace(), add_check=Mock()))
+        cog.command_controls[3] = {}
+
+        @discord.app_commands.command(name="test_form", description="Test form")
+        @mark_modal_callback
+        async def form(interaction: discord.Interaction):
+            await interaction.response.send_modal(Mock())
+
+        @discord.app_commands.command(name="test_lookup", description="Test autocomplete")
+        async def lookup(interaction: discord.Interaction):
+            pass
+
+        wrap_application_command(form)
+        response = SimpleNamespace(is_done=Mock(return_value=False), defer=AsyncMock(),
+                                   send_modal=AsyncMock(), autocomplete=AsyncMock())
+        itx = SimpleNamespace(command=form, type=discord.InteractionType.application_command,
+                              guild=SimpleNamespace(id=3), guild_id=3, user=SimpleNamespace(id=2),
+                              response=response, channel_id=1)
+        self.assertTrue(await cog.app_command_interceptor(itx))
+        await form.callback(itx)
+        response.defer.assert_not_awaited()
+        response.send_modal.assert_awaited_once()
+
+        itx.command = lookup
+        itx.type = discord.InteractionType.autocomplete
+        self.assertTrue(await cog.app_command_interceptor(itx))
+        response.defer.assert_not_awaited()
+        cog.command_controls[3]["test_lookup"] = {"enabled": False}
+        self.assertFalse(await cog.app_command_interceptor(itx))
+        response.autocomplete.assert_awaited_once_with([])
+
     async def test_deferred_component_edit_updates_source_message(self):
         from interaction_runtime import InteractionProxy
 

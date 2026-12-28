@@ -214,7 +214,6 @@ class SanctionsVoiceCog(commands.Cog):
             text,
             category="log_sanctions",
             color=0xEF4444,
-            ephemeral=True,
             failed=True,
         )
 

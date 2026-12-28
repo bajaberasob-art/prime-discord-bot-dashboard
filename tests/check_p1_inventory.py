@@ -26,6 +26,7 @@ def write_inventory(path, bot, reviewed):
     writes = {entry["qualified_name"]: entry["tool"] for entry in reviewed}
     reads = read_command_links()
     from prime_ai.agent_services import SERVICE_LINKS as services
+    from routed_command_tree import LEGACY_SLASH_PATHS
     with path.open("w", encoding="utf-8-sig", newline="") as output:
         writer = csv.writer(output)
         writer.writerow(["نوع الأمر", "الاسم المسجل محليًا", "الأسماء البديلة الثابتة", "مسار A1 المراجع", "الأداة أو حدود الخدمة",
@@ -34,12 +35,13 @@ def write_inventory(path, bot, reviewed):
             if hasattr(command, "commands"):
                 continue
             name = command.qualified_name
+            legacy = LEGACY_SLASH_PATHS.get(name, name)
             if name in writes:
                 status, detail = "تنفيذ", writes[name]
             elif name in reads:
                 status, detail = "قراءة", reads[name]
-            elif name in services:
-                status, detail = "خدمة محددة", services[name]
+            elif legacy in services:
+                status, detail = "خدمة محددة", services[legacy]
             else:
                 status, detail = "لم يُحدّد ربط مباشر", ""
             params = command.parameters
@@ -77,10 +79,10 @@ async def run(csv_path=None):
                 await bot.load_extension(module)
             from server_command_access import restrict_visibility
             restrict_visibility(bot.tree)
-            for name in ("admin", "channels", "chat", "jail", "sanctions"):
+            for name in ("admin", "channels", "chat", "jail", "manage", "sanctions"):
                 group = bot.tree.get_command(name)
                 assert group.default_permissions.administrator, name
-            for name in ("wallet", "daily", "apply"):
+            for name in ("wallet", "daily", "apply", "tools", "services", "tournament"):
                 member = bot.tree.get_command(name)
                 assert not getattr(member.default_permissions, "administrator", False), name
 
@@ -96,10 +98,12 @@ async def run(csv_path=None):
             assert registered.keys() == examples.keys(), registered.keys() ^ examples.keys()
 
             from prime_ai import slash_edits, slash_phrases
+            from routed_command_tree import LEGACY_SLASH_PATHS
             options = optional = choices = 0
-            for path in sorted(registered):
+            for current_path in sorted(registered):
+                path = LEGACY_SLASH_PATHS.get(current_path, current_path)
                 direct = path in local_slash.ALL_ROUTES
-                command = local_slash.registered(bot, path) if direct else registered[path]
+                command = local_slash.registered(bot, path) if direct else registered[current_path]
                 accepted = {p.name for p in command.parameters}
                 if direct:
                     route = local_slash.ALL_ROUTES[path]
@@ -115,7 +119,7 @@ async def run(csv_path=None):
                 choices += len(expected)
                 seen, selected = set(), set()
                 cases = direct_values if direct else service_values
-                for values in cases(path, examples[path]):
+                for values in cases(path, examples[current_path]):
                     inspect.signature(command.callback).bind(command.binding, None, **values)
                     seen.update(values)
                     for param in command.parameters:
@@ -144,7 +148,8 @@ async def run(csv_path=None):
 
             print("Parameter slots", options, "optional", optional, "choice values", choices)
             print("Direct slash bindings", len(local_slash.ALL_ROUTES),
-                  "specialized services", len(registered.keys() - local_slash.ALL_ROUTES.keys()))
+                  "specialized services", sum(LEGACY_SLASH_PATHS.get(path, path) not in local_slash.ALL_ROUTES
+                                              for path in registered))
             reviewed = command_catalog.build_reviewed_command_catalog(bot)
             rows = agent_tools.inventory(bot, discord.Object(id=111111111111111111), reviewed)
             print("extensions", len(bot.extensions), "slash", sum(r.startswith("global /") for r in rows),

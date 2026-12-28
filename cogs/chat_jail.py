@@ -17,14 +17,13 @@ from discord import app_commands
 from discord.ext import commands
 
 from cogs.sanctions_voice import sanctions_policy_check
-from command_policy_service import CommandPolicyDenied, ensure_command_policy
+from command_policy_service import CommandPolicyDenied, command_response_policy, ensure_command_policy
 from database import (
     add_channel_restriction,
     delete_chat_visibility_backup,
     get_chat_visibility_backups,
     get_channel_restrictions,
     get_guild_settings,
-    get_command_policies,
     get_jailed_user,
     get_jail_layout,
     get_logging_channels,
@@ -87,9 +86,6 @@ class ChatJailCog(commands.Cog):
             task.cancel()
         self._delete_tasks.clear()
 
-    async def _policy(self, guild_id: int, command_name: str) -> dict[str, Any]:
-        return (await get_command_policies(int(guild_id))).get(command_name.lower(), {})
-
     @staticmethod
     def _render(template: str, values: dict[str, Any], fallback: str) -> str:
         if not template:
@@ -125,7 +121,7 @@ class ChatJailCog(commands.Cog):
     ) -> Any:
         set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
         try:
-            policy = await self._policy(interaction.guild.id, command_name)
+            policy = await command_response_policy(interaction, command_name)
         except Exception:
             logger.exception("Unable to load response policy for %s", command_name)
             policy = {}
@@ -195,7 +191,6 @@ class ChatJailCog(commands.Cog):
             text,
             categories=("log_sanctions",),
             color=0xEF4444,
-            ephemeral=True,
             failed=True,
         )
 

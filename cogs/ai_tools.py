@@ -24,7 +24,7 @@ import prime_ai_intelligence
 import prime_ai_persistence
 import database
 import management_access
-from interaction_runtime import send_interaction_message
+from interaction_runtime import mark_manual_response, send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
@@ -826,6 +826,7 @@ class AITools(commands.Cog):
 
     @app_commands.command(name="ask_ai", description="اسأل وكيل A1 في هذه القناة")
     @app_commands.guild_only()
+    @mark_manual_response
     async def ask_ai(
         self, itx: discord.Interaction, question: str, attachment: discord.Attachment | None = None
     ):

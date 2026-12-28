@@ -13,6 +13,8 @@ SLASH_COMMAND_GROUPS = {
         "services": {
             "service_search", "service_coupon", "service_cancel", "service_appeal",
             "service_rate", "application_reply", "application_history",
+        },
+        "manage": {
             "application_panel", "application_form_create", "application_forms",
             "application_form_toggle", "application_view", "applications_export",
             "applications_pending",
@@ -47,18 +49,20 @@ SLASH_COMMAND_GROUPS = {
         },
     },
     "Tournaments": {
-        "tournament": {"bracket", "result"},
+        "tournament": {"bracket"},
+        "manage": {"result"},
     },
     "ToolsChannelsCog": {
         "tools": {
             "avatar", "banner", "userinfo", "serverinfo", "roleinfo", "ping",
-            "serverheader", "roles", "emojis", "joinposition", "mutual",
-            "whois", "channelinfo", "rolemembers", "snipe", "editsnipe",
-            "firstmsg", "steal_emoji", "enlarge_emoji", "remind",
-            "countdown", "color", "encode", "decode", "quote",
+            "serverheader", "roles", "emojis", "joinposition",
+            "whois", "channelinfo", "rolemembers", "firstmsg",
+            "enlarge_emoji", "remind", "countdown", "color", "encode",
+            "decode", "quote", "channel_list", "timestamp",
         },
+        "manage": {"mutual", "snipe", "editsnipe", "steal_emoji"},
         "channels": {
-            "channel_list", "timestamp", "steal_sticker", "create_channel", "delete_channel",
+            "steal_sticker", "create_channel", "delete_channel",
             "rename_channel", "move_channel", "set_topic", "clone_channel",
             "create_voice", "delete_voice", "rename_voice", "move_voice",
             "mod_stats", "undo_action", "security_report", "summon",
@@ -75,7 +79,20 @@ SLASH_GROUP_DESCRIPTIONS = {
     "tools": "معلومات وأدوات الأعضاء",
     "channels": "إدارة القنوات والإحصائيات",
     "tournament": "إدارة جولات البطولات",
+    "manage": "إدارة التقديمات وأدوات الإشراف",
 }
+
+# Keep existing exact aliases and dashboard rules valid when a command moves.
+MOVED_SLASH_PATHS = {
+    **{f"services {name}": f"manage {name}"
+       for name in SLASH_COMMAND_GROUPS["Applications"]["manage"]},
+    **{f"tools {name}": f"manage {name}"
+       for name in SLASH_COMMAND_GROUPS["ToolsChannelsCog"]["manage"]},
+    "tournament result": "manage result",
+    "channels channel_list": "tools channel_list",
+    "channels timestamp": "tools timestamp",
+}
+LEGACY_SLASH_PATHS = {current: old for old, current in MOVED_SLASH_PATHS.items()}
 
 
 class RoutedCommandTree(app_commands.CommandTree):
