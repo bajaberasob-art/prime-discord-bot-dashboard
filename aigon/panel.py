@@ -59,20 +59,30 @@ class Confirm(discord.ui.View):
 async def offer(it, panel_id, key, personal=None):
     try:
         data = await active(it, panel_id)
-        cost = await store.quote(it.guild_id, it.user.id, key, data["revision"])
-        title = label(it.guild, key)
+        rule = data["items"].get(key, {})
+        role_ids = {str(role.id) for role in it.user.roles}
+        cost = await store.quote(it.guild_id, it.user.id, key, data["revision"], role_ids)
+        title = label(it.guild, key, rule)
         number = key if key.isdecimal() else None
         if personal:
             name, _ = personal_data(*personal)
             title = f"رتبة شخصية · {name}"
             number = personal[1]
+            if data["items"].get(str(int(number)), {}).get("requires_role"):
+                raise ShopError("اختر لونًا غير حصري لرتبتك الشخصية.")
         title = discord.utils.escape_markdown(title)
-        color = int(COLORS[int(number)-1][1:], 16) if number else GOLD
+        hex_code = store.color_code(number, rule) if number else None
+        color = int(hex_code[1:], 16) if hex_code else GOLD
         body = f"**{title}**\n" + (f"المطلوب من محفظتك **{cost:,} AG**" if cost else "متاح لك دون خصم")
         if number:
-            body += f"\nرقم اللون {int(number)} · {COLORS[int(number)-1]}"
+            body += f"\nرقم اللون {int(number)} · {hex_code}"
         if key.isdecimal():
             body += "\nيستبدل لون المتجر الحالي وتبقى ألوانك في مقتنياتك."
+        if rule.get("days"):
+            expires = await store.lease(it.guild_id, it.user.id, int(key[1:]))
+            body += f"\nالمدة {rule['days']} يومًا."
+            if expires:
+                body += f" تنتهي المدة الحالية <t:{expires}:R>. يضيف التجديد المدة إلى الرصيد المتبقي."
         await reply(it, body, embed=discord.Embed(colour=color, description="AIGES   ✦   AIGON"),
                     view=Confirm(it, key, data["revision"], cost, personal))
     except ShopError as exc:
@@ -89,13 +99,14 @@ class Pick(discord.ui.Modal):
         if personal:
             self.name_input = discord.ui.TextInput(label="اسم الرتبة", max_length=60)
             self.add_item(self.name_input)
-        self.number = discord.ui.TextInput(label="رقم اللون من 1 إلى 90", placeholder="1", max_length=2)
+        number_label = "رقم اللون من 1 إلى 90" if personal else "رقم اللون من لوحتك"
+        self.number = discord.ui.TextInput(label=number_label, placeholder="1", max_length=3)
         self.add_item(self.number)
 
     async def on_submit(self, it):
         value = self.number.value.strip()
-        if not value.isdecimal() or not 1 <= int(value) <= 90:
-            return await reply(it, "اختر رقمًا من 1 إلى 90.")
+        if not value.isdecimal() or not 1 <= int(value) <= 999:
+            return await reply(it, "أدخل رقم اللون الذي تريد اختياره.")
         if self.name_input is not None:
             return await offer(it, self.panel_id, "personal", (self.name_input.value.strip(), value))
         await offer(it, self.panel_id, str(int(value)))
@@ -103,7 +114,7 @@ class Pick(discord.ui.Modal):
 
 class RolePick(discord.ui.Select):
     def __init__(self, panel_id, options):
-        super().__init__(placeholder="اختر رتبة لمراجعة السعر", options=options)
+        super().__init__(placeholder="اختر رتبة للشراء أو التجديد", options=options)
         self.panel_id = panel_id
 
     async def callback(self, it):
@@ -149,8 +160,27 @@ class Panel(discord.ui.View):
         owned = await store.inventory(it.guild_id, it.user.id)
         numbers = sorted(int(k) for k in owned if k.isdecimal())
         roles = [discord.utils.escape_markdown(label(it.guild,k))[:44] for k in owned if not k.isdecimal()]
+        leases = await store.member_leases(it.guild_id, it.user.id)
+        timed = [f"{discord.utils.escape_markdown(label(it.guild, 'r'+str(role)))[:60]} · <t:{expires}:R>"
+                 for role, expires in leases[:15]]
+        if timed:
+            roles.extend(["\nالرتب المؤقتة · اختر الرتبة من القائمة للتجديد", *timed])
         text = "ألوانك · " + ("، ".join(map(str,numbers)) or "لم تقتنِ لونًا بعد")
         await reply(it, (text + "\n" + "، ".join(roles))[:1900])
+
+    @discord.ui.button(label="الألوان الإضافية", custom_id="aigon:extras")
+    async def extra_colors(self, it, button):
+        roles = {str(role.id) for role in it.user.roles}
+        items = it.extras["aigon"]["items"]
+        keys = sorted((key for key, rule in items.items() if key.isdecimal() and rule["enabled"]
+                       and (rule.get("hex") or rule.get("requires_role")) and store.eligible(rule, roles)), key=int)
+        if not keys:
+            return await reply(it, "لا توجد ألوان إضافية متاحة لرتبك حاليًا.")
+        from .swatches import preview
+        card = discord.Embed(title="الألوان الإضافية المتاحة لك", colour=GOLD)
+        card.set_image(url="attachment://extra-colors.png")
+        await reply(it, "اختر الرقم من زر «اختر رقم اللون».", embed=card,
+                    file=discord.File(preview(keys, items), filename="extra-colors.png"))
 
     @discord.ui.button(label="إزالة اللون", custom_id="aigon:clear")
     async def clear_color(self, it, button):
@@ -166,12 +196,14 @@ def terms(rule):
     if rule["level"]:
         track = {"text":"كتابي", "voice":"صوتي", "either":"كتابي أو صوتي"}[rule["track"]]
         text += (" · مجاني من " if rule["waive"] else " · يتطلب ") + f"{track} {rule['level']}"
-    return text
+    if rule.get("days"):
+        text = f"{rule['days']} يومًا · " + text
+    return text[:100]
 
 
 async def publish(channel):
     card = discord.Embed(title="متجر الألوان والرتب  ✦  AIGON", colour=GOLD,
-                         description="اختر رقمًا من الصورة. راجع سعره وشرط المستوى قبل الاستلام.\nتقدر تبدّل بين ألوانك المملوكة مجانًا.")
+                         description="اختر رقمًا من الصورة. راجع سعره وشرط المستوى قبل الاستلام.\nتقدر تبدّل بين ألوانك المملوكة مجانًا. افتح «الألوان الإضافية» لعرض الألوان المتاحة لرتبك.")
     card.set_image(url="attachment://aigon-colors.png")
     return await channel.send(embed=card, file=discord.File(ASSETS/"aigon-colors.png"),
                               view=Panel(), allowed_mentions=NONE)

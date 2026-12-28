@@ -32,6 +32,7 @@
       ? (roles.find(r => "r" + r.id === key)?.name || "رتبة غير متاحة") : "اللون " + key;
     const rule = () => ({price:0,level:0,track:"text",waive:false,enabled:true});
     const swatches = new Map();
+    const hexFor = key => data.items[key].hex || data.colors[Number(key)-1];
     function reflect() {
       for (const [key, tile] of swatches) {
         tile.setAttribute("aria-pressed", String(selected.has(key)));
@@ -59,14 +60,14 @@
       };
       const number = (field, max) => {
         const n = el("input", {type:"number", inputmode:"numeric", min:0, max, step:1,
-          placeholder:"متفاوت", value:same(field) ? entry[field] : ""});
+          placeholder:"متفاوت", value:same(field) ? (entry[field] ?? 0) : ""});
         n.oninput = () => {
           if (!n.value || !n.validity.valid) return;
           change(field, n.valueAsNumber);
         };
         n.onchange = () => {
           if (!n.value || !n.validity.valid) {
-            n.value = same(field) ? entry[field] : "";
+            n.value = same(field) ? (entry[field] ?? 0) : "";
             notice("اختر عددًا صحيحًا من صفر إلى " + max, true);
           }
         };
@@ -83,12 +84,20 @@
         return c;
       };
       const waive = toggle("waive"), enabled = toggle("enabled");
+      const accessRole = mode === "colors" ? el("select", {}, option("", "جميع الأعضاء"),
+        roles.map(role => option(role.id, role.name))) : null;
+      if (accessRole) {
+        accessRole.value = same("requires_role") ? (entry.requires_role || "") : "";
+        if (!same("requires_role")) accessRole.selectedIndex = -1;
+        accessRole.onchange = () => change("requires_role", accessRole.value);
+      }
+      const days = mode === "roles" ? number("days", 365) : null;
       const automatic = mode === "roles" ? toggle("auto") : null;
       const hint = box("hint");
       function sync() {
         waive.disabled = keys.some(k => !data.items[k].level || !data.items[k].price);
         if (automatic) {
-          automatic.disabled = !entry.level || (!!entry.price && !entry.waive);
+          automatic.disabled = !!entry.days || !entry.level || (!!entry.price && !entry.waive);
           if (automatic.disabled) entry.auto = automatic.checked = false;
         }
         waive.checked = entry.waive;
@@ -101,7 +110,7 @@
       sync();
       const head = box("item-title", el("strong", {text:keys.length > 1 ? keys.length + " ألوان محددة" : name(current)}), label("متاح",enabled));
       if (mode === "colors" && keys.length === 1) {
-        const color = data.colors[Number(current)-1];
+        const color = hexFor(current);
         const dot = el("i");
         dot.style.backgroundColor = color;
         head.prepend(dot);
@@ -109,6 +118,8 @@
       }
       editor.append(head, box("form", label("السعر بالآيغون · AG",price), label("المستوى المطلوب",level)),
         label("نوع المستوى",track), label("اسمح بالشراء المبكر وأعفِ المؤهل من السعر",waive),
+        ...(accessRole ? [label("رتبة الوصول للون",accessRole)] : []),
+        ...(days ? [label("المدة بالأيام · صفر للدائمة",days)] : []),
         ...(automatic ? [label("منح الرتبة تلقائيًا عند بلوغ المستوى مجانًا",automatic)] : []),
         hint, el("small",{text:"صفر للسعر المجاني أو لإلغاء شرط المستوى. يحتفظ العضو بما اقتناه."}));
       if (mode === "roles") editor.append(btn("إزالة من المعروض", () => {
@@ -146,6 +157,7 @@
               ? (order.role_name || name(order.product)) : name(order.product);
             return box("order", box("order-main", el("strong",{text:product}),
               el("span",{text:order.member_name || "عضو " + order.buyer}),
+              ...(order.days ? [el("small",{text:order.days + " يومًا"})] : []),
               el("small",{text:"عملية " + order.id}),
               el("small",{text:new Date(order.created * 1000).toLocaleString("ar")})),
               box("order-meta", el("strong",{text:orderStates[order.state]}), el("span",{text:amount})));
@@ -175,8 +187,9 @@
           multi = true; group.textContent = "تحديد فردي"; selected = new Set(swatches.keys()); edit();
         });
         const grid = box("grid");
-        data.colors.forEach((hex, i) => {
-          const key = String(i+1);
+        const colorKeys = Object.keys(data.items).filter(key => /^\d+$/.test(key)).sort((a,b) => Number(a)-Number(b));
+        colorKeys.forEach(key => {
+          const hex = hexFor(key);
           const tile = btn(key, () => {
             if (!multi) selected.clear();
             if (selected.has(key)) selected.delete(key); else selected.add(key);
@@ -189,7 +202,25 @@
           tile.style.color = linear.reduce((a,v,j) => a+v*[.2126,.7152,.0722][j],0) > .19 ? "#090a0e" : "white";
           swatches.set(key,tile); grid.append(tile);
         });
-        board.append(box("tools",group,all),grid);
+        const number = el("input", {type:"number", min:91, max:999, step:1, inputmode:"numeric", placeholder:"91"});
+        const color = el("input", {type:"color", value:"#c493e5"});
+        const add = btn("إضافة لون خاص", () => {
+          const key = String(number.valueAsNumber);
+          if (!number.value || !number.validity.valid || data.items[key] || colorKeys.length >= 130) {
+            notice("أدخل رقمًا غير مستخدم من 91 إلى 999. الحد 40 لونًا خاصًا.", true);
+            return;
+          }
+          data.items[key] = {...rule(), hex:color.value.toUpperCase()};
+          mark();
+          selectTab("colors");
+          current = key;
+          selected = new Set([key]);
+          edit();
+        });
+        const custom = el("details", {class:"ag-custom-colors"}, el("summary", {text:"إضافة لون خاص"}),
+          box("tools", label("رقم اللون", number), label("درجة اللون", color), add),
+          el("small", {text:"الرقم ودرجته ثابتان بعد الحفظ. يظهر اللون للأعضاء المؤهلين في قائمة الألوان الإضافية."}));
+        board.append(box("tools",group,all),grid,custom);
       } else if (tab === "roles") {
         const keys = Object.keys(data.items).filter(k=>k.startsWith("r"));
         const choose = el("select",{},option("","اختر رتبة تجميلية"),roles.filter(r=>!data.items["r"+r.id]).map(r=>option(r.id,r.name)));

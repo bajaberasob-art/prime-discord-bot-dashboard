@@ -59,6 +59,11 @@ def register(routes, authorize, read_body, economy):
                 if not stop:
                     assigned = set((await store.roles(guild.id)).values())
                     for key, rule in items.items():
+                        required_role = rule.get("requires_role")
+                        if rule["enabled"] and required_role and not guild.get_role(int(required_role)):
+                            raise ShopError("رتبة الوصول غير موجودة في السيرفر.")
+                        if rule["enabled"] and required_role and int(required_role) in assigned:
+                            raise ShopError("اختر رتبة وصول مستقلة عن رتب الألوان والرتب الشخصية.")
                         if key.startswith("r") and rule["enabled"]:
                             if int(key[1:]) in assigned:
                                 raise ShopError("اختر رتبة مستقلة عن الألوان والرتب الشخصية.")

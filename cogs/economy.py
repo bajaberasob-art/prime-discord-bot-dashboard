@@ -97,10 +97,18 @@ class Economy(commands.Cog):
     async def on_lona_voice_level_up(self, event):
         await self.market.level_up(event, "voice")
 
+    @commands.Cog.listener()
+    async def on_member_update(self, before, after):
+        try:
+            await self.market.eligibility_changed(before, after)
+        except (discord.HTTPException, store.ShopError):
+            logger.warning("AIGON could not update exclusive colors for member %s", after.id, exc_info=True)
+
     @tasks.loop(minutes=2)
     async def recover_orders(self):
         try:
             await self.market.reconcile(self.bot)
+            await self.market.expire(self.bot)
         except Exception:
             logger.exception("AIGON recovery deferred")
 

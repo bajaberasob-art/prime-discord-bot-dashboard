@@ -1,5 +1,6 @@
 """Server-authoritative pricing, persistent panel identity and purchase journal."""
 import json
+import re
 
 import aiosqlite
 import database
@@ -24,12 +25,32 @@ async def initialize():
             cost INTEGER NOT NULL CHECK(cost>=0), role INTEGER,
             state TEXT NOT NULL CHECK(state IN ('reserved','sending','complete','refunded')),
             created INTEGER NOT NULL DEFAULT (unixepoch()));
+        CREATE TABLE IF NOT EXISTS aigon_leases(
+            guild INTEGER NOT NULL, buyer INTEGER NOT NULL, role INTEGER NOT NULL, expires INTEGER NOT NULL,
+            PRIMARY KEY(guild,buyer,role));
+        CREATE INDEX IF NOT EXISTS aigon_lease_expiry ON aigon_leases(expires);
         CREATE UNIQUE INDEX IF NOT EXISTS aigon_pending ON aigon_orders(guild,buyer)
             WHERE state IN ('reserved','sending');
         CREATE INDEX IF NOT EXISTS aigon_guild_history ON aigon_orders(guild,created DESC,id DESC);
         CREATE INDEX IF NOT EXISTS aigon_owned ON aigon_orders(guild,buyer,product,state);
         """)
+        columns = await db.execute_fetchall("PRAGMA table_info(aigon_orders)")
+        if "days" not in {column[1] for column in columns}:
+            await db.execute("ALTER TABLE aigon_orders ADD COLUMN days INTEGER NOT NULL DEFAULT 0")
         await db.commit()
+
+
+def color_code(key, rule=None):
+    number = int(key)
+    if 1 <= number <= len(COLORS):
+        return COLORS[number-1]
+    if rule and rule.get("hex"):
+        return rule["hex"]
+    raise ShopError("رقم اللون غير متاح في هذا السيرفر.")
+
+
+def eligible(rule, role_ids):
+    return not rule.get("requires_role") or rule["requires_role"] in role_ids
 
 
 def defaults():
@@ -40,11 +61,14 @@ def defaults():
 def validate(items):
     if not isinstance(items, dict) or not defaults().keys() <= items.keys() or sum(k.startswith("r") for k in items) > 25:
         raise ShopError("يجب حفظ 90 لونًا مع 25 رتبة كحد أقصى ورتبة شخصية واحدة.")
+    custom_count = 0
     for key, rule in items.items():
-        if key not in {"personal", *map(str, range(1, 91))}:
+        custom = bool(re.fullmatch(r"[1-9][0-9]{2}|9[1-9]", key))
+        custom_count += custom
+        if not custom and key not in {"personal", *map(str, range(1, 91))}:
             if not key.startswith("r") or key[1:].startswith("0") or not key[1:].isascii() or not key[1:].isdigit() or not 15 <= len(key[1:]) <= 20:
                 raise ShopError("معرّف رتبة غير صالح.")
-        if (not isinstance(rule, dict) or set(rule) - {"auto"} != {"enabled", "price", "level", "track", "waive"}
+        if (not isinstance(rule, dict) or set(rule) - {"auto", "hex", "requires_role", "days"} != {"enabled", "price", "level", "track", "waive"}
                 or type(rule.get("auto", False)) is not bool
                 or type(rule["enabled"]) is not bool or type(rule["waive"]) is not bool
                 or type(rule["price"]) is not int or not 0 <= rule["price"] <= 1_000_000_000
@@ -53,9 +77,22 @@ def validate(items):
                 or (rule["waive"] and not (rule["level"] and rule["price"]))):
             raise ShopError("راجع السعر والمستوى. الإعفاء يتطلب سعرًا ومستوى أكبر من صفر.")
 
+        if custom != ("hex" in rule) or (custom and not (
+                isinstance(rule["hex"], str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", rule["hex"]))):
+            raise ShopError("اللون الإضافي يحتاج رمز HEX ورقمًا من 91 إلى 999.")
+        required_role = rule.get("requires_role", "")
+        if not isinstance(required_role, str) or (required_role and not (
+                key.isdecimal() and re.fullmatch(r"[1-9][0-9]{14,19}", required_role))):
+            raise ShopError("حدد رتبة دخول صالحة للون.")
+        days = rule.get("days", 0)
+        if type(days) is not int or not 0 <= days <= 365 or (days and (not key.startswith("r") or rule.get("auto"))):
+            raise ShopError("مدة الرتبة من صفر إلى 365 يومًا. المنح التلقائي خاص بالرتب الدائمة.")
+
         if rule.get("auto") and (not key.startswith("r") or not rule["level"]
                                   or (rule["price"] and not rule["waive"])):
             raise ShopError("التسليم التلقائي للرتب المجانية عند بلوغ المستوى فقط.")
+    if custom_count > 40:
+        raise ShopError("الحد 40 لونًا إضافيًا لكل سيرفر.")
 
 
 async def one(db, sql, args):
@@ -83,6 +120,9 @@ async def save(gid, editor, revision, items, *, panel=None):
         old = await _shop(db, gid)
         if type(revision) is not int or old["revision"] != revision:
             raise ShopError("تغيّرت الإعدادات. أعد تحميل اللوحة.")
+        for key, rule in old["items"].items():
+            if "hex" in rule and items.get(key, {}).get("hex") != rule["hex"]:
+                raise ShopError("رقم اللون المخصص ثابت بعد حفظه. عطّله وأضف رقمًا جديدًا.")
         channel, message = panel or (old["channel"] or None, old["message"] or None)
         await db.execute("""INSERT INTO aigon_shops(guild,revision,catalog,channel,message,editor)
             VALUES(?,?,?,?,?,?) ON CONFLICT(guild) DO UPDATE SET revision=excluded.revision,
@@ -106,29 +146,40 @@ def price(rule, levels, owned=False):
     return rule["price"]
 
 
-async def _quote(db, gid, uid, key, revision):
+async def _offer(db, gid, uid, key, revision, role_ids):
     current = await _shop(db, gid)
     if current["revision"] != revision or not current["message"]:
         raise ShopError("تغيّرت اللوحة. اختر مرة أخرى.")
+    rule = current["items"].get(key)
+    if not rule or not rule["enabled"] or not eligible(rule, role_ids):
+        raise ShopError("هذا المنتج غير متاح لك.")
     record = await one(db, "SELECT text_level,voice_level FROM user_levels WHERE guild_id=? AND user_id=?", (gid,uid))
     levels = tuple(int(v or 0) for v in record) if record else (0,0)
     owned = await one(db, """SELECT 1 FROM aigon_orders WHERE guild=? AND buyer=? AND product=?
-                          AND state='complete' LIMIT 1""", (gid,uid,key))
-    return price(current["items"].get(key), levels, bool(owned))
+                          AND state='complete' AND days=0 LIMIT 1""", (gid,uid,key))
+    days = rule.get("days", 0)
+    if key.startswith("r"):
+        existing = await one(db, "SELECT 1 FROM aigon_leases WHERE guild=? AND buyer=? AND role=?",
+                             (gid, uid, int(key[1:])))
+        if existing and not days:
+            raise ShopError("تنتهي المدة الحالية أولًا قبل اقتناء هذه الرتبة بشكل دائم.")
+    return price(rule, levels, bool(owned)), 0 if owned else days
 
 
-async def quote(gid, uid, key, revision):
+async def quote(gid, uid, key, revision, role_ids=()):
     async with database.connect(aiosqlite.Row) as db:
-        return await _quote(db, gid, uid, key, revision)
+        cost, _ = await _offer(db, gid, uid, key, revision, role_ids)
+        return cost
 
 
-async def reserve(oid, gid, uid, key, revision, cost):
+async def reserve(oid, gid, uid, key, revision, cost, role_ids=()):
     async with database.connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
-        if await _quote(db, gid, uid, key, revision) != cost:
+        current_price, days = await _offer(db, gid, uid, key, revision, role_ids)
+        if current_price != cost:
             raise ShopError("تغيّر السعر أو المستوى. اختر من جديد.")
-        cur = await db.execute("""INSERT OR IGNORE INTO aigon_orders(id,guild,buyer,product,cost,state)
-                                VALUES(?,?,?,?,?,'reserved')""", (oid,gid,uid,key,cost))
+        cur = await db.execute("""INSERT OR IGNORE INTO aigon_orders(id,guild,buyer,product,cost,state,days)
+                                VALUES(?,?,?,?,?,'reserved',?)""", (oid,gid,uid,key,cost,days))
         if not cur.rowcount:
             raise ShopError("الطلب مكرّر أو لديك عملية قيد التحقق.")
         if cost:
@@ -165,7 +216,46 @@ async def settle(oid, delivered):
                 ON CONFLICT(user_id,guild_id) DO UPDATE SET balance=balance+excluded.balance""", (gid,user,amount))
             await db.execute("""INSERT INTO economy_transactions(guild_id,to_user_id,amount,kind)
                                VALUES(?,?,?,'aigon_refund')""", (gid,user,amount))
+        expires = None
+        if delivered and row["days"]:
+            cursor = await db.execute("""
+                INSERT INTO aigon_leases(guild,buyer,role,expires) VALUES(?,?,?,unixepoch()+?)
+                ON CONFLICT(guild,buyer,role) DO UPDATE SET expires=max(expires,unixepoch())+?
+                RETURNING expires
+                """, (row["guild"], row["buyer"], row["role"], row["days"]*86400, row["days"]*86400))
+            async with cursor:
+                expires = (await cursor.fetchone())[0]
         await db.execute("UPDATE aigon_orders SET state=? WHERE id=?", ("complete" if delivered else "refunded",oid))
+        await db.commit()
+        return expires
+
+
+async def lease(guild_id, member_id, role_id):
+    async with database.connect() as db:
+        row = await one(db, "SELECT expires FROM aigon_leases WHERE guild=? AND buyer=? AND role=?",
+                        (guild_id, member_id, role_id))
+        return row[0] if row else None
+
+
+async def member_leases(guild_id, member_id):
+    async with database.connect() as db:
+        return await db.execute_fetchall("SELECT role,expires FROM aigon_leases WHERE guild=? AND buyer=? ORDER BY expires",
+                                         (guild_id, member_id))
+
+
+async def due_leases():
+    async with database.connect(aiosqlite.Row) as db:
+        return await db.execute_fetchall("""
+            SELECT l.* FROM aigon_leases l WHERE l.expires<=unixepoch()
+            AND NOT EXISTS (SELECT 1 FROM aigon_orders o WHERE o.guild=l.guild AND o.buyer=l.buyer
+                            AND o.state IN ('reserved','sending')) ORDER BY l.expires LIMIT 100
+            """)
+
+
+async def finish_lease(row):
+    async with database.connect() as db:
+        await db.execute("DELETE FROM aigon_leases WHERE guild=? AND buyer=? AND role=? AND expires=?",
+                         (row["guild"],row["buyer"],row["role"],row["expires"]))
         await db.commit()
 
 
@@ -190,7 +280,7 @@ async def bind(gid, slot, rid):
 async def inventory(gid, uid):
     async with database.connect() as db:
         return [key for key, in await db.execute_fetchall("""SELECT DISTINCT product FROM aigon_orders
-                WHERE guild=? AND buyer=? AND state='complete'""", (gid,uid))]
+                WHERE guild=? AND buyer=? AND state='complete' AND days=0""", (gid,uid))]
 
 
 async def history(guild_id, status):
@@ -205,7 +295,7 @@ async def history(guild_id, status):
         raise ShopError("حالة الطلب غير صالحة.")
     async with database.connect(aiosqlite.Row) as db:
         rows = await db.execute_fetchall(
-            "SELECT id,buyer,product,cost,role,state,created FROM aigon_orders WHERE guild=?"
+            "SELECT id,buyer,product,cost,role,state,created,days FROM aigon_orders WHERE guild=?"
             + conditions[status] + " ORDER BY created DESC,id DESC LIMIT 50", (guild_id,),
         )
     return [

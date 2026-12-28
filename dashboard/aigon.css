@@ -36,3 +36,7 @@
 .ag-market .ag-orders{gap:8px}
 .ag-market .ag-order{display:flex;justify-content:space-between;gap:12px;padding:12px;border:1px solid #eab85038;border-radius:12px;background:#101015}
 .ag-market .ag-order-meta strong{color:#f4ce82}
+.ag-market .ag-custom-colors{border-top:1px solid #eab85038;padding-top:10px}
+.ag-market .ag-custom-colors summary{cursor:pointer;color:#f4ce82}
+.ag-market .ag-custom-colors .ag-tools{align-items:end;margin-block:10px}
+.ag-market .ag-custom-colors input[type=color]{height:40px;width:70px;background:#0c0b0e;border:1px solid #fff3;border-radius:10px}

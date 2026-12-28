@@ -185,3 +185,68 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         self.guild.me.top_role = object()
         with self.assertRaises(ShopError):
             await check_role(self.guild, role)
+
+
+    async def test_custom_color_requires_role_before_debit_and_keeps_number(self):
+        rid = "123456789012345678"
+        self.items["91"] = dict(self.items["1"], hex="#AC66FE", requires_role=rid)
+        await store.save(10,20,1,self.items)
+        with self.assertRaises(ShopError):
+            await store.reserve(7, 10, 30, "91", 2, 40)
+        self.assertEqual(await self.balance(), 100)
+        self.member.roles = [NS(id=int(rid), colour=discord.Colour.default())]
+        self.assertEqual(await store.quote(10,30,"91",2,{rid}), 40)
+        await Market().checkout(self.guild,30,7,"91",2,40)
+        self.assertEqual(await self.balance(),60)
+        self.assertEqual(self.guild.create_role.await_args.kwargs["colour"].value,0xAC66FE)
+        with self.assertRaises(ShopError):
+            await store.quote(10,30,"91",2)
+        self.assertEqual(await store.quote(10,30,"91",2,{rid}),0)
+        self.items["91"]["hex"] = "#110000"
+        with self.assertRaises(ShopError):
+            await store.save(10,20,2,self.items)
+
+    async def test_renewal_extends_existing_lease_and_expiry_removes_just_that_role(self):
+        rid = 123456789012345678
+        key = "r" + str(rid)
+        role = NS(id=rid, name="VIP")
+        another = NS(id=rid+1)
+        self.guild.get_role = lambda item: role if item == rid else None
+        self.items[key] = dict(self.items["1"], days=7)
+        await store.save(10,20,1,self.items)
+        market = Market()
+        with patch("aigon.market.check_role", AsyncMock()):
+            await market.checkout(self.guild,30,7,key,2,40)
+            first = await store.lease(10,30,rid)
+            self.member.roles = [role, another]
+            self.member.add_roles.reset_mock()
+            self.assertIn("تم التجديد", await market.checkout(self.guild,30,8,key,2,40))
+            self.member.add_roles.assert_not_awaited()
+            self.assertEqual(await store.lease(10,30,rid), first+7*86400)
+            self.assertEqual(await self.balance(),20)
+            with self.assertRaises(ShopError):
+                await market.checkout(self.guild,30,8,key,2,40)
+            async with database.connect() as db:
+                await db.execute("UPDATE aigon_leases SET expires=0")
+                await db.commit()
+            await market.expire(NS(get_guild=lambda _:self.guild))
+            self.member.remove_roles.assert_awaited_once_with(role, reason="AIGON rental expired")
+            self.assertIsNone(await store.lease(10,30,rid))
+            self.assertEqual(await store.inventory(10,30),[])
+
+    async def test_exclusive_swatches_only_visible_to_members_with_access_role(self):
+        access = 123456789012345678
+        items = {"91": dict(self.items["1"], hex="#AC66FE", requires_role=str(access))}
+        view = Panel()
+        member = NS(roles=[])
+        interaction = NS(extras={"aigon": {"items":items}}, user=member,
+                         response=NS(is_done=lambda: False, send_message=AsyncMock()))
+        await view.extra_colors.callback(interaction)
+        self.assertNotIn("file", interaction.response.send_message.await_args.kwargs)
+        member.roles = [NS(id=access)]
+        await view.extra_colors.callback(interaction)
+        sent = interaction.response.send_message.await_args.kwargs
+        self.assertTrue(sent["ephemeral"])
+        self.assertEqual(sent["file"].filename, "extra-colors.png")
+        self.assertEqual(sent["file"].fp.read(8), b"\x89PNG\r\n\x1a\n")
+        sent["file"].close()

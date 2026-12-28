@@ -50,13 +50,22 @@ async def run():
                 await page.locator('[data-pc3-section-tab="market"]').click()
                 panel = page.locator(".ag-market")
                 await panel.locator(".ag-grid button").first.wait_for()
-                assert await panel.locator(".ag-grid button").count() == 90
+                assert await panel.locator(".ag-grid button").count() == (90 if width == 1440 else 91)
                 await panel.get_by_text("تحديد الكل",exact=True).click()
-                await panel.locator('input[type=number]').first.fill("500")
+                await panel.locator('.ag-editor input[type=number]').first.fill("500")
                 await panel.get_by_text("حفظ الإعدادات",exact=True).click()
                 await panel.get_by_text("حُفظت الإعدادات",exact=True).wait_for()
                 assert (await store.shop(harness.FakeGuild.id))["items"]["90"]["price"] == 500
                 assert await page.evaluate("document.documentElement.scrollWidth-window.innerWidth") <= 1
+                if width == 1440:
+                    await panel.locator(".ag-custom-colors summary").click()
+                    await panel.locator(".ag-custom-colors input[type=number]").fill("91")
+                    await panel.get_by_role("button", name="إضافة لون خاص", exact=True).click()
+                    await panel.get_by_label("رتبة الوصول للون").select_option(str(harness.ROLES[1].id))
+                    await panel.get_by_text("حفظ الإعدادات",exact=True).click()
+                    await panel.get_by_text("حُفظت الإعدادات",exact=True).wait_for()
+                    color = (await store.shop(guild_id))["items"]["91"]
+                    assert color["hex"] == "#C493E5" and color["requires_role"] == str(harness.ROLES[1].id)
                 await panel.screenshot(path=f"aigon-{width}.png")
                 await panel.get_by_text("سجل العمليات",exact=True).click()
                 await panel.get_by_text("عملية 2026",exact=True).wait_for()
