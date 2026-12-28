@@ -128,6 +128,7 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         from aigon.api import register
         from aigon.panel import active
         self.guild.owner_id = 20
+        self.guild.get_member = lambda uid: NS(display_name="Buyer")
         channel = MagicMock(spec=discord.TextChannel, id=50, guild=self.guild)
         channel.permissions_for.return_value = discord.Permissions.all()
         channel.send = AsyncMock(return_value=NS(id=70))
@@ -143,7 +144,23 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         body = dict(items=self.items,revision=1,action="publish",channel="50")
         async with TestClient(TestServer(app)) as client:
             self.assertEqual((await client.post(url,json=body)).status,403)
+            orders_url = url + "/orders"
+            self.assertEqual((await client.get(orders_url)).status,403)
             auth.return_value = ({"id":"20"},self.guild)
+            order_id = 123456789012345678
+            await store.reserve(order_id, 10, 30, "1", 1, 40)
+            await store.save(11, 20, 0, self.items, panel=(51, 61))
+            await database.get_or_create_user(30, 11)
+            await store.reserve(order_id + 1, 11, 30, "1", 1, 40)
+            response = await client.get(orders_url + "?status=pending")
+            self.assertEqual(response.status, 200)
+            orders = (await response.json())["orders"]
+            self.assertEqual([(o["id"],o["member_name"],o["cost"]) for o in orders], [(str(order_id),"Buyer",40)])
+            await store.settle(order_id, False)
+            self.assertEqual((await (await client.get(orders_url + "?status=pending")).json())["orders"], [])
+            refunded = (await (await client.get(orders_url + "?status=refunded")).json())["orders"]
+            self.assertEqual(refunded[0]["state"], "refunded")
+            self.assertEqual((await client.get(orders_url + "?status=other")).status, 400)
             self.assertEqual((await client.post(url,json=body)).status,200)
             auth.assert_awaited()
             self.assertTrue(auth.await_args.kwargs["write"])

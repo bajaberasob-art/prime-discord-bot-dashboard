@@ -30,3 +30,9 @@
 .ag-market [hidden]{display:none!important}
 @container(max-width:800px){.ag-market .ag-body{grid-template-columns:1fr}.ag-market .ag-grid{gap:5px}.ag-market .ag-board,.ag-market .ag-editor,.ag-market .ag-footer{padding:12px}.ag-market .ag-btn{font-size:13px;padding:7px 9px}.ag-market .ag-hero img{width:48px;height:48px}.ag-market h2{font-size:17px}.ag-market .ag-footer{bottom:calc(78px + env(safe-area-inset-bottom))}.ag-market .ag-footer span{font-size:12px;flex-basis:100%}}
 @container(max-width:390px){.ag-market .ag-grid{grid-template-columns:repeat(5,1fr)}.ag-market .ag-grid button.ag-btn{aspect-ratio:1.5;font-size:14px}}
+.ag-market .ag-history{grid-template-columns:minmax(0,1fr)}
+.ag-market .ag-history label{max-width:195px}
+.ag-market .ag-orders,.ag-market .ag-order-main,.ag-market .ag-order-meta{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+.ag-market .ag-orders{gap:8px}
+.ag-market .ag-order{display:flex;justify-content:space-between;gap:12px;padding:12px;border:1px solid #eab85038;border-radius:12px;background:#101015}
+.ag-market .ag-order-meta strong{color:#f4ce82}

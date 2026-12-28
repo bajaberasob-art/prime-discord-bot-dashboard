@@ -24,6 +24,21 @@ def register(routes, authorize, read_body, economy):
         guild = await scope(request, False)
         return web.json_response(dict(**await store.shop(guild.id), colors=COLORS))
 
+    @routes.get(url + "/orders")
+    async def orders(request):
+        guild = await scope(request, False)
+        try:
+            entries = await store.history(guild.id, request.query.get("status", "all"))
+        except ShopError as exc:
+            return web.json_response({"error": "market", "message": str(exc)}, status=400)
+        for entry in entries:
+            member = guild.get_member(int(entry["buyer"]))
+            entry["member_name"] = member.display_name if member else ""
+            if entry["role"]:
+                role = guild.get_role(int(entry["role"]))
+                entry["role_name"] = role.name if role else ""
+        return web.json_response({"orders": entries})
+
     @routes.post(url)
     async def update(request):
         guild = await scope(request, True)

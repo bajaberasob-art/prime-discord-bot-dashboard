@@ -26,6 +26,7 @@ async def initialize():
             created INTEGER NOT NULL DEFAULT (unixepoch()));
         CREATE UNIQUE INDEX IF NOT EXISTS aigon_pending ON aigon_orders(guild,buyer)
             WHERE state IN ('reserved','sending');
+        CREATE INDEX IF NOT EXISTS aigon_guild_history ON aigon_orders(guild,created DESC,id DESC);
         CREATE INDEX IF NOT EXISTS aigon_owned ON aigon_orders(guild,buyer,product,state);
         """)
         await db.commit()
@@ -190,3 +191,24 @@ async def inventory(gid, uid):
     async with database.connect() as db:
         return [key for key, in await db.execute_fetchall("""SELECT DISTINCT product FROM aigon_orders
                 WHERE guild=? AND buyer=? AND state='complete'""", (gid,uid))]
+
+
+async def history(guild_id, status):
+    """Latest 50 orders in a single guild, including in-flight reservations."""
+    conditions = {
+        "all": "",
+        "pending": " AND state IN ('reserved','sending')",
+        "complete": " AND state='complete'",
+        "refunded": " AND state='refunded'",
+    }
+    if status not in conditions:
+        raise ShopError("حالة الطلب غير صالحة.")
+    async with database.connect(aiosqlite.Row) as db:
+        rows = await db.execute_fetchall(
+            "SELECT id,buyer,product,cost,role,state,created FROM aigon_orders WHERE guild=?"
+            + conditions[status] + " ORDER BY created DESC,id DESC LIMIT 50", (guild_id,),
+        )
+    return [
+        dict(row, id=str(row["id"]), buyer=str(row["buyer"]), role=str(row["role"] or ""))
+        for row in rows
+    ]

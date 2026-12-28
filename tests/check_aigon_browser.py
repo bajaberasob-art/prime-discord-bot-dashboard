@@ -30,6 +30,9 @@ async def run():
         await ensure_game_schema()
         await ensure_lobby_schema()
         await store.initialize()
+        guild_id = harness.FakeGuild.id
+        await store.save(guild_id, 100000000000000010, 0, store.defaults(), panel=(1, 2))
+        await store.reserve(2026, guild_id, 100000000000000010, "1", 1, 0)
         app = web.Application(middlewares=[ws.private_responses])
         app.add_routes(ws.routes)
         app.router.add_get("/__test_login", harness.test_login)
@@ -55,6 +58,11 @@ async def run():
                 assert (await store.shop(harness.FakeGuild.id))["items"]["90"]["price"] == 500
                 assert await page.evaluate("document.documentElement.scrollWidth-window.innerWidth") <= 1
                 await panel.screenshot(path=f"aigon-{width}.png")
+                await panel.get_by_text("سجل العمليات",exact=True).click()
+                await panel.get_by_text("عملية 2026",exact=True).wait_for()
+                await panel.locator(".ag-history .ag-board select").select_option("complete")
+                await panel.get_by_text("لا توجد عمليات بهذه الحالة.",exact=True).wait_for()
+                assert await page.evaluate("document.documentElement.scrollWidth-window.innerWidth") <= 1
                 await page.close()
                 print(width,"passed")
             await browser.close()

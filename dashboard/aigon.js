@@ -115,9 +115,56 @@
         delete data.items[current]; mark(); selectTab("roles");
       }));
     }
+    const orderStates = {reserved:"المبلغ محجوز",sending:"قيد التسليم",complete:"مكتمل",refunded:"ملغى"};
+    const orderFilter = el("select", {}, option("all","كل العمليات"), option("pending","قيد المعالجة"),
+      option("complete","المكتملة"), option("refunded","الملغاة"));
+    let historyRequest = 0;
+    function showHistory() {
+      const results = box("orders");
+      results.setAttribute("aria-live", "polite");
+      const refresh = btn("تحديث السجل", fetchOrders);
+      board.append(el("h3", {text:"آخر 50 عملية حسب الفلتر"}),
+        box("tools",label("حالة العملية",orderFilter),refresh),results);
+      orderFilter.onchange = fetchOrders;
+
+      async function fetchOrders() {
+        const requestId = ++historyRequest;
+        refresh.disabled = true;
+        results.textContent = "جارٍ تحميل العمليات…";
+        try {
+          const response = await api(url + "/orders?status=" + orderFilter.value, {cache:"no-store"});
+          if (!response.ok) throw Error();
+          const {orders} = await response.json();
+          if (historyRequest !== requestId || !results.isConnected) return;
+          if (!orders.length) { results.textContent = "لا توجد عمليات بهذه الحالة."; return; }
+          results.replaceChildren(...orders.map(order => {
+            const cost = order.cost.toLocaleString() + " AG";
+            const amount = order.cost === 0 ? "بدون خصم"
+              : order.state === "refunded" ? "مسترد · " + cost
+              : order.state === "complete" ? "مدفوع · " + cost : "محجوز · " + cost;
+            const product = order.product.startsWith("r")
+              ? (order.role_name || name(order.product)) : name(order.product);
+            return box("order", box("order-main", el("strong",{text:product}),
+              el("span",{text:order.member_name || "عضو " + order.buyer}),
+              el("small",{text:"عملية " + order.id}),
+              el("small",{text:new Date(order.created * 1000).toLocaleString("ar")})),
+              box("order-meta", el("strong",{text:orderStates[order.state]}), el("span",{text:amount})));
+          }));
+        } catch {
+          if (historyRequest === requestId) results.textContent = "تعذّر تحميل العمليات. جرّب تحديث السجل.";
+        } finally {
+          if (historyRequest === requestId) refresh.disabled = false;
+        }
+      }
+      fetchOrders();
+    }
     function selectTab(tab) {
       mode = tab; multi = false; swatches.clear(); board.replaceChildren();
       for (const b of nav.children) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+      const history = tab === "orders";
+      board.parentElement.classList.toggle("ag-history", history);
+      editor.hidden = history;
+      if (history) { showHistory(); return; }
       if (tab === "colors") {
         current = "1"; selected = new Set([current]);
         const group = btn("تحديد عدة ألوان", () => {
@@ -166,7 +213,7 @@
       edit();
     }
     const nav = box("nav");
-    for (const [key,title] of [["colors","الألوان"],["roles","الرتب"],["personal","الرتبة الشخصية"]]) {
+    for (const [key,title] of [["colors","الألوان"],["roles","الرتب"],["personal","الرتبة الشخصية"],["orders","سجل العمليات"]]) {
       const b = btn(title,()=>selectTab(key)); b.dataset.mode = key; nav.append(b);
     }
     const stop = btn("إيقاف اللوحة",()=>submit("stop"));
