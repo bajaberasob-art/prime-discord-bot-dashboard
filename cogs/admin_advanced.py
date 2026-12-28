@@ -10,6 +10,7 @@ import re
 from typing import Any, Iterable
 
 import discord
+from channel_actions import summon as send_summon
 from command_response_service import CommandOutcome, response_presentation, set_command_outcome, safe_response_mentions
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -309,53 +310,32 @@ class AdminAdvancedCog(commands.Cog):
             ],
         )
 
-    @app_commands.command(name="summon", description="استدعاء عضو في الشات الحالي")
+    @app_commands.command(name="summon", description="إرسال استدعاء خاص لعضو مع سبب")
     @app_commands.check(admin_policy_check)
-    @app_commands.checks.has_permissions(manage_messages=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def summon(
         self,
         interaction: discord.Interaction,
         member: discord.Member,
         message: str,
     ):
-        guild = interaction.guild
-        embed = discord.Embed(
-            title=f"📩 تم استدعاؤك من قبل إدارة سيرفر **{guild.name}**",
-            description="يرجى مراجعة الإدارة في القناة المحددة عند تمكنك.",
-            color=0x8B5CF6,
-            timestamp=discord.utils.utcnow(),
-        )
-        embed.add_field(name="👤 المشرف المستدعي", value=interaction.user.mention, inline=False)
-        embed.add_field(name="📝 سبب الاستدعاء", value=message[:1024], inline=False)
-        jump_url = getattr(interaction.channel, "jump_url", "")
-        if jump_url:
-            embed.add_field(name="📍 الانتقال للروم", value=f"[اضغط هنا للانتقال للقناة فوراً]({jump_url})", inline=False)
-        icon = getattr(getattr(guild, "icon", None), "url", None)
-        banner = getattr(getattr(guild, "banner", None), "url", None)
-        if icon:
-            embed.set_thumbnail(url=str(icon))
-        if banner:
-            embed.set_image(url=str(banner))
         try:
-            await interaction.channel.send(
-                content=member.mention, embed=embed,
-                allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False),
-            )
-        except (discord.Forbidden, discord.HTTPException):
+            await send_summon(interaction.channel, interaction.user, member, reason=message)
+        except PermissionError as error:
             return await self._error(
                 interaction,
                 "summon",
-                "تعذر إرسال الاستدعاء في الشات الحالي.",
+                str(error),
                 category="log_member",
             )
         return await self._respond(
             interaction,
             "summon",
             "📩 تم إرسال الاستدعاء",
-            f"تم إرسال استدعاء في الشات الحالي إلى {member.mention}.",
+            "أُرسل الاستدعاء على الخاص للعضو المحدد.",
             category="log_member",
             color=0x22C55E,
-            fields=[*self._member_fields(member), ("📝 السبب", message, False)],
+            ephemeral=True,
         )
 
     @app_commands.command(name="delwarn", description="حذف تحذير من سجل العضو")

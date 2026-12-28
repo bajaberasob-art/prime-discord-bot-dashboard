@@ -3,6 +3,21 @@ import re
 
 import discord
 
+from server_command_access import administrator
+
+SUMMON_ERRORS = {
+    "summon_admin_required": "أمر الاستدعاء يتطلب صلاحية Administrator.",
+    "summon_target_required": "اختر عضوًا واحدًا من هذا السيرفر للاستدعاء على الخاص.",
+    "summon_dm_blocked": "تعذر إرسال الاستدعاء على الخاص. قد تكون رسائل العضو مغلقة.",
+    "summon_dm_unconfirmed": "تعذر تأكيد إرسال الاستدعاء على الخاص.",
+}
+
+
+class SummonError(PermissionError):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(SUMMON_ERRORS[code])
+
 
 def normalize_discord_name(value: str) -> str:
     clean = re.sub(r"[^a-zA-Z0-9_\-\u0600-\u06FF ]", "", str(value)).strip().lower().replace(" ", "-")
@@ -30,27 +45,28 @@ async def set_channel_topic(target, topic, *, reason):
     return updated
 
 
-def check_summon(channel, actor, bot_member, member, *, everyone):
-    if not isinstance(channel, discord.TextChannel) or bot_member is None:
-        raise PermissionError("summon_requires_text_channel")
-    if everyone == (member is not None):
-        raise ValueError("summon_select_one_target")
-    for sender in (actor, bot_member):
-        permissions = channel.permissions_for(sender)
-        if not (permissions.view_channel and permissions.send_messages and permissions.manage_messages):
-            raise PermissionError("summon_missing_permissions")
-        if everyone and not permissions.mention_everyone:
-            raise PermissionError("summon_missing_mention_everyone")
-    if member is not None and (member.guild.id != channel.guild.id or member.bot
-                               or not channel.permissions_for(member).view_channel):
-        raise PermissionError("summon_member_unavailable")
+def check_summon(channel, actor, member, *, everyone=False):
+    guild = getattr(channel, "guild", None)
+    if not administrator(guild, actor):
+        raise SummonError("summon_admin_required")
+    if everyone or member is None or member.guild.id != guild.id or member.bot:
+        raise SummonError("summon_target_required")
 
 
-async def summon(channel, actor, bot_member, member=None, *, everyone=False):
-    check_summon(channel, actor, bot_member, member, everyone=everyone)
-    return await channel.send(
-        "@everyone" if everyone else member.mention,
-        allowed_mentions=discord.AllowedMentions(
-            everyone=everyone, users=[member] if member else False, roles=False, replied_user=False,
-        ),
+async def summon(channel, actor, member=None, *, everyone=False, reason=None):
+    check_summon(channel, actor, member, everyone=everyone)
+    embed = discord.Embed(
+        title="📩 استدعاء من إدارة السيرفر",
+        description=f"طلبت منك إدارة **{discord.utils.escape_markdown(channel.guild.name)}** مراجعتها.",
+        color=0x8B5CF6,
     )
+    if reason:
+        embed.add_field(name="سبب الاستدعاء", value=reason[:1024], inline=False)
+    if getattr(channel, "jump_url", None) and channel.permissions_for(member).view_channel:
+        embed.add_field(name="القناة", value=f"[افتح القناة]({channel.jump_url})", inline=False)
+    try:
+        return await member.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    except discord.Forbidden as error:
+        raise SummonError("summon_dm_blocked") from error
+    except discord.HTTPException as error:
+        raise SummonError("summon_dm_unconfirmed") from error

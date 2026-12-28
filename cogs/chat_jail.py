@@ -20,6 +20,8 @@ from cogs.sanctions_voice import sanctions_policy_check
 from command_policy_service import CommandPolicyDenied, ensure_command_policy
 from database import (
     add_channel_restriction,
+    delete_chat_visibility_backup,
+    get_chat_visibility_backups,
     get_channel_restrictions,
     get_guild_settings,
     get_command_policies,
@@ -28,6 +30,7 @@ from database import (
     get_logging_channels,
     jail_user,
     list_jailed_users,
+    save_chat_visibility_backup,
     update_jail_snapshot,
     remove_channel_restriction,
     unjail_user,
@@ -77,6 +80,7 @@ class ChatJailCog(commands.Cog):
         self.bot = bot
         self._delete_tasks: set[Any] = set()
         self._jail_locks = defaultdict(asyncio.Lock)
+        self._visibility_locks = defaultdict(asyncio.Lock)
 
     def cog_unload(self) -> None:
         for task in tuple(self._delete_tasks):
@@ -227,9 +231,12 @@ class ChatJailCog(commands.Cog):
             else {"send_messages": False, "send_messages_in_threads": False}
         )
         command = "unlock" if open_channel else "lock"
-        await self._set_everyone(channel, f"{command} by {actor}", **values)
-        fresh = await channel.guild.fetch_channel(int(channel.id))
-        permissions = fresh.overwrites_for(channel.guild.default_role)
+        guild = channel.guild
+        async with self._visibility_locks[guild.id]:
+            current = await guild.fetch_channel(channel.id)
+            await self._set_everyone(current, f"{command} by {actor}", **values)
+            fresh = await guild.fetch_channel(channel.id)
+        permissions = fresh.overwrites_for(guild.default_role)
         if (
             permissions.send_messages is not open_channel
             or permissions.send_messages_in_threads is not open_channel
@@ -253,23 +260,90 @@ class ChatJailCog(commands.Cog):
         guild: discord.Guild,
         *,
         send_messages: bool | None = None,
-        view_channel: bool | None = None,
+        hide: bool = False,
         reason: str,
     ) -> tuple[int, int]:
         success = failed = 0
-        for channel in await self._managed_text_channels(guild):
-            try:
-                values = {}
-                if send_messages is not None:
-                    values["send_messages"] = send_messages
-                    values["send_messages_in_threads"] = send_messages
-                if view_channel is not None:
-                    values["view_channel"] = view_channel
-                await self._set_everyone(channel, reason, **values)
-                success += 1
-            except (discord.Forbidden, discord.HTTPException):
-                failed += 1
+        values = {}
+        if send_messages is not None:
+            values = dict(send_messages=send_messages, send_messages_in_threads=send_messages)
+        async with self._visibility_locks[guild.id]:
+            for channel in await self._managed_text_channels(guild):
+                try:
+                    if hide:
+                        success += await self._hide_channel(guild, channel.id, reason, bulk=True, **values)
+                    else:
+                        current = await guild.fetch_channel(channel.id)
+                        await self._set_everyone(current, reason, **values)
+                        success += 1
+                except discord.HTTPException:
+                    failed += 1
         return success, failed
+
+    async def _hide_channel(
+        self, guild, channel_id, reason: str, *, bulk: bool = False, **other_permissions
+    ) -> bool:
+        channel = await guild.fetch_channel(channel_id)
+        role = guild.default_role
+        overwrite = channel.overwrites_for(role)
+        if overwrite.view_channel is not False and channel.permissions_for(role).view_channel:
+            # Record the original before touching Discord, including when a hide is retried.
+            await save_chat_visibility_backup(
+                guild.id, channel.id, overwrite.view_channel, had_overwrite=role in channel.overwrites,
+                category_id=channel.category_id, was_synced=channel.permissions_synced, bulk=bulk,
+            )
+            other_permissions["view_channel"] = False
+        if not other_permissions:
+            return False
+        await self._set_everyone(channel, reason, **other_permissions)
+        return True
+
+    async def _restore_channel_visibility(self, guild, channel_id, backup, reason: str) -> bool:
+        channel = await guild.fetch_channel(channel_id)
+        role = guild.default_role
+        overwrite = channel.overwrites_for(role)
+        original = backup["view_channel"]
+        original = None if original is None else bool(original)
+        if overwrite.view_channel is original:
+            await delete_chat_visibility_backup(guild.id, channel.id)
+            return False
+        if overwrite.view_channel is not False or channel.category_id != backup["category_id"]:
+            raise RuntimeError("channel_visibility_changed")
+        overwrite.view_channel = original
+        if backup["was_synced"] and channel.category_id is not None:
+            category = await guild.fetch_channel(channel.category_id)
+            overrides = {
+                target: perms.view_channel for target, perms in channel.overwrites.items()
+                if target != role and perms.view_channel is not None
+            }
+            if original is not None:
+                overrides[role] = original
+            category_overrides = {
+                target: perms.view_channel for target, perms in category.overwrites.items()
+                if perms.view_channel is not None
+            }
+            if overrides != category_overrides:
+                raise RuntimeError("category_visibility_changed")
+        await channel.set_permissions(
+            role, overwrite=None if overwrite.is_empty() and not backup["had_overwrite"] else overwrite,
+            reason=reason,
+        )
+        await delete_chat_visibility_backup(guild.id, channel.id)
+        return True
+
+    async def _restore_bulk_visibility(self, guild, reason: str) -> tuple[int, int]:
+        restored = failed = 0
+        async with self._visibility_locks[guild.id]:
+            backups = await get_chat_visibility_backups(guild.id)
+            for channel in await self._managed_text_channels(guild):
+                backup = backups.get(channel.id)
+                if not backup or not backup["bulk"]:
+                    continue
+                try:
+                    restored += await self._restore_channel_visibility(guild, channel.id, backup, reason)
+                except (discord.HTTPException, RuntimeError):
+                    failed += 1
+        return restored, failed
 
     @staticmethod
     def _message_id(value: str) -> int | None:
@@ -627,6 +701,7 @@ class ChatJailCog(commands.Cog):
         *,
         color: int = 0x10B981,
         fields: Iterable[tuple[str, str, bool]] = (),
+        failed: bool = False,
     ):
         return await self._respond(
             interaction,
@@ -636,6 +711,7 @@ class ChatJailCog(commands.Cog):
             categories=("log_channel",),
             color=color,
             fields=fields,
+            failed=failed,
         )
 
     @app_commands.command(name="clear_user", description="حذف رسائل عضو")
@@ -711,35 +787,54 @@ class ChatJailCog(commands.Cog):
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def hide(self, interaction: discord.Interaction):
+        if not isinstance(interaction.channel, discord.abc.GuildChannel):
+            return await self._error(interaction, "hide", "استخدم الأمر داخل قناة في السيرفر.")
         try:
-            await self._set_everyone(interaction.channel, f"hide by {interaction.user}", view_channel=False)
-        except (discord.Forbidden, discord.HTTPException):
+            async with self._visibility_locks[interaction.guild.id]:
+                changed = await self._hide_channel(
+                    interaction.guild, interaction.channel.id, f"hide by {interaction.user}",
+                )
+        except discord.HTTPException:
             return await self._error(interaction, "hide", "تعذر إخفاء القناة.")
-        return await self._channel_response(interaction, "hide", "🙈 إخفاء القناة", f"تم إخفاء {interaction.channel.mention}.", color=0xF59E0B)
+        detail = f"تم إخفاء {interaction.channel.mention} عن الرتبة العامة." if changed else "القناة مخفية بالفعل عن الرتبة العامة."
+        return await self._channel_response(interaction, "hide", "🙈 إخفاء القناة", detail, color=0xF59E0B)
 
-    @app_commands.command(name="show", description="إظهار القناة")
+    @app_commands.command(name="show", description="استعادة إذن رؤية القناة قبل إخفائها")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def show(self, interaction: discord.Interaction):
         try:
-            await self._set_everyone(interaction.channel, f"show by {interaction.user}", view_channel=True)
-        except (discord.Forbidden, discord.HTTPException):
-            return await self._error(interaction, "show", "تعذر إظهار القناة.")
-        return await self._channel_response(interaction, "show", "👁️ إظهار القناة", f"تم إظهار {interaction.channel.mention}.", color=0x22C55E)
+            async with self._visibility_locks[interaction.guild.id]:
+                channel_id = interaction.channel_id
+                backup = (await get_chat_visibility_backups(interaction.guild.id, channel_id)).get(channel_id)
+                changed = bool(backup) and await self._restore_channel_visibility(
+                    interaction.guild, channel_id, backup, f"show by {interaction.user}",
+                )
+        except (discord.HTTPException, RuntimeError):
+            return await self._error(interaction, "show", "تعذرت استعادة إذن الرؤية. راجع صلاحيات القناة والفئة في ديسكورد.")
+        detail = "تمت استعادة إذن الرؤية السابق." if changed else "لا يوجد إذن رؤية محفوظ يحتاج إلى استعادة."
+        return await self._channel_response(interaction, "show", "👁️ استعادة الرؤية", detail, color=0x22C55E)
 
     @app_commands.command(name="hideall", description="إخفاء الشاتات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def hideall(self, interaction: discord.Interaction):
-        success, failed = await self._bulk_channel_permissions(interaction.guild, view_channel=False, reason=f"hideall by {interaction.user}")
-        return await self._channel_response(interaction, "hideall", "🙈 إخفاء الكل", f"تم إخفاء **{success}** قناة وفشل **{failed}**.", color=0xF59E0B)
+        success, failed = await self._bulk_channel_permissions(interaction.guild, hide=True, reason=f"hideall by {interaction.user}")
+        return await self._channel_response(
+            interaction, "hideall", "🙈 إخفاء الكل",
+            f"تم إخفاء **{success}** قناة وفشل **{failed}**.", color=0xF59E0B, failed=failed > 0,
+        )
 
-    @app_commands.command(name="showall", description="إظهار الشاتات")
+    @app_commands.command(name="showall", description="استعادة إذن رؤية الشاتات التي أخفاها البوت")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def showall(self, interaction: discord.Interaction):
-        success, failed = await self._bulk_channel_permissions(interaction.guild, view_channel=True, reason=f"showall by {interaction.user}")
-        return await self._channel_response(interaction, "showall", "👁️ إظهار الكل", f"تم إظهار **{success}** قناة وفشل **{failed}**.", color=0x22C55E)
+        restored, failed = await self._restore_bulk_visibility(interaction.guild, f"showall by {interaction.user}")
+        return await self._channel_response(
+            interaction, "showall", "👁️ استعادة رؤية القنوات",
+            f"استُعيد إذن الرؤية في **{restored}** قناة، وتعذرت الاستعادة في **{failed}**.",
+            color=0x22C55E, failed=failed > 0,
+        )
 
     @app_commands.command(name="emergency", description="تفعيل وضع الطوارئ")
     @app_commands.check(chat_policy_check)
@@ -748,7 +843,7 @@ class ChatJailCog(commands.Cog):
         success, failed = await self._bulk_channel_permissions(
             interaction.guild,
             send_messages=False,
-            view_channel=False,
+            hide=True,
             reason=f"emergency by {interaction.user}",
         )
         try:

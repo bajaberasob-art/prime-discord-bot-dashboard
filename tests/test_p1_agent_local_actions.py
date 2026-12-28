@@ -105,28 +105,33 @@ class ChannelRequests(unittest.IsolatedAsyncioTestCase):
         config = dict(enabled=True, dry_run=False, instant_owner=True)
         self.assertFalse(agent_security.instant_allowed(NS(owner_id=3), owner, config, [step]))
 
-    async def test_summon_rechecks_permissions_and_only_allows_selected_mentions(self):
+    async def test_summon_requires_admin_and_only_dms_the_selected_member(self):
         import discord
         from channel_actions import summon
 
-        guild = NS(id=7)
-        actor, bot, member = (NS(id=i, bot=False, guild=guild, mention=f"<@{i}>") for i in (1, 2, 3))
-        perms = discord.Permissions(view_channel=True, send_messages=True, manage_messages=True)
+        guild = NS(id=7, owner_id=8, name="Test Server")
+        actor = NS(id=1, guild_permissions=discord.Permissions(manage_messages=True))
+        member = NS(id=3, bot=False, guild=guild, send=AsyncMock())
+        perms = discord.Permissions(view_channel=False)
         channel = Mock(spec=discord.TextChannel)
         channel.guild = guild
+        channel.jump_url = "https://discord.com/channels/7/10"
         channel.permissions_for.return_value = perms
         channel.send = AsyncMock()
-        await summon(channel, actor, bot, member)
-        self.assertEqual(channel.send.await_args.kwargs["allowed_mentions"].to_dict(),
-                         {"users": [3], "parse": []})
-        channel.send.reset_mock()
         with self.assertRaises(PermissionError):
-            await summon(channel, actor, bot, everyone=True)
+            await summon(channel, actor, member)
+        member.send.assert_not_awaited()
+        actor.guild_permissions.administrator = True
+        with self.assertRaises(PermissionError):
+            await summon(channel, actor, everyone=True)
+        await summon(channel, actor, member, reason="راجع الإدارة")
+        kwargs = member.send.await_args.kwargs
+        self.assertEqual(kwargs["allowed_mentions"].to_dict(), {"parse": []})
+        self.assertEqual([field.value for field in kwargs["embed"].fields], ["راجع الإدارة"])
+        member.send.side_effect = discord.Forbidden(NS(status=403, reason="Forbidden"), "Closed DM")
+        with self.assertRaisesRegex(PermissionError, "قد تكون رسائل العضو مغلقة"):
+            await summon(channel, actor, member)
         channel.send.assert_not_awaited()
-        perms.mention_everyone = True
-        await summon(channel, actor, bot, everyone=True)
-        self.assertEqual(channel.send.await_args.kwargs["allowed_mentions"].to_dict(),
-                         {"parse": ["everyone"]})
 
 
 class BanHistory(unittest.IsolatedAsyncioTestCase):

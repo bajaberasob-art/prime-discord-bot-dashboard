@@ -90,7 +90,7 @@ async def _send_followup(interaction: Any, content=None, **kwargs):
         # Discord may treat the first follow-up as an edit of the deferred
         # original; its initial visibility cannot be changed.
         await interaction.edit_original_response(
-            content="تمت معالجة الطلب. التفاصيل في رد خاص.",
+            content="نتيجة الأمر تظهر لصاحبه هنا في القناة.",
             allowed_mentions=discord.AllowedMentions.none(),
         )
         extras["_prime_pending_public_ack"] = False

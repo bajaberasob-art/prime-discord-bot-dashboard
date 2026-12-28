@@ -571,21 +571,21 @@ class ToolsChannelsCog(commands.Cog):
     async def rename_channel(self, interaction: discord.Interaction, name: str, channel: discord.abc.GuildChannel | None = None):
         return await self._channel_action(interaction, "rename_channel", "rename", channel, name)
 
-    @app_commands.command(name="summon", description="منشن عضو أو الجميع داخل القناة")
+    @app_commands.command(name="summon", description="إرسال استدعاء خاص لعضو واحد")
     @app_commands.guild_only()
     @app_commands.check(tools_policy_check)
-    @app_commands.checks.has_permissions(manage_messages=True)
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.checks.cooldown(1, 30, key=lambda interaction: interaction.guild_id)
     async def summon_member(self, interaction: discord.Interaction, member: discord.Member | None = None,
                             everyone: bool = False, confirm: bool = False):
-        if everyone and not confirm:
-            return await self._error(interaction, "summon", "اختر تأكيد لإرسال منشن الجميع.")
         try:
-            sent = await summon(interaction.channel, interaction.user, interaction.guild.me, member, everyone=everyone)
-        except (ValueError, PermissionError, discord.HTTPException):
-            return await self._error(interaction, "summon", "اختر عضوًا واحدًا أو الجميع وتحقق من صلاحيات القناة.")
-        return await self._reply(interaction, "summon", "تم إرسال المنشن", sent.jump_url,
-                                 category="log_channel", ephemeral=True)
+            await summon(interaction.channel, interaction.user, member, everyone=everyone)
+        except PermissionError as error:
+            return await self._error(interaction, "summon", str(error))
+        return await self._reply(
+            interaction, "summon", "تم إرسال الاستدعاء",
+            "أُرسل الاستدعاء على الخاص للعضو المحدد.", category="log_channel", ephemeral=True,
+        )
 
     @app_commands.command(name="move_channel", description="تغيير موضع قناة")
     @app_commands.check(tools_policy_check)

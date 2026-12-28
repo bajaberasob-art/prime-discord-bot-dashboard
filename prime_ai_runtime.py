@@ -11,6 +11,8 @@ from typing import Any
 import discord
 import database
 from channel_actions import (
+    SUMMON_ERRORS,
+    SummonError,
     check_summon,
     normalize_discord_name as _clean_discord_name,
     rename_channel,
@@ -2035,6 +2037,8 @@ def _sandbox_reason_text(reason: str) -> str:
         "invalid_step_count": "تتجاوز الخطة الحد الآمن لعدد الخطوات.",
         "mass_action_requires_individual_requests": "يجب اختبار كل إجراء جماعي كطلب منفصل.",
     }
+    if reason in SUMMON_ERRORS:
+        return SUMMON_ERRORS[reason]
     if reason in fixed_reasons:
         return fixed_reasons[reason]
     if reason.startswith("requester_missing_"):
@@ -2309,9 +2313,11 @@ async def validate_action_policy(
         )
 
     guard_targets(guild, actor, permission_member, tool, targets, policy_channel, safety)
-    if not has_discord_permission(actor):
+    if tool == "summon_everyone":
+        raise AccessDenied("summon_target_required")
+    if tool != "summon_member" and not has_discord_permission(actor):
         raise AccessDenied(f"requester_missing_{metadata['discord_permission']}")
-    if not has_discord_permission(permission_member):
+    if tool != "summon_member" and not has_discord_permission(permission_member):
         raise AccessDenied(f"bot_missing_{metadata['discord_permission']}")
     for additional_permission in metadata.get("additional_discord_permissions", ()):
         try:
@@ -2324,13 +2330,13 @@ async def validate_action_policy(
         if not getattr(bot_permissions, additional_permission, False):
             raise AccessDenied(f"bot_missing_{additional_permission}")
 
-    if tool in {"summon_member", "summon_everyone"}:
+    if tool == "summon_member":
         if target_channel != channel:
             raise AccessDenied("summon_current_channel_only")
         try:
-            check_summon(channel, actor, guild.me, targets.get("member"), everyone=tool == "summon_everyone")
-        except PermissionError as error:
-            raise AccessDenied(str(error)) from error
+            check_summon(channel, actor, targets.get("member"))
+        except SummonError as error:
+            raise AccessDenied(error.code) from error
 
     role = targets.get("role")
     actor_is_owner = is_guild_owner(guild, actor)
@@ -2410,9 +2416,11 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
     if confirmed_delete_days:
         raise AccessDenied("linked_command_handler_unavailable")
 
-    if tool in {"summon_member", "summon_everyone"}:
-        message = await summon(channel, actor, guild.me, checked["targets"].get("member"),
-                               everyone=tool == "summon_everyone")
+    if tool == "summon_member":
+        try:
+            message = await summon(channel, actor, checked["targets"].get("member"))
+        except SummonError as error:
+            raise AccessDenied(error.code) from error
         return f"summoned_message_id={message.id}"
     if tool == "send_message":
         target = guild.get_channel(int(args["channel_id"]))

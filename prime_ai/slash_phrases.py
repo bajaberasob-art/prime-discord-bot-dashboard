@@ -84,7 +84,7 @@ ROUTES = {
     "chat remove_chat_member": Spec("ChatJailCog", ("امنع الشات عن العضو", "شيل العضو من الشات"), ('member',), "write", ""),
     "chat show": Spec("ChatJailCog", ("اظهر القناة", "رجع ظهور الروم"), (), "write", ""),
     "chat show_member": Spec("ChatJailCog", ("اظهر القناة للعضو", "بين الروم للعضو"), ('member',), "write", ""),
-    "chat showall": Spec("ChatJailCog", ("اظهر كل القنوات", "بين جميع الرومات"), (), "owner", ""),
+    "chat showall": Spec("ChatJailCog", ("اظهر كل القنوات", "بين جميع الرومات", "رجع القنوات زي ما كانت", "استعد صلاحيات القنوات"), (), "owner", ""),
     "chat thread_lock": Spec("ChatJailCog", ("اقفل الثريد", "اغلق الموضوع"), (), "write", ""),
     "chat thread_unlock": Spec("ChatJailCog", ("افتح الثريد", "فك قفل الموضوع"), (), "write", ""),
     "chat unblock_write": Spec("ChatJailCog", ("فك منع الكتابة عن", "الغ حجب الكتابة عن"), ('member',), "write", ""),

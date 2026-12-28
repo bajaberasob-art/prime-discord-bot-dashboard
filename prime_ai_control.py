@@ -210,8 +210,8 @@ ACTION_REGISTRY: dict[str, dict[str, Any]] = {
         "handler": "unban_member",
     },
     "summon_member": {
-        "action_id": "SUMMON_MEMBER", "name": "منشن عضو", "description": "استدعاء عضو في القناة الحالية.",
-        "category": "MESSAGE", "risk": "MEDIUM", "discord_permission": "manage_messages",
+        "action_id": "SUMMON_MEMBER", "name": "استدعاء عضو بالخاص", "description": "يرسل استدعاءً خاصًا للعضو المحدد بصلاحية Administrator.",
+        "category": "MESSAGE", "risk": "MEDIUM", "discord_permission": "administrator",
         "prime_permission": "access.minimum_permission", "confirmation_required": True,
         "handler": "summon_member",
     },

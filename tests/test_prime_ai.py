@@ -5079,7 +5079,8 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(overwrite_state["send_messages"], False)
         self.assertTrue(overwrite_state["embed_links"])
         channel.set_permissions.assert_awaited_once()
-        guild.fetch_channel.assert_awaited_once_with(channel.id)
+        self.assertEqual([request.args for request in guild.fetch_channel.await_args_list],
+                         [(channel.id,), (channel.id,)])
 
     async def test_dry_run_blocks_tool_execution_and_dangerous_actions_use_rate_limits(self):
         guild, actor, channel, bot, _channels, _members = self._runtime_context()

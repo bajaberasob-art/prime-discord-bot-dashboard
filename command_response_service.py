@@ -29,7 +29,7 @@ create_voice delete_voice rename_voice move_voice undo_action
 
 
 # Sensitive moderation notes and data views must remain protected.
-PUBLIC_RECEIPT_ACTIONS = (COMPACT_ACTIONS - {"note", "delnote"}) | {"clear", "lockdown", "warn"}
+PUBLIC_RECEIPT_ACTIONS = (COMPACT_ACTIONS - {"note", "delnote", "summon"}) | {"clear", "lockdown", "warn"}
 
 
 class CommandOutcome(str, Enum):

@@ -854,10 +854,19 @@ async def init_db() -> None:
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
             """)
-            # PRIME AI is an additive server-scoped layer. It stores only
-            # operator settings, explicitly supplied memories, and metadata
-            # audit events; it does not duplicate XP, streak, or subscription
-            # state and does not persist chat transcripts.
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS chat_visibility_backups (
+                    guild_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    view_channel INTEGER,
+                    had_overwrite INTEGER NOT NULL,
+                    category_id INTEGER,
+                    was_synced INTEGER NOT NULL,
+                    bulk INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, channel_id)
+                )
+            """)
+            # PRIME AI stores operator settings, explicit memories and audit metadata.
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS prime_ai_settings (
                     guild_id INTEGER PRIMARY KEY,
@@ -8239,6 +8248,40 @@ async def list_jailed_users(guild_id: int) -> list[dict]:
     async with connect(aiosqlite.Row) as db:
         async with db.execute("SELECT * FROM jailed_users WHERE guild_id = ?", (int(guild_id),)) as cur:
             return [dict(row) for row in await cur.fetchall()]
+
+
+async def get_chat_visibility_backups(guild_id: int, channel_id: int | None = None) -> dict[int, dict]:
+    async with connect(aiosqlite.Row) as db:
+        query = "SELECT * FROM chat_visibility_backups WHERE guild_id = ?"
+        params = (guild_id,)
+        if channel_id is not None:
+            query += " AND channel_id = ?"
+            params += (channel_id,)
+        async with db.execute(query, params) as cursor:
+            return {row["channel_id"]: dict(row) for row in await cursor.fetchall()}
+
+
+async def save_chat_visibility_backup(
+    guild_id: int, channel_id: int, view_channel: bool | None, *,
+    had_overwrite: bool, category_id: int | None, was_synced: bool, bulk: bool,
+) -> None:
+    async with connect() as db:
+        await db.execute(
+            """INSERT OR IGNORE INTO chat_visibility_backups
+               (guild_id, channel_id, view_channel, had_overwrite, category_id, was_synced, bulk)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (guild_id, channel_id, view_channel, had_overwrite, category_id, was_synced, bulk),
+        )
+        await db.commit()
+
+
+async def delete_chat_visibility_backup(guild_id: int, channel_id: int) -> None:
+    async with connect() as db:
+        await db.execute(
+            "DELETE FROM chat_visibility_backups WHERE guild_id = ? AND channel_id = ?",
+            (guild_id, channel_id),
+        )
+        await db.commit()
 
 
 async def update_jail_snapshot(guild_id: int, user_id: int, snapshot: str) -> None:

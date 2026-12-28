@@ -59,8 +59,10 @@ class InteractionAcknowledgementTests(unittest.IsolatedAsyncioTestCase):
         )
         proxy = InteractionProxy(interaction, deferred=True)
         await proxy.followup.send("secret", ephemeral=True)
-        interaction.edit_original_response.assert_awaited_once()
-        self.assertNotIn("secret", interaction.edit_original_response.await_args.kwargs["content"])
+        self.assertEqual(
+            interaction.edit_original_response.await_args.kwargs["content"],
+            "نتيجة الأمر تظهر لصاحبه هنا في القناة.",
+        )
         interaction.followup.send.assert_awaited_once_with("secret", ephemeral=True)
         self.assertFalse(interaction.extras["_prime_pending_public_ack"])
 
