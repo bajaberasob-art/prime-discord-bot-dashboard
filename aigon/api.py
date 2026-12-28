@@ -1,0 +1,81 @@
+"""Owner-published shop. A stale panel never authorizes a purchase."""
+from aiohttp import web
+import discord
+
+from . import COLORS, store
+from .market import check_role
+from .panel import publish
+from .store import ShopError
+
+
+def register(routes, authorize, read_body, economy):
+    url = "/api/guild/{guild_id}/economy/market"
+
+    async def scope(request, write):
+        session, guild = await authorize(request, write=write)
+        if int(session["id"]) != guild.owner_id:
+            raise web.HTTPForbidden()
+        if not economy():
+            raise web.HTTPServiceUnavailable()
+        return guild
+
+    @routes.get(url)
+    async def read(request):
+        guild = await scope(request, False)
+        return web.json_response(dict(**await store.shop(guild.id), colors=COLORS))
+
+    @routes.post(url)
+    async def update(request):
+        guild = await scope(request, True)
+        body = await read_body(request)
+        message = None
+        market = economy().market
+        try:
+            if not isinstance(body, dict) or body.get("action") not in ("save", "publish", "stop"):
+                raise ShopError("اختر الحفظ أو النشر أو الإيقاف.")
+            async with market.locks[guild.id]:
+                old = await store.shop(guild.id)
+                if old["revision"] != body.get("revision"):
+                    raise ShopError("تغيّرت اللوحة. أعد التحميل.")
+                stop = body["action"] == "stop"
+                items = old["items"] if stop else body.get("items")
+                store.validate(items)
+                panel = (None, None) if stop else None
+                if not stop:
+                    assigned = set((await store.roles(guild.id)).values())
+                    for key, rule in items.items():
+                        if key.startswith("r") and rule["enabled"]:
+                            if int(key[1:]) in assigned:
+                                raise ShopError("اختر رتبة مستقلة عن الألوان والرتب الشخصية.")
+                            await check_role(guild, guild.get_role(int(key[1:])))
+                if body["action"] == "publish":
+                    raw = str(body.get("channel", ""))
+                    channel = guild.get_channel(int(raw)) if raw.isdecimal() and len(raw) <= 20 else None
+                    if not isinstance(channel, discord.TextChannel) or channel.guild.id != guild.id:
+                        raise ShopError("اختر قناة نصية في هذا السيرفر.")
+                    perms = channel.permissions_for(guild.me)
+                    if not (perms.view_channel and perms.send_messages and perms.embed_links
+                            and perms.attach_files and guild.me.guild_permissions.manage_roles):
+                        raise ShopError("تحقق من إرسال الرسائل والصور والإمبد وإدارة الرتب.")
+                    if not any(rule["enabled"] for rule in items.values()):
+                        raise ShopError("فعّل منتجًا واحدًا على الأقل قبل النشر.")
+                    message = await publish(channel)
+                    panel = channel.id, message.id
+                try:
+                    await store.save(guild.id, guild.owner_id, body["revision"], items, panel=panel)
+                except Exception:
+                    if message:
+                        await message.delete()
+                    raise
+                if panel and old["message"]:
+                    previous = guild.get_channel(int(old["channel"]))
+                    if previous:
+                        try:
+                            await previous.get_partial_message(int(old["message"])).edit(view=None)
+                        except discord.HTTPException:
+                            pass  # old message ID already fails the server-side check
+                return web.json_response(await store.shop(guild.id))
+        except ShopError as exc:
+            return web.json_response({"error": "market", "message": str(exc)}, status=400)
+        except discord.HTTPException:
+            return web.json_response({"error":"discord","message":"تعذّر النشر. تحقق من القناة وصلاحيات البوت."}, status=502)

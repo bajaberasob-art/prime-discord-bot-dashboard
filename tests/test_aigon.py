@@ -1,0 +1,170 @@
+import asyncio
+import tempfile
+import unittest
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, patch, MagicMock
+
+import database
+import discord
+from aigon import COLORS, store
+from aigon.market import Market, personal_data, check_role
+from aigon.panel import Panel
+from aigon.store import ShopError
+from cogs.utilities import aigon_alias
+
+
+class MarketTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.enterContext(patch.object(database, "DB_NAME", folder.name + "/db"))
+        await database.init_db()
+        await store.initialize()
+        self.items = store.defaults()
+        self.items["1"]["price"] = 40
+        await store.save(10,20,0,self.items,panel=(50,60))
+        await database.get_or_create_user(30,10)
+        self.member = NS(id=30, bot=False, roles=[], add_roles=AsyncMock(), remove_roles=AsyncMock())
+        self.guild = NS(id=10, roles=[], channels=[], get_role=lambda _:None,
+                        me=NS(guild_permissions=discord.Permissions.all()),
+                        fetch_member=AsyncMock(return_value=self.member),
+                        create_role=AsyncMock(return_value=NS(id=91)))
+        self.member.guild = self.guild
+
+    async def balance(self):
+        return (await database.get_or_create_user(30,10))["balance"]
+
+    async def test_palette_and_shortcuts(self):
+        self.assertEqual(len(set(COLORS)),90)
+        self.assertEqual(personal_data("gold","١"),("gold",0xFFDF00))
+        self.assertTrue(Panel().is_persistent())
+        self.assertEqual(aigon_alias("G <@123456789012345678> ٢k AG"),("pay","<@123456789012345678> 2000"))
+        self.assertIsNone(aigon_alias("G @everyone 100"))
+        self.assertIsNone(aigon_alias("GR <@123456789012345678> -٥"))
+
+    async def test_paid_and_owned(self):
+        await Market().checkout(self.guild,30,7,"1",1,40)
+        self.assertEqual(await self.balance(),60)
+        self.assertEqual(self.guild.create_role.await_args.kwargs["colour"].value,0xFFDF00)
+        await store.initialize()
+        self.assertEqual(await store.quote(10,30,"1",1),0)
+        self.assertEqual(await store.inventory(10,30),["1"])
+        self.assertEqual(await store.inventory(11,30),[])
+
+    async def test_duplicate_and_refund(self):
+        results = await asyncio.gather(*(store.reserve(i,10,30,"1",1,40) for i in (7,8)),return_exceptions=True)
+        self.assertEqual(results.count(None),1)
+        self.assertEqual(await self.balance(),60)
+        for i in (7,8,7,8):
+            await store.settle(i,False)
+        self.assertEqual(await self.balance(),100)
+
+    async def test_level_rechecked(self):
+        self.items["1"].update(level=8,track="voice")
+        await store.save(10,20,1,self.items)
+        with self.assertRaises(ShopError):
+            await store.quote(10,30,"1",2)
+        async with database.connect() as db:
+            await db.execute("INSERT INTO user_levels(guild_id,user_id,text_level,voice_level) VALUES(10,30,1,8)")
+            await db.commit()
+        self.assertEqual(await store.quote(10,30,"1",2),40)
+        self.items["1"]["waive"] = True
+        await store.save(10,20,2,self.items)
+        self.assertEqual(await store.quote(10,30,"1",3),0)
+        with self.assertRaises(ShopError):
+            await store.reserve(7,10,30,"1",2,40)
+        self.assertEqual(await self.balance(),100)
+
+    async def test_bad_price_and_inactive(self):
+        for value in (True, 1.5,-1,10**10):
+            self.items["1"]["price"] = value
+            with self.assertRaises(ShopError):
+                await store.save(10,20,1,self.items)
+        with self.assertRaises(ShopError):
+            await store.reserve(1,10,30,"1",1,0)
+        await store.save(10,20,1,store.defaults(),panel=(None,None))
+        with self.assertRaises(ShopError):
+            await store.quote(10,30,"1",2)
+
+    async def test_failed_delivery(self):
+        self.member.add_roles.side_effect = discord.Forbidden(NS(status=403,reason="denied"),"denied")
+        with self.assertRaises(ShopError):
+            await Market().checkout(self.guild,30,7,"1",1,40)
+        self.assertEqual(await self.balance(),100)
+        self.assertEqual(await store.inventory(10,30),[])
+
+    async def test_disconnect_after_delivery(self):
+        self.member.add_roles.side_effect = TimeoutError()
+        market = Market()
+        with self.assertRaises(TimeoutError):
+            await market.checkout(self.guild,30,7,"1",1,40)
+        self.member.roles = [NS(id=91)]
+        async with database.connect() as db:
+            await db.execute("UPDATE aigon_orders SET created=0")
+            await db.commit()
+        await market.reconcile(NS(get_guild=lambda _:self.guild))
+        self.assertEqual(await self.balance(),60)
+        self.assertEqual(await store.inventory(10,30),["1"])
+
+    async def test_auto_reward_never_debits(self):
+        key = "r123456789012345678"
+        self.items[key] = dict(self.items["1"], level=7, auto=True)
+        with self.assertRaises(ShopError):
+            await store.save(10,20,1,self.items)
+        self.items[key]["waive"] = True
+        await store.save(10,20,1,self.items)
+        event = NS(member=self.member,guild=self.guild,old_level=5,new_level=8)
+        market = Market()
+        market.checkout = AsyncMock()
+        await market.level_up(event,"voice")
+        market.checkout.assert_not_awaited()
+        await market.level_up(event,"text")
+        market.checkout.assert_awaited_once()
+        self.assertEqual(market.checkout.await_args.args[-3:], (key,2,0))
+
+    async def test_publish_and_revoke(self):
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+        from aigon.api import register
+        from aigon.panel import active
+        self.guild.owner_id = 20
+        channel = MagicMock(spec=discord.TextChannel, id=50, guild=self.guild)
+        channel.permissions_for.return_value = discord.Permissions.all()
+        channel.send = AsyncMock(return_value=NS(id=70))
+        channel.get_partial_message.return_value.edit = AsyncMock()
+        self.guild.get_channel = lambda _:channel
+        auth = AsyncMock(return_value=({"id":"21"},self.guild))
+        routes = web.RouteTableDef()
+        market = Market()
+        register(routes, auth, lambda req:req.json(), lambda:NS(market=market))
+        app = web.Application()
+        app.add_routes(routes)
+        url = "/api/guild/10/economy/market"
+        body = dict(items=self.items,revision=1,action="publish",channel="50")
+        async with TestClient(TestServer(app)) as client:
+            self.assertEqual((await client.post(url,json=body)).status,403)
+            auth.return_value = ({"id":"20"},self.guild)
+            self.assertEqual((await client.post(url,json=body)).status,200)
+            auth.assert_awaited()
+            self.assertTrue(auth.await_args.kwargs["write"])
+            self.assertEqual((await client.post(url,json=body)).status,400)
+            channel.send.assert_awaited_once()
+            kwargs = channel.send.await_args.kwargs
+            self.assertTrue(kwargs["view"].is_persistent())
+            self.assertEqual(kwargs["file"].filename,"aigon-colors.png")
+            kwargs["file"].close()
+            it = NS(guild_id=10,channel_id=50)
+            await active(it,70)
+            with self.assertRaises(ShopError):
+                await active(it,60)
+            self.assertEqual((await client.post(url,json=dict(action="stop",revision=2))).status,200)
+            with self.assertRaises(ShopError):
+                await active(it,70)
+
+    async def test_admin_role_denied(self):
+        role = MagicMock(managed=False, permissions=discord.Permissions.all())
+        role.is_default.return_value = False
+        role.__lt__.return_value = True
+        self.guild.me.top_role = object()
+        with self.assertRaises(ShopError):
+            await check_role(self.guild, role)

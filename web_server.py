@@ -1025,7 +1025,9 @@ const STATIC = [
   "./static/plex-ar-400.woff2",
   "./static/plex-ar-600.woff2",
   "./static/plex-ar-700.woff2",
-  "./static/app.js?v=aiges-16",
+  "./static/aigon.css?v=1",
+  "./static/aigon.js?v=1",
+  "./static/app.js?v=aiges-17",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -2477,6 +2479,10 @@ def _community_cog():
 
 def _economy_cog():
     return bot_ref.get_cog("Economy") if bot_ref else None
+
+
+from aigon.api import register as register_aigon_market
+register_aigon_market(routes, authorize, read_json_body, _economy_cog)
 
 
 def _public_economy_user(row: dict) -> dict:
@@ -6859,6 +6865,8 @@ async def api_status(req):
 @routes.get('/static/{name}')
 async def static_asset(req):
     name = req.match_info["name"]
+    if name in {"aigon.webp", "aigon-colors.png"}:
+        return web.FileResponse(DASHBOARD_DIR / name, headers={"Cache-Control": "public, max-age=86400"})
     if name in {"royal-wings.webp", "royal-marble.webp", "plex-ar-400.woff2", "plex-ar-600.woff2", "plex-ar-700.woff2"}:
         return web.FileResponse(DASHBOARD_DIR / name, headers={
             "Content-Type": "image/webp" if name.endswith(".webp") else "font/woff2",
@@ -6898,6 +6906,8 @@ async def static_asset(req):
         "member-reputation.js": "application/javascript",
         "community-os.js": "application/javascript",
         "community-os.css": "text/css",
+        "aigon.js": "application/javascript",
+        "aigon.css": "text/css",
         "app.js": "application/javascript",
         "profile-store-admin.js": "application/javascript",
     }

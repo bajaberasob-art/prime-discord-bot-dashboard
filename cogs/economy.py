@@ -9,6 +9,10 @@ from discord.ext import commands, tasks
 
 logger = logging.getLogger("EconomyCog")
 
+from aigon import store
+from aigon.market import Market
+from aigon.panel import Panel
+
 from database import (
     add_economy_audit,
     adjust_user_balance,
@@ -62,12 +66,17 @@ class LiveGiveaway(discord.ui.View):
 class Economy(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.market = Market()
+        self.panel = Panel()
         self.cooldowns = {}
         self._leaderboard_locks: dict[int, asyncio.Lock] = {}
         self.giveaway_task.start()
         self.leaderboard_task.start()
 
     async def cog_load(self):
+        await store.initialize()
+        self.bot.add_view(self.panel)
+        self.recover_orders.start()
         for giveaway in await get_open_giveaways():
             self.bot.add_view(
                 LiveGiveaway(giveaway["prize"], giveaway["id"]),
@@ -75,8 +84,29 @@ class Economy(commands.Cog):
             )
 
     def cog_unload(self):
+        self.panel.stop()
+        self.recover_orders.cancel()
         self.giveaway_task.cancel()
         self.leaderboard_task.cancel()
+
+    @commands.Cog.listener()
+    async def on_lona_text_level_up(self, event):
+        await self.market.level_up(event, "text")
+
+    @commands.Cog.listener()
+    async def on_lona_voice_level_up(self, event):
+        await self.market.level_up(event, "voice")
+
+    @tasks.loop(minutes=2)
+    async def recover_orders(self):
+        try:
+            await self.market.reconcile(self.bot)
+        except Exception:
+            logger.exception("AIGON recovery deferred")
+
+    @recover_orders.before_loop
+    async def wait_for_market(self):
+        await self.bot.wait_until_ready()
 
     async def _is_economy_support(self, member: discord.Member) -> bool:
         if member.guild_permissions.administrator:
@@ -98,7 +128,7 @@ class Economy(commands.Cog):
 
         wealth_lines = [
             f"**{index}.** {member_name(row['user_id'])} — "
-            f"`{int(row['total']):,}` عملة"
+            f"`{int(row['total']):,}` آيغون"
             for index, row in enumerate(wealth, 1)
         ]
         embed = discord.Embed(
@@ -228,22 +258,22 @@ class Economy(commands.Cog):
         target = member or itx.user
         user = await get_or_create_user(target.id, itx.guild.id)
         embed = discord.Embed(
-            title=f"💳 بطاقة: {target.display_name}",
-            color=0x2ECC71,
+            title=f"✦ AIGON  ·  {target.display_name}",
+            color=0xE8B959,
         )
         embed.set_thumbnail(url=target.display_avatar.url)
         embed.add_field(
-            name="الكاش 💵",
+            name="المحفظة ✦ AG",
             value=f"`{user['balance']:,}`",
             inline=True,
         )
         embed.add_field(
-            name="البنك 🏦",
+            name="البنك ✦ AG",
             value=f"`{user['bank']:,}`",
             inline=True,
         )
         embed.add_field(
-            name="الإجمالي 💎",
+            name="الثروة ✦ AG",
             value=f"`{user['balance'] + user['bank']:,}`",
             inline=True,
         )
@@ -283,7 +313,7 @@ class Economy(commands.Cog):
             )
         embed = discord.Embed(
             title="💰 المكافأة اليومية",
-            description=f"تم إيداع **{result['reward']:,}** عملة في محفظتك.",
+            description=f"تم إيداع **{result['reward']:,}** آيغون في محفظتك.",
             color=0x2ECC71,
         )
         embed.add_field(name="المبلغ الأساسي", value=f"`{result['base_amount']:,}`", inline=True)
@@ -318,7 +348,7 @@ class Economy(commands.Cog):
             return await ctx.send("استلمت راتبك اليوم. عد غداً.")
         embed = discord.Embed(
             title="💰 المكافأة اليومية",
-            description=f"تم إيداع **{result['reward']:,}** عملة في محفظتك.",
+            description=f"تم إيداع **{result['reward']:,}** آيغون في محفظتك.",
             color=0x2ECC71,
         )
         embed.add_field(name="المبلغ الأساسي", value=f"`{result['base_amount']:,}`", inline=True)
@@ -370,7 +400,7 @@ class Economy(commands.Cog):
         )
         embed = discord.Embed(
             title="✅ تم تحديث الرصيد",
-            description=f"{'إضافة' if give else 'خصم'} **{amount:,}** عملة لـ {target.mention}.",
+            description=f"{'إضافة' if give else 'خصم'} **{amount:,}** آيغون لـ {target.mention}.",
             color=0x2ECC71 if give else 0xF97316,
         )
         embed.add_field(name="الرصيد الجديد", value=f"`{int(updated['balance']):,}`", inline=True)
@@ -405,7 +435,7 @@ class Economy(commands.Cog):
         await self._leaderboard_changed(guild.id)
         return {"before": before, "user": updated}
 
-    @app_commands.command(name="give_points", description="منح نقاط")
+    @app_commands.command(name="give_points", description="منح آيغون")
     async def give_points(
         self,
         itx: discord.Interaction,
@@ -418,7 +448,7 @@ class Economy(commands.Cog):
             itx.guild, itx.user, member, amount, True, itx.response.send_message
         )
 
-    @app_commands.command(name="take_points", description="خصم نقاط")
+    @app_commands.command(name="take_points", description="خصم آيغون")
     async def take_points(
         self,
         itx: discord.Interaction,
@@ -469,7 +499,7 @@ class Economy(commands.Cog):
             )
         next_shift=int(discord.utils.utcnow().timestamp())+300
         await itx.response.send_message(
-            f"💼 أتممت العمل وحصلت على **{earned:,}** عملة نقدية.\nالوردية التالية <t:{next_shift}:R>"
+            f"💼 أتممت العمل وحصلت على **{earned:,}** آيغون نقدية.\nالوردية التالية <t:{next_shift}:R>"
         )
         await self._leaderboard_changed(itx.guild.id)
 
@@ -491,7 +521,7 @@ class Economy(commands.Cog):
                 ephemeral=True,
             )
         await itx.response.send_message(
-            f"💸 تم تحويل **{amount:,}** عملة إلى {target.mention}.",
+            f"💸 تم تحويل **{amount:,}** آيغون إلى {target.mention}.",
         )
         await self._leaderboard_changed(itx.guild.id)
 
@@ -508,7 +538,7 @@ class Economy(commands.Cog):
             member = itx.guild.get_member(int(row["user_id"]))
             name = member.display_name if member else f"عضو {row['user_id']}"
             lines.append(
-                f"**{index}.** {name} — `{int(row['total']):,}` عملة"
+                f"**{index}.** {name} — `{int(row['total']):,}` آيغون"
             )
         embed = discord.Embed(
             title="🏆 لوحة المتصدرين الاقتصادية",
@@ -539,7 +569,7 @@ class Economy(commands.Cog):
                 ephemeral=True,
             )
         await itx.response.send_message(
-            f"🏦 تم إيداع **{amount:,}** عملة في البنك بأمان."
+            f"🏦 تم إيداع **{amount:,}** آيغون في البنك بأمان."
         )
         await self._leaderboard_changed(itx.guild.id)
 
@@ -562,7 +592,7 @@ class Economy(commands.Cog):
                 ephemeral=True,
             )
         await itx.response.send_message(
-            f"💵 تم سحب **{amount:,}** عملة كاش إلى محفظتك."
+            f"💵 تم سحب **{amount:,}** آيغون كاش إلى محفظتك."
         )
         await self._leaderboard_changed(itx.guild.id)
 
@@ -604,7 +634,7 @@ class Economy(commands.Cog):
                 )
             await itx.response.send_message(
                 f"🥷 نجحت بالسطو على {target.mention} وسرقت "
-                f"**{stolen:,}** عملة!"
+                f"**{stolen:,}** آيغون!"
             )
             await self._leaderboard_changed(itx.guild.id)
         else:
@@ -617,7 +647,7 @@ class Economy(commands.Cog):
                 "balance",
             )
             await itx.response.send_message(
-                f"🚔 كشفتك الشرطة! تم تغريمك **{penalty:,}** عملة كاش وتعويضها."
+                f"🚔 كشفتك الشرطة! تم تغريمك **{penalty:,}** آيغون كاش وتعويضها."
             )
             await self._leaderboard_changed(itx.guild.id)
 

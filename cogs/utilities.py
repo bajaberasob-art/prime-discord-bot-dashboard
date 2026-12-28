@@ -304,6 +304,18 @@ class TokenBucket:
     updated_at: float
 
 
+def aigon_alias(content):
+    """Only exact shortcuts. User-defined routes always take precedence."""
+    text = content.strip().casefold()
+    if text == "ag":
+        return "wallet", ""
+    match = re.fullmatch(r"(g|ga|gr) +(<@!?[0-9]{15,20}>) +([0-9٠-٩]{1,10})([km]?)(?: +(?:ag|aigon|آيغون|ايغون))?", text)
+    if match:
+        amount = int(match[3]) * {"": 1, "k": 1000, "m": 1000000}[match[4]]
+        if 0 < amount <= 1_000_000_000:
+            return {"g":"pay", "ga":"give_points", "gr":"take_points"}[match[1]], f"{match[2]} {amount}"
+
+
 class ShortcutInteractionResponse:
     def __init__(self, interaction: "ShortcutInteraction"):
         self.interaction = interaction
@@ -1109,6 +1121,10 @@ class Utilities(commands.Cog):
         if not content.strip():
             return
         if await self._dispatch_shortcut(message):
+            return
+        if shortcut := aigon_alias(content):
+            if self._claim_message_dispatch(message):
+                await self._execute_alias_command(message, *shortcut)
             return
         if content.strip().startswith(".") and not getattr(message, "webhook_id", None):
             custom = getattr(self.bot.get_cog("AITools"), "custom", None)

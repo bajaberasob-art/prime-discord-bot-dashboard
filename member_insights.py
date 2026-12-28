@@ -102,9 +102,10 @@ async def statement(gid, uid, period):
     async with database.connect() as db:
         async with db.execute(
             """SELECT created_at,kind,delta FROM (
-            SELECT created_at,CASE WHEN from_user_id=? THEN 'تحويل صادر' ELSE 'تحويل وارد' END kind,
+            SELECT created_at,CASE WHEN kind='aigon_purchase' THEN 'شراء من متجر آيغون'
+            WHEN kind='aigon_refund' THEN 'استرداد آيغون' WHEN from_user_id=? THEN 'تحويل صادر' ELSE 'تحويل وارد' END kind,
             CASE WHEN from_user_id=? THEN -amount ELSE amount END delta FROM economy_transactions
-            WHERE guild_id=? AND kind='transfer' AND (from_user_id=? OR to_user_id=?)
+            WHERE guild_id=? AND kind IN ('transfer','aigon_purchase','aigon_refund') AND (from_user_id=? OR to_user_id=?)
             UNION ALL SELECT created_at,action,wallet_delta FROM economy_audit_logs
             WHERE guild_id=? AND user_id=? AND wallet_delta<>0)
             WHERE created_at>=date('now',?) ORDER BY created_at DESC LIMIT 12""",

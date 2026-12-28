@@ -9488,16 +9488,17 @@
       ? state.economy.wealth.map((row, index) => el("button", { class: "economy-user-row", type: "button", onClick: () => openAdjust(row) },
         el("span", { text: `#${index + 1}` }),
         el("strong", { text: `عضو ${row.user_id}` }),
-        el("span", { text: `${Number(row.total).toLocaleString()} عملة` }),
+        el("span", { text: `${Number(row.total).toLocaleString()} AG` }),
       ))
       : [el("div", { class: "empty-row", text: "لا توجد حسابات اقتصادية بعد" })];
     return el("section", { id: "view-economy", class: "economy-view" },
-      el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / ECONOMY CONTROL` }), el("h1", { text: "الاقتصاد والمتصدرون" }), el("p", { text: "مكافآت يومية، مضاعفات للرتب، ولوحة متصدرين حية لا تختفي عند التحديث." })),
+      el("div", { class: "section-intro" }, el("div", { class: "eyebrow", text: `${state.guild.name} / ECONOMY CONTROL` }), el("h1", { text: "اقتصاد آيغون" }), el("p", { text: "محافظ الأعضاء، متجر الألوان والرتب، والمكافآت اليومية." })),
       workspaceSections("economy", [
       ["accounts", "حسابات الأعضاء", el("section", { class: "overview-panel economy-leaderboard-panel" },
         el("div", { class: "panel-heading" }, el("div", { class: "eyebrow", text: "LIVE BALANCE MANAGER" }), el("h2", { text: "أغنى الأعضاء" }), el("small", { text: "اضغط على أي صف لفتح التعديل السريع" })),
         el("div", { class: "economy-user-list" }, rows),
       )],
+      ["market", "متجر آيغون", window.aigonMarket({el, api, writeApi, guild:state.guild, channels, roles})],
       ["settings", "الإعدادات والمكافآت", card("إعدادات الاقتصاد واللوحة الحية", form)],
       ]),
     );
