@@ -94,6 +94,27 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('<g id="floor">', response.text)
             self.assertGreaterEqual(response.text.count('href="#floor"'), 6)
 
+            self.assertIn("سيرفرك، تحت سيطرتك.", response.text)
+            self.assertIn("./static/login.js", response.text)
+
+    async def test_public_login_status(self):
+        guild = SimpleNamespace(member_count=7, unavailable=False, id=123)
+        bot = SimpleNamespace(is_ready=lambda: True, guilds=[guild],
+                              started_at=time.monotonic() - 70)
+        with patch.object(dashboard, "bot_ref", bot), patch.object(
+            dashboard, "_login_probe", None
+        ), patch.object(dashboard, "health_payload", return_value={"database_status": "healthy"}) as probe:
+            response = await dashboard.login_status(request("/api/login/status"))
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            payload = json.loads(response.text)
+            self.assertGreaterEqual(payload.pop("uptime"), 70)
+            self.assertEqual(payload, dict(connected=True, guilds=1, members=7, database=True))
+            guild.unavailable = True
+            response = await dashboard.login_status(request("/api/login/status"))
+            self.assertIsNone(json.loads(response.text)["members"])
+            probe.assert_awaited_once()
+        self.assertEqual(dashboard._login_counts(None), dict(connected=False, guilds=None, members=None))
+
     async def test_login_and_missing_config(self):
         response = await dashboard.login(request())
         query = parse_qs(urlsplit(response.location).query)
