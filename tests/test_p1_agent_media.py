@@ -71,6 +71,7 @@ class TestMedia(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.user = NS(id=2, bot=False, roles=[], guild_permissions=discord.Permissions.all())
         self.guild = NS(id=1, owner_id=2, fetch_member=AsyncMock(return_value=self.user))
+        self.user.guild = self.guild
         self.channel = NS(id=3, permissions_for=Mock(return_value=discord.Permissions.all()))
         self.msg = NS(author=self.user, guild=self.guild, channel=self.channel, attachments=[], stickers=[],
                       reference=NS(message_id=8, channel_id=3), reply=AsyncMock())

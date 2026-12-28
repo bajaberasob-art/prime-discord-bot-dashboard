@@ -447,7 +447,7 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         await self.cog.add_shortcut(700, "عيب", "help", target="/warn")
         await self.cog.add_shortcut(700, "تحذير", "help", target="/warn")
 
-        message = FakeMessage("عيب")
+        message = FakeMessage("عيب", author=FakeAuthor(administrator=True))
         await self.cog.on_message(message)
         embed = message.channel.sent[0][1]["embed"]
         self.assertEqual(embed.title, "تحذير 📖")
@@ -513,7 +513,7 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.bot.tree.get_command = lambda name: command if name == "warn" else None
         await self.cog.add_shortcut(700, "تحذير", "command", target="/warn")
 
-        message = FakeMessage("تحذير")
+        message = FakeMessage("تحذير", author=FakeAuthor(administrator=True))
         await self.cog.on_message(message)
 
         self.assertEqual(len(message.channel.sent), 1)
@@ -561,7 +561,7 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.bot.tree.walk_commands = lambda: [command]
         await self.cog.toggle_command(700, "chat lock", True, aliases=["قفل_المحادثة"])
 
-        message = FakeMessage("قفل_المحادثة")
+        message = FakeMessage("قفل_المحادثة", author=FakeAuthor(administrator=True))
         await self.cog.on_message(message)
 
         self.assertEqual(executed, ["chat lock"])
@@ -626,24 +626,24 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
             return True
 
         command = SimpleNamespace(
-            name="warn",
-            qualified_name="warn",
+            name="ping",
+            qualified_name="ping",
             callback=callback,
             binding=None,
             parameters=[],
             _check_can_run=check_can_run,
         )
-        self.bot.tree.get_command = lambda name: command if name == "warn" else None
-        await self.cog.toggle_command(700, "warn", True, [], [301])
-        await self.cog.add_shortcut(700, "تحذير", "command", target="/warn")
+        self.bot.tree.get_command = lambda name: command if name == "ping" else None
+        await self.cog.toggle_command(700, "ping", True, [], [301])
+        await self.cog.add_shortcut(700, "بنق", "command", target="/ping")
 
-        message = FakeMessage("تحذير")
+        message = FakeMessage("بنق")
         message.author.send = AsyncMock(return_value=SimpleNamespace(id=901))
         await self.cog.on_message(message)
 
         self.assertEqual(executed, [])
         self.assertEqual(len(message.channel.sent), 1)
-        self.assertIn("غير مسموح", message.channel.sent[0][0])
+        self.assertIn("دون كشفها", message.channel.sent[0][0])
         message.author.send.assert_not_awaited()
 
     async def test_bare_command_keyword_shows_adaptive_help_when_arguments_are_missing(self):
@@ -657,7 +657,7 @@ class UtilitiesOrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.bot.tree.walk_commands = lambda: [command]
         self.bot.tree.get_command = lambda name: command if name == "warn" else None
 
-        message = FakeMessage("warn")
+        message = FakeMessage("warn", author=FakeAuthor(administrator=True))
         await self.cog.on_message(message)
 
         self.assertEqual(len(message.channel.sent), 1)

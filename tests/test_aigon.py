@@ -344,3 +344,19 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await store.shop(10))["items"]["1"]["price"],50)
         with self.assertRaises(agent_services.Notice):
             await agent_aigon.execute(service,it,self.member,req,current,{})
+
+    async def test_personal_role_edit_is_owner_bound_and_cosmetic(self):
+        self.items["personal"] = dict(self.items["1"])
+        await store.save(10,20,1,self.items)
+        market = Market()
+        role = NS(id=42, name="Original", edit=AsyncMock())
+        self.guild.create_role.return_value = role
+        await market.checkout(self.guild,30,7,"personal",2,40,("Original","1"))
+        self.member.roles = [role]
+        with self.assertRaises(ShopError):
+            await market.edit_personal(self.guild,31,"No","2")
+        with patch("aigon.market.check_role", AsyncMock()):
+            await market.edit_personal(self.guild,30,"Updated","2")
+        self.assertEqual(set(role.edit.await_args.kwargs), {"name","colour","reason"})
+        self.assertEqual(role.edit.await_args.kwargs["name"], "Updated")
+        self.assertEqual(role.edit.await_args.kwargs["colour"].value, int(COLORS[1][1:],16))

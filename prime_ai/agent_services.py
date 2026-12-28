@@ -9,9 +9,10 @@ from types import SimpleNamespace
 import discord
 
 from interaction_runtime import mark_manual_response
-from . import agent_aigon, agent_applications, slash_edits, provision, local_drafts, agent_member, agent_operations, agent_tickets, local_slash, slash_phrases, slash_targets
+from . import agent_aigon, agent_recovery, agent_applications, slash_edits, provision, local_drafts, agent_member, agent_operations, agent_tickets, local_slash, slash_phrases, slash_targets
 from .agent_security import guard_targets
 from .errors import AccessDenied
+from server_command_access import administrator
 
 LOG = logging.getLogger(__name__)
 NONE = discord.AllowedMentions.none()
@@ -59,7 +60,7 @@ LOCAL_READS = {
     "member_count": ("fetch_server_data", "عدد أعضاء السيرفر"),
 }
 SLASH = {"slash:" + path: path for path in local_slash.ALL_ROUTES} | slash_edits.WRITES
-READS = {*agent_aigon.READS, "product_info", "member_wallet", "profile_card", "ticket_digest", *(kind for kind, path in SLASH.items() if kind not in slash_edits.WRITES and not local_slash.ALL_ROUTES[path].write),
+READS = {*agent_recovery.READS, *agent_aigon.READS, "product_info", "member_wallet", "profile_card", "ticket_digest", *(kind for kind, path in SLASH.items() if kind not in slash_edits.WRITES and not local_slash.ALL_ROUTES[path].write),
          *LOCAL_READS, *REPORTS, "review_application", "bracket"}
 
 
@@ -304,10 +305,15 @@ class Services:
     async def authorize(self, guild, channel, uid, kind, *, consume=False, include_config=False, args=()):
         from .linked_commands import ensure_command_policy_binding
         write = kind not in READS
-        # The CRM permission matrix authorizes ticket staff independently.
+        # Separate private member actions and in-channel games from server changes.
+        path = SLASH.get(kind)
+        personal = path in {"daily", "work", "deposit", "withdraw", "pay", "rob", "reminder_cancel",
+                            "report_member", "services service_cancel", "services application_reply",
+                            "game claim_mission"}
+        game = kind == "game" or bool(path and local_slash.ALL_ROUTES[path].public_game)
         turn, config = await self.cog.media.fresh(
             guild, channel, uid, write=write and kind not in agent_tickets.ACTIONS and kind not in agent_applications.ACTIONS
-            and kind not in agent_aigon.MEMBER_WRITES)
+            and kind not in agent_aigon.MEMBER_WRITES, **({"member_action": True} if write and (personal or game) else {}))
         service = {"forms": "applications", "form_toggle": "applications", "review_application": "applications",
                    "cancel_event": "events", "season": "games", "matches": "games", "sales": "store", "products": "store", "game": "games",
                    "award": "events", "event": "events", "upcoming": "events",
@@ -321,6 +327,9 @@ class Services:
         if kind not in LOCAL_READS and not config.get("agent", {}).get(service, True):
             raise Notice("هذا الربط متوقف في إعدادات A1.")
         actor = turn.author
+        if (kind not in READS and kind not in SLASH and kind != "game" and kind not in agent_aigon.MEMBER_WRITES
+                and not administrator(guild, actor)):
+            raise AccessDenied("administrator_required")
         perms = channel.permissions_for(actor)
         if not perms.view_channel or not perms.send_messages:
             raise AccessDenied()
@@ -822,6 +831,9 @@ class Review(discord.ui.View):
         if not cancel and self.req.kind in provision.SERVICES and self.req.kind not in READS:
             if self.req.kind in agent_aigon.WRITES:
                 return await it.response.send_modal(VerifySlash(self, "تأكيد آيغون"))
+            if self.req.kind in provision.agent_recovery.SERVICES:
+                keyword = "استئناف" if self.req.kind == "plan_resume" else "تراجع"
+                return await it.response.send_modal(VerifySlash(self, keyword))
             keyword = "سحب" if self.req.kind.startswith("undo_") else "إنشاء"
             if self.req.kind == "undo_rename":
                 keyword = "استرجاع"

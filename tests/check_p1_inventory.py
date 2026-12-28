@@ -75,6 +75,15 @@ async def run(csv_path=None):
             # setup_hook, login, sync, or any callback from a command.
             for module in extension_names():
                 await bot.load_extension(module)
+            from server_command_access import restrict_visibility
+            restrict_visibility(bot.tree)
+            for name in ("admin", "channels", "chat", "jail", "sanctions"):
+                group = bot.tree.get_command(name)
+                assert group.default_permissions.administrator, name
+            for name in ("wallet", "daily", "apply"):
+                member = bot.tree.get_command(name)
+                assert not getattr(member.default_permissions, "administrator", False), name
+
             from prime_ai import local_slash
             from tests.p1_option_cases import direct_values, service_values
             doc = Path(__file__).resolve().parents[1] / "docs" / "P1_COMMANDS_AR.md"

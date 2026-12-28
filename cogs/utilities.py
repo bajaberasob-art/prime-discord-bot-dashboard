@@ -17,6 +17,7 @@ import runtime_diagnostics
 import regex as safe_regex
 from command_response_service import CommandOutcome, PUBLIC_RECEIPT_ACTIONS
 from cogs.command_meta import MASTER_COMMANDS_REGISTRY
+from server_command_access import can_use
 from discord import app_commands
 from discord.ext import commands
 
@@ -903,6 +904,8 @@ class Utilities(commands.Cog):
 
     async def command_interceptor(self, ctx: commands.Context) -> bool:
         """Apply the guild command matrix before a prefix command is invoked."""
+        if ctx.command is not None and not can_use(ctx.command, ctx.guild, ctx.author):
+            raise CommandIntercepted("هذا الأمر للمسؤولين فقط.")
         if ctx.guild is None or ctx.command is None:
             return True
         guild_id = int(ctx.guild.id)
@@ -945,6 +948,9 @@ class Utilities(commands.Cog):
 
     async def app_command_interceptor(self, interaction: discord.Interaction) -> bool:
         """Apply the same policy to Slash Commands before Discord invokes them."""
+        if interaction.command is not None and not can_use(interaction.command, interaction.guild, interaction.user):
+            await self._send_policy_denial(interaction, "هذا الأمر للمسؤولين فقط.")
+            return False
         if interaction.guild is None or interaction.command is None:
             return True
         # ACK before loading policy state or touching any guild data. The
@@ -1534,6 +1540,9 @@ class Utilities(commands.Cog):
                 await self._send_alias_error(message, requested, "تعذر التحقق من هوية الرتبة.", command=command)
                 return False
             values["role"] = resolved_role
+        if not can_use(command, message.guild, message.author):
+            await self._send_alias_denial(message, "هذا الأمر للمسؤولين فقط.")
+            return False
         interaction = ShortcutInteraction(message, command)
         if requested == "clear" and purge_before is not None:
             interaction._prime_purge_before = discord.Object(id=int(purge_before))
@@ -2347,6 +2356,8 @@ class Utilities(commands.Cog):
         if command is None:
             await message.channel.send(f"⚠️ الأمر `{command_name}` غير موجود حالياً.")
             return
+        if not can_use(command, message.guild, message.author):
+            return
         current_alias = message.content.strip()
         label = COMMAND_HELP_LABELS.get(
             command_name,
@@ -2490,6 +2501,7 @@ class Utilities(commands.Cog):
             for command in self.bot.tree.walk_commands()
             if not getattr(command, "hidden", False)
             and command.name != "help"
+            and can_use(command, itx.guild, itx.user)
         ]
         aliases = {
             "mod": {"timeout", "untimeout", "warn", "unwarn", "warnings", "clear", "lockdown", "slowmode"},

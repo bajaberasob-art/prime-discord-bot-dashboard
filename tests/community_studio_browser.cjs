@@ -3,7 +3,7 @@ const {chromium}=require("playwright");
 const path=require("node:path");
 const root=path.join(__dirname,"../dashboard/static");
 (async()=>{
- const browser=await chromium.launch({headless:true});
+ const browser=await chromium.launch({headless:true, executablePath:process.env.CHROMIUM_PATH});
  try{
   const page=await browser.newPage();
   const errors=[];
@@ -25,7 +25,7 @@ const root=path.join(__dirname,"../dashboard/static");
   assert.equal(draft.op,"draft");assert.equal(draft.config.rules[0].action,"tournament");assert.equal(draft.config.channel,"100");
   for(const width of [320,390,768,1440]){
    await page.setViewportSize({width,height:800});
-   for(const tab of ["البداية","الأتمتة","P1 والأوامر","الموسم والسوق","الفريق والقضايا","مختبر النشاط","المراجعة"]){
+   for(const tab of ["البداية","الأتمتة","A1 والأوامر","الموسم والسوق","الفريق والقضايا","مختبر النشاط","المراجعة"]){
     await click(tab);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),tab+" at "+width);
    }

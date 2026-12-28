@@ -45,3 +45,49 @@ class TestPlans(unittest.TestCase):
         lines = plans.progress(steps, {n: {"name": n} for n in self.tools}).splitlines()
         for line, marker in zip(lines, ("✅", "⚠️", "⏭️")):
             self.assertIn(marker, line)
+
+
+class TestRecovery(unittest.TestCase):
+    def test_only_known_unstarted_steps_are_resumed(self):
+        from prime_ai.agent_recovery import recovery_steps, parse
+        from prime_ai.agent_services import Notice
+        request = parse("استأنف الخطة " + "a"*24)
+        self.assertEqual(request.kind, "plan_resume")
+        first = {"tool":"rename_channel", "arguments":{"channel_id":"123", "name":"new"}, "status":"SUCCESS"}
+        later = {"tool":"send_message","arguments":{"content":"hello"}, "status":"FAILED","retryable":True}
+        operation = {"request":"p1_agent:plan","status":"FAILED","steps":[first,later]}
+        self.assertEqual([s["tool"] for s in recovery_steps(operation, False)], ["send_message"])
+        later["retryable"] = False
+        with self.assertRaises(Notice):
+            recovery_steps(operation, False)
+
+    def test_reverse_order_and_refuse_incomplete_undo(self):
+        from prime_ai.agent_recovery import recovery_steps
+        from prime_ai.agent_services import Notice
+        steps = [{"status":"SUCCESS","undo_step":{"arguments":{"name":name}}} for name in ("a","b")]
+        operation = {"request":"p1_agent:plan","status":"SUCCESS","steps":steps}
+        self.assertEqual([s["arguments"]["name"] for s in recovery_steps(operation, True)], ["b","a"])
+        steps[-1].pop("undo_step")
+        with self.assertRaises(Notice):
+            recovery_steps(operation, True)
+
+
+class TestRecoveryScope(unittest.IsolatedAsyncioTestCase):
+    async def test_recovery_from_integer_database_scope(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from prime_ai.agent_recovery import snapshot
+        from prime_ai.agent_services import Request
+        from prime_ai.errors import AccessDenied
+        from prime_ai_control import timestamp
+        steps = [{"tool":"rename_channel","status":"SUCCESS"}, {
+            "tool":"send_message","status":"FAILED","retryable":True,"arguments":{"content":"continue"}
+        }]
+        record = dict(guild_id=1, channel_id=2, user_id=3, request="p1_agent:plan",
+                      steps=steps, updated_at=timestamp(), status="FAILED")
+        request = Request("plan_resume", ("a"*24,))
+        with patch("prime_ai_control.get_operation", AsyncMock(return_value=record)):
+            result = await snapshot(SimpleNamespace(id=1),SimpleNamespace(id=2),SimpleNamespace(id=3),request)
+            self.assertEqual(result[0]["status"], "PENDING")
+            with self.assertRaises(AccessDenied):
+                await snapshot(SimpleNamespace(id=1),SimpleNamespace(id=9),SimpleNamespace(id=3),request)

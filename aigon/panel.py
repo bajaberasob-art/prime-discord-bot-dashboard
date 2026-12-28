@@ -94,9 +94,10 @@ async def offer(it, panel_id, key, personal=None):
 class Pick(discord.ui.Modal):
     _interaction_runtime_private_submit = True
 
-    def __init__(self, panel_id, personal=False):
-        super().__init__(title="رتبتي الشخصية" if personal else "اختر لونك", timeout=150)
-        self.panel_id = panel_id
+    def __init__(self, panel_id, personal=False, *, editing=False):
+        title = "تعديل رتبتي الشخصية" if editing else "رتبتي الشخصية" if personal else "اختر لونك"
+        super().__init__(title=title, timeout=150)
+        self.panel_id, self.editing = panel_id, editing
         self.name_input = None
         if personal:
             self.name_input = discord.ui.TextInput(label="اسم الرتبة", max_length=60)
@@ -109,6 +110,16 @@ class Pick(discord.ui.Modal):
         value = self.number.value.strip()
         if not value.isdecimal() or not 1 <= int(value) <= 999:
             return await reply(it, "أدخل رقم اللون الذي تريد اختياره.")
+        if self.editing:
+            try:
+                await active(it, self.panel_id)
+                economy = it.client.get_cog("Economy")
+                result = await economy.market.edit_personal(it.guild,it.user.id,self.name_input.value.strip(),value)
+            except ShopError as exc:
+                result = str(exc)
+            except discord.HTTPException:
+                result = "تعذّر تأكيد تعديل الرتبة في Discord."
+            return await reply(it, result)
         if self.name_input is not None:
             return await offer(it, self.panel_id, "personal", (self.name_input.value.strip(), value))
         await offer(it, self.panel_id, str(int(value)))
@@ -155,7 +166,9 @@ class Panel(discord.ui.View):
     async def personal(self, it, button):
         if not it.extras["aigon"]["items"].get("personal", {}).get("enabled"):
             return await reply(it, "الرتب الشخصية غير مفعلة في هذا السيرفر.")
-        await it.response.send_modal(Pick(it.message.id, True))
+        # Existing owners use the same button to edit their cosmetic settings.
+        owned = "personal" in await store.inventory(it.guild_id, it.user.id)
+        await it.response.send_modal(Pick(it.message.id, True, editing=owned))
 
     @discord.ui.button(label="مقتنياتي", custom_id="aigon:owned")
     async def owned(self, it, button):

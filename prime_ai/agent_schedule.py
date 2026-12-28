@@ -26,9 +26,9 @@ DAY = 86400
 EVENT_DUE = 253402214400
 PERIODS = {"event": -1, "once": 0, "daily": DAY, "weekly": 7 * DAY}
 REPEATS = {-1: "عند انضمام عضو", 0: "مرة واحدة", DAY: "يوميًا", 7 * DAY: "أسبوعيًا"}
-SERVICES = {"ticket_open": "tickets", "application_new": "applications"}
+SERVICES = {"ticket_open": "tickets", "ticket_closed": "tickets", "application_new": "applications"}
 EVENTS = {"join", *SERVICES}
-KINDS = {"ticket_open": "عند فتح تذكرة", "application_new": "عند نشر تقديم للمراجعة",
+KINDS = {"ticket_open": "عند فتح تذكرة", "ticket_closed": "عند إغلاق تذكرة", "application_new": "عند نشر تقديم للمراجعة",
          "join": "ترحيب بعضو جديد", "post": "إعلان", "remind": "تذكير بالقناة", "lock": "قفل الكتابة للجميع",
          "top": "أعلى 5 بنقاط الكتابة والصوت خلال 7 أيام"}
 STATES = {"active": "نشطة", "paused": "متوقفة", "running": "قيد التنفيذ",

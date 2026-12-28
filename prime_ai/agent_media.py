@@ -11,7 +11,7 @@ import discord
 
 import prime_ai_multimodal as media
 from . import agent_brain, agent_builder
-from .agent_routing import STAFF_PERMISSIONS, agent_enabled, should_listen
+from .agent_routing import agent_enabled, should_listen
 from .errors import AccessDenied, InvalidToolPlan
 
 LOG = logging.getLogger(__name__)
@@ -49,7 +49,8 @@ def source_for(message, referenced, config):
 
 
 def staff(guild, actor):
-    return actor.id == guild.owner_id or any(getattr(actor.guild_permissions, k, False) for k in STAFF_PERMISSIONS)
+    from server_command_access import administrator
+    return administrator(guild, actor)
 
 
 def wants_layout(text):
@@ -131,7 +132,7 @@ class Media:
         self.cog, self.ai, self.runtime, self.control, self.failure = cog, ai, runtime, control, failure
         self.slots = asyncio.Semaphore(2)
 
-    async def fresh(self, guild, channel, uid, *, write=False):
+    async def fresh(self, guild, channel, uid, *, write=False, member_action=False):
         actor = await guild.fetch_member(uid)
         settings, snapshot = await self.cog._load_runtime_policies(guild.id)
         config = snapshot["config"]
@@ -142,7 +143,7 @@ class Media:
                 or not self.runtime.access_allowed(config, actor, channel)[0]
                 or (settings["allowed_channel_ids"] and str(channel.id) not in settings["allowed_channel_ids"])):
             raise AccessDenied("agent_unavailable")
-        if write and (not staff(guild, actor) or not config["safety"]["enabled"]
+        if write and ((not member_action and not staff(guild, actor)) or not config["safety"]["enabled"]
                       or config["safety"].get("p1_paused")):
             raise AccessDenied("writes_unavailable")
         return turn, config

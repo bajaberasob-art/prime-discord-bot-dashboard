@@ -17,7 +17,7 @@ class TicketActions(unittest.IsolatedAsyncioTestCase):
         self.cfg = dict(safety=dict(enabled=True, dry_run=False))
         self.bot = NS(get_cog=lambda name: self.support)
         self.row = dict(id=7, guild_id=1, channel_id=2, priority="normal", status="open", support_role_ids=[10])
-        self.actor = NS(id=3)
+        self.actor = NS(id=3, guild_permissions=discord.Permissions(administrator=True))
         self.channel = NS(id=2, category_id=9, permissions_for=lambda m: discord.Permissions.all())
         self.role = MagicMock(id=10, managed=False, permissions=discord.Permissions.none())
         self.role.is_default.return_value = False

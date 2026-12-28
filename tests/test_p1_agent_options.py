@@ -68,7 +68,7 @@ class OptionContracts(unittest.IsolatedAsyncioTestCase):
             for path, family, key in (("game party_ai", "party", "math"), ("game ranked", "room", "dice"),
                                       ("game tournament_match", "room", "memory")):
                 with self.assertRaises(AccessDenied):
-                    await local_slash.authorize(None, NS(id=4, owner_id=3), None, NS(id=1), {}, path,
+                    await local_slash.authorize(None, NS(id=4, owner_id=3), None, NS(id=1, guild_permissions=NS(administrator=True)), {}, path,
                                                 args=(("game_key", key),))
                 entry.assert_awaited_with(4, family, key)
 

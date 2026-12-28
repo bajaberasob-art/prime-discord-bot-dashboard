@@ -156,6 +156,9 @@ class EnterpriseBot(commands.Bot):
         )
 
     def install_interaction_guards(self) -> int:
+        from server_command_access import restrict_visibility
+
+        restrict_visibility(self.tree)
         wrapped = 0
         for command in self.tree.walk_commands():
             if isinstance(command, app_commands.Command):

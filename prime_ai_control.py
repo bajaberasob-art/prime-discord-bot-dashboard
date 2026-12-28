@@ -2157,6 +2157,7 @@ async def set_operation_status(
 async def claim_agent_operation(operation: dict, *, instant=False) -> bool:
     """Compare the exact reviewed plan, then reserve once across workers."""
     from prime_ai.agent_security import reserve
+    from prime_ai.agent_recovery import RECOVERY
 
     async with database.connect() as db:
         await db.execute("BEGIN IMMEDIATE")
@@ -2172,6 +2173,17 @@ async def claim_agent_operation(operation: dict, *, instant=False) -> bool:
                  operation["request"], json.dumps(operation["steps"], ensure_ascii=False),
                  "not_required" if instant else "required", operation["expires_at"], timestamp(now)),
             )
+            recovery = RECOVERY.fullmatch(operation["request"])
+            if recovery:
+                parent = recovery[1]
+                async with db.execute("""
+                    SELECT 1 FROM prime_ai_operations WHERE guild_id=? AND operation_id<>?
+                    AND request IN (?,?) AND status IN ('RUNNING','SUCCESS','FAILED') LIMIT 1
+                    """, (int(operation["guild_id"]), operation["operation_id"],
+                          f"p1_agent:resume:{parent}", f"p1_agent:undo:{parent}")) as query:
+                    if await query.fetchone():
+                        await db.rollback()
+                        return False
             if cur.rowcount != 1 or not await reserve(db, operation, now):
                 await db.rollback()
                 return False

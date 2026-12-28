@@ -4,11 +4,11 @@ import hashlib
 import discord
 import aiosqlite
 
-from . import agent_aigon, catalog_items, catalog_prices, rename_history
+from . import agent_aigon, agent_recovery, catalog_items, catalog_prices, rename_history
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
-SERVICES = {**agent_aigon.SERVICES, "undo_rename": "undo_rename", **dict.fromkeys(catalog_prices.ACTIONS | catalog_items.ACTIONS.keys(), "store"), "undo_draft": "store", "ticket_panel": "tickets", "store_draft": "store", "undo_panel": "tickets"}
+SERVICES = {**agent_aigon.SERVICES, **agent_recovery.SERVICES, "undo_rename": "undo_rename", **dict.fromkeys(catalog_prices.ACTIONS | catalog_items.ACTIONS.keys(), "store"), "undo_draft": "store", "ticket_panel": "tickets", "store_draft": "store", "undo_panel": "tickets"}
 TYPES = {"خلفية": "background", "شارة": "badge", "لون": "card_color", "علم": "flag",
          "قالب": "card_template", "شكل": "shape", "شعار": "club_logo"}
 
@@ -19,6 +19,8 @@ def parse(prompt):
     if len(prompt) > 600 or "\n" in prompt:
         return
     text = prompt.strip()
+    if recovery := agent_recovery.parse(text):
+        return recovery
     if rename := re.fullmatch(r"تراجع عن تغيير اسم (?:القناة |الروم )?<#([0-9]{15,22})>", text):
         return Request("undo_rename", (int(rename[1]),))
     if pricing := catalog_prices.parse(text) or catalog_items.parse(text):
@@ -44,6 +46,10 @@ def parse(prompt):
 
 
 def preview(req, snapshot=None):
+    if req.kind == "plan_list":
+        return "عرض خططك المركبة في هذه القناة لك وحدك."
+    if req.kind in agent_recovery.SERVICES:
+        return f"راجع {len(snapshot)} خطوات من الخطة السابقة. ستُعرض موافقة جديدة قبل التنفيذ."
     if req.kind in agent_aigon.SERVICES:
         return agent_aigon.preview(req, snapshot)
     if req.kind == "undo_rename":
@@ -72,6 +78,10 @@ async def snapshot(service, guild, channel, actor, req, config):
             raise Notice(str(exc)) from exc
     if not actor.guild_permissions.administrator:
         raise AccessDenied("admin_required")
+    if req.kind == "plan_list":
+        return ()
+    if req.kind in agent_recovery.SERVICES:
+        return await agent_recovery.snapshot(guild, channel, actor, req)
     if req.kind == "undo_rename":
         return await rename_history.review(service.cog.bot, guild, channel, actor, req.args[0], config)
     if SERVICES[req.kind] == "store":
@@ -146,6 +156,9 @@ async def execute(service, it, actor, req, expected, config):
         except agent_aigon.store.ShopError as exc:
             raise Notice(str(exc)) from exc
     guild, channel = it.guild, it.channel
+    if req.kind == "plan_list":
+        await snapshot(service,guild,channel,actor,req,config)
+        return await agent_recovery.report(guild,channel,actor)
     action = "rename_channel" if req.kind == "undo_rename" else req.kind
     if req.kind == "product_info":
         current = await snapshot(service, guild, channel, actor, req, config)
@@ -155,6 +168,15 @@ async def execute(service, it, actor, req, expected, config):
     current = await snapshot(service, guild, channel, actor, req, config)
     if current != expected:
         raise Notice("تغيّرت الإعدادات. أعد الطلب.")
+    if req.kind in agent_recovery.SERVICES:
+        import prime_ai_control as control
+        kind = "undo" if req.kind == "plan_undo" else "resume"
+        if len(current) > config["safety"].get("max_action_count", 3):
+            raise Notice("الخطوات المتبقية تتجاوز حد السيرفر الحالي.")
+        operation = await control.create_operation(guild_id=guild.id,user_id=actor.id,channel_id=channel.id,
+            request=f"p1_agent:{kind}:{req.args[0]}", intent="SERVER_ACTION", skill="actions",
+            steps=current, permissions={})
+        return await service.cog._post_approval(guild,actor,channel,operation,"p1_agent")
     await record_audit(guild.id, actor.id, "A1 "+req.kind, "طلب بعد التأكيد", str(channel.id))
     if req.kind == "undo_rename":
         return await rename_history.restore(service.cog.bot, guild, channel, actor, current)

@@ -2386,7 +2386,8 @@ async def validate_action_policy(
 
 
 async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dict, *,
-                       confirmed_delete_days: int = 0, restore_name_from: str | None = None) -> str:
+                       confirmed_delete_days: int = 0, restore_name_from: str | None = None,
+                       restore_expected: str | None = None) -> str:
     settings = await control.get_control_settings(int(guild.id))
     config = settings["config"]
     if config.get("safety", {}).get("dry_run", True):
@@ -2455,6 +2456,8 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
             raise RuntimeError("discord_channel_create_not_confirmed")
         return f"created_channel_id={result.id}"
     if tool == "rename_channel":
+        if restore_expected is not None:
+            restore_name_from = restore_expected
         target = guild.get_channel(int(args["channel_id"]))
         if target is None:
             raise ValueError("channel_not_found")
@@ -2477,6 +2480,12 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
         return f"renamed_channel_id={target.id}"
     if tool == "set_channel_topic":
         target = checked["targets"]["channel"]
+        if restore_expected is not None:
+            target = await guild.fetch_channel(target.id)
+            if (target.guild.id != guild.id or target.topic != restore_expected
+                    or not all(target.permissions_for(m).manage_channels for m in (actor, guild.me))):
+                raise AccessDenied("changed_channel")
+            guard_targets(guild, actor, guild.me, tool, {}, target, config["safety"])
         await set_channel_topic(target, args["topic"], reason=f"AIGES AI action requested by {actor.id}")
         return f"updated_topic_channel_id={target.id}"
     if tool == "set_member_nickname":

@@ -561,11 +561,11 @@
       const form = panelState("schedule");
       const box = card("جدولة مهمة", "توقيت الرياض وعدن UTC+3. تُطبّق حدود A1 حتى 30 مهمة نشطة أو معلّقة.");
       const grid = el("div", "p1-control-grid");
-      const service = ["ticket_open", "application_new"].includes(form.kind);
+      const service = ["ticket_open", "ticket_closed", "application_new"].includes(form.kind);
       const event = form.kind === "join" || service;
       grid.append(channelField(form, "schedule", "قناة التنفيذ"), field(form, "kind", "المهمة", {
         choices: [["post","إعلان"],["remind","تذكير"],["lock","قفل الكتابة للجميع"],["top","ترتيب أعلى خمسة"],["join","عند انضمام عضو جديد"],
-          ["ticket_open","عند فتح تذكرة"],["application_new","عند نشر تقديم للمراجعة"]], onchange: render, draft:true}));
+          ["ticket_open","عند فتح تذكرة"],["ticket_closed","عند إغلاق تذكرة"],["application_new","عند نشر تقديم للمراجعة"]], onchange: render, draft:true}));
       if (form.kind === "application_new") grid.append(
         field(form, "form_id", "رقم نموذج التقديم", {type:"number", draft:true, help:"اتركه فارغًا لمتابعة كل النماذج."}));
       if (form.kind === "join") grid.append(

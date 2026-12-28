@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import discord
 
+from server_command_access import administrator, can_use
+
 from interaction_runtime import InteractionProxy
 from .errors import AccessDenied
 from . import slash_phrases, slash_targets
@@ -205,7 +207,6 @@ def registered(bot, path):
             raise AccessDenied("slash_group_unavailable")
         command = command.get_command(leaf)
     if (not isinstance(command, discord.app_commands.Command) or command.qualified_name != path
-            or command.default_permissions
             or not command.binding or command.binding is not bot.get_cog(route.cog)):
         raise AccessDenied("slash_unavailable")
     return command
@@ -217,7 +218,10 @@ async def authorize(bot, guild, channel, actor, config, path, *, args=()):
         raise AccessDenied("service_disabled")
     if config.get("safety", {}).get("p1_paused"):
         raise AccessDenied("paused")
-    registered(bot, path)
+    command = registered(bot, path)
+    route_mode = getattr(route, "mode", "")
+    if not can_use(command, guild, actor) or (route_mode in {"admin", "owner"} and not administrator(guild, actor)):
+        raise AccessDenied("administrator_required")
     if path in slash_phrases.ROUTES:
         slash_targets.authorize(guild, channel, actor, path, config)
     for key in dict.fromkeys((path.split()[-1], path)):
@@ -249,6 +253,8 @@ async def invoke(bot, it, actor, path, args, *, config=None, form=None, edit=Fal
     """Run a reviewed callback once, after the requester's private button ACK."""
     command = registered(bot, path)
     route = ALL_ROUTES[path]
+    if not can_use(command, it.guild, actor):
+        raise AccessDenied("administrator_required")
     if path in slash_phrases.ROUTES:
         if config is None:
             raise AccessDenied("missing_policy")

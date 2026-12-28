@@ -2415,6 +2415,8 @@ class Community(commands.Cog):
                                   metadata={"reason": reason})
         except Exception:
             logger.exception("Could not log closure of ticket %s", ticket["id"])
+        if ticket["status"] != "closed" and (dispatch := getattr(self.bot, "dispatch", None)):
+            dispatch("prime_service_created", itx.guild.id, "ticket_closed", ticket["id"])
         await self._finish_ticket_close(itx.guild.id, ticket["id"], itx.channel.id, itx.channel, itx)
 
         analytics = self.bot.get_cog("Analytics")

@@ -170,6 +170,32 @@ class Market:
                 text += "\nقد يظهر لون رتبة أعلى. يمكن للإدارة تعديل ترتيب رتب الألوان."
             return text
 
+    async def edit_personal(self, guild, user_id, name, number):
+        """Only the owner's recorded cosmetic role can be edited here."""
+        async with self.locks[guild.id]:
+            rid = (await store.roles(guild.id)).get(f"p{user_id}")
+            if not rid or "personal" not in await store.inventory(guild.id, user_id):
+                raise ShopError("ما عندك رتبة شخصية مسجّلة.")
+            member = await guild.fetch_member(user_id)
+            role = discord.utils.get(member.roles, id=rid)
+            if member.bot or not role:
+                raise ShopError("رتبتك الشخصية غير مفعلة. راجع الإدارة.")
+            await check_role(guild, role)
+            data = await store.shop(guild.id)
+            if not data["items"].get("personal", {}).get("enabled"):
+                raise ShopError("إدارة الرتب الشخصية متوقفة في السيرفر.")
+            rule = personal_palette(data["items"], number)
+            check_gradient(guild, rule)
+            name, primary = personal_data(name, number, rule)
+            if any(other.id != role.id and name.casefold() == other.name.casefold() for other in guild.roles):
+                raise ShopError("اسم الرتبة مستخدم، اختر اسمًا آخر.")
+            secondary = rule.get("secondary_hex")
+            style = {}
+            if gradients_available(guild):
+                style["secondary_colour"] = discord.Colour(int(secondary[1:], 16)) if secondary else None
+            await role.edit(name=name, colour=discord.Colour(primary), reason=f"AIGON cosmetic edit by {user_id}", **style)
+            return "تحدّث اسم رتبتك الشخصية ولونها."
+
     async def remove_colors(self, member, roles, *, keep=None):
         ids = {rid for slot, rid in roles.items() if slot.isdecimal() and rid != keep}
         for role in member.roles:

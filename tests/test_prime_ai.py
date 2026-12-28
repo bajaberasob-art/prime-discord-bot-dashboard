@@ -4465,6 +4465,13 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
                 guild, actor, channel, "hello", config, source="p1_agent",
                 forced_tool=tools[0], agent_plan=tools if count > 1 else (),
             )
+        if not admin:
+            self.assertIn("للمسؤولين فقط", result)
+            planner.assert_not_awaited()
+            create.assert_not_awaited()
+            review.assert_not_awaited()
+            execute.assert_not_awaited()
+            return
         self.assertEqual(result, "مراجعة")
         self.assertEqual(validate.await_count, count)
         self.assertEqual(create.await_args.kwargs["confirmation"], "required")
@@ -4473,11 +4480,11 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(review.await_args.args[2], channel)
         execute.assert_not_awaited()
 
-    async def test_permitted_single_action_requires_review(self):
+    async def test_member_single_action_is_denied_before_review(self):
         await self._check_v2_review(admin=False, count=1)
 
     async def test_multiple_safe_steps_require_review(self):
-        await self._check_v2_review(admin=False, count=2)
+        await self._check_v2_review(admin=True, count=2)
 
     async def test_administrator_action_requires_review(self):
         await self._check_v2_review(admin=True, count=1)

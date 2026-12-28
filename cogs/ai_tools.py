@@ -28,7 +28,8 @@ from interaction_runtime import send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
+from server_command_access import administrator
+from prime_ai import local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -1535,6 +1536,8 @@ class AITools(commands.Cog):
                 "تعذر التحقق من عضويتك الحالية في الخادم؛ لم يُرسل الطلب للتخطيط "
                 "ولم يُنفّذ أي تغيير."
             )
+        if not administrator(guild, actor):
+            return "إجراءات إدارة السيرفر للمسؤولين فقط."
         allowed, access_reason = prime_ai_runtime.access_allowed(
             config, actor, channel
         )
@@ -1770,6 +1773,7 @@ class AITools(commands.Cog):
             tool = step.get("tool", "")
             metadata = prime_ai_control.ACTION_REGISTRY.get(tool, {})
             external_result = None
+            dispatched = False
             target = {
                 key: value
                 for key, value in step.get("arguments", {}).items()
@@ -1810,6 +1814,8 @@ class AITools(commands.Cog):
                 if int(current_actor.id) != int(operation.get("user_id", -1)):
                     raise prime_ai_runtime.AccessDenied("requester_mismatch")
                 if source == "p1_agent":
+                    if not administrator(guild, current_actor):
+                        raise prime_ai_runtime.AccessDenied("administrator_required")
                     instant = (confirmation_status == "owner_policy" and operation.get("confirmation") == "not_required"
                                and agent_security.instant_allowed(guild, current_actor, live_config["safety"], steps))
                     if (not agent_enabled(live_config) or (confirmation_status != "confirmed" and not instant)
@@ -1830,6 +1836,7 @@ class AITools(commands.Cog):
                     self.bot, guild, current_actor, channel, step, live_config
                 )
                 if source == "p1_agent":
+                    await agent_recovery.verify_target(guild, step)
                     if len(steps) > agent_plans.limit(live_config):
                         raise prime_ai_runtime.AccessDenied("invalid_step_count")
                     if index == 0:
@@ -1839,6 +1846,7 @@ class AITools(commands.Cog):
                             await prime_ai_runtime.validate_action_policy(
                                 self.bot, guild, current_actor, channel, later, live_config
                             )
+                            await agent_recovery.verify_target(guild, later)
                         checking_later = None
                 wait = await self._take_action_rate_limits(
                     guild, current_actor, tool, live_config
@@ -1855,12 +1863,17 @@ class AITools(commands.Cog):
                         "بدأ التنفيذ",
                         json.dumps(audit_details, ensure_ascii=False)[:700],
                     )
+                inverse = None
+                if source == "p1_agent" and len(steps) > 1 and not build:
+                    inverse = await agent_recovery.capture(guild, step)
+                dispatched = True
                 if build:
                     result = await agent_builder.create(guild, current_actor, step, done, live_config)
                 else:
                     result = await prime_ai_runtime.execute_tool(
                         self.bot, guild, current_actor, channel, step,
-                        **({"confirmed_delete_days": days} if days else {})
+                        **({"confirmed_delete_days": days} if days else {}),
+                        **({"restore_expected": step["restore_expected"]} if "restore_expected" in step else {})
                     )
                 if source == "p1_agent" and not agent_tools.matches_result(step, result):
                     raise RuntimeError("unconfirmed_agent_tool_result")
@@ -1868,6 +1881,12 @@ class AITools(commands.Cog):
                 step["status"] = "SUCCESS"
                 step["result"] = external_result
                 outcomes.append(external_result)
+                if inverse:
+                    try:
+                        if inverse := await agent_recovery.observed(guild, inverse, step):
+                            step["undo_step"] = inverse
+                    except Exception:
+                        LOGGER.warning("A1 could not read back channel property for undo.", exc_info=True)
                 try:
                     await prime_ai_control.update_operation_steps(operation_id, steps)
                 except Exception as error:
@@ -1914,12 +1933,14 @@ class AITools(commands.Cog):
                         LOGGER.exception("[AI] Could not audit an untracked successful action.")
                 else:
                     step["status"] = "FAILED"
+                    step["retryable"] = not dispatched
                     step["error"] = type(error).__name__
                 for skipped in steps[index + 1:]:
                     skipped["status"] = "SKIPPED"
                 if checking_later is not None:
                     step["status"] = "SKIPPED"
                     steps[checking_later]["status"] = "FAILED"
+                    steps[checking_later]["retryable"] = not dispatched
                     steps[checking_later]["error"] = step.pop("error", type(error).__name__)
                 try:
                     await prime_ai_control.update_operation_steps(operation_id, steps)
@@ -2008,6 +2029,7 @@ class AITools(commands.Cog):
             if done[-1]["layout"].get("bind_jail"):
                 return message + " تم ربط قنوات السجن بأمر السجن العام للحالات الجديدة."
             return message + " اكتمل بناء الهيكل."
+        recovery_id = f"\nرقم الخطة: `{operation_id}`" if source == "p1_agent" and len(steps) > 1 and not build else ""
         if success:
             completed_names = []
             for step in steps:
@@ -2047,7 +2069,7 @@ class AITools(commands.Cog):
             )
             if tracking_warning:
                 response += "\n⚠️ تعذر تحديث سجل التتبع الداخلي، لكن Discord أكد نجاح التنفيذ."
-            return response
+            return response + recovery_id
         if isinstance(failure, ActionOutcomeTrackingError):
             completed = [
                 str(prime_ai_control.ACTION_REGISTRY.get(step.get("tool"), {}).get(
@@ -2073,9 +2095,9 @@ class AITools(commands.Cog):
             )
         if source == "p1_agent" and len(steps) > 1:
             if checking_later is not None:
-                return f"تعذر فحص الخطوة {checking_later + 1}. {reason} لم يبدأ التنفيذ."
+                return f"تعذر فحص الخطوة {checking_later + 1}. {reason} لم يبدأ التنفيذ." + recovery_id
             return (f"{reason} توقفت الخطة. تبقى التغييرات الناجحة.\n"
-                    + agent_plans.progress(steps, prime_ai_control.ACTION_REGISTRY))
+                    + agent_plans.progress(steps, prime_ai_control.ACTION_REGISTRY) + recovery_id)
         return (
             f"{reason} توقف التنفيذ بعد {len(outcomes)} من {len(steps)} خطوة؛ "
             "لم تُنفّذ الخطوات اللاحقة."
@@ -2150,6 +2172,8 @@ class AITools(commands.Cog):
             await prime_ai_control.set_operation_status(operation_id, "CANCELLED", error="Requester no longer meets access policy.")
             return await send_interaction_message(interaction, "لم تعد سياسة الوصول تسمح بهذا الإجراء؛ أُلغي الطلب.", ephemeral=True)
         if is_agent:
+            if not administrator(guild, actor):
+                return await send_interaction_message(interaction, "هذا الأمر للمسؤولين فقط.", ephemeral=True)
             if not agent_enabled(config) or config["safety"].get("p1_paused"):
                 return await send_interaction_message(interaction, "تنفيذ A1 متوقف.", ephemeral=True)
             if not operation["steps"] or (operation["request"] == "p1_agent:build" and

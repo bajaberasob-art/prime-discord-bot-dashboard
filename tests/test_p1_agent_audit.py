@@ -57,7 +57,8 @@ class TestAudit(unittest.IsolatedAsyncioTestCase):
                      get_ticket_by_channel=AsyncMock(return_value=self.ticket), SettingsConflict=ValueError)
         self.cfg = {"talk_channel":{"enabled":True, "channel_id":"13", "agent_routing":True},
                     "safety":{"enabled":True, "dry_run":False}}
-        self.cog = NS(bot=Mock(), _take_action_rate_limits=AsyncMock(return_value=0),
+        self.enterContext(patch("prime_ai_control.list_operations", AsyncMock(return_value=[])))
+        self.cog = NS(bot=NS(get_cog=lambda _:None), _take_action_rate_limits=AsyncMock(return_value=0),
                       _load_runtime_policies=AsyncMock(return_value=(
                           {"enabled":True, "allowed_channel_ids":[]}, {"config":self.cfg})))
         self.ai = NS(record_audit=AsyncMock(), allow_request=Mock(return_value=0))

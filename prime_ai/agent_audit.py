@@ -337,14 +337,35 @@ def inspect_forms(guild, forms, channels, roles):
 
 async def scan_authorized(service, guild, cfg):
     """Load the same persisted P1 records for the dashboard and p1check."""
-    from prime_ai_control import get_skills
+    from prime_ai_control import get_skills, list_operations, timestamp
 
     commands, jobs, skills = [], [], []
     if hasattr(service.cog, "custom") and hasattr(service.cog, "scheduler"):
         commands, jobs, skills = await asyncio.gather(
             service.cog.custom.store.listing(guild.id),
             service.cog.scheduler.store.listing(guild.id), get_skills(guild.id))
-    return await scan(guild, service.db, agent=(cfg, commands, jobs, skills))
+    findings, totals = await scan(guild, service.db, agent=(cfg, commands, jobs, skills))
+    if getattr(service.cog, "bot", None) is not None:
+        operations = await list_operations(guild.id, 50)
+        for operation in operations:
+            if operation["request"].startswith("p1_agent:") and operation["status"] == "RUNNING":
+                if operation["expires_at"] <= timestamp():
+                    findings.append(Finding(1, "تنفيذ A1 معلق",
+                        f"راجع الخطة `{operation['operation_id']}` وحالة السيرفر قبل إعادة أي خطوة."))
+        economy = service.cog.bot.get_cog("Economy")
+        if economy:
+            from aigon import store
+            market = await store.shop(guild.id)
+            if market["message"]:
+                channel = guild.get_channel(int(market["channel"]))
+                if channel is None:
+                    findings.append(Finding(1, "قناة متجر آيغون مفقودة", "انشر اللوحة من جديد في قناة موجودة."))
+                for key, rule in market["items"].items():
+                    required = rule.get("requires_role")
+                    if rule["enabled"] and required and not guild.get_role(int(required)):
+                        findings.append(Finding(1, "رتبة الوصول إلى لون آيغون مفقودة",
+                            f"اللون {key} · راجع رتبة الوصول من الداشبورد."))
+    return sorted(findings, key=lambda item: item.level), totals
 
 
 
