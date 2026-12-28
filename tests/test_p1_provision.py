@@ -207,6 +207,87 @@ class Provision(unittest.IsolatedAsyncioTestCase):
             run.assert_awaited_once()
             self.assertEqual(run.await_args.kwargs["restore_name_from"], "new")
 
+    async def test_global_catalog_publish_stock_and_visibility(self):
+        from prime_ai.agent_services import Notice
+        from profile_store_admin import insert_catalog_item
+        from profile_store_public import _purchase_item, StoreActionError
+        import asyncio
+        self.guild.default_role = NS(id=1)
+        row = await insert_catalog_item(dict(slug="a1-test", name="اللون", item_type="card_color",
+                                             price=0, is_active=False), guild_id=1, actor_id=ID)
+        item = row["item_id"]
+        req = parse(f"انشر المنتج {item}")
+        with self.assertRaises(Notice):
+            await self.snapshot(req)
+        self.channel.permissions_for.return_value = discord.Permissions.none()
+        stale = await self.snapshot(req)
+        for text in (f"غير سعر المنتج {item} إلى ١٠", f"تراجع عن تسعير المنتج {item}",
+                     f"غير اسم المنتج {item} إلى «أزرق A1»", f"غير وصف المنتج {item} «إصدار محدود»",
+                     f"حدد مخزون المنتج {item} إلى ١", f"ميّز المنتج {item}"):
+            change = parse(text)
+            await self.execute(change, await self.snapshot(change))
+        with self.assertRaises(Notice):
+            await self.execute(req, stale)
+        await self.execute(req, await self.snapshot(req))
+        info = parse(f"مخزون المنتج {item}")
+        current = await self.snapshot(info)
+        self.assertEqual(current["item"]["is_featured"], 1)
+        self.assertEqual(current["item"]["stock_remaining"], 1)
+        self.assertIn("أزرق A1", await self.execute(info, current))
+        stock = parse(f"غير مخزون المنتج {item} إلى ٢")
+        stale_stock = await self.snapshot(stock)
+        purchases = await asyncio.gather(*(_purchase_item(dict(guild_id=g, user_id=ID), item)
+                                             for g in (1, 2)), return_exceptions=True)
+        self.assertEqual(sum(isinstance(r, dict) for r in purchases), 1)
+        self.assertEqual([e.code for e in purchases if isinstance(e, StoreActionError)], ["out_of_stock"])
+        with self.assertRaises(Notice):
+            await self.execute(stock, stale_stock)
+        self.assertEqual((await self.snapshot(info))["item"]["stock_remaining"], 0)
+        await profile_store_db.ensure_profile_store_schema()
+        self.assertEqual((await self.snapshot(info))["item"]["stock_remaining"], 0)
+        for text in (f"اضبط مخزون المنتج {item} غير محدود", f"ألغ تمييز المنتج {item}", f"اخف المنتج {item}"):
+            req = parse(text)
+            await self.execute(req, await self.snapshot(req))
+        current = (await self.snapshot(info))["item"]
+        self.assertIsNone(current["stock_remaining"])
+        self.assertEqual(current["is_featured"], 0)
+        self.assertEqual(current["is_active"], 0)
+        async with database.connect() as db:
+            self.assertEqual(await db.execute_fetchall("SELECT COUNT(*) FROM user_profile_inventory WHERE item_id=?", (item,)), [(1,)])
+
+    async def test_publish_needs_real_asset_and_global_permission(self):
+        from prime_ai.agent_services import Notice
+        from profile_store_admin import insert_catalog_item
+        self.guild.default_role = NS(id=1)
+        self.channel.permissions_for.return_value = discord.Permissions.none()
+        row = await insert_catalog_item(dict(slug="a1-image", name="ملف", item_type="background",
+                                             price=20, is_active=False), guild_id=1, actor_id=ID)
+        req = parse(f"انشر المنتج {row['item_id']}")
+        with self.assertRaises(Notice):
+            await self.snapshot(req)
+        with patch("profile_store_admin.can_manage_catalog", return_value=False):
+            with self.assertRaises(AccessDenied):
+                await self.snapshot(req)
+
+    async def test_panel_with_a_separate_category_rechecks_protection(self):
+        role = Mock(spec=discord.Role, id=ID, permissions=discord.Permissions.none(), managed=False)
+        role.is_default.return_value = False
+        role.__ge__ = Mock(return_value=False)
+        self.guild.get_role = lambda _: role
+        parent = Mock(spec=discord.CategoryChannel, id=ID+1, guild=self.guild)
+        parent.permissions_for.return_value = discord.Permissions.all()
+        self.guild.get_channel = lambda cid: parent if cid == parent.id else None
+        prompt = f"سوي لوحة تذاكر «دعم، شكاوى» لرتبة <@&{ID}> تحت قسم "
+        req = parse(prompt + str(parent.id))
+        self.assertEqual(req.args, parse(prompt + f"<#{parent.id}>").args)
+        self.assertIn(str(parent.id), provision.preview(req))
+        expected = await self.snapshot(req)
+        self.assertEqual([c["category_id"] for c in expected], [str(parent.id)] * 2)
+        self.cfg["safety"]["protected_channel_ids"] = [str(parent.id)]
+        with self.assertRaises(AccessDenied):
+            await self.execute(req, expected)
+        self.channel.send.assert_not_called()
+
     async def test_panel_and_undo(self):
         class Role:
             id = ID

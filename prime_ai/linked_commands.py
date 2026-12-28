@@ -36,6 +36,7 @@ GROUPED_COMMANDS = {
     "applications_pending": "services applications_pending",
     "application_view": "services application_view",
     "application_forms": "services application_forms",
+    "application_form_create": "services application_form_create",
     "application_form_toggle": "services application_form_toggle",
 }
 

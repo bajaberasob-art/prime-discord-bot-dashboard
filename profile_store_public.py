@@ -645,6 +645,9 @@ async def _purchase_item(session, item_id: int) -> dict:
                     raise StoreActionError(409, "wallet_changed", "تغيّر رصيدك أثناء الشراء. حدّث الصفحة وحاول مجدداً.")
                 balance_after = balance - price
 
+            if not await profile_store_db.consume_catalog_unit(db, item_id):
+                await db.rollback()
+                raise StoreActionError(409, "out_of_stock", "نفدت الكمية. لم يُخصم من رصيدك.")
             await db.execute(
                 """
                 INSERT INTO user_profile_inventory

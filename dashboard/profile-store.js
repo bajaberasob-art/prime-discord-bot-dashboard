@@ -30,6 +30,7 @@
     csrf: "تعذر تأكيد الطلب الآمن. حدّث الصفحة وحاول مرة ثانية.",
     store_disabled: "متجر AIGES متوقف مؤقتاً.",
     item_not_found: "العنصر لم يعد متاحاً في المتجر.",
+    out_of_stock: "نفدت الكمية. لم يُخصم من رصيدك.",
     already_owned: "العنصر موجود في مقتنياتك بالفعل.",
     insufficient_coins: "رصيد عملات AIGES ما يكفي لهذا العنصر.",
     insufficient_gems: "رصيد بلورات AIGES ما يكفي لهذا العنصر.",
@@ -88,7 +89,7 @@
   function isEquippable(item) { return Boolean(item && Object.prototype.hasOwnProperty.call(CATEGORIES, item.item_type) && item.item_type !== "all"); }
   function priceOf(item) { return amount(item && item.price); }
   function canAfford(item) {
-    if (!item) return false;
+    if (!item || (item.stock_remaining === 0 && !isOwned(item))) return false;
     return isOwned(item) || priceOf(item) <= amount(item.currency === "gem" ? state.wallet.gems : state.wallet.coins);
   }
   function priceNode(item, detailed) {
@@ -496,9 +497,15 @@
     button.type = "button";
     button.className = "product-card" + (state.selectedId === item.item_id ? " is-selected" : "");
     button.dataset.itemId = String(item.item_id);
-    button.setAttribute("aria-label", (item.name || "عنصر") + "، " + (isOwned(item) ? "ضمن مقتنياتك" : priceOf(item) === 0 ? "مجاني" : fmt(priceOf(item)) + " " + currencyName(item.currency)));
+    button.setAttribute("aria-label", (item.name || "عنصر") + "، " + (isOwned(item) ? "ضمن مقتنياتك" : item.stock_remaining === 0 ? "نفدت الكمية" : priceOf(item) === 0 ? "مجاني" : fmt(priceOf(item)) + " " + currencyName(item.currency)));
     const art = productArt(item, false);
     art.append(rarityPill(item, "card-rarity"));
+    if (!isOwned(item) && item.stock_remaining === 0) {
+      const badge = document.createElement("span");
+      badge.className = "owned-pill";
+      badge.textContent = "نفدت الكمية";
+      art.append(badge);
+    }
     if (isEquipped(item) || isOwned(item)) {
       const badge = document.createElement("span");
       badge.className = isEquipped(item) ? "equipped-pill" : "owned-pill";
@@ -609,6 +616,12 @@
     updateLivePreview(item);
     const priceRoot = $("#detailPriceRow");
     priceRoot.replaceChildren(priceNode(item, true));
+    if (Number.isInteger(item.stock_remaining) && !isOwned(item)) {
+      const stock = document.createElement("span");
+      stock.className = "detail-type";
+      stock.textContent = "المتبقي " + fmt(item.stock_remaining);
+      priceRoot.append(stock);
+    }
     if (priceOf(item) > 0) {
       const info = document.createElement("span");
       info.className = "detail-type";
@@ -632,6 +645,9 @@
       primary.textContent = "تجهيز العنصر";
       primary.disabled = state.busy || !isEquippable(item);
       primary.onclick = () => runAction("equip", item);
+    } else if (item.stock_remaining === 0) {
+      primary.textContent = "نفدت الكمية";
+      primary.disabled = true;
     } else {
       primary.textContent = priceOf(item) === 0 ? "احصل عليه مجاناً" : "شراء الآن";
       primary.disabled = state.busy || !canAfford(item);
@@ -746,6 +762,7 @@
       if (refreshed) openSheet(refreshed.item_id);
       else closeSheet();
     } catch (error) {
+      if (error && error.code === "out_of_stock") item.stock_remaining = 0;
       button.textContent = originalLabel;
       toast(errorText(error), "error");
       if (error && error.status === 401) setNotice(ERRORS.store_session_expired);

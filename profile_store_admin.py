@@ -728,6 +728,10 @@ async def _write_item_asset(request, *, authorize):
     }, status=201)
 
 
+def requires_catalog_asset(item, has_asset):
+    return bool(item["is_active"] and item["item_type"] in _ASSET_ITEM_TYPES and not has_asset)
+
+
 async def insert_catalog_item(body, *, guild_id, actor_id, p1_draft=False):
     """Shared transaction. Callers must authorize the catalog administrator."""
     item = validate_catalog_item_payload(body)
@@ -884,7 +888,7 @@ def register_profile_store_admin_routes(routes, authorize, read_json_body=None) 
                 """
                 SELECT i.item_id, i.slug, i.name, i.description, i.item_type, i.category,
                        i.subcategory, i.rarity, i.price, i.currency,
-                       i.sale_price, i.sale_starts_at, i.sale_ends_at, i.sort_order,
+                       i.sale_price, i.sale_starts_at, i.sale_ends_at, i.sort_order, i.stock_remaining,
                        i.asset_path, i.asset_url, i.style_json, i.metadata_json,
                        i.is_active, i.is_featured, i.created_at, i.updated_at, i.deleted_at,
                        COALESCE(s.purchase_count, 0) AS purchase_count,
@@ -1112,7 +1116,7 @@ def register_profile_store_admin_routes(routes, authorize, read_json_body=None) 
                 if item["sale_starts_at"] and item["sale_ends_at"] and item["sale_ends_at"] <= item["sale_starts_at"]:
                     await db.rollback()
                     raise ValueError("sale_end_must_follow_start")
-                if item["is_active"] and item["item_type"] in _ASSET_ITEM_TYPES and not before_item["has_asset"]:
+                if requires_catalog_asset(item, before_item["has_asset"]):
                     await db.rollback()
                     return _json_error(409, "asset_required_before_publish")
                 await db.execute(

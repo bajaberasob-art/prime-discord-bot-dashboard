@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import os
@@ -690,6 +691,26 @@ class PrimeProfilePublicStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(item["slug"] == "profile-neon-wide" for item in data["items"]))
         self.assertTrue(any(item["slug"] == "test-store-background" for item in data["items"]))
         self.assertTrue(all(item["currency"] in {"moon", "gem"} for item in data["items"]))
+
+    async def test_one_paid_unit_across_two_guilds_charges_only_the_buyer(self):
+        await self._seed_coin_wallet(100)
+        item = await self._add_item("last-unit", price=20)
+        async with database.connect() as db:
+            await db.execute("INSERT INTO users (user_id, guild_id, balance, bank) VALUES (4567, 101, 100, 0)")
+            await db.execute("UPDATE profile_store_items SET stock_remaining=1 WHERE item_id=?", (item,))
+            await db.commit()
+        results = await asyncio.gather(
+            profile_store_public._purchase_item(self.session, item),
+            profile_store_public._purchase_item({"guild_id": 101, "user_id": 4567}, item),
+            return_exceptions=True)
+        self.assertEqual([r.code for r in results if isinstance(r, profile_store_public.StoreActionError)],
+                         ["out_of_stock"])
+        self.assertEqual([r["balance"] for r in results if isinstance(r, dict)], [80])
+        async with database.connect() as db:
+            self.assertEqual(await db.execute_fetchall("SELECT balance FROM users ORDER BY balance"), [(80,), (100,)])
+            self.assertEqual(await db.execute_fetchall("SELECT stock_remaining FROM profile_store_items WHERE item_id=?", (item,)), [(0,)])
+            self.assertEqual(await db.execute_fetchall("SELECT delta FROM profile_store_transactions WHERE item_id=?", (item,)), [(-20,)])
+            self.assertEqual(await db.execute_fetchall("SELECT COUNT(*) FROM user_profile_inventory WHERE item_id=?", (item,)), [(1,)])
 
     async def test_coin_purchase_is_atomic_and_duplicate_purchase_does_not_charge_twice(self):
         await self._seed_coin_wallet(100)

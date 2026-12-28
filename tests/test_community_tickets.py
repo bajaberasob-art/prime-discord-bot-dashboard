@@ -112,6 +112,17 @@ class CommunityTicketTests(unittest.IsolatedAsyncioTestCase):
         view = __import__("cogs.community", fromlist=["TicketSelectView"]).TicketSelectView(categories, 700)
         self.assertEqual(str(view.children[0].options[0].emoji), token)
 
+    async def test_a1_status_change_keeps_original_ticket_owner(self):
+        from unittest.mock import AsyncMock
+        ticket = await database.create_ticket(700, 301, 61, "support", "الدعم", "Subject", "Details", ["9"])
+        await database.claim_ticket(700, ticket["id"], 77)
+        it = SimpleNamespace(guild=SimpleNamespace(id=700), user=SimpleNamespace(id=88),
+                             channel=SimpleNamespace(id=301, edit=AsyncMock()), response=AsyncMock())
+        support = SimpleNamespace(_is_ticket_staff=lambda *_: True)
+        await Community.set_ticket_status_from_interaction(support, it, "waiting_staff", preserve_claim=True)
+        updated = await database.get_ticket(700, ticket["id"])
+        self.assertEqual((updated["status"], updated["claimed_by"]), ("waiting_staff", 77))
+
     async def test_auto_close_only_targets_stale_tickets_waiting_for_the_member(self):
         tickets = {}
         for user_id, status in ((61, "active"), (62, "waiting_staff"), (63, "waiting_user")):

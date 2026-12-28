@@ -72,6 +72,7 @@ async def ensure_community_events_schema() -> None:
 async def prize_item(db, item_id):
     async with db.execute("""SELECT name,currency FROM profile_store_items
         WHERE item_id=? AND is_active=1 AND deleted_at IS NULL
+        AND (stock_remaining IS NULL OR stock_remaining > 0)
         AND EXISTS(SELECT 1 FROM profile_store_settings WHERE settings_id=1 AND enabled=1)""",
         (item_id,)) as cursor:
         row = await cursor.fetchone()
@@ -104,6 +105,9 @@ async def award_item(guild_id, event_id, winner, actor_id, expected):
             if actual != expected:
                 raise ValueError("تغيّرت الجائزة.")
             item_id, _, currency = actual
+            from profile_store_db import consume_catalog_unit
+            if not await consume_catalog_unit(db, item_id):
+                raise ValueError("نفد مخزون الجائزة.")
             async with db.execute("""INSERT INTO user_profile_inventory
                 (guild_id,user_id,item_id,currency,acquisition_source) VALUES(?,?,?,?,'event')
                 ON CONFLICT(guild_id,user_id,item_id) DO NOTHING""",

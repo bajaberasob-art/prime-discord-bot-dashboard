@@ -2339,14 +2339,17 @@ class Community(commands.Cog):
         )
 
     async def set_ticket_status_from_interaction(
-        self, itx: discord.Interaction, status: str
+        self, itx: discord.Interaction, status: str, *, preserve_claim: bool = False
     ):
         ticket = await get_ticket_by_channel(itx.channel.id)
         if not ticket or ticket["status"] == "closed":
             return await itx.response.send_message("هذه التذكرة مغلقة.", ephemeral=True)
         if not self._is_ticket_staff(itx.user, ticket):
             return await self._ticket_denied(itx)
-        ticket = await set_ticket_status(itx.guild.id, ticket["id"], status, staff_id=itx.user.id)
+        ticket = await set_ticket_status(itx.guild.id, ticket["id"], status,
+                                         staff_id=None if preserve_claim else itx.user.id)
+        if not ticket:
+            return await itx.response.send_message("لم تعد التذكرة مفتوحة.", ephemeral=True)
         labels = {"active": "قيد المعالجة", "waiting_user": "بانتظار العميل", "waiting_staff": "بانتظار فريق الدعم"}
         await itx.channel.edit(topic=f"Ticket • {ticket['category_label']} • {labels[status]}")
         await itx.response.send_message(f"تم تحديث الحالة إلى: **{labels[status]}**.", ephemeral=True)

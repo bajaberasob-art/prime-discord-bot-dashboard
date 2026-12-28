@@ -22,6 +22,18 @@ class ProfileStoreDatabaseTests(unittest.IsolatedAsyncioTestCase):
         database.DB_NAME = self.original_db_name
         self.temp_dir.cleanup()
 
+    async def test_stock_migration_preserves_v6_prices_and_catalog_order(self):
+        async with database.connect() as db:
+            await db.execute("DELETE FROM profile_store_migrations WHERE version=7")
+            await db.execute("ALTER TABLE profile_store_items DROP COLUMN stock_remaining")
+            await db.execute("""INSERT INTO profile_store_items(slug,name,item_type,price,sort_order)
+                                VALUES ('old-product','قديم','badge',42,301)""")
+            await db.commit()
+        await profile_store_db.ensure_profile_store_schema()
+        async with database.connect() as db:
+            self.assertEqual(await db.execute_fetchall("""SELECT price,sort_order,stock_remaining
+                              FROM profile_store_items WHERE slug='old-product'"""), [(42,301,None)])
+
     async def test_builtin_default_and_link_replacement(self):
         cfg = await profile_store_db.get_profile_card_configuration(99, 1234)
         self.assertTrue(cfg["template"]["builtin_prime"])
@@ -119,8 +131,8 @@ class ProfileStoreDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 versions = [row[0] for row in await cursor.fetchall()]
 
         self.assertEqual(settings_count, 1)
-        self.assertEqual(versions, [1, profile_store_db.PROFILE_STORE_SCHEMA_VERSION])
-        self.assertEqual(profile_store_db.PROFILE_STORE_SCHEMA_VERSION, 6)
+        self.assertEqual(versions, [1, 6, profile_store_db.PROFILE_STORE_SCHEMA_VERSION])
+        self.assertEqual(profile_store_db.PROFILE_STORE_SCHEMA_VERSION, 7)
         async with database.connect() as db:
             async with db.execute("PRAGMA table_info(profile_store_items)") as cursor:
                 item_columns = {row[1] for row in await cursor.fetchall()}

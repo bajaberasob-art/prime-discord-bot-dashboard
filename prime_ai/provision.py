@@ -4,11 +4,11 @@ import hashlib
 import discord
 import aiosqlite
 
-from . import catalog_prices, rename_history
+from . import catalog_items, catalog_prices, rename_history
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
-SERVICES = {"undo_rename": "undo_rename", **dict.fromkeys(catalog_prices.ACTIONS, "store"), "undo_draft": "store", "ticket_panel": "tickets", "store_draft": "store", "undo_panel": "tickets"}
+SERVICES = {"undo_rename": "undo_rename", **dict.fromkeys(catalog_prices.ACTIONS | catalog_items.ACTIONS.keys(), "store"), "undo_draft": "store", "ticket_panel": "tickets", "store_draft": "store", "undo_panel": "tickets"}
 TYPES = {"خلفية": "background", "شارة": "badge", "لون": "card_color", "علم": "flag",
          "قالب": "card_template", "شكل": "shape", "شعار": "club_logo"}
 
@@ -21,13 +21,17 @@ def parse(prompt):
     text = prompt.strip()
     if rename := re.fullmatch(r"تراجع عن تغيير اسم (?:القناة |الروم )?<#([0-9]{15,22})>", text):
         return Request("undo_rename", (int(rename[1]),))
-    if pricing := catalog_prices.parse(text):
+    if pricing := catalog_prices.parse(text) or catalog_items.parse(text):
         return pricing
-    panel = re.fullmatch(r"(?:سوي|انشئ|أنشئ|انشر) لوحة تذاكر (?:هنا )?«([^«»]+)» (?:لرتبة|رتبة الدعم) <@&([0-9]{15,22})>", text)
+    panel = re.fullmatch(
+        r"(?:سوي|انشئ|أنشئ|انشر) لوحة تذاكر (?:هنا )?«([^«»]+)» (?:لرتبة|رتبة الدعم) <@&([0-9]{15,22})>"
+        r"(?: تحت قسم (?:<#([0-9]{15,22})>|([0-9]{15,22})))?", text)
     if panel:
         labels = tuple(safe_text(x, 80) for x in re.split("[،,|]", panel[1]))
         if 1 <= len(labels) <= 10 and all(labels) and len(set(labels)) == len(labels):
-            return Request("ticket_panel", (int(panel[2]), labels))
+            destination = panel[3] or panel[4]
+            args = (int(panel[2]), labels)
+            return Request("ticket_panel", args + (int(destination),) if destination else args)
         raise ValueError("categories")
     undo = re.fullmatch(r"تراجع عن لوحة التذاكر ([0-9]{15,22})", text)
     if undo:
@@ -42,10 +46,13 @@ def parse(prompt):
 def preview(req, snapshot=None):
     if req.kind == "undo_rename":
         return f"استرجاع اسم <#{req.args[0]}> السابق. راجع الاسم في نافذة التأكيد الخاصة."
+    if req.kind in catalog_items.ACTIONS:
+        return catalog_items.preview(req, snapshot)
     if req.kind in catalog_prices.ACTIONS:
         return catalog_prices.preview(snapshot)
     if req.kind == "ticket_panel":
-        return f"لوحة جديدة هنا · فريق الدعم <@&{req.args[0]}> يرى التذاكر الخاصة\n" + " · ".join(req.args[1])
+        parent = f" · تحت القسم {req.args[2]}" if len(req.args) == 3 else ""
+        return f"لوحة جديدة هنا · فريق الدعم <@&{req.args[0]}> يرى التذاكر الخاصة{parent}\n" + " · ".join(req.args[1])
     if req.kind == "undo_panel":
         return f"سحب لوحة A1 رقم {req.args[0]} هنا. تبقى التذاكر المفتوحة."
     if req.kind == "undo_draft":
@@ -64,6 +71,10 @@ async def snapshot(service, guild, channel, actor, req, config):
         from profile_store_admin import can_manage_catalog, validate_catalog_item_payload, review_p1_draft
         if not can_manage_catalog(service.cog.bot, actor.id):
             raise AccessDenied("store_owner")
+        if req.kind in catalog_items.ACTIONS:
+            if channel.permissions_for(guild.default_role).view_channel:
+                raise Notice("راجع تفاصيل المتجر المشترك من قناة خاصة.")
+            return await catalog_items.review(guild.id, actor.id, req)
         if req.kind in catalog_prices.ACTIONS:
             if channel.permissions_for(guild.default_role).view_channel:
                 raise Notice("راجع تسعير المتجر المشترك من قناة خاصة.")
@@ -93,7 +104,21 @@ async def snapshot(service, guild, channel, actor, req, config):
         if msg.author.id != guild.me.id or msg.edited_at or msg.content or not msg.embeds or msg.embeds[0].title != row[1]:
             raise AccessDenied("changed_panel")
         return tuple(row)
-    rid, labels = req.args
+    rid, labels, *destination = req.args
+    category_id = channel.category_id
+    if destination:
+        category_id, = destination
+        parent = guild.get_channel(category_id)
+        access = config.get("access", {})
+        if (not isinstance(parent, discord.CategoryChannel) or parent.guild.id != guild.id
+                or not parent.permissions_for(actor).view_channel
+                or str(category_id) in access.get("blocked_channels", ())
+                or (access.get("allowed_channels") and str(category_id) not in access["allowed_channels"])):
+            raise AccessDenied("ticket_destination")
+        permissions = parent.permissions_for(guild.me)
+        if not (permissions.view_channel and permissions.manage_channels and permissions.manage_roles):
+            raise AccessDenied("ticket_destination")
+        guard_targets(guild, actor, guild.me, "ticket_panel", {}, parent, config["safety"])
     role = guild.get_role(rid)
     if not role or role.managed or role.is_default() or role >= guild.me.top_role or (
             actor.id != guild.owner_id and role >= actor.top_role):
@@ -102,7 +127,7 @@ async def snapshot(service, guild, channel, actor, req, config):
     from cogs.community import normalize_ticket_categories
     return normalize_ticket_categories([
         dict(key="p1-"+hashlib.sha256(label.encode()).hexdigest()[:20], label=label,
-             role_id=rid, ping_role_ids=[], category_id=channel.category_id) for label in labels])
+             role_id=rid, ping_role_ids=[], category_id=category_id) for label in labels])
 
 
 async def execute(service, it, actor, req, expected, config):
@@ -110,6 +135,9 @@ async def execute(service, it, actor, req, expected, config):
     from prime_ai_service import record_audit
     guild, channel = it.guild, it.channel
     action = "rename_channel" if req.kind == "undo_rename" else req.kind
+    if req.kind == "product_info":
+        current = await snapshot(service, guild, channel, actor, req, config)
+        return discord.utils.escape_markdown(catalog_items.preview(req, current))
     if await service.cog._take_action_rate_limits(guild, actor, action, config):
         raise Notice("انتظر قليلًا قبل طلب إجراء آخر.")
     current = await snapshot(service, guild, channel, actor, req, config)
@@ -118,6 +146,9 @@ async def execute(service, it, actor, req, expected, config):
     await record_audit(guild.id, actor.id, "A1 "+req.kind, "طلب بعد التأكيد", str(channel.id))
     if req.kind == "undo_rename":
         return await rename_history.restore(service.cog.bot, guild, channel, actor, current)
+    if req.kind in catalog_items.ACTIONS:
+        await catalog_items.review(guild.id, actor.id, req, expected=current)
+        return f"تم تحديث المنتج #{req.args[0]} في المتجر المشترك."
     if req.kind in catalog_prices.ACTIONS:
         await catalog_prices.review(guild.id, actor.id, req, expected=current)
         return f"تم تحديث تسعير المنتج #{req.args[0]} في المتجر المشترك."
@@ -131,7 +162,7 @@ async def execute(service, it, actor, req, expected, config):
             row = await insert_catalog_item(current, guild_id=guild.id, actor_id=actor.id, p1_draft=True)
         except aiosqlite.IntegrityError as exc:
             raise Notice("تعذّر الحفظ. تأكد أن رمز المنتج غير مستخدم.") from exc
-        return f"حُفظت المسودة #{row['item_id']}، أكمل التصميم والنشر من إدارة المتجر."
+        return f"حُفظت المسودة #{row['item_id']}، أكمل التصميم من إدارة المتجر ثم اكتب «انشر المنتج {row['item_id']}»."
     if req.kind == "undo_panel":
         mid, = req.args
         await channel.get_partial_message(mid).delete()

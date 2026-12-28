@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import discord
 
 from interaction_runtime import mark_manual_response
-from . import slash_edits, provision, local_drafts, agent_member, agent_operations, agent_tickets, local_slash, slash_phrases, slash_targets
+from . import agent_applications, slash_edits, provision, local_drafts, agent_member, agent_operations, agent_tickets, local_slash, slash_phrases, slash_targets
 from .agent_security import guard_targets
 from .errors import AccessDenied
 
@@ -59,7 +59,7 @@ LOCAL_READS = {
     "member_count": ("fetch_server_data", "عدد أعضاء السيرفر"),
 }
 SLASH = {"slash:" + path: path for path in local_slash.ALL_ROUTES} | slash_edits.WRITES
-READS = {"member_wallet", "profile_card", "ticket_digest", *(kind for kind, path in SLASH.items() if kind not in slash_edits.WRITES and not local_slash.ALL_ROUTES[path].write),
+READS = {"product_info", "member_wallet", "profile_card", "ticket_digest", *(kind for kind, path in SLASH.items() if kind not in slash_edits.WRITES and not local_slash.ALL_ROUTES[path].write),
          *LOCAL_READS, *REPORTS, "review_application", "bracket"}
 
 
@@ -122,7 +122,7 @@ def parse(prompt):
         raise Notice("راجع خيارات التعديل. لم يتم تنفيذ أي تغيير.") from exc
     if edit:
         return Request("edit:" + edit[0], edit[1])
-    if setup := provision.parse(prompt):
+    if setup := agent_applications.parse(prompt) or provision.parse(prompt):
         return setup
     if norm(prompt) in {"بروفايلي", "بطاقة بروفايلي", "بطاقتي الشخصية"}:
         return Request("profile_card", ("self",))
@@ -141,6 +141,8 @@ def parse(prompt):
     if operation := agent_operations.parse(text):
         return operation
     if ticket := agent_tickets.parse(text):
+        if ticket.kind != "ticket_digest" and prompt.rstrip().endswith(("?", "؟")):
+            return None
         return ticket
     text = re.sub(r"^(?:ممكن |لو سمحت )?(?:طلع|اعرض|وريني|ورني|هات|جيب|عطني|اعطيني|وش|ايش|ابي|ابغى|ابغي|show)(?: لي)? ", "", text)
     if text in {"نماذج التقديم", "نماذج التقديمات", "قائمه النماذج", "قائمة النماذج", "استمارات التقديم"}:
@@ -225,12 +227,12 @@ async def store_rows(db, gid, sales):
                  GROUP BY i.item_id,i.name ORDER BY COUNT(*) DESC,i.item_id LIMIT 10"""
         params = (gid,)
     else:
-        sql = """SELECT item_id,name,NULL FROM profile_store_items WHERE is_active=1
+        sql = """SELECT item_id,name,stock_remaining FROM profile_store_items WHERE is_active=1
                  AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM profile_store_settings
                  WHERE settings_id=1 AND enabled=1) ORDER BY sort_order,item_id LIMIT 20"""
         params = ()
     async with db.execute(sql, params) as cursor:
-        return [f"#{i} · {clean(name)}" + (f" · {count} عملية شراء" if sales else "")
+        return [f"#{i} · {clean(name)}" + (f" · {count} عملية شراء" if sales else " · نفدت الكمية" if count == 0 else "")
                 for i, name, count in await cursor.fetchall()]
 
 
@@ -304,7 +306,7 @@ class Services:
         write = kind not in READS
         # The CRM permission matrix authorizes ticket staff independently.
         turn, config = await self.cog.media.fresh(
-            guild, channel, uid, write=write and kind not in agent_tickets.ACTIONS)
+            guild, channel, uid, write=write and kind not in agent_tickets.ACTIONS and kind not in agent_applications.ACTIONS)
         service = {"forms": "applications", "form_toggle": "applications", "review_application": "applications",
                    "cancel_event": "events", "season": "games", "matches": "games", "sales": "store", "products": "store", "game": "games",
                    "award": "events", "event": "events", "upcoming": "events",
@@ -313,6 +315,8 @@ class Services:
         service = provision.SERVICES.get(kind, service)
         if kind in agent_tickets.ACTIONS:
             service = "tickets"
+        elif kind in agent_applications.ACTIONS:
+            service = "applications"
         if kind not in LOCAL_READS and not config.get("agent", {}).get(service, True):
             raise Notice("هذا الربط متوقف في إعدادات A1.")
         actor = turn.author
@@ -341,6 +345,8 @@ class Services:
                    "wallet": "wallet", "upcoming": "events", "applications": "applications_pending",
                    "games": "game list", "matches": "game history", "season": "game season",
                    "products": "profile", "event": "event_create", "award": "event_reward"}.get(kind)
+        if kind in agent_applications.ACTIONS:
+            command = "application_form_create" if kind == "form_edit" else "application_view"
         if kind in ADMIN_READS:
             if not self.cog.bot.get_cog("AdminAdvancedCog"):
                 raise Notice("وحدة الإدارة غير متاحة.")
@@ -549,10 +555,15 @@ class Services:
             snapshot = await self.snapshot(guild, req) if req.kind == "game" else ()
             if snapshot is None:
                 return False
-            actor = await self.authorize(guild, channel, message.author.id, req.kind, args=req.args)
-            if req.kind in provision.SERVICES:
-                _, cfg = await self.cog._load_runtime_policies(guild.id)
-                snapshot = await provision.snapshot(self, guild, channel, actor, req, cfg["config"])
+            if req.kind in provision.SERVICES or req.kind in agent_applications.ACTIONS:
+                actor, config = await self.authorize(guild, channel, message.author.id, req.kind,
+                                                     args=req.args, include_config=True)
+                if req.kind in provision.SERVICES:
+                    snapshot = await provision.snapshot(self, guild, channel, actor, req, config)
+                else:
+                    snapshot = await agent_applications.snapshot(self, guild, actor, channel, req, config)
+            else:
+                actor = await self.authorize(guild, channel, message.author.id, req.kind, args=req.args)
             if req.kind in ("event", "award"):
                 snapshot = await self.snapshot(guild, req)
             if req.kind in agent_tickets.ACTIONS:
@@ -576,8 +587,12 @@ class Services:
                     text += " · " + " · ".join(clean(value) for _, value in req.args)
                 if path not in slash_phrases.ROUTES:
                     text += " · راجع الطلب قبل التأكيد." if route.write else " · اضغط للعرض."
+            elif req.kind == "product_info":
+                text = f"عرض تفاصيل المنتج #{req.args[0]} ومخزونه لك وحدك."
             elif req.kind in provision.SERVICES:
                 text = discord.utils.escape_markdown(provision.preview(req, snapshot))
+            elif req.kind in agent_applications.ACTIONS:
+                text = agent_applications.preview(req, snapshot)
             elif req.kind == "form_toggle":
                 text = f"{'تفعيل' if req.args[1] else 'إيقاف'} نموذج التقديم #{req.args[0]} في هذا السيرفر."
             elif req.kind == "cancel_event":
@@ -591,9 +606,7 @@ class Services:
             elif req.kind in READS:
                 text = "افتح التقرير هنا. النتيجة تظهر لك وحدك."
             elif req.kind in agent_tickets.ACTIONS:
-                text = f"{agent_tickets.ACTIONS[req.kind][1]} · #{snapshot[0]}"
-                if req.kind == "transfer":
-                    text += " · " + clean(snapshot[-1]["label"])
+                text = agent_tickets.preview(req, snapshot)
             elif req.kind == "game":
                 text = "تشغيل **" + clean(snapshot[2]) + "** في هذه القناة"
                 if snapshot[3]:
@@ -601,6 +614,7 @@ class Services:
             elif req.kind == "event":
                 title, when, item = req.args[:3]
                 text = f"نشر فعالية **{clean(title)}** هنا · <t:{int(when.timestamp())}:F>\nجائزة لفائز واحد · #{item} {clean(snapshot[0])}"
+                text += "\nيُفحص المخزون عند التسليم. إنشاء الفعالية لا يحجز قطعة."
                 if len(req.args) == 6:
                     desc, location, capacity = req.args[3:]
                     text += f"\n{discord.utils.escape_markdown(desc)}\n{discord.utils.escape_markdown(location)} · السعة {capacity or 'مفتوحة'}"
@@ -630,8 +644,12 @@ class Services:
             actor, config = await self.authorize(guild, channel, it.user.id, req.kind,
                                                  consume=True, include_config=True)
             return await provision.execute(self, it, actor, req, snapshot, config)
+        if req.kind in agent_applications.ACTIONS:
+            actor, config = await self.authorize(guild, channel, it.user.id, req.kind,
+                                                 consume=True, include_config=True)
+            return await agent_applications.execute(self, it, actor, req, snapshot, config)
         if req.kind in agent_tickets.ACTIONS:
-            return await agent_tickets.execute(self, it, req, snapshot)
+            return await agent_tickets.execute(self, it, req, snapshot, note=form)
         if SLASH.get(req.kind) in slash_phrases.ROUTES:
             actor, config = await self.authorize(guild, channel, it.user.id, req.kind,
                                                  consume=True, include_config=True, args=req.args)
@@ -798,12 +816,22 @@ class Review(discord.ui.View):
                 values["review_channel"], values.get("accepted_role"), values.get("cooldown_hours", 72))
             modal.p1_review = self
             return await it.response.send_modal(modal)
-        if not cancel and self.req.kind in provision.SERVICES:
+        if not cancel and self.req.kind in provision.SERVICES and self.req.kind not in READS:
             keyword = "سحب" if self.req.kind.startswith("undo_") else "إنشاء"
             if self.req.kind == "undo_rename":
                 keyword = "استرجاع"
+            if self.req.kind in provision.catalog_items.ACTIONS:
+                keyword = f"{provision.catalog_items.ACTIONS[self.req.kind]} {self.req.args[0]}"
             if self.req.kind in provision.catalog_prices.ACTIONS:
                 keyword = "تسعير " + str(self.req.args[0])
+            return await it.response.send_modal(VerifySlash(self, keyword))
+        if not cancel and self.req.kind in agent_applications.ACTIONS:
+            keyword = f"{agent_applications.ACTIONS[self.req.kind]} {self.req.args[0]}"
+            return await it.response.send_modal(VerifySlash(self, keyword))
+        if not cancel and self.req.kind == "ticket_note":
+            return await it.response.send_modal(VerifySlash(self, "ملاحظة"))
+        if not cancel and self.req.kind in agent_tickets.MEMBER_ACTIONS:
+            keyword = {"ticket_add": "إضافة", "ticket_remove": "إزالة", "ticket_assign": "تحويل"}[self.req.kind]
             return await it.response.send_modal(VerifySlash(self, keyword))
         if not cancel and self.req.kind == "close_ticket":
             return await it.response.send_modal(VerifySlash(self, "إغلاق"))
@@ -862,7 +890,10 @@ class VerifySlash(discord.ui.Modal):
         if review.req.kind == "undo_rename":
             previous = review.snapshot["step"]["arguments"]["name"]
             self.add_item(discord.ui.TextDisplay(f"استرجاع اسم القناة من `{review.snapshot['current']}` إلى `{previous}`"))
-        self.entry = discord.ui.TextInput(label=label, max_length=64)
+        if review.req.kind == "ticket_note":
+            self.entry = discord.ui.TextInput(label="ملاحظة داخلية لفريق الدعم", style=discord.TextStyle.paragraph, max_length=1000)
+        else:
+            self.entry = discord.ui.TextInput(label=label, max_length=64)
         self.add_item(self.entry)
 
     async def on_submit(self, it):
@@ -872,6 +903,8 @@ class VerifySlash(discord.ui.Modal):
             return await it.followup.send("انتهت المراجعة أو الطلب يخص عضوًا آخر.", ephemeral=True)
         self.used = True
         value = self.entry.value.strip()
+        if self.review.req.kind == "ticket_note" and value:
+            return await self.review.deliver(it, form=value)
         if not value or (not self.coupon and value != self.path):
             return await it.followup.send("ألغيت الطلب لعدم تطابق التأكيد.", ephemeral=True)
         if self.coupon:

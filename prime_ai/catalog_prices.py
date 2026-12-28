@@ -34,7 +34,8 @@ def preview(state):
         if values["sale_price"] is not None:
             amount += f" · العرض {values['sale_price']} من {values['sale_starts_at'] or 'البداية'} إلى {values['sale_ends_at'] or 'دون نهاية'}"
         return amount
-    return (f"تغيير في كل السيرفرات · #{state['id']} {state['name']} · {state['currency']} · UTC\n"
+    status = "منشور" if state["active"] else "غير منشور"
+    return (f"تغيير في كل السيرفرات · {status} · #{state['id']} {state['name']} · {state['currency']} · UTC\n"
             f"الحالي {describe(state['before'])}\nالمقترح {describe(state['after'])}\nلا تتغير المشتريات السابقة.")
 
 
@@ -46,10 +47,10 @@ async def review(guild_id, actor_id, req, *, expected=None):
         if expected is not None:
             await db.execute("BEGIN IMMEDIATE")
         cur = await db.execute("""SELECT * FROM profile_store_items WHERE item_id=?
-                               AND is_active=1 AND deleted_at IS NULL""", (item_id,))
+                               AND deleted_at IS NULL""", (item_id,))
         item = await cur.fetchone()
         if not item:
-            raise Notice("اختر منتجًا منشورًا في المتجر.")
+            raise Notice("اختر منتجًا موجودًا في المتجر.")
         cur = await db.execute("""SELECT * FROM profile_store_catalog_audit WHERE entity_id=?
                                AND entity_type='item' ORDER BY audit_id DESC LIMIT 1""", (item_id,))
         last = await cur.fetchone()
@@ -74,7 +75,7 @@ async def review(guild_id, actor_id, req, *, expected=None):
         if before == after:
             raise Notice("السعر والعرض مطابقان للمطلوب بالفعل.")
         validate_catalog_item_payload({**after, **{k: item[k] for k in ("slug", "name", "item_type", "currency")}})
-        state = dict(id=item_id, name=item["name"], currency=item["currency"], before=before,
+        state = dict(id=item_id, active=bool(item["is_active"]), name=item["name"], currency=item["currency"], before=before,
                      after=after, revision=last["audit_id"] if last else 0, updated=item["updated_at"])
         if expected is None:
             return state

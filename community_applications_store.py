@@ -661,7 +661,7 @@ async def update_application_form(
     cooldown_hours: int,
     questions: list[dict[str, Any]],
     service: dict[str, Any] | None = None,
-    *, actor_id: int | None = None,
+    *, actor_id: int | None = None, expected_form: dict | None = None,
 ) -> dict[str, Any]:
     """Update a form without rewriting the question/name snapshots on old submissions."""
     clean_name = str(name or "").strip()
@@ -674,9 +674,15 @@ async def update_application_form(
         raise ApplicationStoreError("مدة منع إعادة التقديم يجب أن تكون بين 0 و720 ساعة.")
     normalized = normalize_questions(questions)
     metadata = normalize_service_metadata(service) if service is not None else None
-    async with connect() as db:
+    async with connect(aiosqlite.Row) as db:
         try:
             await db.execute("BEGIN IMMEDIATE")
+            if expected_form is not None:
+                async with db.execute("SELECT * FROM community_application_forms WHERE guild_id=? AND id=?",
+                                      (guild_id, form_id)) as cur:
+                    if _decode_form(await cur.fetchone()) != expected_form:
+                        await db.rollback()
+                        raise ApplicationStoreError("تغيّر النموذج منذ المعاينة.")
             before = await _settings_snapshot(db,guild_id,form_id)
             async with db.execute("SELECT service_json FROM community_application_forms WHERE guild_id = ? AND id = ?", (int(guild_id), int(form_id))) as cur:
                 existing = await cur.fetchone()
@@ -1175,10 +1181,35 @@ async def confirm_application_payment(guild_id: int, application_id: int, review
     return changed
 
 
-async def register_approval_vote(guild_id: int, application_id: int, reviewer_id: int) -> tuple[int, int]:
+async def review_revision(db, guild_id, application_id):
+    """Bind a review to its application, form, assigned staff and latest message.
+    Votes are checked separately because the native vote precedes the final claim.
+    """
+    import hashlib
+    async with db.execute("""
+        SELECT a.*, f.*,
+          (SELECT MAX(id) FROM community_application_messages WHERE guild_id=a.guild_id AND application_id=a.id),
+          (SELECT reviewer_id FROM community_application_reviewer_assignments WHERE guild_id=a.guild_id AND application_id=a.id),
+          (SELECT COUNT(*) FROM community_service_approval_votes WHERE guild_id=a.guild_id AND application_id=a.id)
+        FROM community_applications a JOIN community_application_forms f ON f.guild_id=a.guild_id AND f.id=a.form_id
+        WHERE a.guild_id=? AND a.id=?""", (guild_id, application_id)) as cur:
+        row = await cur.fetchone()
+    if not row:
+        return None
+    return hashlib.sha256(repr(tuple(row[:-1])).encode()).hexdigest(), int(row[-1])
+
+
+async def _verify_review(db, guild_id, application_id, expected):
+    if expected is not None and await review_revision(db, guild_id, application_id) != expected:
+        await db.rollback()
+        raise ApplicationStoreError("تغيّرت بيانات التقديم. أعد المراجعة قبل اتخاذ القرار.")
+
+
+async def register_approval_vote(guild_id: int, application_id: int, reviewer_id: int, *, expected=None) -> tuple[int, int]:
     """One vote per reviewer, serialized with the pending-state check."""
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
+        await _verify_review(db, guild_id, application_id, expected)
         async with db.execute("SELECT * FROM community_applications WHERE guild_id=? AND id=?", (guild_id, application_id)) as cursor:
             row = await cursor.fetchone()
         if not row or row["status"] != "pending":
@@ -1201,9 +1232,12 @@ async def register_approval_vote(guild_id: int, application_id: int, reviewer_id
 
 
 async def begin_application_review(
-    guild_id: int, application_id: int, reviewer_id: int
+    guild_id: int, application_id: int, reviewer_id: int, *, expected=None
 ) -> bool:
     async with connect() as db:
+        if expected is not None:
+            await db.execute("BEGIN IMMEDIATE")
+            await _verify_review(db, guild_id, application_id, expected)
         cursor = await db.execute(
             """
             UPDATE community_applications
@@ -1561,10 +1595,13 @@ async def record_external_refund(guild_id: int, application_id: int, reviewer_id
     return changed
 
 
-async def set_application_priority(guild_id: int, application_id: int, priority: int) -> bool:
+async def set_application_priority(guild_id: int, application_id: int, priority: int, *, expected=None) -> bool:
     if priority not in (0, 1, 2):
         raise ApplicationStoreError("الأولوية غير صالحة.")
     async with connect() as db:
+        if expected is not None:
+            await db.execute("BEGIN IMMEDIATE")
+            await _verify_review(db, guild_id, application_id, expected)
         cursor = await db.execute("UPDATE community_applications SET priority=? WHERE guild_id=? AND id=? AND status='pending'",
                                   (priority, int(guild_id), int(application_id)))
         changed = cursor.rowcount == 1
@@ -1741,8 +1778,11 @@ async def retry_ticket_action(guild_id, application_id):
     return changed
 
 
-async def claim_application_for_reviewer(guild_id, application_id, reviewer_id):
+async def claim_application_for_reviewer(guild_id, application_id, reviewer_id, *, expected=None):
     async with connect() as db:
+        if expected is not None:
+            await db.execute("BEGIN IMMEDIATE")
+            await _verify_review(db, guild_id, application_id, expected)
         cursor = await db.execute("""INSERT OR IGNORE INTO community_application_reviewer_assignments
             (guild_id,application_id,reviewer_id,assigned_by)
             SELECT guild_id,id,?,? FROM community_applications WHERE guild_id=? AND id=? AND status='pending'""",

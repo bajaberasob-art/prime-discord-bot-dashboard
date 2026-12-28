@@ -807,9 +807,12 @@ class Applications(commands.Cog):
         interaction: discord.Interaction,
         application_id: int,
         decision: str,
+        *, expected_revision=None,
     ) -> None:
         guild = interaction.guild
         member = interaction.user
+        if decision not in {"approved", "rejected"}:
+            raise ValueError("invalid_application_decision")
         if guild is None or not isinstance(member, discord.Member):
             return await interaction.response.send_message("لا يمكن تنفيذ المراجعة خارج السيرفر.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -825,13 +828,16 @@ class Applications(commands.Cog):
         if application["status"] not in {"pending", "reviewing"}:
             return await interaction.edit_original_response(content="تمت مراجعة هذا الطلب مسبقاً.")
 
+        review_options = {} if expected_revision is None else {"expected": expected_revision}
         if decision == "approved" and application["approvals_required"] > 1 and application["status"] == "pending":
             try:
-                count, required = await register_approval_vote(guild.id, application_id, member.id)
+                count, required = await register_approval_vote(guild.id, application_id, member.id, **review_options)
             except ApplicationStoreError as error:
                 return await interaction.edit_original_response(content=str(error))
             if count < required:
                 return await interaction.edit_original_response(content=f"تم تسجيل الموافقة. التقدم: {count}/{required}.")
+            if expected_revision is not None:
+                review_options["expected"] = (expected_revision[0], count)
         role = None
         target_member = None
         if decision == "approved" and application.get("accepted_role_id"):
@@ -861,7 +867,10 @@ class Applications(commands.Cog):
                         content="تعذر العثور على العضو للتحقق من إمكانية منح الرتبة."
                     )
 
-        claimed = await begin_application_review(guild.id, application_id, member.id)
+        try:
+            claimed = await begin_application_review(guild.id, application_id, member.id, **review_options)
+        except ApplicationStoreError as error:
+            return await interaction.edit_original_response(content=str(error))
         if not claimed:
             return await interaction.edit_original_response(
                 content="هذا الطلب قيد المراجعة من مشرف آخر أو تمت مراجعته."
