@@ -1066,6 +1066,8 @@ async def get_skill_data(
             ],
         }
     if tool == "fetch_channels":
+        category_only = arguments.get("category_only") is True
+        source_channels = guild.categories if category_only else getattr(guild, "channels", ())
         return [
             {
                 "id": str(c.id),
@@ -1073,9 +1075,9 @@ async def get_skill_data(
                 "type": str(getattr(c, "type", "text")),
                 "category": str(getattr(getattr(c, "category", None), "name", "") or ""),
             }
-            for c in list(getattr(guild, "channels", ()) or ())
+            for c in list(source_channels or ())
             if _can_view_channel(member, c)
-        ][:100]
+        ][:50 if category_only else 100]
     if tool == "fetch_channel":
         target = guild.get_channel(int(arguments["channel_id"]))
         if target is None:
