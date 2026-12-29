@@ -38,6 +38,26 @@ class Backoff(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(primary.await_count, 2)
                 self.assertEqual(fallback.await_count, 2)
 
+    async def test_cooldown_display_rounds_up_without_enabling_early_probe(self):
+        loop = asyncio.get_running_loop()
+        state = provider_health.circuit(provider_health.LABELS["openrouter"], "test")
+        state.opened = True
+        with patch.object(loop, "time", return_value=100.0) as clock:
+            state.cooldown_until = 111.9
+            route = provider_health.snapshot(None)["openrouter"]
+            self.assertEqual(route["cooldown_seconds"], 12)
+            self.assertFalse(state.available(loop.time()))
+
+            clock.return_value = 111.89
+            self.assertEqual(provider_health.snapshot(None)["openrouter"]["cooldown_seconds"], 1)
+            self.assertFalse(state.available(loop.time()))
+
+            clock.return_value = 111.9
+            route = provider_health.snapshot(None)["openrouter"]
+            self.assertEqual(route["cooldown_seconds"], 0)
+            self.assertEqual(route["health"], "probe")
+            self.assertTrue(state.available(loop.time()))
+
     async def test_all_limited_no_retry(self):
         error = p.AIProviderUnavailable("limited", status_code=429, retryable=True)
         fallback = AsyncMock(side_effect=error)

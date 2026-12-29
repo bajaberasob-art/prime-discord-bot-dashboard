@@ -119,3 +119,22 @@
 .dm-broadcast .dm-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dm-broadcast .btn { justify-self: start; min-height: 44px; }
 .dm-broadcast .as-status a { color: var(--as-accent); }
+
+/* Discord DM composer — independent of the dashboard theme. */
+.dm-broadcast .dm-preview {
+  background: #282a30; color: #f2f3f5; border-left: 4px solid #d8b565;
+  border-inline-start: 0; border-radius: 8px; display: grid; gap: 10px;
+  padding: 14px 16px; min-width: 0; overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+.dm-broadcast .dm-preview > strong { font-size: 17px; line-height: 1.55; }
+.dm-broadcast .dm-preview-author { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.dm-broadcast .dm-server-icon { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+.dm-broadcast .dm-preview-body { display: grid; gap: 4px; line-height: 1.75; white-space: pre-wrap; font-size: 14px; }
+.dm-broadcast .dm-preview-body > div:empty { min-height: 0.8em; }
+.dm-broadcast .dm-preview-heading { font-size: 16px; font-weight: 700; }
+.dm-broadcast .dm-preview-footer { font-size: 11px; color: #b5bac1; }
+.dm-broadcast .dm-preview-image { max-width: 100%; width: 100%; height: auto; max-height: 280px; object-fit: contain; border-radius: 6px; }
+.dm-broadcast .dm-preview [hidden] { display: none !important; }
+.dm-broadcast .dm-format .btn { min-height: 36px; padding: 6px 10px; font-size: 12px; }
+.dm-broadcast .dm-send-actions .btn { flex: 1 1 150px; }

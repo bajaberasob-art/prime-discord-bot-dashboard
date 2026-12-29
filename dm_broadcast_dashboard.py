@@ -1,12 +1,13 @@
-"""Dashboard controls for opt-in private announcements."""
+"""Dashboard controls for private announcements to current server members."""
 
 import re
 import uuid
+from urllib.parse import urlsplit
 
 from aiohttp import web
 import discord
 
-from cogs.dm_broadcast import subscription_view
+from cogs.dm_broadcast import member_roster
 import dm_broadcast as store
 from server_command_access import administrator
 
@@ -22,7 +23,7 @@ def selected_recipients(body):
     if raw is None:
         return None
     if not isinstance(raw, list) or not raw:
-        raise ValueError("أضف معرّف عضو واحد على الأقل أو اختر كل المشتركين.")
+        raise ValueError("أضف معرّف عضو واحد على الأقل أو اختر كل الأعضاء.")
     return list(dict.fromkeys(snowflake(item) for item in raw))
 
 
@@ -48,6 +49,28 @@ def announcement(body):
     return f"dashboard:{uuid.UUID(key)}", title, message
 
 
+def announcement_appearance(body):
+    raw = body.get("appearance", {})
+    if not isinstance(raw, dict):
+        raise ValueError("تنسيق الإعلان غير صالح.")
+    color = raw.get("color", "gold")
+    if not isinstance(color, str) or color not in store.ANNOUNCEMENT_COLORS:
+        raise ValueError("اختر لونًا من الألوان المتاحة.")
+    image = raw.get("image_url", "")
+    if not isinstance(image, str):
+        raise ValueError("رابط الصورة غير صالح.")
+    image = image.strip()
+    if image:
+        try:
+            parts = urlsplit(image)
+            if (len(image) > 512 or parts.scheme != "https" or not parts.hostname
+                    or parts.username or parts.password or any(ch.isspace() for ch in image)):
+                raise ValueError
+        except ValueError:
+            raise ValueError("استخدم رابط صورة HTTPS مباشرًا وصالحًا.") from None
+    return {"color": color, "image_url": image}
+
+
 async def context(req, *, write=False):
     import web_server as ws
 
@@ -63,9 +86,14 @@ async def context(req, *, write=False):
 
 
 async def api_get(req):
-    _, _, guild = await context(req)
+    ws, _, guild = await context(req)
+    cog = ws.bot_ref.get_cog("DMBroadcast")
     return web.json_response({
         **await store.dashboard(guild.id),
+        "server_name": guild.name,
+        "member_count": guild.member_count,
+        "server_icon": str(guild.icon.url) if guild.icon else "",
+        "worker_ready": bool(ws.bot_ref.is_ready() and cog.worker.is_running()),
         "channels": [{"id": str(channel.id), "name": channel.name} for channel in guild.text_channels],
     })
 
@@ -82,12 +110,27 @@ async def api_send(req):
     try:
         body = await read_body(ws, req)
         key, title, message = announcement(body)
+        appearance = announcement_appearance(body)
+        test_only = body.get("test_only", False)
+        if not isinstance(test_only, bool):
+            raise ValueError("نوع الإرسال غير صالح.")
+        if test_only and body.get("recipient_ids") is not None:
+            raise ValueError("الإرسال التجريبي مخصص لحسابك فقط.")
+        appearance["test"] = test_only
+        roster = None if test_only else await member_roster(guild, selected_recipients(body))
         campaign_id = await store.enqueue(
-            guild.id, key, int(session["id"]), title, message, recipient_ids=selected_recipients(body),
+            guild.id, key, int(session["id"]), title, message,
+            recipient_ids=roster, appearance=appearance,
+            dashboard_test=test_only, require_delivery=True,
         )
+        counts = await store.campaign_counts(guild.id, campaign_id)
+        if not counts["total"]:
+            raise ValueError("لا يوجد مستلمون مؤهلون لهذه الحملة.")
     except ValueError as error:
         return web.json_response({"message": str(error)}, status=400)
-    return web.json_response({"campaign_id": campaign_id}, status=202)
+    except discord.HTTPException:
+        return web.json_response({"message": "تعذر جلب أعضاء السيرفر من Discord. حاول مرة أخرى."}, status=503)
+    return web.json_response({"campaign_id": campaign_id, **counts}, status=202)
 
 
 async def api_source(req):
@@ -100,7 +143,7 @@ async def api_source(req):
         else:
             if body.get("audience") != "all_members":
                 raise ValueError("حدّث صفحة البث لحفظ التحويل لكل أعضاء السيرفر.")
-            channel = channel_for(guild, channel_id, "view_channel")
+            channel = channel_for(guild, channel_id, "view_channel", "send_messages", "read_message_history")
             await store.set_source(guild.id, channel.id)
     except ValueError as error:
         return web.json_response({"message": str(error)}, status=400)
@@ -108,21 +151,9 @@ async def api_source(req):
 
 
 async def api_invitation(req):
-    ws, _, guild = await context(req, write=True)
-    try:
-        body = await read_body(ws, req)
-        channel = channel_for(guild, body.get("channel_id"), "view_channel", "send_messages")
-        message = await channel.send(
-            "**إعلانات السيرفر بالخاص**\nاضغط «اشترك في الإعلانات» إذا ودّك توصلك إعلانات الإدارة "
-            "برسالة خاصة. تقدر توقفها من هنا أو من أي إعلان يوصلك.",
-            view=subscription_view(guild.id, invitation=True),
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
-    except ValueError as error:
-        return web.json_response({"message": str(error)}, status=400)
-    except discord.HTTPException:
-        return web.json_response({"message": "تعذر تأكيد نشر لوحة الاشتراك في القناة."}, status=502)
-    return web.json_response({"url": message.jump_url}, status=201)
+    # Cached older dashboard clients must not create subscription panels.
+    await context(req, write=True)
+    return web.json_response({"message": "أُلغي نظام الاشتراك في الإعلانات."}, status=410)
 
 
 async def api_cancel(req):

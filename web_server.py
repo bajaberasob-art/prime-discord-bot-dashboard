@@ -992,16 +992,16 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "aiges-dashboard-shell-v99";
+    return """const CACHE = "aiges-dashboard-shell-v101";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-3",
   "./static/p1-agent.css?v=p1-agent-v2-18",
   "./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2",
   "./static/subscriptions.css?v=subs-1",
-  "./static/announcement-space.css?v=announcements-4",
+  "./static/announcement-space.css?v=announcements-5",
   "./static/announcement-space.js?v=announcements-3",
-  "./static/dm-broadcast.js?v=2",
+  "./static/dm-broadcast.js?v=4",
   "./static/temp-voice.css?v=temp-voice-5",
   "./static/temp-voice.js?v=aiges-6",
   "./static/interactive-info-panel.css?v=iip-3",
