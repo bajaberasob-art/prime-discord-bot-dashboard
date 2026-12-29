@@ -2517,53 +2517,21 @@ class Utilities(commands.Cog):
         itx: discord.Interaction,
         category: str = None,
     ):
-        commands_list = [
-            command
-            for command in self.bot.tree.walk_commands()
-            if not getattr(command, "hidden", False)
-            and command.name != "help"
-            and can_use(command, itx.guild, itx.user)
-        ]
-        aliases = {
-            "mod": {"timeout", "untimeout", "warn", "unwarn", "warnings", "clear", "lockdown", "slowmode"},
-            "security": {"setup_captcha"},
-            "tickets": {"setup_tickets", "suggest"},
-            "ai": {"ask_ai", "imagine", "summarize", "transcript", "backup_structure"},
-            "economy": {"profile", "daily", "work", "pay", "leaderboard", "deposit", "withdraw", "rob", "giveaway"},
-            "tournament": {"scrim_split", "scrim_teams", "map_randomizer", "tournament_open", "match_record", "standings"},
-            "server": {"ping", "status", "serverinfo", "avatar", "say", "setup_voice", "radio", "stop_radio"},
-            "community": {"poll", "remind", "reminders", "reminder_cancel", "setup_counters"},
-        }
-        selected = category.strip().lower() if category else None
-        if selected and selected not in aliases:
+        from cogs.help_center import HelpCenter, resolve_section, visible_sections
+
+        selected = resolve_section(category)
+        if selected is None:
             return await itx.response.send_message(
-                "❌ القسم غير معروف. الأقسام المتاحة: "
-                + ", ".join(f"`{key}`" for key in aliases),
+                "❌ القسم غير معروف. استخدم /help لعرض الأقسام المتاحة.",
                 ephemeral=True,
             )
-        embed = discord.Embed(
-            title="📚 دليل أوامر AIGES",
-            description=(
-                "استخدم `/help category:<القسم>` للحصول على أوامر قسم محدد.\n"
-                "الأوامر الحساسة تتطلب صلاحيات Discord مناسبة."
-            ),
-            color=0x5865F2,
-        )
-        if selected is None:
-            for key, names in aliases.items():
-                available = [f"`/{name}`" for name in sorted(names) if any(command.name == name for command in commands_list)]
-                if available:
-                    embed.add_field(name=f"• {key}", value=" ".join(available), inline=False)
-        else:
-            allowed = aliases[selected]
-            for command in sorted(commands_list, key=lambda item: item.name):
-                if command.name in allowed:
-                    embed.add_field(
-                        name=f"/{command.name}",
-                        value=command.description or "لا يوجد وصف",
-                        inline=False,
-                    )
-        await itx.response.send_message(embed=embed, ephemeral=True)
+        if selected not in ("home", "about") and selected not in visible_sections(self.bot, itx.guild, itx.user):
+            return await itx.response.send_message(
+                "لا توجد أوامر متاحة لك في هذا القسم حالياً. استخدم /help لاستكشاف الأقسام.",
+                ephemeral=True,
+            )
+        view = HelpCenter(self.bot, itx.guild, itx.user, selected)
+        await itx.response.send_message(embed=view.render(), view=view, ephemeral=True)
 
     @app_commands.command(
         name="status",
