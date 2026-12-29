@@ -103,7 +103,7 @@ async def generate_user_response(
             # A preferences/profile read is optional: a transient database problem
             # must not prevent the user from getting an otherwise valid AI answer.
             LOGGER.exception(
-                "[AI] Could not load PRIME user profile; continuing without profile context."
+                "[AI] Could not load AIGES user profile; continuing without profile context."
             )
             profile = {}
         context["user_profile"] = profile

@@ -5,14 +5,12 @@ import os
 import re
 import resource
 import secrets
-import struct
 import time
 from collections import deque
 from html import escape
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
-import zlib
 
 import aiohttp
 import discord
@@ -978,65 +976,34 @@ def liveness_payload() -> dict:
     }
 
 
-def _png_chunk(kind: bytes, payload: bytes) -> bytes:
-    return (
-        struct.pack(">I", len(payload))
-        + kind
-        + payload
-        + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
-    )
-
-
 @lru_cache(maxsize=2)
 def pwa_png(size: int) -> bytes:
-    """Generate a small maskable AMOLED icon without adding binary assets."""
-    rows = bytearray()
-    center = (size - 1) / 2
-    for y in range(size):
-        rows.append(0)
-        for x in range(size):
-            dx, dy = x - center, y - center
-            distance = (dx * dx + dy * dy) ** 0.5 / size
-            red, green, blue = 0, 0, 0
-            if distance < 0.44:
-                red, green, blue = 24, 44, 104
-            shield_top = size * 0.25
-            shield_bottom = size * 0.75
-            shield_width = size * 0.26 * ((y - shield_top) / (shield_bottom - shield_top) + 0.2)
-            if shield_top <= y <= shield_bottom and abs(dx) <= max(2, shield_width):
-                red, green, blue = 76, 132, 255
-            if y > size * 0.55 and abs(dx) < size * 0.08 and y < size * 0.68:
-                red, green, blue = 240, 248, 255
-            rows.extend((red, green, blue, 255))
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
-        + _png_chunk(b"IDAT", zlib.compress(bytes(rows), 9))
-        + _png_chunk(b"IEND", b"")
-    )
+    """Keep the installed dashboard icon in sync with the vector mark."""
+    import cairosvg
+    return cairosvg.svg2png(bytestring=pwa_svg().encode(), output_width=size, output_height=size)
 
 
 def pwa_svg() -> str:
-    return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<rect width="512" height="512" rx="112" fill="#000"/>
-<circle cx="256" cy="256" r="220" fill="#182c68"/>
-<path d="M256 112l112 38v106c0 72-47 120-112 150-65-30-112-78-112-150V150z" fill="#4c84ff"/>
-<path d="M211 262l31 31 61-70" fill="none" stroke="#f0f8ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="28"/>
+    return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+<rect width="48" height="48" fill="#070706"/>
+<path d="M24 4 29.4 16.5l13.1 1.2-9.8 8.8 2.9 12.9L24 32.6 12.4 39.5l2.9-12.9-9.8-8.8L18.6 16.5Z" fill="#edbe69"/>
+<path d="M18 30 24 16 30 30M20 26H28" stroke="#12110f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 </svg>"""
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "prime-dashboard-shell-v91";
+    return """const CACHE = "aiges-dashboard-shell-v99";
 const STATIC = [
   "./",
-  "./static/app.css?v=prime-command-center-2",
+  "./static/app.css?v=prime-command-center-3",
   "./static/p1-agent.css?v=p1-agent-v2-18",
   "./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2",
   "./static/subscriptions.css?v=subs-1",
-  "./static/announcement-space.css?v=announcements-3",
+  "./static/announcement-space.css?v=announcements-4",
   "./static/announcement-space.js?v=announcements-3",
+  "./static/dm-broadcast.js?v=2",
   "./static/temp-voice.css?v=temp-voice-5",
-  "./static/temp-voice.js?v=temp-voice-5",
+  "./static/temp-voice.js?v=aiges-6",
   "./static/interactive-info-panel.css?v=iip-3",
   "./static/interactive-info-panel.js?v=iip-4",
   "./static/welcome-editor.css?v=welcome-editor-15",
@@ -1047,13 +1014,21 @@ const STATIC = [
   "./static/admin-center.js?v=prime-control-center-8",
   "./static/member-reputation.js?v=prime-reputation-3",
   "./static/leveling-card-assets.css?v=phase7",
-  "./static/p1-agent.js?v=p1-agent-v2-18",
+  "./static/p1-agent.js?v=p1-agent-v2-42",
   "./static/ai-magic-island.js?v=p1-agent-v2-18",
   "./static/arcade-workspace.css?v=eclipse-1",
   "./static/control-v3.css?v=control-v3-10",
   "./static/community-os.js?v=1",
   "./static/community-os.css?v=1",
-  "./static/app.js?v=control-v3-14",
+  "./static/royal.css?v=1",
+  "./static/royal-wings.webp",
+  "./static/royal-marble.webp",
+  "./static/plex-ar-400.woff2",
+  "./static/plex-ar-600.woff2",
+  "./static/plex-ar-700.woff2",
+  "./static/aigon.css?v=4",
+  "./static/aigon.js?v=5",
+  "./static/app.js?v=aiges-19",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -1275,7 +1250,7 @@ async def live_management_grant(session, guild, required_tier: str) -> bool:
         )
     except Exception:
         logger.exception(
-            "Could not verify PRIME management role for guild %s",
+            "Could not verify AIGES management role for guild %s",
             getattr(guild, "id", "unknown"),
         )
         return False
@@ -1420,7 +1395,7 @@ async def guild_meta(guild) -> dict:
                   "members": guild.member_count},
         "bot": {
             "name": getattr(getattr(bot_ref, "user", None), "display_name", None)
-            or getattr(getattr(bot_ref, "user", None), "name", "PR1ME TEAM"),
+            or getattr(getattr(bot_ref, "user", None), "name", "AIGES TEAM"),
             "avatar": str(
                 getattr(
                     getattr(getattr(bot_ref, "user", None), "display_avatar", None),
@@ -1815,10 +1790,12 @@ async def api_guild_stats(req):
 
 
 from announcement_dashboard import register_routes as register_announcement_routes
+from dm_broadcast_dashboard import register_routes as register_dm_broadcast_routes
 from temp_voice_dashboard import register_routes as register_temp_voice_routes
 from interactive_info_dashboard import register_routes as register_interactive_info_routes
 
 register_announcement_routes(routes)
+register_dm_broadcast_routes(routes)
 register_temp_voice_routes(routes)
 register_interactive_info_routes(routes)
 
@@ -2314,6 +2291,7 @@ async def api_get_log_channels(req):
     detail = await analytics.dashboard_state(guild) if analytics else {}
     return web.json_response({
         "channels": _public_log_routes(route_snapshot),
+        "hub": detail.get("hub", {}),
         "categories": list(LOG_ROUTING_ALL_KEYS),
         "settings": detail.get("settings", {}),
         "event_options": detail.get("event_options", {}),
@@ -2324,7 +2302,7 @@ async def api_get_log_channels(req):
 
 @routes.post('/api/guild/{guild_id}/logs/channels')
 async def api_set_log_channels(req):
-    _, guild = await authorize(req, write=True)
+    session, guild = await authorize(req, write=True)
     body = await read_json_body(req)
     if not isinstance(body, dict):
         return json_error(400, "validation", fields={"_": "صيغة التوزيع غير صالحة"})
@@ -2381,12 +2359,37 @@ async def api_set_log_channels(req):
         clean[key] = channel_id
     if errors:
         return json_error(400, "validation", fields=errors)
-    snapshot = await set_logging_channels(guild.id, clean, clean_settings)
     analytics = _analytics_cog()
+    if "hub_channel_id" in body:
+        if analytics is None:
+            return json_error(503, "analytics_unavailable")
+        if clean_settings is None or set(clean_settings) != set(LOG_ROUTING_KEYS):
+            return json_error(400, "validation", fields={"settings": "حدّث الصفحة لتحميل جميع أقسام السجل."})
+        raw_id = str(body["hub_channel_id"])
+        parent = guild.get_channel(int(raw_id)) if re.fullmatch(r"[0-9]{15,22}", raw_id) else None
+        if not isinstance(parent, discord.TextChannel):
+            return json_error(400, "validation", fields={"channel": "اختر قناة نصية في هذا السيرفر."})
+        member = await resolve_dashboard_member(guild, int(session["id"]))
+        if member is None or not parent.permissions_for(member).view_channel:
+            return json_error(403, "forbidden", fields={"channel": "اختر قناة تملك صلاحية رؤيتها."})
+        try:
+            snapshot = await analytics.configure_hub(guild, parent, clean_settings)
+        except (ValueError, PermissionError) as error:
+            return json_error(400, "validation", fields={"channel": str(error)})
+        except (discord.HTTPException, asyncio.TimeoutError, aiohttp.ClientError):
+            logger.warning("Log directory setup failed for guild %s", guild.id, exc_info=True)
+            return json_error(502, "discord_unavailable", fields={
+                "channel": "تعذّر إكمال الفهرس. راجع صلاحيات الإنشاء والتثبيت وأعد الحفظ لاستكماله."
+            })
+    else:
+        if (await get_logging_channels(guild.id)).get("hub_channel_id"):
+            return json_error(409, "refresh_required", fields={"channel": "حدّث الصفحة لإدارة قناة السجلات الموحدة."})
+        snapshot = await set_logging_channels(guild.id, clean, clean_settings)
     detail = await analytics.dashboard_state(guild) if analytics else {}
     return web.json_response({
         "ok": True,
         "channels": _public_log_routes(snapshot),
+        "hub": detail.get("hub", {}),
         "settings": detail.get("settings", {}),
         "event_options": detail.get("event_options", {}),
         "statuses": detail.get("statuses", {}),
@@ -2412,11 +2415,13 @@ async def api_test_log_channel(req):
     actor = guild.get_member(int(session["id"])) or guild.me
     try:
         await analytics.send_test(guild, category, actor=actor)
-    except PermissionError:
+    except PermissionError as error:
+        if route.get("hub_channel_id"):
+            return json_error(403, "missing_send_permission", fields={"channel": str(error)})
         return json_error(403, "missing_send_permission")
     except ValueError:
         return json_error(400, "category_unassigned")
-    except (discord.Forbidden, discord.HTTPException):
+    except (discord.HTTPException, asyncio.TimeoutError, aiohttp.ClientError):
         return json_error(502, "discord_unavailable")
     return web.json_response({"ok": True, "category": category, "channel_id": str(channel.id)})
 
@@ -2505,6 +2510,10 @@ def _community_cog():
 
 def _economy_cog():
     return bot_ref.get_cog("Economy") if bot_ref else None
+
+
+from aigon.api import register as register_aigon_market
+register_aigon_market(routes, authorize, read_json_body, _economy_cog)
 
 
 def _public_economy_user(row: dict) -> dict:
@@ -3925,7 +3934,7 @@ async def api_clan_roster_publish(req):
     if not roster:
         return json_error(400, "validation", fields={"roster": "أضف لاعباً واحداً على الأقل قبل النشر"})
     embed = discord.Embed(
-        title=str(body.get("title") or "PR1ME TEAM · Clan Roster")[:256],
+        title=str(body.get("title") or "AIGES TEAM · Clan Roster")[:256],
         description=str(body.get("description") or "التشكيلات الحالية للكلان")[:4096],
         color=0x5865F2,
     )
@@ -3941,7 +3950,7 @@ async def api_clan_roster_publish(req):
             for index, item in enumerate(players)
         ) or "لا يوجد لاعبون"
         embed.add_field(name=label, value=value[:1024], inline=False)
-    embed.set_footer(text=str(body.get("footer_text") or "PR1ME TEAM · Clan Operations")[:2048])
+    embed.set_footer(text=str(body.get("footer_text") or "AIGES TEAM · Clan Operations")[:2048])
     message = None
     message_id, _ = _dashboard_snowflake(body.get("message_id"), "معرف الرسالة")
     if message_id:
@@ -5865,7 +5874,7 @@ async def api_get_prime_ai(req):
         })
     except Exception:
         logger.exception(
-            "Failed to read PRIME AI settings for guild %s", guild.id
+            "Failed to read AIGES AI settings for guild %s", guild.id
         )
         return json_error(503, "ai_storage_unavailable")
 
@@ -5939,12 +5948,18 @@ async def api_get_prime_ai_control(req):
             "is_bot_owner": is_bot_owner,
             "provider_status": (
                 "configured"
-                if os.getenv("GROQ_API_KEY", "").strip() or os.getenv("OPENROUTER_API_KEY", "").strip()
+                if (os.getenv("GROQ_API_KEY", "").strip() or os.getenv("OPENROUTER_API_KEY", "").strip()
+                    or prime_ai_service.cloudflare.configured() or prime_ai_service.xkiro.configured())
                 else "missing"
+            ),
+            "provider_engine": await prime_ai_service.provider_overview(
+                guild.id, xkiro_model=snapshot["config"]["provider"]["xkiro_model"],
             ),
             "provider_fallbacks": {
                 "groq_primary": bool(os.getenv("GROQ_API_KEY", "").strip()),
                 "openrouter_free": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
+                "cloudflare": prime_ai_service.cloudflare.configured(),
+                "xkiro": prime_ai_service.xkiro.configured(),
                 "gemini_enabled": (
                     os.getenv("PRIME_AI_ALLOW_GEMINI_FALLBACK", "").strip() == "1"
                     and bool(os.getenv("GEMINI_API_KEY", "").strip())
@@ -6024,12 +6039,36 @@ async def api_p1_agent(req):
     session, guild = await authorize(req, write=True)
     uid, op = int(session["id"]), req.match_info["operation"]
     body = await read_json_body(req, max_bytes=16384)
-    if op not in {"inventory", "commands", "jobs", "diagnostics", "forget", "report", "build", "preview"}:
+    if op not in {"inventory", "commands", "jobs", "diagnostics", "forget", "report", "build", "preview",
+                  "provider-test", "provider-usage"}:
         return json_error(404, "not_found")
     if op in {"preview", "diagnostics", "build", "report"} and prime_ai_service.allow_request(
             guild.id, uid, action="dashboard_" + op, limit=5, window_seconds=60):
         return json_error(429, "rate_limited")
     try:
+        if op in {"provider-test", "provider-usage"}:
+            await p1_dashboard.administrator(guild, uid)
+            if prime_ai_service.allow_request(guild.id, uid, action=op, limit=2, window_seconds=60):
+                return json_error(429, "rate_limited")
+            http = getattr(bot_ref, "session", None)
+            if http is None or http.closed:
+                return json_error(503, "provider_unavailable")
+            model = body.get("model")
+            if model is None:
+                settings = await prime_ai_control.get_control_settings(guild.id)
+                model = settings["config"]["provider"]["xkiro_model"]
+            if not isinstance(model, str) or model not in prime_ai_service.xkiro.MODELS:
+                raise ValueError("invalid_xkiro_model")
+            if op == "provider-usage":
+                try:
+                    await prime_ai_service.xkiro.refresh_usage(http)
+                except aiohttp.ClientError as error:
+                    raise prime_ai_service.AIProviderUnavailable("xkiro_usage_unavailable", status_code=503) from error
+                result = {"providers": await prime_ai_service.provider_overview(guild.id, xkiro_model=model)}
+            else:
+                result = await prime_ai_service.test_text_provider(http, guild.id, uid,
+                                                                    body.get("provider"), xkiro_model=model)
+            return web.json_response(result, headers={"Cache-Control": "no-store"})
         result = await p1_dashboard.run(bot_ref, guild, uid, op, body)
         return web.json_response(result, headers={"Cache-Control": "no-store"})
     except (p1_dashboard.Notice, p1_dashboard.commands.Notice, p1_dashboard.schedule.Notice,
@@ -6037,7 +6076,7 @@ async def api_p1_agent(req):
         return json_error(400, "validation", message=str(error))
     except (prime_ai_runtime.AccessDenied, PermissionError, discord.Forbidden, discord.NotFound,
             prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
-        return json_error(403, "forbidden", message="تحقق من الصلاحيات وقناة الإدارة وتفعيل P1.")
+        return json_error(403, "forbidden", message="تحقق من الصلاحيات وقناة الإدارة وتفعيل A1.")
     except (prime_ai_service.AIProviderUnavailable, asyncio.TimeoutError) as error:
         if getattr(error, "status_code", None) == 429:
             return json_error(429, "provider_rate_limited", message="بلغ المزوّد حد الطلبات أو الاستهلاك.")
@@ -6089,7 +6128,7 @@ async def api_import_p1_knowledge(req):
         logger.exception("P1 knowledge import failed")
         return json_error(503, "ai_storage_unavailable")
     try:
-        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة P1",
+        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة A1",
                                             "استيراد مصادر متوقفة", f"count={count}")
     except Exception:
         logger.exception("P1 import audit failed")
@@ -6137,7 +6176,7 @@ async def api_create_prime_ai_knowledge_source(req):
         return json_error(503, "ai_storage_unavailable")
     try:
         await prime_ai_service.record_audit(
-            guild.id, int(session["id"]), "قاعدة معرفة PRIME AI",
+            guild.id, int(session["id"]), "قاعدة معرفة AIGES AI",
             "أُضيف مصدر", f"source_id={source['source_id']} · title={source['title'][:100]}",
         )
     except Exception:
@@ -6175,7 +6214,7 @@ async def api_update_prime_ai_knowledge_source(req):
         return json_error(404, "not_found")
     try:
         await prime_ai_service.record_audit(
-            guild.id, int(session["id"]), "قاعدة معرفة PRIME AI",
+            guild.id, int(session["id"]), "قاعدة معرفة AIGES AI",
             "عُدّل مصدر", f"source_id={source['source_id']} · title={source['title'][:100]}",
         )
     except Exception:
@@ -6201,7 +6240,7 @@ async def api_delete_prime_ai_knowledge_source(req):
         return json_error(404, "not_found")
     try:
         await prime_ai_service.record_audit(
-            guild.id, int(session["id"]), "قاعدة معرفة PRIME AI",
+            guild.id, int(session["id"]), "قاعدة معرفة AIGES AI",
             "حُذف مصدر", f"source_id={int(raw_id)} · title={source['title'][:100]}",
         )
     except Exception:
@@ -6237,7 +6276,7 @@ async def api_restore_p1_knowledge_revision(req):
     if source is None:
         return json_error(404, "not_found")
     try:
-        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة P1",
+        await prime_ai_service.record_audit(guild.id, int(session["id"]), "قاعدة معرفة A1",
                                             "استعادة إصدار", f"source_id={ids[0]} · revision_id={ids[1]}")
     except Exception:
         logger.exception("P1 revision audit failed")
@@ -6472,7 +6511,7 @@ async def api_save_prime_ai_settings(req):
         )
     except Exception:
         logger.exception(
-            "Failed to save PRIME AI settings for guild %s by user %s",
+            "Failed to save AIGES AI settings for guild %s by user %s",
             guild.id,
             session["id"],
         )
@@ -6547,7 +6586,7 @@ async def api_add_prime_ai_memory(req):
         )
     except Exception:
         logger.exception(
-            "Failed to add PRIME AI memory for guild %s by user %s",
+            "Failed to add AIGES AI memory for guild %s by user %s",
             guild.id,
             session["id"],
         )
@@ -6582,7 +6621,7 @@ async def api_delete_prime_ai_memory(req):
                 )
     except Exception:
         logger.exception(
-            "Failed to delete PRIME AI memory for guild %s by user %s",
+            "Failed to delete AIGES AI memory for guild %s by user %s",
             guild.id,
             session["id"],
         )
@@ -6599,7 +6638,7 @@ async def api_get_prime_ai_audit(req):
         events = await prime_ai_service.list_audit(guild.id)
     except Exception:
         logger.exception(
-            "Failed to read PRIME AI audit events for guild %s", guild.id
+            "Failed to read AIGES AI audit events for guild %s", guild.id
         )
         return json_error(503, "ai_storage_unavailable")
     return web.json_response({"events": events})
@@ -6728,7 +6767,7 @@ async def api_download_guild_backup(req):
         content_type="application/json",
         headers={
             "Content-Disposition": (
-                f'attachment; filename="prime-guild-{guild.id}-{timestamp}.json"'
+                f'attachment; filename="aiges-guild-{guild.id}-{timestamp}.json"'
             ),
             "Cache-Control": "no-store, private",
             "Pragma": "no-cache",
@@ -6833,8 +6872,8 @@ async def api_guild_events(req):
 @routes.get('/manifest.json')
 async def pwa_manifest(req):
     manifest = {
-        "name": "PR1ME Studio Dashboard",
-        "short_name": "PR1ME Bot",
+        "name": "AIGES Studio Dashboard",
+        "short_name": "AIGES Bot",
         "theme_color": "#000000",
         "background_color": "#000000",
         "display": "standalone",
@@ -6887,6 +6926,14 @@ async def api_status(req):
 @routes.get('/static/{name}')
 async def static_asset(req):
     name = req.match_info["name"]
+    if name in {"aigon.webp", "aigon-colors.png"}:
+        return web.FileResponse(DASHBOARD_DIR / name, headers={"Cache-Control": "public, max-age=86400"})
+    if name in {"royal-wings.webp", "royal-marble.webp", "plex-ar-400.woff2", "plex-ar-600.woff2", "plex-ar-700.woff2"}:
+        return web.FileResponse(DASHBOARD_DIR / name, headers={
+            "Content-Type": "image/webp" if name.endswith(".webp") else "font/woff2",
+            "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        })
     if name.startswith("arcade-") and name.endswith(".png"):
         from prime_games.banner_assets import banner_path
         path = banner_path(name[len("arcade-"):-len(".png")])
@@ -6894,6 +6941,8 @@ async def static_asset(req):
             raise web.HTTPNotFound()
         return web.FileResponse(path, headers={"Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600"})
     types = {
+        "royal.css": "text/css",
+        "login.js": "application/javascript",
         "app.css": "text/css",
         "p1-agent.css": "text/css",
         "visual-refresh.css": "text/css",
@@ -6904,6 +6953,7 @@ async def static_asset(req):
         "subscriptions.css": "text/css",
         "announcement-space.css": "text/css",
         "announcement-space.js": "application/javascript",
+        "dm-broadcast.js": "application/javascript",
         "temp-voice.css": "text/css",
         "temp-voice.js": "application/javascript",
         "interactive-info-panel.css": "text/css",
@@ -6918,6 +6968,8 @@ async def static_asset(req):
         "member-reputation.js": "application/javascript",
         "community-os.js": "application/javascript",
         "community-os.css": "text/css",
+        "aigon.js": "application/javascript",
+        "aigon.css": "text/css",
         "app.js": "application/javascript",
         "profile-store-admin.js": "application/javascript",
     }
@@ -6938,6 +6990,41 @@ async def dashboard_trailing_slash(req):
     raise web.HTTPFound(req.path.rstrip("/") or "/")
 
 
+@lru_cache(maxsize=1)
+def _login_document():
+    return (DASHBOARD_DIR / "login.html").read_text("utf-8")
+
+
+def _login_counts(bot):
+    if not bot or not bot.is_ready():
+        return {"connected": False, "guilds": None, "members": None}
+    guilds = bot.guilds
+    counts = [guild.member_count for guild in guilds]
+    complete = None not in counts and not any(guild.unavailable for guild in guilds)
+    return {"connected": True, "guilds": len(guilds), "members": sum(counts) if complete else None}
+
+
+_login_probe_lock = asyncio.Lock()
+_login_probe = None
+
+
+@routes.get("/api/login/status")
+async def login_status(req):
+    # Only expose aggregate counts. Bound the cost of anonymous database probes.
+    global _login_probe
+    async with _login_probe_lock:
+        now = time.monotonic()
+        if _login_probe is None or now - _login_probe[0] >= 30:
+            health = await health_payload()
+            _login_probe = (now, health["database_status"] == "healthy")
+    started = getattr(bot_ref, "started_at", PROCESS_STARTED_AT)
+    return web.json_response({
+        **_login_counts(bot_ref),
+        "uptime": max(0, int(time.monotonic() - started)),
+        "database": _login_probe[1],
+    }, headers={"Cache-Control": "no-store"})
+
+
 @routes.get('/')
 @routes.get('/dashboard')
 async def index(req):
@@ -6945,577 +7032,7 @@ async def index(req):
 
     # شاشة الدخول الاحترافية بالعربية
     if not sess:
-        html = """
-        <!DOCTYPE html>
-        <html dir="rtl" lang="ar">
-        <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>بوابة الإدارة والتحكم السحابية | تسجيل الدخول</title>
-            <link rel="icon" href="data:,">
-            <link rel="preconnect" href="https://fonts.googleapis.com">
-            <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-            <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
-            <style>
-                :root {
-                    color-scheme: dark;
-                    --ink: #f8fbff;
-                    --muted: #91a0b8;
-                    --line: rgba(148, 163, 184, .16);
-                    --panel: rgba(11, 18, 32, .82);
-                    --blue: #6c7cff;
-                    --cyan: #41d9ff;
-                    --green: #45d39a;
-                    --font-body: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif;
-                    --font-display: "Cairo", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif;
-                }
-                * { box-sizing: border-box; }
-                html, body { min-height: 100%; }
-                body {
-                    background:
-                        radial-gradient(circle at 12% 12%, rgba(71, 87, 255, .18), transparent 28rem),
-                        radial-gradient(circle at 88% 82%, rgba(0, 198, 255, .1), transparent 24rem),
-                        #050810;
-                    color: var(--ink);
-                    display: grid;
-                    place-items: center;
-                    min-height: 100vh;
-                    margin: 0;
-                    padding: 28px;
-                    font-family: var(--font-body);
-                    -webkit-font-smoothing: antialiased;
-                    text-rendering: optimizeLegibility;
-                    overflow-x: hidden;
-                }
-                body::before {
-                    content: "";
-                    position: fixed;
-                    inset: 0;
-                    pointer-events: none;
-                    opacity: .32;
-                    background-image:
-                        linear-gradient(rgba(148, 163, 184, .045) 1px, transparent 1px),
-                        linear-gradient(90deg, rgba(148, 163, 184, .045) 1px, transparent 1px);
-                    background-size: 42px 42px;
-                    mask-image: linear-gradient(to bottom, black, transparent 82%);
-                }
-                .auth-shell {
-                    position: relative;
-                    display: grid;
-                    grid-template-columns: minmax(0, 1.1fr) minmax(360px, .9fr);
-                    width: min(1080px, 100%);
-                    min-height: 650px;
-                    overflow: hidden;
-                    border: 1px solid rgba(148, 163, 184, .2);
-                    border-radius: 30px;
-                    background: linear-gradient(135deg, rgba(17, 27, 48, .84), rgba(5, 9, 18, .96));
-                    box-shadow: 0 35px 100px rgba(0, 0, 0, .55), 0 0 0 1px rgba(108, 124, 255, .06);
-                    isolation: isolate;
-                }
-                .auth-shell::after {
-                    content: "";
-                    position: absolute;
-                    width: 420px;
-                    height: 420px;
-                    left: -170px;
-                    bottom: -230px;
-                    border-radius: 50%;
-                    background: rgba(65, 217, 255, .1);
-                    filter: blur(30px);
-                    pointer-events: none;
-                    z-index: -1;
-                }
-                .brand-panel {
-                    position: relative;
-                    display: flex;
-                    flex-direction: column;
-                    justify-content: space-between;
-                    padding: clamp(34px, 6vw, 76px);
-                    border-left: 1px solid var(--line);
-                    background:
-                        linear-gradient(145deg, rgba(66, 82, 255, .14), transparent 48%),
-                        radial-gradient(circle at 30% 22%, rgba(65, 217, 255, .12), transparent 22rem);
-                }
-                .brand-panel::before {
-                    content: "✦";
-                    position: absolute;
-                    top: 42px;
-                    left: 56px;
-                    color: rgba(108, 124, 255, .34);
-                    font-size: 150px;
-                    line-height: 1;
-                    transform: rotate(15deg);
-                }
-                .brand-mark {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 12px;
-                    width: fit-content;
-                    font-family: var(--font-display);
-                    font-weight: 800;
-                    letter-spacing: .02em;
-                }
-                .mark-icon {
-                    display: grid;
-                    place-items: center;
-                    width: 44px;
-                    height: 44px;
-                    border: 1px solid rgba(125, 211, 252, .34);
-                    border-radius: 14px;
-                    color: #dff8ff;
-                    background: linear-gradient(145deg, #5367ff, #1c2a6b);
-                    box-shadow: 0 10px 28px rgba(71, 87, 255, .3);
-                }
-                .mark-icon svg { width: 24px; height: 24px; }
-                .brand-mark small {
-                    display: block;
-                    margin-top: 3px;
-                    color: var(--muted);
-                    font-family: var(--font-body);
-                    font-size: 11px;
-                    font-weight: 500;
-                    letter-spacing: .08em;
-                }
-                .hero-art {
-                    position: relative;
-                    display: grid;
-                    place-items: center;
-                    width: min(100%, 430px);
-                    height: 260px;
-                    margin: 20px auto 12px;
-                    overflow: hidden;
-                }
-                .hero-art::before {
-                    content: "";
-                    position: absolute;
-                    width: 230px;
-                    height: 54px;
-                    bottom: 24px;
-                    border-radius: 50%;
-                    background: rgba(63, 111, 255, .27);
-                    filter: blur(22px);
-                }
-                .hero-art::after {
-                    content: "";
-                    position: absolute;
-                    right: 0;
-                    bottom: 0;
-                    left: 0;
-                    z-index: 2;
-                    height: 34px;
-                    background: linear-gradient(to bottom, transparent, #0b1528);
-                    pointer-events: none;
-                }
-                .smart-tag {
-                    position: absolute;
-                    z-index: 3;
-                    top: 32px;
-                    right: 18px;
-                    padding: 7px 10px;
-                    border: 1px solid rgba(125, 211, 252, .28);
-                    border-radius: 6px;
-                    color: #a9eaff;
-                    background: rgba(23, 43, 89, .72);
-                    box-shadow: 0 10px 24px rgba(0, 0, 0, .18);
-                    font-size: 11px;
-                    font-weight: 700;
-                }
-                .smart-tag::after {
-                    content: "";
-                    position: absolute;
-                    top: 50%;
-                    right: 100%;
-                    width: 26px;
-                    height: 1px;
-                    background: #57d8ff;
-                    box-shadow: 0 0 10px #57d8ff;
-                }
-                .brand-copy { position: relative; z-index: 3; max-width: 470px; margin: 0 auto; }
-                .eyebrow {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 8px;
-                    color: #9edfff;
-                    font-size: 12px;
-                    font-weight: 800;
-                    letter-spacing: .11em;
-                }
-                .eyebrow::before {
-                    content: "";
-                    width: 25px;
-                    height: 1px;
-                    background: var(--cyan);
-                    box-shadow: 0 0 14px var(--cyan);
-                }
-                .brand-copy h1 {
-                    margin: 12px 0 13px;
-                    max-width: 470px;
-                    font-size: clamp(2rem, 4.7vw, 4rem);
-                    font-family: var(--font-display);
-                    font-weight: 900;
-                    line-height: 1.16;
-                    letter-spacing: -.035em;
-                    text-wrap: balance;
-                }
-                .brand-copy h1 span {
-                    background: linear-gradient(110deg, #aeb6ff 8%, #7c8bff 48%, #70ddff 100%);
-                    -webkit-background-clip: text;
-                    background-clip: text;
-                    color: transparent;
-                    text-shadow: 0 0 30px rgba(108, 124, 255, .2);
-                }
-                .brand-copy p {
-                    max-width: 430px;
-                    margin: 0;
-                    color: var(--muted);
-                    font-size: 13px;
-                    font-weight: 400;
-                    line-height: 2;
-                    text-wrap: pretty;
-                }
-                .brand-footer {
-                    display: grid;
-                    grid-template-columns: repeat(3, 1fr);
-                    gap: 8px;
-                    margin-top: 22px;
-                }
-                .brand-footer span {
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    gap: 5px;
-                    min-height: 72px;
-                    padding: 10px;
-                    border: 1px solid var(--line);
-                    border-radius: 12px;
-                    color: #a8b5ca;
-                    background: linear-gradient(145deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, .025));
-                    box-shadow: inset 0 1px rgba(255, 255, 255, .08);
-                    font-size: 11px;
-                    line-height: 1.35;
-                    text-align: center;
-                }
-                .brand-footer b { color: #d7def0; font-weight: 700; }
-                .brand-footer small { color: #8493ab; font-size: 10px; }
-                .brand-footer i {
-                    display: grid;
-                    place-items: center;
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 8px;
-                    color: #b8c0ff;
-                    background: rgba(108, 124, 255, .14);
-                    font-size: 14px;
-                    font-style: normal;
-                }
-                .brand-footer i svg {
-                    width: 15px;
-                    height: 15px;
-                    stroke: currentColor;
-                }
-                .auth-card {
-                    position: relative;
-                    display: flex;
-                    flex-direction: column;
-                    justify-content: center;
-                    padding: clamp(30px, 5vw, 64px);
-                    background: rgba(6, 11, 22, .7);
-                }
-                .auth-card::before {
-                    content: "";
-                    position: absolute;
-                    top: 0;
-                    right: 18%;
-                    left: 18%;
-                    height: 1px;
-                    background: linear-gradient(90deg, transparent, rgba(124, 139, 255, .8), transparent);
-                    box-shadow: 0 0 22px rgba(124, 139, 255, .55);
-                }
-                .auth-card-head { margin-bottom: 32px; }
-                .auth-card-head .badge {
-                    display: inline-flex;
-                    align-items: center;
-                    gap: 8px;
-                    padding: 8px 12px;
-                    border: 1px solid rgba(108, 124, 255, .3);
-                    border-radius: 999px;
-                    color: #b8c0ff;
-                    background: rgba(108, 124, 255, .1);
-                    font-family: var(--font-body);
-                    font-size: 12px;
-                    font-weight: 800;
-                }
-                .auth-card h2 {
-                    margin: 22px 0 10px;
-                    font-family: var(--font-display);
-                    font-size: clamp(1.8rem, 3vw, 2.4rem);
-                    font-weight: 800;
-                    line-height: 1.3;
-                    letter-spacing: -.025em;
-                    text-wrap: balance;
-                }
-                .auth-card-intro {
-                    margin: 0;
-                    color: var(--muted);
-                    font-family: var(--font-body);
-                    font-size: 13px;
-                    line-height: 2;
-                }
-                .btn-login {
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    gap: 12px;
-                    min-height: 58px;
-                    padding: 0 20px;
-                    border: 1px solid rgba(196, 200, 255, .25);
-                    border-radius: 15px;
-                    color: #fff;
-                    background: linear-gradient(135deg, #6878ff, #4b5be0);
-                    box-shadow: 0 14px 28px rgba(80, 92, 236, .26), inset 0 1px rgba(255, 255, 255, .22);
-                    font-family: var(--font-display);
-                    font-size: 16px;
-                    font-weight: 700;
-                    letter-spacing: -.01em;
-                    text-decoration: none;
-                    transition: transform .2s ease, box-shadow .2s ease, filter .2s ease;
-                }
-                .btn-login:hover {
-                    filter: brightness(1.08);
-                    transform: translateY(-2px);
-                    box-shadow: 0 18px 34px rgba(80, 92, 236, .38), inset 0 1px rgba(255, 255, 255, .28);
-                }
-                .btn-login:active { transform: translateY(0); }
-                .btn-login svg { flex: none; width: 23px; height: 23px; }
-                .login-note {
-                    display: flex;
-                    align-items: flex-start;
-                    gap: 10px;
-                    margin: 17px 0 0;
-                    color: #7888a4;
-                    font-size: 12px;
-                    font-weight: 400;
-                    line-height: 1.7;
-                }
-                .login-note strong { color: #a7b8d2; font-weight: 700; }
-                .login-note svg { flex: none; margin-top: 2px; color: var(--green); }
-                .trust-grid {
-                    display: grid;
-                    grid-template-columns: repeat(3, 1fr);
-                    gap: 8px;
-                    margin-top: 36px;
-                    padding-top: 24px;
-                    border-top: 1px solid var(--line);
-                }
-                .trust-item {
-                    display: flex;
-                    flex-direction: column;
-                    align-items: center;
-                    gap: 7px;
-                    min-width: 0;
-                    color: #8594ad;
-                    font-size: 11px;
-                    line-height: 1.5;
-                    text-align: center;
-                }
-                .trust-icon { color: #99a5ff; font-size: 17px; }
-                .trust-item strong { color: #c9d3e6; font-size: 12px; }
-                .auth-footer {
-                    margin-top: 34px;
-                    color: #596a84;
-                    font-size: 11px;
-                    text-align: center;
-                }
-                .creator-credit {
-                    position: relative;
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    gap: 12px;
-                    width: min(100%, 310px);
-                    margin: 27px auto 0;
-                    padding: 14px 18px;
-                    border: 1px solid rgba(126, 143, 255, .25);
-                    border-radius: 18px;
-                    background: linear-gradient(135deg, rgba(99, 115, 255, .12), rgba(255, 255, 255, .025));
-                    box-shadow: inset 0 1px rgba(255, 255, 255, .08), 0 12px 28px rgba(0, 0, 0, .16);
-                    overflow: hidden;
-                    text-align: right;
-                }
-                .creator-credit::before {
-                    content: "";
-                    position: absolute;
-                    inset: 0;
-                    border-radius: inherit;
-                    background: linear-gradient(110deg, transparent 20%, rgba(117, 226, 255, .13), transparent 72%);
-                    pointer-events: none;
-                }
-                .creator-shield {
-                    position: relative;
-                    display: grid;
-                    place-items: center;
-                    flex: none;
-                    width: 41px;
-                    height: 47px;
-                    color: #dce2ff;
-                    filter: drop-shadow(0 0 10px rgba(112, 137, 255, .5));
-                }
-                .creator-shield svg { width: 41px; height: 47px; }
-                .creator-shield path:last-child { color: #7ce6ff; }
-                .creator-copy {
-                    position: relative;
-                    display: flex;
-                    flex-direction: column;
-                    gap: 1px;
-                    min-width: 0;
-                }
-                .creator-copy strong {
-                    direction: ltr;
-                    color: #f3f6ff;
-                    font-family: var(--font-display);
-                    font-size: 15px;
-                    font-weight: 800;
-                    letter-spacing: .055em;
-                    white-space: nowrap;
-                }
-                .creator-copy small {
-                    color: #8f9db5;
-                    font-size: 11px;
-                    line-height: 1.6;
-                    white-space: nowrap;
-                }
-                .creator-copy b {
-                    direction: ltr;
-                    color: #aeb7ff;
-                    font-family: var(--font-display);
-                    font-size: 13px;
-                    font-weight: 700;
-                }
-                @media (max-width: 820px) {
-                    body { padding: 14px; }
-                    .auth-shell { display: block; min-height: auto; border-radius: 23px; }
-                    .brand-panel {
-                        min-height: 0;
-                        padding: 30px 25px;
-                        border-left: 0;
-                        border-bottom: 1px solid var(--line);
-                    }
-                    .brand-panel::before { top: 15px; left: 24px; font-size: 100px; }
-                    .hero-art { height: 224px; margin-top: 16px; margin-bottom: 16px; }
-                    .smart-tag { top: 24px; right: 3px; }
-                    .brand-copy { margin: 0; }
-                    .brand-copy h1 { margin-top: 17px; font-size: clamp(2rem, 10vw, 3rem); line-height: 1.2; }
-                    .brand-copy p { font-size: 14px; line-height: 1.75; }
-                    .brand-footer { margin-top: 24px; }
-                    .auth-card { padding: 34px 25px 30px; }
-                }
-                @media (max-width: 430px) {
-                    .brand-footer { gap: 7px; }
-                    .brand-footer span { min-height: 68px; padding: 8px; font-size: 10px; }
-                    .trust-grid { gap: 6px; }
-                    .trust-item { font-size: 10px; }
-                    .creator-credit { margin-top: 24px; }
-                }
-                @media (prefers-reduced-motion: reduce) {
-                    *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
-                }
-            </style>
-        </head>
-        <body>
-            <main class="auth-shell">
-                <section class="brand-panel" aria-label="نبذة عن لوحة التحكم">
-                    <div class="brand-mark">
-                        <span class="mark-icon" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                                <path d="M12 3 19 6v5.4c0 4.3-2.9 7.9-7 9.6-4.1-1.7-7-5.3-7-9.6V6l7-3Z"/>
-                                <path d="m8.8 12 2.1 2.1 4.5-4.6"/>
-                            </svg>
-                        </span>
-                        <span>PRIME CONTROL<small>SMART SERVER OPERATIONS</small></span>
-                    </div>
-                    <div class="hero-art" aria-hidden="true">
-                        <span class="smart-tag">مساحة إدارتك الذكية</span>
-                    </div>
-                    <div class="brand-copy">
-                        <span class="eyebrow">مساحة الإدارة الذكية</span>
-                        <h1>تبغى سيرفرك يكون توب؟<br><span>أدّره براوق.</span></h1>
-                        <p>رتّب كل شيء من لوحة واحدة، راقب أدق التفاصيل، واضبط إعداداتك بضغطة زر وبدون أي تعقيد.</p>
-                    </div>
-                    <div class="brand-footer" aria-label="مزايا المنصة">
-                        <span>
-                            <i aria-hidden="true">
-                                <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8">
-                                    <path d="M12 3 19 6v5.4c0 4.3-2.9 7.9-7 9.6-4.1-1.7-7-5.3-7-9.6V6l7-3Z"/>
-                                    <path d="m8.8 12 2.1 2.1 4.5-4.6"/>
-                                </svg>
-                            </i>
-                            <b>حماية 24/7</b><small>بياناتك في أمان</small>
-                        </span>
-                        <span>
-                            <i aria-hidden="true">
-                                <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8">
-                                    <path d="M4 6h16M4 12h16M4 18h16"/>
-                                    <circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="18" r="2"/>
-                                </svg>
-                            </i>
-                            <b>ضبط على الطاير</b><small>تحكم فوري بإعداداتك</small>
-                        </span>
-                        <span>
-                            <i aria-hidden="true">
-                                <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8">
-                                    <circle cx="12" cy="12" r="7.5"/>
-                                    <path d="m14.8 9.2-1.3 3.1-3.1 1.3 1.3-3.1 3.1-1.3Z"/>
-                                    <path d="M12 2v2M22 12h-2M12 22v-2M2 12h2"/>
-                                </svg>
-                            </i>
-                            <b>دقّة واجهتنا</b><small>تجربة واضحة وسلسة</small>
-                        </span>
-                    </div>
-                </section>
-                <section class="auth-card" aria-labelledby="login-title">
-                    <div class="auth-card-head">
-                        <span class="badge"><span aria-hidden="true">✦</span> دخول موثّق وآمن</span>
-                        <h2 id="login-title">رجعت لنا؟ حياك.</h2>
-                        <p class="auth-card-intro">ادخل بحساب Discord حق سيرفرك عشان تبدأ التدبير.</p>
-                    </div>
-                    <a href="login" class="btn-login" aria-label="تسجيل الدخول باستخدام Discord">
-                        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.929 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 0 1.873.893.077.077 0 0 1-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
-                        دخول لـ Discord
-                    </a>
-                    <p class="login-note">
-                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 19 6v5.4c0 4.3-2.9 7.9-7 9.6-4.1-1.7-7-5.3-7-9.6V6l7-3Z"/><path d="m8.8 12 2.1 2.1 4.5-4.6"/></svg>
-                        <span><strong>ما نحتاج باسوردك..</strong><br>كل شي آمن ويتم التحقق عبر Discord.</span>
-                    </p>
-                    <div class="trust-grid">
-                        <div class="trust-item"><span class="trust-icon">◷</span><strong>دخول سريع.</strong><span>بياناتك في الحفظ والصون.</span></div>
-                        <div class="trust-item"><span class="trust-icon">⌘</span><strong>صلاحية دقيقة.</strong><span>صلاحيات دقيقة.</span></div>
-                        <div class="trust-item"><span class="trust-icon">▣</span><strong>بيانات محمية.</strong><span>بياناتك في الحفظ والصون.</span></div>
-                    </div>
-                    <div class="auth-footer">بوابتك الرسمية لإدارة السيرفر — بأمان.</div>
-                    <div class="creator-credit" aria-label="هوية تطوير المنصة">
-                        <span class="creator-shield" aria-hidden="true">
-                            <svg viewBox="0 0 48 56" fill="none">
-                                <path d="M24 2 44 10v14.5C44 37.2 35.7 47.5 24 53 12.3 47.5 4 37.2 4 24.5V10L24 2Z" fill="url(#shieldFill)" stroke="#8999ff" stroke-width="1.5"/>
-                                <path d="m15.5 27.5 5.4 5.4 11.8-12" stroke="#dbf7ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-                                <path d="M24 8 38 13.6v10.6c0 8.5-5.4 15.9-14 20-8.6-4.1-14-11.5-14-20V13.6L24 8Z" stroke="#74e4ff" stroke-opacity=".5"/>
-                                <defs>
-                                    <linearGradient id="shieldFill" x1="8" y1="4" x2="38" y2="53" gradientUnits="userSpaceOnUse">
-                                        <stop stop-color="#5e70ff" stop-opacity=".8"/>
-                                        <stop offset="1" stop-color="#16235e" stop-opacity=".7"/>
-                                    </linearGradient>
-                                </defs>
-                            </svg>
-                        </span>
-                        <span class="creator-copy">
-                            <strong>PRIME CONTROL</strong>
-                            <small>تطوير <b>Abood515</b></small>
-                        </span>
-                    </div>
-                </section>
-            </main>
-        </body>
-        </html>
-        """
+        html = _login_document()
         return web.Response(text=html, content_type='text/html')
 
     # Refresh the server list before returning the shell so the frontend's

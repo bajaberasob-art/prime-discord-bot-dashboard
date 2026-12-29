@@ -8,17 +8,15 @@ import asyncio
 import io
 import math
 import random
-import unicodedata
 import weakref
 from pathlib import Path
 
-import arabic_reshaper
 import discord
-from bidi.algorithm import get_display
 from PIL import Image, ImageColor, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from cogs.card_images import MAX_ANIMATED_FRAMES, fetch_image
 from cogs.card_artwork import render_card_artwork
+from image_text import clean_text, draw_text, ellipsize, readable_name, visual_text
 from level_progression import total_xp_for_level, xp_required
 
 LAYOUTS = {"vertical": (560, 900), "stats": (1000, 420), "minimal": (900, 230),
@@ -78,10 +76,7 @@ def level_evolution_stage(level):
 
 
 def display_text(value):
-    text = "".join(c for c in str(value)[:160]
-                   if unicodedata.category(c) not in {"Cc", "Cf", "Cs"})
-    # BASIC font layout + explicit shaping is portable to Pillow builds without RAQM.
-    return get_display(arabic_reshaper.reshape(text))
+    return visual_text(str(value)[:160])
 
 
 def compact(value):
@@ -330,27 +325,15 @@ class Card:
         self.image = Image.alpha_composite(self.image.convert("RGBA"), overlay).convert("RGB")
         self.draw = ImageDraw.Draw(self.image)
 
-    def font(self, size, bold=False, emoji=False):
-        key = (size, bold, emoji)
+    def font(self, size, bold=False):
+        key = (size, bold)
         if key not in self.fonts:
-            path = FONT_DIR / ("NotoEmoji.ttf" if emoji else
-                               ("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"))
+            path = FONT_DIR / ("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf")
             try:
-                self.fonts[key] = ImageFont.truetype(
-                    str(path), size * SCALE, layout_engine=ImageFont.Layout.BASIC)
+                self.fonts[key] = ImageFont.truetype(str(path), size * SCALE)
             except OSError:
                 self.fonts[key] = ImageFont.load_default(size=size * SCALE)
         return self.fonts[key]
-
-    def text_runs(self, text, size, bold):
-        runs = []
-        for char in text:
-            emoji = ord(char) >= 0x1F000 or 0x2600 <= ord(char) <= 0x27BF
-            if runs and runs[-1][0] == emoji:
-                runs[-1][1] += char
-            else:
-                runs.append([emoji, char])
-        return [(part, self.font(size, bold, emoji)) for emoji, part in runs]
 
     def text(self, xy, value, size=18, color=WHITE, bold=False, width=None, center=False):
         # Microtype was nearly unreadable after wide cards were scaled down on phones.
@@ -359,21 +342,15 @@ class Card:
             size = max(size, int(round(size * 1.24)))
         elif size <= 18:
             size = int(round(size * 1.12))
-        text = display_text(value)
-        def measure(content):
-            return sum(self.draw.textlength(part, font=font)
-                       for part, font in self.text_runs(content, size, bold))
+        font = self.font(size, bold)
+        text = clean_text(str(value)[:160])
         if width:
-            while text and measure(text) > width * SCALE:
-                text = text[:-2] + "…" if len(text) > 2 else ""
+            text = ellipsize(text, width * SCALE, font)
         x, y = xy
-        if center:
-            x -= measure(text) / (2 * SCALE)
-        for part, font in self.text_runs(text, size, bold):
-            # A tiny dark offset keeps labels crisp over gradients and uploaded photos.
-            self.draw.text((x * SCALE, y * SCALE + SCALE), part, font=font, fill="#050711", stroke_width=0)
-            self.draw.text((x * SCALE, y * SCALE), part, font=font, fill=color, stroke_width=0)
-            x += self.draw.textlength(part, font=font) / SCALE
+        anchor = "ma" if center else "la"
+        # A tiny dark offset keeps labels crisp over gradients and photos.
+        draw_text(self.draw, (x * SCALE, (y + 1) * SCALE), text, font=font, fill="#050711", anchor=anchor)
+        draw_text(self.draw, (x * SCALE, y * SCALE), text, font=font, fill=color, anchor=anchor)
 
     def panel(self, box, radius=18, fill="#12121c", outline="#35323f"):
         self.draw.rounded_rectangle(tuple(int(v * SCALE) for v in box), radius=radius * SCALE,
@@ -550,6 +527,7 @@ def _render(
     name, handle, level, xp, required, rank, total, settings, avatar, background,
     background_frame=0,
 ):
+    name = readable_name(name, handle.lstrip("@"))
     layout = settings.get("card_layout", "vertical")
     if not isinstance(layout, str) or layout not in LAYOUTS:
         layout = "vertical"
@@ -590,7 +568,7 @@ def _render(
         ("Streak", f"{compact(settings['current_streak'])} days" if settings.get("current_streak") is not None else "—"),
     ]
     if layout == "vertical":
-        card.text((36, 33), "PRIME / LEVELS", 13, color, True)
+        card.text((36, 33), "AIGES / LEVELS", 13, color, True)
         if show_stat("serverRank"):
             card.glass_panel((424, 27, 524, 69), radius=15, tint="#17243b", opacity=38, outline=color)
             card.text((474, 35), rank_text, 20, bold=True, center=True, width=85)
@@ -610,7 +588,7 @@ def _render(
         card.text((280, 873), "GROW AT YOUR OWN PACE", 9, MUTED, center=True)
     elif layout == "stats":
         card.glass_panel((26, 54, 254, 286), radius=28, tint="#101827", opacity=34, outline="#3b4d68")
-        card.text((34, 30), "PRIME / MEMBER STATISTICS", 12, color, True)
+        card.text((34, 30), "AIGES / MEMBER STATISTICS", 12, color, True)
         card.avatar((38, 78), 206, avatar, progress)
         card.text((276, 75), name, 32, bold=True, width=470)
         card.text((278, 122), handle, 15, MUTED, width=430)
@@ -640,7 +618,7 @@ def _render(
         if show_stat("voice"): card.compact_stat((315, 157, 585, 218), *stats[1])
         if show_stat("streak"): card.compact_stat((606, 157, 876, 218), *stats[2])
     elif layout == "ring":
-        card.text((310, 31), "PRIME / PROGRESSION", 12, color, True, center=True)
+        card.text((310, 31), "AIGES / PROGRESSION", 12, color, True, center=True)
         card.avatar((180, 55), 260, avatar, progress)
         card.glass_panel((246, 290, 374, 339), radius=20, tint="#17243b", opacity=36, outline=color)
         card.text((310, 300), f"LVL {compact(level)}", 22, bold=True, center=True, width=115)
@@ -670,7 +648,7 @@ def _render(
     elif layout == "square":
         card.glass_panel((26, 25, 614, 455), radius=30, tint="#0d1422", opacity=32, outline="#303f56")
         card.glass_panel((200, 49, 440, 280), radius=120, tint="#121d2d", opacity=42, outline="#3c516b")
-        card.text((320, 31), "PRIME / LEVEL", 12, color, True, center=True)
+        card.text((320, 31), "AIGES / LEVEL", 12, color, True, center=True)
         card.avatar((211, 58), 218, avatar, progress)
         card.text((320, 292), name, 29, bold=True, width=530, center=True)
         card.text((320, 330), handle, 15, MUTED, width=500, center=True)
@@ -700,11 +678,11 @@ def _render(
     elif layout == "showcase":
         # Showcase uses a very light glass frame; artwork remains visible across the full canvas.
         card.glass_panel((24, 24, 1076, 436), radius=30, tint="#101b30", opacity=22, outline=color)
-        card.text((52, 39), "PRIME / MEMBER SHOWCASE", 11, color, True)
+        card.text((52, 39), "AIGES / MEMBER SHOWCASE", 11, color, True)
         card.text((1040, 39), "LEVEL PROFILE", 9, MUTED, True, width=180, center=True)
         card.line((52, 70, 1048, 70), "#303348")
         card.avatar((52, 92), 218, avatar, progress)
-        card.text((161, 326), "PRIME MEMBER", 11, color, True, center=True, width=190)
+        card.text((161, 326), "AIGES MEMBER", 11, color, True, center=True, width=190)
         card.text((306, 94), name, 37, bold=True, width=460)
         card.text((308, 141), handle, 16, MUTED, width=455)
         card.glass_panel((306, 175, 548, 255), radius=18, tint="#14253c", opacity=40, outline=color)
@@ -726,7 +704,7 @@ def _render(
         card.text((1040, 404), "BUILT TO PROGRESS", 8, MUTED, True, center=True, width=190)
     else:
         card.glass_panel((30, 30, 970, 260), radius=25, tint="#101019", opacity=32, outline="#34394d")
-        card.text((260, 53), "PRIME / RANK CARD", 11, color, True)
+        card.text((260, 53), "AIGES / RANK CARD", 11, color, True)
         card.avatar((48, 76), 185, avatar, progress)
         card.text((260, 89), name, 31, bold=True, width=490)
         card.text((261, 135), handle, 15, MUTED, width=455)
@@ -859,7 +837,7 @@ def _render_xo_game_card(
     }
     card = Card((960, 560), "#8B5CF6", None, "none", design)
     card.panel((28, 26, 932, 534), radius=28, fill="#090D19", outline="#2C3150")
-    card.text((52, 42), "PRIME / MINI-GAMES", 13, "#9D8CFF", True)
+    card.text((52, 42), "AIGES / MINI-GAMES", 13, "#9D8CFF", True)
     card.text((52, 66), f"XO MATCH  #{int(game_id)}", 10, "#7E8AA8", True)
 
     card.panel((48, 112, 436, 232), radius=20, fill="#11182A", outline="#3D4769")
@@ -874,7 +852,7 @@ def _render_xo_game_card(
         card.text((54, 402), "WINNER", 12, "#8D9AB6", True)
         card.text((54, 426), winner_name, 20, "#5EE7A8", True, width=350)
         if reward > 0:
-            card.text((54, 458), f"+{int(reward)} PRIME COINS", 13, "#F8CF6A", True, width=340)
+            card.text((54, 458), f"+{int(reward)} AIGES COINS", 13, "#F8CF6A", True, width=340)
     elif is_draw:
         card.text((54, 413), "DRAW", 24, "#CBD5E1", True)
         card.text((54, 451), "A perfectly matched game", 11, "#8D9AB6", width=340)
@@ -1258,6 +1236,7 @@ def _draw_streak_progress(card, progress, theme):
 def _render_streak_card(
     user_name, handle, state, stage, next_stage, ranks, avatar, stage_image, stages=None
 ):
+    user_name = readable_name(user_name, handle.lstrip("@"))
     stage = stage or {}
     theme = _streak_card_theme(stage)
     accent = theme["accent"]
@@ -1292,7 +1271,7 @@ def _render_streak_card(
     card.panel((244, 33, 756, 268), radius=20, fill="#0A101C", outline=_mix_hex("#334052", accent, 0.36))
     card.panel((772, 33, 972, 268), radius=20, fill="#0A101C", outline=_mix_hex("#334052", accent, 0.36))
 
-    card.text((46, 49), "PRIME / DAILY STREAK", 9, accent, True, width=164)
+    card.text((46, 49), "AIGES / DAILY STREAK", 9, accent, True, width=164)
     card.text((46, 77), "أفضل ستريك", 11, MUTED, True)
     card.text((46, 99), f"{best:,}", 22, WHITE, True)
     card.panel((129, 94, 211, 122), radius=14, fill=theme["deep"], outline=accent)

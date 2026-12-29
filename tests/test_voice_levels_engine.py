@@ -374,8 +374,8 @@ class VoiceEngineTests(unittest.IsolatedAsyncioTestCase):
         await self.move()
         await self.tick()
         member = self.members[123]
-        member.add_roles.assert_awaited_once_with(self.roles[20], reason="Lona voice level reward")
-        member.remove_roles.assert_awaited_once_with(self.roles[10], reason="Lona highest voice reward")
+        member.add_roles.assert_awaited_once_with(self.roles[20], reason="AIGES voice level reward")
+        member.remove_roles.assert_awaited_once_with(self.roles[10], reason="AIGES highest voice reward")
 
     async def test_combined_rewards_never_grant_voice_roles(self):
         await self.settings(voice_xp_per_minute=500, voice_separate_levels=False)

@@ -334,9 +334,9 @@ class TempVoiceControlsTests(unittest.IsolatedAsyncioTestCase):
             try:
                 self.assertEqual(len(embeds), 1)
                 self.assertIsNone(embeds[0].description)
-                self.assertEqual(embeds[0].image.url, "attachment://prime-voice-banner.png")
+                self.assertEqual(embeds[0].image.url, "attachment://aiges-voice-banner.png")
                 self.assertEqual(len(files), 1)
-                self.assertEqual(files[0].filename, "prime-voice-banner.png")
+                self.assertEqual(files[0].filename, "aiges-voice-banner.png")
             finally:
                 cog.close_panel_files(files, streams)
 

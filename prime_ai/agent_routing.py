@@ -2,7 +2,7 @@
 
 import re
 
-_P1_WAKE = re.compile(r"^\s*(?:(?:يا|hey|hi|hello|yo)\s+)?(?:p1|prime|برايم)(?=$|[\s,،:;.!؟?…—-])", re.I)
+_P1_WAKE = re.compile(r"^\s*(?:(?:يا|hey|hi|hello|yo)\s+)?(?:p1|aiges|إيجوس|ايجوس|a1|prime|برايم)(?=$|[\s,،:;.!؟?…—-])", re.I)
 
 
 def strip_p1_wake(text: str) -> tuple[bool, str]:

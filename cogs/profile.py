@@ -1,12 +1,13 @@
 """Profile command and the short-lived entry point to the customization store.
 
 This cog is separate from rank_commands: /profile never changes XP and never
-uses the standard rank-card renderer. The web store URL is configurable because
-the web authorization and shop UI are delivered in later phases.
+uses the standard rank-card renderer. The web store URL can be configured
+independently of the dashboard origin.
 """
 from __future__ import annotations
 
 from interaction_runtime import mark_manual_response
+from datetime import datetime
 import logging
 import os
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -21,18 +22,19 @@ from profile_card_generator import generate_profile_card
 from profile_card_service import build_profile_card_data
 
 logger = logging.getLogger("PrimeProfile")
-PROFILE_STORE_URL = (
-    os.environ.get("PROFILE_STORE_URL", "https://prime-panel.discloud.app/profile-store")
-    .strip()
-)
+_origin = (os.getenv("DASHBOARD_BASE_URL", "").strip() or
+           os.getenv("RENDER_EXTERNAL_URL", "").strip() or "https://prime-panel.discloud.app")
+PROFILE_STORE_URL = os.getenv("PROFILE_STORE_URL", "").strip() or _origin.rstrip("/") + "/profile-store"
 
 
 def _session_url(raw_token: str) -> str:
     """Add the temporary token to the configured public shop URL."""
     base = PROFILE_STORE_URL
     parts = urlsplit(base)
-    if parts.scheme not in {"https", "http"} or not parts.netloc:
-        raise ValueError("PROFILE_STORE_URL must be an absolute HTTP(S) URL")
+    if (not parts.hostname or parts.username is not None or
+            (parts.scheme != "https" and not (parts.scheme == "http" and
+                                              parts.hostname in {"localhost", "127.0.0.1", "::1"}))):
+        raise ValueError("PROFILE_STORE_URL must be a secure HTTPS URL")
     query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
              if key != "token"]
     query.append(("token", raw_token))
@@ -40,20 +42,51 @@ def _session_url(raw_token: str) -> str:
 
 
 class ProfileStoreLinkView(discord.ui.View):
-    """A one-button ephemeral response that exposes no token to the public channel."""
+    """A private link can be reissued without reposting the public card."""
 
-    def __init__(self, url: str):
-        super().__init__(timeout=profile_store_db.DEFAULT_SESSION_TTL_SECONDS)
-        self.add_item(discord.ui.Button(
-            label="افتح السوق 🎨",
-            style=discord.ButtonStyle.link,
-            url=url,
-        ))
+    def __init__(self, url: str, owner_id: int, guild_id: int, token_hash: str):
+        super().__init__(timeout=30 * 60)
+        self.owner_id, self.guild_id = owner_id, guild_id
+        self.token_hash = token_hash
+        self.add_item(discord.ui.Button(label="افتح متجر AIGES", style=discord.ButtonStyle.link,
+                                        url=url, row=0))
+
+    @discord.ui.button(label="تجديد الرابط", style=discord.ButtonStyle.secondary, emoji="🔄", row=1)
+    @mark_manual_response
+    async def renew(self, interaction, button):
+        await _issue_link(interaction, self.owner_id, self.guild_id, replace_hash=self.token_hash)
+
+
+async def _issue_link(interaction, owner_id, guild_id, *, replace_hash=None):
+    if interaction.user.id != owner_id:
+        return await send_interaction_message(
+            interaction, "زر التخصيص متاح لصاحب بطاقة البروفايل فقط.", ephemeral=True)
+    if not interaction.guild or interaction.guild.id != guild_id:
+        return await send_interaction_message(
+            interaction, "افتح بطاقتك من السيرفر نفسه ثم حاول مجددًا.", ephemeral=True)
+    try:
+        await interaction.response.defer(ephemeral=True, thinking=not replace_hash)
+        raw_token, expires = await profile_store_db.create_profile_store_session(
+            guild_id, owner_id, replace_hash=replace_hash)
+        stamp = int(datetime.fromisoformat(expires.replace("Z", "+00:00")).timestamp())
+        view = ProfileStoreLinkView(_session_url(raw_token), owner_id, guild_id,
+                                    profile_store_db.hash_session_token(raw_token))
+        message = (f"**AIGES  ·  تخصيص البروفايل**\n"
+                   f"رابط خاص للاستخدام مرة واحدة. تنتهي الجلسة <t:{stamp}:R> (<t:{stamp}:t>).\n"
+                   "إذا قفلت المتجر، اضغط «تجديد الرابط». لا تشارك الرابط مع أحد.")
+        await interaction.edit_original_response(content=message, view=view)
+        return
+    except profile_store_db.ProfileStoreDisabled:
+        error = "متجر تخصيص البطاقات متوقف مؤقتًا من الإدارة."
+    except Exception as exc:
+        logger.warning("Profile link failed guild=%s user=%s type=%s", guild_id, owner_id, type(exc).__name__)
+        error = "تعذر إنشاء الرابط الخاص الآن. حاول مجددًا من زر تخصيص البروفايل."
+    await send_interaction_message(interaction, error, ephemeral=True)
 
 
 class ProfileCardView(discord.ui.View):
     def __init__(self, owner_id: int, guild_id: int):
-        super().__init__(timeout=15 * 60)
+        super().__init__(timeout=30 * 60)
         self.owner_id = int(owner_id)
         self.guild_id = int(guild_id)
 
@@ -64,53 +97,14 @@ class ProfileCardView(discord.ui.View):
         await report(interaction,self.owner_id,self.guild_id,"profile",7)
 
     @discord.ui.button(
-        label="تعديل بطاقة 🎨",
-        style=discord.ButtonStyle.secondary,
+        label="تخصيص البروفايل",
+        style=discord.ButtonStyle.primary,
         emoji="🎨",
         custom_id="prime:profile-card:edit",
     )
+    @mark_manual_response
     async def edit_profile(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.owner_id:
-            await send_interaction_message(
-                interaction,
-                "زر التخصيص متاح لصاحب بطاقة البروفايل فقط.",
-                ephemeral=True,
-            )
-            return
-        if not interaction.guild or int(interaction.guild.id) != self.guild_id:
-            await send_interaction_message(
-                interaction,
-                "افتح بطاقة البروفايل من السيرفر نفسه ثم حاول مجدداً.",
-                ephemeral=True,
-            )
-            return
-        try:
-            raw_token, _expires_at = await profile_store_db.create_profile_store_session(
-                self.guild_id, self.owner_id,
-            )
-            url = _session_url(raw_token)
-            await send_interaction_message(
-                interaction,
-                "رابطك الخاص، صالح لـ 15 دقيقة 🔒",
-                view=ProfileStoreLinkView(url),
-                ephemeral=True,
-            )
-        except profile_store_db.ProfileStoreDisabled:
-            await send_interaction_message(
-                interaction,
-                "متجر تخصيص البطاقات متوقف مؤقتاً من الإدارة.",
-                ephemeral=True,
-            )
-        except Exception:
-            logger.exception(
-                "Could not create profile store link guild=%s user=%s",
-                self.guild_id, self.owner_id,
-            )
-            await send_interaction_message(
-                interaction,
-                "تعذر إنشاء الرابط الخاص الآن؛ حاول مجدداً لاحقاً.",
-                ephemeral=True,
-            )
+        await _issue_link(interaction, self.owner_id, self.guild_id)
 
 
 class ProfileCommands(commands.Cog):
@@ -134,7 +128,7 @@ class ProfileCommands(commands.Cog):
         if getattr(target, "bot", False):
             raise ValueError("لا تتوفر بطاقة بروفايل لحسابات البوتات.")
         image = await self._build_card(guild, target)
-        attachment = discord.File(image, filename=f"prime-profile-{target.id}.png")
+        attachment = discord.File(image, filename=f"aiges-profile-{target.id}.png")
         view = ProfileCardView(target.id, guild.id) if int(target.id) == int(requester_id) else None
         try:
             await send_method(file=attachment, view=view,
@@ -183,7 +177,7 @@ class ProfileCommands(commands.Cog):
                 ephemeral=True,
             )
 
-    @commands.command(name="profile", aliases=["بروف", "P", "p"], ignore_extra=False)
+    @commands.command(name="profile", aliases=["بروف", "A", "a", "P", "p"], ignore_extra=False)
     @commands.guild_only()
     async def profile_prefix(
         self,

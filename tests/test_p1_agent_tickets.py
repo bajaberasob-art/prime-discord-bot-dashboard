@@ -17,7 +17,7 @@ class TicketActions(unittest.IsolatedAsyncioTestCase):
         self.cfg = dict(safety=dict(enabled=True, dry_run=False))
         self.bot = NS(get_cog=lambda name: self.support)
         self.row = dict(id=7, guild_id=1, channel_id=2, priority="normal", status="open", support_role_ids=[10])
-        self.actor = NS(id=3)
+        self.actor = NS(id=3, guild_permissions=discord.Permissions(administrator=True))
         self.channel = NS(id=2, category_id=9, permissions_for=lambda m: discord.Permissions.all())
         self.role = MagicMock(id=10, managed=False, permissions=discord.Permissions.none())
         self.role.is_default.return_value = False
@@ -145,3 +145,106 @@ class TicketActions(unittest.IsolatedAsyncioTestCase):
         with patch("command_policy_service.ensure_command_policy", AsyncMock(side_effect=PermissionError)):
             with self.assertRaises(PermissionError):
                 await self.svc.authorize(self.guild, self.channel, self.actor.id, "wallet")
+
+    async def test_close_rechecks_and_requires_typed_confirmation(self):
+        self.support.close_ticket_from_interaction = AsyncMock()
+        review = await self.offer("اغلق التذكرة")
+        await review.respond(self.it)
+        modal = self.it.response.send_modal.await_args.args[0]
+        self.support.close_ticket_from_interaction.assert_not_awaited()
+        modal.entry._value = "إغلاق"
+        self.it.response.is_done = lambda: True
+        await modal.on_submit(self.it)
+        self.support.close_ticket_from_interaction.assert_awaited_once()
+        self.assertEqual(self.support._ticket_action_allowed.await_args.args[-1], "close")
+
+    async def test_digest_private_history(self):
+        from datetime import datetime, timezone
+        self.row["user_id"] = 3
+        async def history(*, limit):
+            self.assertEqual(limit, 50)
+            yield NS(author=NS(id=3, bot=False), content="طلب خاص", created_at=datetime.now(timezone.utc))
+        self.channel.history = history
+        view = await self.offer("لخص التذكرة")
+        self.assertNotIn("طلب خاص", self.message.reply.await_args.args[0])
+        await view.respond(self.it)
+        self.assertTrue(self.it.followup.send.await_args.kwargs["ephemeral"])
+        self.assertIn("طلب خاص", self.it.followup.send.await_args.args[0])
+
+    async def test_multi_review(self):
+        self.svc.authorize = AsyncMock(return_value=(self.actor, self.cfg))
+        await self.svc.handle(self.message, "اعرض القنوات والرتب وعدد الأعضاء")
+        self.assertEqual(self.message.reply.await_count, 3)
+        self.assertEqual(self.svc.authorize.await_count, 3)
+        self.message.reply.reset_mock()
+        self.svc.authorize.side_effect = [(self.actor, self.cfg), AccessDenied("revoked")]
+        await self.svc.handle(self.message, "اعرض القنوات والرتب")
+        self.message.reply.assert_awaited_once()
+        self.assertNotIn("view", self.message.reply.await_args.kwargs)
+
+    async def test_priority_status_and_internal_note(self):
+        self.support.set_ticket_priority_from_interaction = AsyncMock()
+        self.support.set_ticket_status_from_interaction = AsyncMock()
+        self.support.add_internal_note_from_interaction = AsyncMock()
+        view = await self.offer("اضبط أولوية التذكرة إلى عاجلة")
+        await view.respond(self.it)
+        self.assertEqual(self.support.set_ticket_priority_from_interaction.await_args.args[1], "management")
+        view = await self.offer("خلي حالة التذكرة بانتظار العميل")
+        await view.respond(self.it)
+        self.assertEqual(self.support.set_ticket_status_from_interaction.await_args.args[1], "waiting_user")
+        self.assertTrue(self.support.set_ticket_status_from_interaction.await_args.kwargs["preserve_claim"])
+        self.assertTrue(await self.svc.handle(self.message, "أضف ملاحظة داخلية للتذكرة نص خاص"))
+        self.assertNotIn("نص خاص", str(self.message.reply.await_args))
+        self.assertNotIn("view", self.message.reply.await_args.kwargs)
+        view = await self.offer("أضف ملاحظة داخلية للتذكرة")
+        await view.respond(self.it)
+        modal = self.it.response.send_modal.await_args.args[0]
+        self.it.response.is_done = lambda: True
+        modal.entry._value = "محتوى خاص"
+        await modal.on_submit(self.it)
+        await modal.on_submit(self.it)
+        self.support.add_internal_note_from_interaction.assert_awaited_once()
+        self.assertEqual(self.support.add_internal_note_from_interaction.await_args.args[1], "محتوى خاص")
+        self.assertNotIn("محتوى خاص", str(self.message.reply.await_args))
+        self.assertNotIn("محتوى خاص", str(self.audit.await_args))
+
+    def member_context(self):
+        self.guild.owner_id = self.actor.id
+        self.guild.me.top_role = 10
+        self.target = NS(id=123456789012345678, guild=self.guild, bot=False, roles=[], top_role=1,
+                         guild_permissions=discord.Permissions.none())
+        self.guild.fetch_member = AsyncMock(return_value=self.target)
+        self.channel.overwrites_for = lambda _: discord.PermissionOverwrite()
+        self.channel.permissions_for = lambda m: discord.Permissions.none() if m is self.target else discord.Permissions.all()
+        self.support._is_ticket_staff = lambda member, row: True
+        self.support.handle_ticket_member_action = AsyncMock()
+        self.it.response.is_done = lambda: True
+
+    async def test_member_commands_dispatch_real_action_and_check_scope(self):
+        self.member_context()
+        for text, action, keyword in (("أضف <@123456789012345678> للتذكرة", "add", "إضافة"),
+                                      ("حول التذكرة إلى <@123456789012345678>", "transfer", "تحويل"),
+                                      ("شيل <@123456789012345678> من التذكرة", "remove", "إزالة")):
+            if action == "remove":
+                self.channel.overwrites_for = lambda _: discord.PermissionOverwrite(view_channel=True)
+            view = await self.offer(text)
+            await view.respond(self.it)
+            modal = self.it.response.send_modal.await_args.args[0]
+            modal.entry._value = keyword
+            await modal.on_submit(self.it)
+            self.assertEqual(self.support.handle_ticket_member_action.await_args.args[1:], (action, str(self.target.id)))
+            self.support.handle_ticket_member_action.reset_mock()
+        self.assertIsNone(services.parse("حول التذكرة إلى <@123456789012345678>؟"))
+
+    async def test_transfer_rechecks_staff_and_protected_target(self):
+        self.member_context()
+        req = services.parse("حوّل التذكرة إلى <@123456789012345678>")
+        view = await self.offer("حوّل التذكرة إلى <@123456789012345678>")
+        self.support._is_ticket_staff = lambda member, row: False
+        with self.assertRaises(AccessDenied):
+            await self.svc.execute(self.it, req, view.snapshot)
+        self.support._is_ticket_staff = lambda member, row: True
+        self.row["user_id"] = self.target.id
+        with self.assertRaises(AccessDenied):
+            await self.svc.execute(self.it, req, view.snapshot)
+        self.support.handle_ticket_member_action.assert_not_awaited()

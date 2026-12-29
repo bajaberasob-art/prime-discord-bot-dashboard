@@ -71,6 +71,8 @@ def catalog(actions, schemas, skills, config):
 
 def offers(tools, config, member):
     """Pre-filter obvious denials. Target permissions are checked after resolution."""
+    from server_command_access import administrator
+    can_manage = administrator(getattr(member, "guild", None), member)
     roles = {str(role.id) for role in member.roles}
     safety = config.get("safety", {})
     writes = {}
@@ -80,6 +82,8 @@ def offers(tools, config, member):
             continue
         if tool.skill:
             reads[key] = tool.label
+            continue
+        if not can_manage:
             continue
         allowed = config["actions"][key].get("allowed_roles")
         if allowed and not roles.intersection(allowed):

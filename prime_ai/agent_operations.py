@@ -100,7 +100,7 @@ async def execute(service, it, actor, req, expected):
     current = await snapshot(service, guild, actor, it.channel, req)
     if current != expected:
         raise Notice("تغيّرت التفاصيل منذ المراجعة. أعد الطلب.")
-    await record_audit(guild.id, actor.id, "P1 " + req.kind, "طلب بعد التأكيد", str(req.args[0]))
+    await record_audit(guild.id, actor.id, "A1 " + req.kind, "طلب بعد التأكيد", str(req.args[0]))
     if req.kind == "cancel_event":
         cog = service.cog.bot.get_cog("CommunityEvents")
         if not cog:

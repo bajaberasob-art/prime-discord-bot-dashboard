@@ -10,6 +10,8 @@ import re
 from typing import Any, Iterable
 
 import discord
+from command_policy_service import command_response_policy
+from channel_actions import summon as send_summon
 from command_response_service import CommandOutcome, response_presentation, set_command_outcome, safe_response_mentions
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -58,6 +60,36 @@ async def admin_policy_check(interaction: discord.Interaction) -> bool:
     return True
 
 
+def role_members_report(guild, role):
+    members = [member for member in guild.members if role in member.roles]
+    return members
+
+
+def no_role_report(guild):
+    members = [member for member in guild.members if not any(not role.is_default() for role in member.roles)]
+    return members
+
+
+def bot_list_report(guild):
+    bots = [member for member in guild.members if member.bot]
+    return bots
+
+
+def member_stats_report(guild):
+    members = guild.members
+    bots = [member for member in members if member.bot]
+    online = [member for member in members if member.status != discord.Status.offline]
+    role_holders = [member for member in members if any(not role.is_default() for role in member.roles)]
+    description = (
+        f"الأعضاء: **{len(members)}**\n"
+        f"البشر: **{len(members) - len(bots)}**\n"
+        f"البوتات: **{len(bots)}**\n"
+        f"المتصلون: **{len(online)}**\n"
+        f"حاملو الرتب: **{len(role_holders)}**"
+    )
+    return description
+
+
 class _TemplateValues(dict):
     def __missing__(self, key: str) -> str:
         return "{" + key + "}"
@@ -79,9 +111,6 @@ class AdminAdvancedCog(commands.Cog):
         for task in tuple(self._delete_tasks):
             task.cancel()
         self._delete_tasks.clear()
-
-    async def _policy(self, guild_id: int, command_name: str) -> dict[str, Any]:
-        return (await get_command_policies(int(guild_id))).get(command_name.lower(), {})
 
     @staticmethod
     def _render(template: str, values: dict[str, Any], fallback: str) -> str:
@@ -119,7 +148,7 @@ class AdminAdvancedCog(commands.Cog):
     ) -> Any:
         set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
         try:
-            policy = await self._policy(interaction.guild.id, command_name)
+            policy = await command_response_policy(interaction, command_name)
         except Exception:
             logger.exception("Unable to load response policy for %s", command_name)
             policy = {}
@@ -167,7 +196,7 @@ class AdminAdvancedCog(commands.Cog):
                     title,
                     log_description or description,
                     author=interaction.user,
-                    fields=field_values,
+                    fields=field_values if log_description is None else (),
                     color=color,
                     event_type="command_action",
                 )
@@ -190,7 +219,6 @@ class AdminAdvancedCog(commands.Cog):
             text,
             category=category,
             color=0xEF4444,
-            ephemeral=True,
             failed=True,
         )
 
@@ -279,53 +307,31 @@ class AdminAdvancedCog(commands.Cog):
             ],
         )
 
-    @app_commands.command(name="summon", description="استدعاء عضو في الشات الحالي")
+    @app_commands.command(name="summon", description="إرسال استدعاء خاص لعضو مع سبب")
     @app_commands.check(admin_policy_check)
-    @app_commands.checks.has_permissions(manage_messages=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def summon(
         self,
         interaction: discord.Interaction,
         member: discord.Member,
         message: str,
     ):
-        guild = interaction.guild
-        embed = discord.Embed(
-            title=f"📩 تم استدعاؤك من قبل إدارة سيرفر **{guild.name}**",
-            description="يرجى مراجعة الإدارة في القناة المحددة عند تمكنك.",
-            color=0x8B5CF6,
-            timestamp=discord.utils.utcnow(),
-        )
-        embed.add_field(name="👤 المشرف المستدعي", value=interaction.user.mention, inline=False)
-        embed.add_field(name="📝 سبب الاستدعاء", value=message[:1024], inline=False)
-        jump_url = getattr(interaction.channel, "jump_url", "")
-        if jump_url:
-            embed.add_field(name="📍 الانتقال للروم", value=f"[اضغط هنا للانتقال للقناة فوراً]({jump_url})", inline=False)
-        icon = getattr(getattr(guild, "icon", None), "url", None)
-        banner = getattr(getattr(guild, "banner", None), "url", None)
-        if icon:
-            embed.set_thumbnail(url=str(icon))
-        if banner:
-            embed.set_image(url=str(banner))
         try:
-            await interaction.channel.send(
-                content=member.mention, embed=embed,
-                allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False),
-            )
-        except (discord.Forbidden, discord.HTTPException):
+            await send_summon(interaction.channel, interaction.user, member, reason=message)
+        except PermissionError as error:
             return await self._error(
                 interaction,
                 "summon",
-                "تعذر إرسال الاستدعاء في الشات الحالي.",
+                str(error),
                 category="log_member",
             )
         return await self._respond(
             interaction,
             "summon",
             "📩 تم إرسال الاستدعاء",
-            f"تم إرسال استدعاء في الشات الحالي إلى {member.mention}.",
+            "أُرسل الاستدعاء للعضو المحدد.",
             category="log_member",
             color=0x22C55E,
-            fields=[*self._member_fields(member), ("📝 السبب", message, False)],
         )
 
     @app_commands.command(name="delwarn", description="حذف تحذير من سجل العضو")
@@ -427,12 +433,6 @@ class AdminAdvancedCog(commands.Cog):
         step_warnings = await get_member_warnings(interaction.guild.id, member.id)
         legacy_warnings = await get_warnings(member.id, interaction.guild.id)
         notes = await get_mod_notes(interaction.guild.id, member.id)
-        embed = discord.Embed(
-            title=f"📁 الملف الإداري — {member.display_name}",
-            description=f"{member.mention} (`{member.id}`)",
-            color=0x3B82F6,
-            timestamp=discord.utils.utcnow(),
-        )
         warning_lines = []
         warning_keys: set[tuple[str, str]] = set()
         for row in step_warnings:
@@ -451,17 +451,20 @@ class AdminAdvancedCog(commands.Cog):
             f"`#{row['id']}` {row['note_text']} — {str(row['created_at'])[:16]}"
             for row in notes[:8]
         ]
-        embed.add_field(name="⚠️ التحذيرات", value="\n".join(warning_lines)[:1024] or "لا توجد تحذيرات.", inline=False)
-        embed.add_field(name="🔒 الملاحظات السرية", value="\n".join(note_lines)[:1024] or "لا توجد ملاحظات.", inline=False)
-        embed.add_field(name="🎭 الرتب", value=", ".join(role.mention for role in member.roles if not role.is_default())[:1024] or "لا توجد", inline=False)
         return await self._respond(
             interaction,
             "dossier",
-            "📁 ملف العضو",
-            "تم تجميع ملف العضو الإداري.",
+            f"📁 الملف الإداري — {member.display_name}",
+            f"{member.mention} (`{member.id}`)",
             category="log_violations",
             color=0x3B82F6,
-            fields=[("👤 العضو", member.mention, True), ("التحذيرات", str(len(warning_lines)), True), ("الملاحظات", str(len(notes)), True)],
+            fields=[
+                ("⚠️ التحذيرات", "\n".join(warning_lines) or "لا توجد تحذيرات.", False),
+                ("🔒 الملاحظات السرية", "\n".join(note_lines) or "لا توجد ملاحظات.", False),
+                ("🎭 الرتب", ", ".join(role.mention for role in member.roles if not role.is_default()) or "لا توجد", False),
+            ],
+            ephemeral=True,
+            log_description=f"تمت معاينة الملف الإداري للعضو `{member.id}`.",
         )
 
     @app_commands.command(name="note", description="إضافة ملاحظة سرية")
@@ -496,6 +499,7 @@ class AdminAdvancedCog(commands.Cog):
             category="log_violations",
             color=0x3B82F6,
             ephemeral=True,
+            log_description=f"تمت معاينة الملاحظات الإدارية للعضو `{member.id}`.",
         )
 
     @app_commands.command(name="delnote", description="حذف ملاحظة إدارية")
@@ -689,7 +693,7 @@ class AdminAdvancedCog(commands.Cog):
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(manage_roles=True)
     async def role_members(self, interaction: discord.Interaction, role: discord.Role):
-        members = [member for member in interaction.guild.members if role in member.roles]
+        members = role_members_report(interaction.guild, role)
         names = ", ".join(member.display_name for member in members)[:1800] or "لا يوجد أعضاء."
         return await self._respond(interaction, "role_members", f"👥 أعضاء {role.name}", names, category="log_roles", color=0x8B5CF6, fields=[("العدد", str(len(members)), True)])
 
@@ -697,7 +701,7 @@ class AdminAdvancedCog(commands.Cog):
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(kick_members=True)
     async def no_role(self, interaction: discord.Interaction):
-        members = [member for member in interaction.guild.members if not any(not role.is_default() for role in member.roles)]
+        members = no_role_report(interaction.guild)
         names = ", ".join(member.display_name for member in members)[:1800] or "لا يوجد أعضاء بلا رتب."
         return await self._respond(interaction, "no_role", "👤 أعضاء بلا رتب", names, category="log_member", color=0x3B82F6, fields=[("العدد", str(len(members)), True)])
 
@@ -705,7 +709,7 @@ class AdminAdvancedCog(commands.Cog):
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(kick_members=True)
     async def list_bots(self, interaction: discord.Interaction):
-        bots = [member for member in interaction.guild.members if member.bot]
+        bots = bot_list_report(interaction.guild)
         lines = [f"{member.mention} — `{member.id}`" for member in bots]
         return await self._respond(interaction, "bot_list", "🤖 بوتات السيرفر", "\n".join(lines)[:1900] or "لا توجد بوتات أخرى.", category="log_member", color=0x3B82F6, fields=[("العدد", str(len(bots)), True)])
 
@@ -713,17 +717,7 @@ class AdminAdvancedCog(commands.Cog):
     @app_commands.check(admin_policy_check)
     @app_commands.checks.has_permissions(kick_members=True)
     async def member_stats(self, interaction: discord.Interaction):
-        members = interaction.guild.members
-        bots = [member for member in members if member.bot]
-        online = [member for member in members if member.status != discord.Status.offline]
-        role_holders = [member for member in members if any(not role.is_default() for role in member.roles)]
-        description = (
-            f"الأعضاء: **{len(members)}**\n"
-            f"البشر: **{len(members) - len(bots)}**\n"
-            f"البوتات: **{len(bots)}**\n"
-            f"المتصلون: **{len(online)}**\n"
-            f"حاملو الرتب: **{len(role_holders)}**"
-        )
+        description = member_stats_report(interaction.guild)
         return await self._respond(interaction, "member_stats", "📊 إحصائيات الأعضاء", description, category="log_member", color=0x3B82F6)
 
     @app_commands.command(name="reset_nicks", description="استعادة الأسماء الأصلية")
@@ -758,6 +752,9 @@ class AdminAdvancedCog(commands.Cog):
         target = channel or interaction.channel
         if not hasattr(target, "send"):
             return await self._error(interaction, "announce", "القناة المحددة لا تدعم الإعلانات.", category="log_channel")
+        if mention and not all(target.permissions_for(member).mention_everyone
+                               for member in (interaction.user, interaction.guild.me)):
+            return await self._error(interaction, "announce", "صلاحية منشن الجميع مطلوبة في قناة الإعلان.", category="log_channel")
         icon = getattr(getattr(interaction.guild, "icon", None), "url", None)
         embed = discord.Embed(title=f"📣 {title}", description=content, color=0x3B82F6, timestamp=discord.utils.utcnow())
         if icon:
@@ -765,9 +762,9 @@ class AdminAdvancedCog(commands.Cog):
         embed.set_footer(text=f"إعلان رسمي • {interaction.guild.name}")
         try:
             await target.send(
-                content=interaction.guild.default_role.mention if mention else None,
+                content="@everyone" if mention else None,
                 embed=embed,
-                allowed_mentions=discord.AllowedMentions(everyone=mention, roles=mention),
+                allowed_mentions=discord.AllowedMentions(everyone=mention, roles=False, users=False),
             )
         except (discord.Forbidden, discord.HTTPException):
             return await self._error(interaction, "announce", "تعذر إرسال الإعلان إلى القناة المحددة.", category="log_channel")

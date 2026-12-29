@@ -183,7 +183,7 @@ def _score_players(image,t,session,names,avatars,key):
 
 
 def quiz(session,names,avatars):
-    s=session["state"];image,t=scene("quiz",session,subtitle="PRIME GAME SHOW / KNOWLEDGE LADDER")
+    s=session["state"];image,t=scene("quiz",session,subtitle="AIGES GAME SHOW / KNOWLEDGE LADDER")
     _score_players(image,t,session,names,avatars,"quiz")
     d=ImageDraw.Draw(image);panel(d,(286,156,914,628),t,edge="#877451")
     questions=s.get("questions") or [];idx=int(s.get("question_index",0))

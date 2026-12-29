@@ -1,0 +1,294 @@
+"""Delivery of cosmetic products without replacing unrelated member roles."""
+import asyncio
+import logging
+import secrets
+from collections import defaultdict
+
+import discord
+
+import database
+from application_personal_roles import safe_sale_role, validate_personal_role
+from . import store
+from .store import ShopError
+
+log = logging.getLogger(__name__)
+
+
+def label(guild, key, rule=None):
+    if key == "personal":
+        return "رتبة شخصية"
+    if key.startswith("r"):
+        return getattr(guild.get_role(int(key[1:])), "name", "رتبة غير متاحة")
+    primary = store.color_code(key, rule)
+    secondary = (rule or {}).get("secondary_hex")
+    return f"لون {key} · {primary}" + (f" / {secondary}" if secondary else "")
+
+
+async def check_role(guild, role):
+    if (not safe_sale_role(role, guild.me) or role.permissions.value or role.mentionable
+            or any(channel.overwrites_for(role).pair()[0].value for channel in guild.channels)):
+        raise ShopError("اختر رتبة تجميلية دون صلاحيات أو سماح خاص بالقنوات وتحت رتبة البوت.")
+    settings = (await database.get_guild_settings(guild.id))["settings"]
+    protected = [*settings.get("management_role_ids", {}).values(),
+                 *settings.get("economy_support_role_ids", [])]
+    if str(role.id) in map(str, protected):
+        raise ShopError("لا يمكن بيع رتبة إدارة أو دعم.")
+
+
+def gradients_available(guild):
+    return "ENHANCED_ROLE_COLORS" in getattr(guild, "features", ())
+
+
+def check_gradient(guild, rule):
+    if rule.get("secondary_hex") and not gradients_available(guild):
+        raise ShopError("تدرّج ألوان الرتب يحتاج ميزة Enhanced Role Colors في Discord.")
+
+
+def personal_palette(items, number):
+    key = str(int(number))
+    rule = items.get(key, {})
+    if not rule.get("enabled") or rule.get("requires_role"):
+        raise ShopError("اختر لونًا متاحًا للجميع لرتبتك الشخصية.")
+    return rule
+
+
+def personal_data(name, number, rule=None):
+    if not number.isdecimal() or not 1 <= int(number) <= 999:
+        raise ShopError("اختر رقم اللون من لوحة المتجر.")
+    try:
+        return validate_personal_role({"personal_role_name": name, "personal_role_color": store.color_code(str(int(number)), rule)})
+    except ValueError as exc:
+        raise ShopError(str(exc)) from exc
+
+
+class Market:
+    def __init__(self):
+        self.locks = defaultdict(asyncio.Lock)
+
+    async def resolve(self, guild, uid, key, roles, personal, rule=None):
+        rule = rule or {}
+        if key == "personal":
+            rule = personal_palette((await store.shop(guild.id))["items"], personal[1])
+        check_gradient(guild, rule)
+        secondary = rule.get("secondary_hex")
+        secondary_value = int(secondary[1:], 16) if secondary else None
+        if not guild.me or not guild.me.guild_permissions.manage_roles:
+            raise ShopError("يحتاج البوت صلاحية إدارة الرتب.")
+        if key.startswith("r"):
+            rid = int(key[1:])
+            if rid in roles.values():
+                raise ShopError("هذه الرتبة مخصصة للمتجر.")
+            role = guild.get_role(rid)
+            await check_role(guild, role)
+            return role
+        slot = f"p{uid}" if key == "personal" else key
+        role = guild.get_role(roles.get(slot, 0))
+        if not role and slot in roles:
+            role = discord.utils.get(await guild.fetch_roles(), id=roles[slot])
+        if role:
+            await check_role(guild, role)
+            if key.isdecimal():
+                primary_value = int(store.color_code(key, rule)[1:], 16)
+                current_secondary = getattr(getattr(role, "secondary_colour", None), "value", None)
+                if role.colour.value != primary_value or current_secondary != secondary_value:
+                    raise ShopError("تغيّر لون الرتبة في Discord. راجع الإدارة.")
+            return role
+        if len(guild.roles) >= 250:
+            raise ShopError("وصل السيرفر لحد الرتب.")
+        if key == "personal":
+            name, value = personal_data(*personal, rule)
+            if any(name.casefold() == r.name.casefold() for r in guild.roles):
+                raise ShopError("اسم الرتبة مستخدم، اختر اسمًا آخر.")
+        else:
+            name, value = f"AIGES · {key.zfill(2)}", int(store.color_code(key, rule)[1:], 16)
+        style = {"secondary_colour": discord.Colour(secondary_value)} if secondary is not None else {}
+        role = await guild.create_role(name=name, colour=discord.Colour(value), permissions=discord.Permissions.none(),
+                                       hoist=False, mentionable=False, reason=f"AIGON / {slot}", **style)
+        await store.bind(guild.id, slot, role.id)
+        return role
+
+    async def checkout(self, guild, uid, oid, key, revision, cost, personal=None, *, payer=None):
+        lock = self.locks[guild.id]
+        if oid > 0 and lock.locked():
+            raise ShopError("المتجر ينفذ عملية أخرى. جرّب بعد لحظات.")
+        async with lock:
+            if payer is not None:
+                donor = await guild.fetch_member(payer)
+                if payer == uid or donor.bot or donor.guild.id != guild.id or key == "personal":
+                    raise ShopError("اختر عضوًا آخر ومنتجًا يقبل الإهداء.")
+            member = await guild.fetch_member(uid)
+            if member.bot or member.guild.id != guild.id:
+                raise ShopError("هذا المتجر لأعضاء السيرفر فقط.")
+            roles = await store.roles(guild.id)
+            held = {r.id for r in member.roles}
+            known = (int(key[1:]) if key.startswith("r") else
+                     roles.get(f"p{uid}" if key == "personal" else key))
+            shop = await store.shop(guild.id)
+            rule = shop["items"].get(key, {})
+            if key == "personal":
+                if not personal:
+                    raise ShopError("حدد اسم الرتبة ولونها.")
+                palette_rule = personal_palette(shop["items"], personal[1])
+                check_gradient(guild, palette_rule)
+            else:
+                check_gradient(guild, rule)
+            renewing = (key.startswith("r") and rule.get("days") and known in held
+                        and await store.lease(guild.id, uid, known))
+            if known in held and (not renewing or payer is not None):
+                raise ShopError("هذه الرتبة مفعلة لديك بالفعل.")
+            if key == "personal" and known and guild.get_role(known):
+                raise ShopError("لديك رتبة شخصية مسجّلة. راجع الإدارة لاستعادتها.")
+            await store.reserve(oid, guild.id, uid, key, revision, cost, {str(rid) for rid in held}, payer=payer)
+            if payer is not None and key.isdecimal():
+                return f"أُضيف اللون {key} إلى مقتنيات العضو. التكلفة {cost:,} AG."
+            try:
+                role = await self.resolve(guild, uid, key, roles, personal, rule)
+                await store.sending(oid, role.id, revision)
+            except Exception:
+                await store.settle(oid, False)
+                raise
+            try:
+                if not renewing:
+                    await member.add_roles(role, reason=f"AIGON order {oid}")
+            except (discord.Forbidden, discord.NotFound):
+                await store.settle(oid, False)
+                raise ShopError("رفض Discord التسليم. أُلغيت العملية وأُعيد أي مبلغ محجوز.")
+            # On a network timeout the request may have reached Discord. Reconcile
+            # the persistent order against live membership before issuing a refund.
+            expires = await store.settle(oid, True)
+            action = "تم التجديد" if renewing else "تم التسليم"
+            text = f"{action} · {label(guild, key, rule)} · {cost:,} AG"
+            if expires:
+                text += f"\nتنتهي المدة <t:{expires}:F>."
+            if key.isdecimal() and payer is None:
+                try:
+                    await self.remove_colors(member, roles, keep=role.id)
+                except (discord.HTTPException, ShopError):
+                    text += "\nتعذرت إزالة لون سابق. راجع ترتيب الرتب."
+            if not key.startswith("r") and any(r.colour.value and r > role for r in member.roles
+                                               if r.id not in roles.values() or r.id == roles.get(f"p{uid}")):
+                text += "\nقد يظهر لون رتبة أعلى. يمكن للإدارة تعديل ترتيب رتب الألوان."
+            return text
+
+    async def edit_personal(self, guild, user_id, name, number):
+        """Only the owner's recorded cosmetic role can be edited here."""
+        async with self.locks[guild.id]:
+            rid = (await store.roles(guild.id)).get(f"p{user_id}")
+            if not rid or "personal" not in await store.inventory(guild.id, user_id):
+                raise ShopError("ما عندك رتبة شخصية مسجّلة.")
+            member = await guild.fetch_member(user_id)
+            role = discord.utils.get(member.roles, id=rid)
+            if member.bot or not role:
+                raise ShopError("رتبتك الشخصية غير مفعلة. راجع الإدارة.")
+            await check_role(guild, role)
+            data = await store.shop(guild.id)
+            if not data["items"].get("personal", {}).get("enabled"):
+                raise ShopError("إدارة الرتب الشخصية متوقفة في السيرفر.")
+            rule = personal_palette(data["items"], number)
+            check_gradient(guild, rule)
+            name, primary = personal_data(name, number, rule)
+            if any(other.id != role.id and name.casefold() == other.name.casefold() for other in guild.roles):
+                raise ShopError("اسم الرتبة مستخدم، اختر اسمًا آخر.")
+            secondary = rule.get("secondary_hex")
+            style = {}
+            if gradients_available(guild):
+                style["secondary_colour"] = discord.Colour(int(secondary[1:], 16)) if secondary else None
+            await role.edit(name=name, colour=discord.Colour(primary), reason=f"AIGON cosmetic edit by {user_id}", **style)
+            return "تحدّث اسم رتبتك الشخصية ولونها."
+
+    async def remove_colors(self, member, roles, *, keep=None):
+        ids = {rid for slot, rid in roles.items() if slot.isdecimal() and rid != keep}
+        for role in member.roles:
+            if role.id in ids:
+                await check_role(member.guild, role)
+                await member.remove_roles(role, reason="AIGON color change")
+
+    async def clear(self, guild, uid):
+        async with self.locks[guild.id]:
+            await self.remove_colors(await guild.fetch_member(uid), await store.roles(guild.id))
+
+    async def level_up(self, event, track):
+        guild = event.guild
+        data = await store.shop(guild.id)
+        if not data["message"] or event.member.bot:
+            return
+        for key, rule in data["items"].items():
+            if (not rule.get("auto") or not rule["enabled"] or rule["track"] not in (track, "either")
+                    or not event.old_level < rule["level"] <= event.new_level):
+                continue
+            try:
+                # A negative ID separates events from Discord snowflakes. Never
+                # spend on an automatic action, even if the rule changes mid-flight.
+                await self.checkout(guild, event.member.id, -1-secrets.randbits(62), key,
+                                    data["revision"], 0)
+            except ShopError as exc:
+                log.info("AIGON level reward skipped guild=%s product=%s reason=%s", guild.id, key, exc)
+            except Exception:
+                log.exception("AIGON level reward guild=%s product=%s", guild.id, key)
+
+    async def reconcile(self, bot):
+        for order in await store.pending():
+            gid = order["guild"]
+            guild = bot.get_guild(gid)
+            if not guild or self.locks[gid].locked():
+                continue
+            async with self.locks[gid]:
+                try:
+                    delivered = False
+                    if order["state"] == "sending":
+                        member = await guild.fetch_member(order["buyer"])
+                        delivered = any(role.id == order["role"] for role in member.roles)
+                    await store.settle(order["id"], delivered)
+                    if delivered and order["product"].isdecimal():
+                        await self.remove_colors(member, await store.roles(gid), keep=order["role"])
+                except discord.NotFound as exc:
+                    if exc.code == 10007:  # Unknown member
+                        await store.settle(order["id"], False)
+                except Exception:
+                    log.exception("AIGON recovery order=%s", order["id"])
+
+    async def expire(self, bot):
+        for entry in await store.due_leases():
+            guild = bot.get_guild(entry["guild"])
+            if not guild or self.locks[guild.id].locked():
+                continue
+            async with self.locks[guild.id]:
+                if await store.lease(guild.id, entry["buyer"], entry["role"]) != entry["expires"]:
+                    continue
+                try:
+                    member = await guild.fetch_member(entry["buyer"])
+                    role = discord.utils.get(member.roles, id=entry["role"])
+                    if role:
+                        await check_role(guild, role)
+                        await member.remove_roles(role, reason="AIGON rental expired")
+                except discord.NotFound as exc:
+                    if exc.code not in (10007, 10011):
+                        continue
+                except (discord.HTTPException, ShopError) as exc:
+                    log.warning("AIGON lease expiry failed guild=%s role=%s: %s", guild.id, entry["role"], exc)
+                    continue
+                await store.finish_lease(entry)
+
+    async def eligibility_changed(self, before, after):
+        if before.roles == after.roles:
+            return
+        former = {str(role.id) for role in before.roles}
+        current = {str(role.id) for role in after.roles}
+        if not former - current:
+            return
+        guild = after.guild
+        async with self.locks[guild.id]:
+            shop = await store.shop(guild.id)
+            bindings = await store.roles(guild.id)
+            targets = [(key, rule) for key, rule in shop["items"].items()
+                       if rule.get("requires_role") in former - current and bindings.get(key)
+                       and str(bindings[key]) in current]
+            if not targets:
+                return
+            live = await guild.fetch_member(after.id)
+            live_roles = {str(role.id) for role in live.roles}
+            for key, rule in targets:
+                role = discord.utils.get(live.roles, id=bindings[key])
+                if role and not store.eligible(rule, live_roles):
+                    await check_role(guild, role)
+                    await live.remove_roles(role, reason="AIGON color eligibility ended")

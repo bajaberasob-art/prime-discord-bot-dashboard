@@ -90,6 +90,28 @@ After the bot connects and commands finish syncing, an administrator can run
 button remains active while the bot is running and each server's button is bound to its
 own selected role.
 
+## AIGES audit directory
+
+1. Create a regular text channel and deny **View Channel** to `@everyone`. Review
+   every role and member override. Anyone with access to the parent can see the
+   public threads inside it, including previously posted records.
+2. Give the bot **View Channel**, **Read Message History**, **Send Messages**,
+   **Embed Links**, **Create Public Threads**, **Send Messages in Threads** and
+   **Pin Messages**. **View Audit Log** enables moderator attribution when available.
+3. Open **السجلات** in the dashboard, select the channel, review the event filters
+   and choose **حفظ وإنشاء الفهرس**. Existing destinations stay active until setup
+   succeeds. Use **اختبار الثريد** to send a sample even if a category is disabled.
+
+The bot pins links to 12 threads. Saving again reuses the thread IDs and repairs
+the directory. New events reopen archived threads and replace missing threads.
+Unlock locked threads manually. Moving the directory leaves old records in place.
+If the parent becomes visible to `@everyone`, delivery stops. Restore the channel's
+privacy immediately to protect existing messages.
+
+Deleted and edited message text is opt-in. Enable the Message Content intent in
+Discord and the corresponding event filters to include available text. Uncached
+deletions only include the channel and message ID.
+
 ## Extend the bot
 
 Add additional slash commands next to the starter commands in the loaded cogs. Keep

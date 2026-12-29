@@ -592,7 +592,7 @@ class Levels(EngagementXP, commands.Cog):
                 {**values, "message": content},
             ) or content
             embed = discord.Embed(
-                title=str(config.get("embedTitle") or "PRIME")[:256],
+                title=str(config.get("embedTitle") or "AIGES")[:256],
                 description=embed_description[:4000],
                 color=discord.Color(color),
             )
@@ -682,7 +682,7 @@ class Levels(EngagementXP, commands.Cog):
             "current_streak": int(snapshot.get("current_streak") or 0),
         })
         image = None
-        image_filename = "prime-level-up.png"
+        image_filename = "aiges-level-up.png"
         if config["showRankCard"]:
             # Respect the saved card output format consistently with the editor preview.
             # Auto keeps the legacy motion policy; explicit PNG/GIF overrides it.
@@ -698,7 +698,7 @@ class Levels(EngagementXP, commands.Cog):
             )
             renderer = generate_level_up_gif if animated else generate_rank_card
             if animated:
-                image_filename = "prime-level-up.gif"
+                image_filename = "aiges-level-up.gif"
             image = await renderer(
                 member, level, current_xp, xp_required(level), rank,
                 total_members, card_settings,
@@ -718,7 +718,7 @@ class Levels(EngagementXP, commands.Cog):
             "messages": int(snapshot.get("total_messages") or 0),
             "voice_time": int(snapshot.get("total_voice_seconds") or 0),
             "streak": int(snapshot.get("current_streak") or 0),
-            "server": getattr(guild, "name", "PRIME"),
+            "server": getattr(guild, "name", "AIGES"),
             "period": "",
         }
         if not config["mentionUser"]:
@@ -873,7 +873,7 @@ class Levels(EngagementXP, commands.Cog):
             "messages": "",
             "voice_time": "",
             "streak": "",
-            "server": getattr(event.guild, "name", "PRIME"),
+            "server": getattr(event.guild, "name", "AIGES"),
             "period": "",
             "role": getattr(role, "name", "الرتبة"),
         }
@@ -930,7 +930,7 @@ class Levels(EngagementXP, commands.Cog):
                 logger.warning("Cannot manage %s reward role %s in guild %s", reward_type, role.id, member.guild.id)
                 continue
             try:
-                await member.add_roles(role, reason=f"Lona {reward_type} level reward")
+                await member.add_roles(role, reason=f"AIGES {reward_type} level reward")
                 held.add(role.id)
                 granted_roles.append(role)
                 highest_granted = True
@@ -953,7 +953,7 @@ class Levels(EngagementXP, commands.Cog):
                 role = member.guild.get_role(role_id)
                 if role and role_id in held and self._manageable(member.guild, role):
                     try:
-                        await member.remove_roles(role, reason=f"Lona highest {reward_type} reward")
+                        await member.remove_roles(role, reason=f"AIGES highest {reward_type} reward")
                     except discord.HTTPException:
                         logger.warning("Cannot remove %s reward role %s", reward_type, role_id, exc_info=True)
         return granted_roles
@@ -1303,7 +1303,7 @@ class Levels(EngagementXP, commands.Cog):
                         if reward_role not in getattr(member, "roles", ()):
                             await member.add_roles(
                                 reward_role,
-                                reason=f"PRIME {period} TOP reward",
+                                reason=f"AIGES {period} TOP reward",
                             )
                     except (discord.HTTPException, AttributeError):
                         logger.warning(

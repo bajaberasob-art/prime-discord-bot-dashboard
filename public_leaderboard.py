@@ -96,7 +96,7 @@ async def _build_public_page(guild, mode, page):
             max(1, (int(leaderboard["total"]) + PAGE_SIZE - 1) // PAGE_SIZE),
         ),
         "server": {
-            "name": str(getattr(guild, "name", "PRIME")),
+            "name": str(getattr(guild, "name", "AIGES")),
             "iconUrl": icon_url,
             "memberCount": (
                 int(guild.member_count)
@@ -172,7 +172,7 @@ def register_public_leaderboard_routes(routes, *, bot_getter, logger):
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>PRIME | لوحة المتصدرين</title>
+  <title>AIGES | لوحة المتصدرين</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="../dashboard/static/app.css">
 </head>

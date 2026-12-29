@@ -27,10 +27,10 @@ class PrimeArcadePortalTests(unittest.TestCase):
         game = registry.get("memory")
         embed = build_portal_embed("mind", "memory")
 
-        self.assertEqual(embed.title, "PRIME ARCADE")
+        self.assertEqual(embed.title, "AIGES ARCADE")
         self.assertIn(game.name, embed.fields[0].name)
         self.assertIn(str(game.reward_coins), embed.fields[2].value)
-        self.assertEqual(embed.image.url, "attachment://prime-arcade-portal.png")
+        self.assertEqual(embed.image.url, "attachment://aiges-arcade-portal.png")
 
     def test_portal_view_exposes_category_game_opponent_and_start_controls(self):
         async def start_game(interaction, opponent, game_key):
@@ -55,7 +55,7 @@ class PrimeArcadePortalTests(unittest.TestCase):
     def test_portal_banner_is_a_valid_wide_png(self):
         banner = render_arcade_banner()
         try:
-            self.assertEqual(banner.filename, "prime-arcade-portal.png")
+            self.assertEqual(banner.filename, "aiges-arcade-portal.png")
             image = Image.open(banner.fp)
             self.assertEqual(image.format, "PNG")
             self.assertIn(image.size, ((1200, 520), (1280, 720)))

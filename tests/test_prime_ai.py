@@ -832,10 +832,10 @@ class PrimeAIUtilityCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Gemini", kwargs["content"])
         self.assertEqual(len(kwargs["embeds"]), 1)
         self.assertEqual(len(kwargs["files"]), 1)
-        self.assertEqual(kwargs["files"][0].filename, "prime-imagine-1.png")
+        self.assertEqual(kwargs["files"][0].filename, "aiges-imagine-1.png")
         self.assertEqual(
             kwargs["embeds"][0].image.url,
-            "attachment://prime-imagine-1.png",
+            "attachment://aiges-imagine-1.png",
         )
         self.assertNotIn("embed", kwargs)
 
@@ -848,7 +848,7 @@ class PrimeAIPromptTests(unittest.TestCase):
         chat_prompt = ai._build_system_prompt(
             settings, [], control=control, mode="CHAT"
         )
-        self.assertIn("وضع التشغيل الحالي: محادثة PRIME العادية", chat_prompt)
+        self.assertIn("وضع التشغيل الحالي: محادثة AIGES العادية", chat_prompt)
         self.assertIn("/ask_ai", chat_prompt)
         self.assertIn("لا تشترط أمراً خاصاً أو نمطاً مختلفاً", chat_prompt)
         self.assertNotIn("أنت لا تملك صلاحية تنفيذ أوامر Discord", chat_prompt)
@@ -939,7 +939,7 @@ class PrimeAIPromptTests(unittest.TestCase):
 
         self.assertIn("طول الإجابة: long", prompt)
         self.assertIn("الطول المفضل: مختصر", prompt)
-        self.assertIn("تفضيلات مستقلة عن شخصية PRIME", prompt)
+        self.assertIn("تفضيلات مستقلة عن شخصية AIGES", prompt)
 
     def test_discord_references_are_sanitized_for_provider(self):
         source = (
@@ -1648,7 +1648,7 @@ class PrimeAIUnderstandingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             conversation,
             [
-                {"role": "assistant", "content": "[PRIME AI]: رد PRIME السابق"},
+                {"role": "assistant", "content": "[AIGES AI]: رد PRIME السابق"},
             ],
         )
         self.assertEqual(context["replied_message"]["speaker"], "عضو آخر")
@@ -3533,7 +3533,7 @@ class PrimeAIServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("أسلوب الترحيب: brief and welcoming", system_prompt)
         self.assertIn("أسلوب الرد: helpful and direct", system_prompt)
         self.assertIn("Use gaming terms when useful.", system_prompt)
-        self.assertIn("شخصية PRIME هوية تواصل ثابتة", system_prompt)
+        self.assertIn("شخصية AIGES هوية تواصل ثابتة", system_prompt)
 
         invalid_personality = deepcopy(loaded["config"])
         invalid_personality["personality"]["greeting_style"] = "x" * 81
@@ -4465,6 +4465,13 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
                 guild, actor, channel, "hello", config, source="p1_agent",
                 forced_tool=tools[0], agent_plan=tools if count > 1 else (),
             )
+        if not admin:
+            self.assertIn("للمسؤولين فقط", result)
+            planner.assert_not_awaited()
+            create.assert_not_awaited()
+            review.assert_not_awaited()
+            execute.assert_not_awaited()
+            return
         self.assertEqual(result, "مراجعة")
         self.assertEqual(validate.await_count, count)
         self.assertEqual(create.await_args.kwargs["confirmation"], "required")
@@ -4473,11 +4480,11 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(review.await_args.args[2], channel)
         execute.assert_not_awaited()
 
-    async def test_permitted_single_action_requires_review(self):
+    async def test_member_single_action_is_denied_before_review(self):
         await self._check_v2_review(admin=False, count=1)
 
     async def test_multiple_safe_steps_require_review(self):
-        await self._check_v2_review(admin=False, count=2)
+        await self._check_v2_review(admin=True, count=2)
 
     async def test_administrator_action_requires_review(self):
         await self._check_v2_review(admin=True, count=1)
@@ -5072,7 +5079,8 @@ class PrimeAIActionEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(overwrite_state["send_messages"], False)
         self.assertTrue(overwrite_state["embed_links"])
         channel.set_permissions.assert_awaited_once()
-        guild.fetch_channel.assert_awaited_once_with(channel.id)
+        self.assertEqual([request.args for request in guild.fetch_channel.await_args_list],
+                         [(channel.id,), (channel.id,)])
 
     async def test_dry_run_blocks_tool_execution_and_dangerous_actions_use_rate_limits(self):
         guild, actor, channel, bot, _channels, _members = self._runtime_context()

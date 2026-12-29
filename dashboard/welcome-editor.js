@@ -11,11 +11,11 @@
   const BASE_ELEMENTS = [
     { id:"frame", type:"frame", label:"إطار التصميم", x:1.8, y:5.2, width:96.4, height:90, fontSize:20, color:"#7c3aed", visible:true, locked:false, opacity:62, rotation:0, align:"center", text:"" },
     { id:"avatar", type:"avatar", label:"صورة العضو", x:4.8, y:23.8, width:18.3, height:52.4, fontSize:30, color:"#ffffff", visible:true, locked:false, opacity:100, rotation:0, align:"center", text:"" },
-    { id:"title", type:"title", label:"عنوان الترحيب", x:44, y:15, width:50, height:10, fontSize:27, color:"#7c3aed", visible:true, locked:false, opacity:100, rotation:0, align:"right", text:"أهلاً بك في PRIME" },
+    { id:"title", type:"title", label:"عنوان الترحيب", x:44, y:15, width:50, height:10, fontSize:27, color:"#7c3aed", visible:true, locked:false, opacity:100, rotation:0, align:"right", text:"أهلاً بك في AIGES" },
     { id:"name", type:"name", label:"اسم العضو", x:49, y:27, width:45, height:15, fontSize:48, color:"#f8fafc", visible:true, locked:false, opacity:100, rotation:0, align:"right", text:"اسم العضو" },
     { id:"server", type:"server", label:"اسم السيرفر", x:49, y:52, width:45, height:9, fontSize:23, color:"#c0cfe2", visible:true, locked:false, opacity:100, rotation:0, align:"right", text:"اسم السيرفر" },
     { id:"count", type:"count", label:"رقم العضو", x:49, y:68, width:45, height:9, fontSize:23, color:"#7c3aed", visible:true, locked:false, opacity:100, rotation:0, align:"right", text:"العضو رقم 128" },
-    { id:"watermark", type:"text", label:"شعار PRIME", x:4, y:83, width:30, height:9, fontSize:22, color:"#7c3aed", visible:true, locked:false, opacity:16, rotation:0, align:"left", text:"PRIME" },
+    { id:"watermark", type:"text", label:"شعار AIGES", x:4, y:83, width:30, height:9, fontSize:22, color:"#7c3aed", visible:true, locked:false, opacity:16, rotation:0, align:"left", text:"AIGES" },
   ];
   let root = null, current = null, selectedId = "name", onSaveCallback = null;
   let history = [], future = [];
@@ -80,7 +80,7 @@
     modal.innerHTML = `
       <section class="welcome-editor-modal" role="dialog" aria-modal="true" aria-labelledby="welcome-editor-heading">
         <header class="welcome-editor-header">
-          <div><span class="welcome-editor-kicker">PRIME • WELCOME STUDIO</span><h2 id="welcome-editor-heading">محرر الترحيب الاحترافي</h2><p>اسحب العناصر داخل التصميم، وأظهر أو أخفِ أي طبقة، وعدّل خصائصها مباشرة.</p></div>
+          <div><span class="welcome-editor-kicker">AIGES • WELCOME STUDIO</span><h2 id="welcome-editor-heading">محرر الترحيب الاحترافي</h2><p>اسحب العناصر داخل التصميم، وأظهر أو أخفِ أي طبقة، وعدّل خصائصها مباشرة.</p></div>
           <button type="button" class="welcome-editor-close" aria-label="إغلاق">×</button>
         </header>
         <div class="welcome-editor-toolbar">
@@ -459,7 +459,7 @@
       node.style.unicodeBidi = "plaintext";
       node.style.justifyContent = el.align === "right" ? "flex-end" : (el.align === "center" ? "center" : "flex-start");
       node.hidden = !el.visible;
-      if (el.type === "avatar") node.innerHTML = '<span class="welcome-editor-avatar-placeholder">P</span>';
+      if (el.type === "avatar") node.innerHTML = '<span class="welcome-editor-avatar-placeholder">A</span>';
       else if (el.type === "shape") node.innerHTML = '<span class="welcome-editor-shape-fill"></span>';
       else if (el.type === "line") node.innerHTML = '<span class="welcome-editor-line-fill"></span>';
       else if (el.type === "frame") node.setAttribute("aria-label", "إطار التصميم");
@@ -489,7 +489,7 @@
     stage.onclick = () => { selectedId = null; renderAll(); };
   }
   function displayText(el) {
-    const sample = { title:"أهلاً بك في PRIME", name:"اسم العضو", server:"اسم السيرفر", count:"العضو رقم 128" };
+    const sample = { title:"أهلاً بك في AIGES", name:"اسم العضو", server:"اسم السيرفر", count:"العضو رقم 128" };
     return el.text || sample[el.type] || "";
   }
   function clampElement(el) {

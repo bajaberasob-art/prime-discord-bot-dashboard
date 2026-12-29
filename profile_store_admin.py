@@ -1,6 +1,6 @@
 """Admin API for PRIME profile-store items, upload settings, and static image validation.
 
-The app remains on PRIME's existing aiohttp server and session/CSRF authorization.
+The app remains on AIGES's existing aiohttp server and session/CSRF authorization.
 Catalog assets are stored outside the web root, next to the configured SQLite DB.
 """
 from __future__ import annotations
@@ -523,8 +523,14 @@ def is_profile_store_owner(request, session: dict) -> bool:
     if actor_id <= 0:
         return False
 
-    allowed_ids = _configured_profile_store_admin_ids()
     bot = request.app.get("bot") if hasattr(request, "app") else None
+    return can_manage_catalog(bot, actor_id)
+
+
+def can_manage_catalog(bot, actor_id):
+    if actor_id <= 0:
+        return False
+    allowed_ids = _configured_profile_store_admin_ids()
     for candidate in (
         getattr(bot, "owner_id", None),
         *(getattr(bot, "owner_ids", None) or ()),
@@ -722,6 +728,85 @@ async def _write_item_asset(request, *, authorize):
     }, status=201)
 
 
+def requires_catalog_asset(item, has_asset):
+    return bool(item["is_active"] and item["item_type"] in _ASSET_ITEM_TYPES and not has_asset)
+
+
+async def insert_catalog_item(body, *, guild_id, actor_id, p1_draft=False):
+    """Shared transaction. Callers must authorize the catalog administrator."""
+    item = validate_catalog_item_payload(body)
+    if p1_draft and item["is_active"]:
+        raise ValueError("draft_required")
+    if item["is_active"] and item["item_type"] in _ASSET_ITEM_TYPES:
+        raise ValueError("asset_required_before_publish")
+    async with database.connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        if "sort_order" not in body:
+            async with db.execute(
+                "SELECT COALESCE(MAX(sort_order), -10) + 10 FROM profile_store_items WHERE deleted_at IS NULL"
+            ) as cursor:
+                item["sort_order"] = int((await cursor.fetchone())[0] or 0)
+        cursor = await db.execute(
+            """
+            INSERT INTO profile_store_items
+                (slug, name, description, item_type, category, subcategory,
+                 rarity, price, currency, sale_price, sale_starts_at, sale_ends_at,
+                 sort_order, style_json, metadata_json, is_active, is_featured, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                item["slug"], item["name"], item["description"], item["item_type"],
+                item["category"], item["subcategory"], item["rarity"], item["price"],
+                item["currency"], item["sale_price"], item["sale_starts_at"], item["sale_ends_at"],
+                item["sort_order"], item["style_json"], item["metadata_json"],
+                item["is_active"], item["is_featured"], actor_id,
+            ),
+        )
+        item_id = int(cursor.lastrowid)
+        await _ensure_category_rows(db, item["category"], item["subcategory"],
+                                    actor_id)
+        await _record_catalog_audit(
+            db, guild_id=guild_id, actor_id=actor_id,
+            action="p1_draft_created" if p1_draft else "item_created", entity_type="item", entity_id=item_id,
+            before=None, after={k: item[k] for k in (
+                "slug", "name", "item_type", "category", "subcategory",
+                "price", "currency", "sale_price", "sale_starts_at", "sale_ends_at",
+                "sort_order", "is_active", "is_featured",
+            )},
+        )
+        await db.commit()
+        async with db.execute("SELECT * FROM profile_store_items WHERE item_id = ?", (item_id,)) as cursor:
+            row = await cursor.fetchone()
+    return row
+
+
+async def review_p1_draft(guild_id, actor_id, item_id, *, expected=None):
+    """Undo only an untouched, unpublished draft in the original guild and owner scope."""
+    async with database.connect(aiosqlite.Row) as db:
+        if expected is not None:
+            await db.execute("BEGIN IMMEDIATE")
+        cur = await db.execute("""
+            SELECT i.* FROM profile_store_items i
+            JOIN profile_store_catalog_audit a ON a.entity_id=i.item_id AND a.entity_type='item'
+            WHERE i.item_id=? AND i.created_by=? AND i.is_active=0 AND i.deleted_at IS NULL
+              AND a.guild_id=? AND a.actor_user_id=? AND a.action='p1_draft_created'
+              AND NOT EXISTS (SELECT 1 FROM profile_store_catalog_audit b WHERE b.entity_id=i.item_id
+                  AND b.entity_type IN ('item','asset') AND b.audit_id>a.audit_id)
+              AND NOT EXISTS (SELECT 1 FROM user_profile_inventory v WHERE v.item_id=i.item_id)
+        """, (item_id, actor_id, guild_id, actor_id))
+        row = await cur.fetchone()
+        if not row or (expected is not None and dict(row) != expected):
+            raise ValueError("draft_changed")
+        if expected is None:
+            return dict(row)
+        await db.execute("""UPDATE profile_store_items SET deleted_at=CURRENT_TIMESTAMP,
+                         updated_at=CURRENT_TIMESTAMP WHERE item_id=?""", (item_id,))
+        await _record_catalog_audit(db, guild_id=guild_id, actor_id=actor_id, action="p1_draft_withdrawn",
+                                    entity_type="item", entity_id=item_id, before=_public_item(row),
+                                    after={"is_active": 0, "deleted": True})
+        await db.commit()
+
+
 def register_profile_store_admin_routes(routes, authorize, read_json_body=None) -> None:
     """Register these endpoints once on PRIME's existing aiohttp RouteTableDef."""
     global _registered
@@ -803,7 +888,7 @@ def register_profile_store_admin_routes(routes, authorize, read_json_body=None) 
                 """
                 SELECT i.item_id, i.slug, i.name, i.description, i.item_type, i.category,
                        i.subcategory, i.rarity, i.price, i.currency,
-                       i.sale_price, i.sale_starts_at, i.sale_ends_at, i.sort_order,
+                       i.sale_price, i.sale_starts_at, i.sale_ends_at, i.sort_order, i.stock_remaining,
                        i.asset_path, i.asset_url, i.style_json, i.metadata_json,
                        i.is_active, i.is_featured, i.created_at, i.updated_at, i.deleted_at,
                        COALESCE(s.purchase_count, 0) AS purchase_count,
@@ -954,44 +1039,7 @@ def register_profile_store_admin_routes(routes, authorize, read_json_body=None) 
             item = validate_catalog_item_payload(body)
             if item["is_active"] and item["item_type"] in _ASSET_ITEM_TYPES:
                 return _json_error(400, "asset_required_before_publish")
-            async with database.connect(aiosqlite.Row) as db:
-                await db.execute("BEGIN IMMEDIATE")
-                if "sort_order" not in body:
-                    async with db.execute(
-                        "SELECT COALESCE(MAX(sort_order), -10) + 10 FROM profile_store_items WHERE deleted_at IS NULL"
-                    ) as cursor:
-                        item["sort_order"] = int((await cursor.fetchone())[0] or 0)
-                cursor = await db.execute(
-                    """
-                    INSERT INTO profile_store_items
-                        (slug, name, description, item_type, category, subcategory,
-                         rarity, price, currency, sale_price, sale_starts_at, sale_ends_at,
-                         sort_order, style_json, metadata_json, is_active, is_featured, created_by)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        item["slug"], item["name"], item["description"], item["item_type"],
-                        item["category"], item["subcategory"], item["rarity"], item["price"],
-                        item["currency"], item["sale_price"], item["sale_starts_at"], item["sale_ends_at"],
-                        item["sort_order"], item["style_json"], item["metadata_json"],
-                        item["is_active"], item["is_featured"], int(session.get("id", 0) or 0),
-                    ),
-                )
-                item_id = int(cursor.lastrowid)
-                await _ensure_category_rows(db, item["category"], item["subcategory"],
-                                            int(session.get("id", 0) or 0))
-                await _record_catalog_audit(
-                    db, guild_id=int(guild.id), actor_id=int(session.get("id", 0) or 0),
-                    action="item_created", entity_type="item", entity_id=item_id,
-                    before=None, after={k: item[k] for k in (
-                        "slug", "name", "item_type", "category", "subcategory",
-                        "price", "currency", "sale_price", "sale_starts_at", "sale_ends_at",
-                        "sort_order", "is_active", "is_featured",
-                    )},
-                )
-                await db.commit()
-                async with db.execute("SELECT * FROM profile_store_items WHERE item_id = ?", (item_id,)) as cursor:
-                    row = await cursor.fetchone()
+            row = await insert_catalog_item(body, guild_id=int(guild.id), actor_id=int(session.get("id", 0) or 0))
             return web.json_response({"item": _public_item(row)}, status=201)
         except ValueError as error:
             return _validation_response(error)
@@ -1068,7 +1116,7 @@ def register_profile_store_admin_routes(routes, authorize, read_json_body=None) 
                 if item["sale_starts_at"] and item["sale_ends_at"] and item["sale_ends_at"] <= item["sale_starts_at"]:
                     await db.rollback()
                     raise ValueError("sale_end_must_follow_start")
-                if item["is_active"] and item["item_type"] in _ASSET_ITEM_TYPES and not before_item["has_asset"]:
+                if requires_catalog_asset(item, before_item["has_asset"]):
                     await db.rollback()
                     return _json_error(409, "asset_required_before_publish")
                 await db.execute(

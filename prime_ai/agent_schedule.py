@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import discord
 
+from . import local_drafts
 from .agent_brain import _unique
 from .agent_routing import agent_enabled
 from .agent_security import guard_targets
@@ -21,9 +22,14 @@ from .linked_commands import ensure_command_policy_binding
 LOG = logging.getLogger(__name__)
 ZONE = timezone(timedelta(hours=3))
 DAY = 86400
-PERIODS = {"once": 0, "daily": DAY, "weekly": 7 * DAY}
-REPEATS = {0: "مرة واحدة", DAY: "يوميًا", 7 * DAY: "أسبوعيًا"}
-KINDS = {"post": "إعلان", "remind": "تذكير بالقناة", "lock": "قفل الكتابة للجميع",
+# Event jobs are indexed separately from the chronological queue.
+EVENT_DUE = 253402214400
+PERIODS = {"event": -1, "once": 0, "daily": DAY, "weekly": 7 * DAY}
+REPEATS = {-1: "عند انضمام عضو", 0: "مرة واحدة", DAY: "يوميًا", 7 * DAY: "أسبوعيًا"}
+SERVICES = {"ticket_open": "tickets", "ticket_closed": "tickets", "application_new": "applications"}
+EVENTS = {"join", *SERVICES}
+KINDS = {"ticket_open": "عند فتح تذكرة", "ticket_closed": "عند إغلاق تذكرة", "application_new": "عند نشر تقديم للمراجعة",
+         "join": "ترحيب بعضو جديد", "post": "إعلان", "remind": "تذكير بالقناة", "lock": "قفل الكتابة للجميع",
          "top": "أعلى 5 بنقاط الكتابة والصوت خلال 7 أيام"}
 STATES = {"active": "نشطة", "paused": "متوقفة", "running": "قيد التنفيذ",
           "done": "اكتملت", "missed": "فات الموعد", "uncertain": "تحقق من النتيجة"}
@@ -79,11 +85,26 @@ class Clarify(Notice):
     pass
 
 
-def parse(raw, request, source, now, channels=()):
+def parse(raw, request, source, now, channels=(), *, allow_events=False):
     try:
         if not isinstance(raw, str) or len(raw) > 4000:
             raise ValueError
         data = json.loads(raw, object_pairs_hook=_unique)
+        conditions = {}
+        if allow_events and isinstance(data, dict) and data.get("kind") == "application_new" and "form_id" in data:
+            fid = data.pop("form_id")
+            if type(fid) is not int or not 1 <= fid <= 999999999:
+                raise Notice("رقم نموذج التقديم غير صالح.")
+            conditions["form_id"] = fid
+        if allow_events and isinstance(data, dict) and data.get("kind") == "join":
+            for key in ("age_days", "above", "below"):
+                if key in data:
+                    value = data.pop(key)
+                    if type(value) is not int or not 1 <= value <= (9999 if key == "age_days" else 99999999):
+                        raise ValueError
+                    conditions[key] = value
+            if "above" in conditions and "below" in conditions:
+                raise ValueError
         if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
             raise ValueError
         if set(data) == {"missing"}:
@@ -93,7 +114,10 @@ def parse(raw, request, source, now, channels=()):
             raise ValueError
         kind, text = data["kind"], data["text"].strip()
         period = PERIODS[data["repeat"]]
-        if kind not in KINDS or bool(text) != (kind in {"post", "remind"}) or len(text) > 1200:
+        if (period == -1 or kind in EVENTS) and not (
+                allow_events and kind in EVENTS and period == -1 and data["when"] == ""):
+            raise ValueError
+        if kind not in KINDS or bool(text) != (kind in {"post", "remind", *EVENTS}) or len(text) > 1200:
             raise ValueError
         if re.search(r"@everyone|@here|<[@#]", text, re.I):
             raise Notice("اكتب نص الإعلان بدون منشن.")
@@ -113,15 +137,34 @@ def parse(raw, request, source, now, channels=()):
             target = source
         else:
             raise Clarify("منشن قناة واحدة لتحديد الوجهة.")
-        due = occurrence(data["when"], period, now)
-        return dict(kind=kind, text=text, channel=target, due=due, period=period)
+        due = EVENT_DUE if period == -1 else occurrence(data["when"], period, now)
+        return dict(kind=kind, text=text, channel=target, due=due, period=period, **conditions)
     except Notice:
         raise
     except (KeyError, ValueError, OverflowError, RecursionError) as exc:
         raise Notice("حدّد مهمة واحدة وموعدًا قادمًا خلال سنة، مثل كل جمعة الساعة 9 مساءً.") from exc
 
 
+def matches_join(job, member):
+    if "age_days" in job and (member.joined_at - member.created_at).total_seconds() < job["age_days"] * DAY:
+        return False
+    count = getattr(member.guild, "member_count", None)
+    if "above" in job and (count is None or count <= job["above"]):
+        return False
+    if "below" in job and (count is None or count >= job["below"]):
+        return False
+    return True
+
+
 def describe(job):
+    if job["kind"] in SERVICES:
+        form = f" · نموذج #{job['form_id']}" if job.get("form_id") else ""
+        return f"{KINDS[job['kind']]}{form} · قناة خاصة <#{job['channel']}>\n{job['text']}"
+    if job["kind"] == "join":
+        rules = "".join(f" · {label} {job[key]}" for key, label in (
+            ("age_days", "أقل عمر للحساب بالأيام"), ("above", "عدد الأعضاء أكبر من"),
+            ("below", "عدد الأعضاء أقل من")) if key in job)
+        return f"عند انضمام عضو بشري{rules} · <#{job['channel']}>\n{job['text']}"
     return (f"{KINDS[job['kind']]} · <#{job['channel']}> · {REPEATS[job['period']]}\n"
             f"{stamp(job['due'])} بتوقيت عدن والرياض (UTC+3)\n{job['text']}")
 
@@ -140,6 +183,12 @@ class Store:
                 id TEXT PRIMARY KEY, guild INTEGER NOT NULL, spec TEXT NOT NULL,
                 due INTEGER NOT NULL, state TEXT NOT NULL, changed INTEGER NOT NULL,
                 revision INTEGER NOT NULL DEFAULT 0, last TEXT NOT NULL DEFAULT '')""")
+            await db.execute("""CREATE TABLE IF NOT EXISTS p1_service_receipts (
+                job TEXT NOT NULL, guild INTEGER NOT NULL, event_id INTEGER NOT NULL,
+                PRIMARY KEY(job, guild, event_id))""")
+            await db.execute("""CREATE TABLE IF NOT EXISTS p1_join_receipts (
+                job TEXT NOT NULL, member INTEGER NOT NULL, joined INTEGER NOT NULL,
+                PRIMARY KEY(job, member, joined))""")
             await db.execute("CREATE INDEX IF NOT EXISTS p1_schedule_due ON p1_schedule(state,due)")
             await db.execute("CREATE INDEX IF NOT EXISTS p1_schedule_guild ON p1_schedule(guild)")
             await db.commit()
@@ -169,6 +218,7 @@ class Store:
                     raise Notice("الحد 30 مهمة نشطة أو معلقة لكل سيرفر.")
                 for row in rows:
                     if (all(row[k] == job[k] for k in ("channel", "kind", "text", "period"))
+                            and all(row.get(k) == job.get(k) for k in ("age_days", "above", "below", "form_id"))
                             and abs(row["due"] - job["due"]) < 60):
                         raise Notice("المهمة مسجلة مسبقًا برقم " + row["id"])
                 await db.execute("INSERT INTO p1_schedule(id,guild,spec,due,state,changed) VALUES(?,?,?,?,'active',?)",
@@ -185,9 +235,44 @@ class Store:
         async with self.connect() as db:
             if state == "cancel":
                 cur = await db.execute("DELETE FROM p1_schedule" + where, args)
+                if cur.rowcount:
+                    await db.execute("DELETE FROM p1_service_receipts WHERE job=? AND guild=?", (job["id"], job["guild"]))
             else:
                 cur = await db.execute("UPDATE p1_schedule SET state=?, changed=?, due=?, last=?, revision=revision+1"
                                        + where, (state, now, due or job["due"], last, *args))
+            await db.commit()
+            return cur.rowcount == 1
+
+    async def event_jobs(self, guild_id):
+        async with self.connect() as db:
+            cur = await db.execute("SELECT * FROM p1_schedule WHERE guild=? AND state='active' AND due=?",
+                                   (guild_id, EVENT_DUE))
+            return [self.unpack(row) for row in await cur.fetchall()]
+
+    async def record_event(self, job, state, now, last):
+        if state != "active":
+            return await self.change(job, state, now, last=last)
+        # Updating a receipt must not invalidate concurrent joins or a pending pause.
+        async with self.connect() as db:
+            await db.execute("UPDATE p1_schedule SET last=? WHERE guild=? AND id=? AND revision=? AND state='active'",
+                             (last, job["guild"], job["id"], job["revision"]))
+            await db.commit()
+
+    async def claim_join(self, job, member):
+        joined = int(member.joined_at.timestamp()*1000000)
+        async with self.connect() as db:
+            cur = await db.execute("""INSERT OR IGNORE INTO p1_join_receipts(job,member,joined)
+                SELECT id,?,? FROM p1_schedule WHERE guild=? AND id=? AND revision=?
+                AND state='active' AND due=?""", (member.id, joined, member.guild.id,
+                                                  job["id"], job["revision"], EVENT_DUE))
+            await db.commit()
+            return cur.rowcount == 1
+
+    async def claim_service(self, job, event_id):
+        async with self.connect() as db:
+            cur = await db.execute("""INSERT OR IGNORE INTO p1_service_receipts(job,guild,event_id)
+                SELECT id,guild,? FROM p1_schedule WHERE guild=? AND id=? AND revision=?
+                AND state='active' AND due=?""", (event_id, job["guild"], job["id"], job["revision"], EVENT_DUE))
             await db.commit()
             return cur.rowcount == 1
 
@@ -199,6 +284,7 @@ class Store:
 
     async def maintain(self, now):
         async with self.connect() as db:
+            await db.execute("DELETE FROM p1_join_receipts WHERE joined<?", ((now-7*DAY)*1000000,))
             # A crash after a Discord write must never trigger a blind replay.
             await db.execute("UPDATE p1_schedule SET state='uncertain',revision=revision+1 "
                              "WHERE state='running' AND changed<?", (now-600,))
@@ -252,12 +338,15 @@ class Scheduler:
         if actor.id != guild.owner_id and not actor.guild_permissions.administrator:
             raise Notice("جدولة الإجراءات متاحة للأدمن والمالك فقط.")
         now = int(time.time())
-        answer = await self.ai.generate_response(
-            self.cog._current_http_session(), guild.id, actor.id, channel.id,
-            PROMPT + json.dumps({"now": stamp(now), "request": request}, ensure_ascii=False),
-            audit_action="P1 schedule", internal=True, mode="ACTION", include_memories=False,
-            context={"intent": "SERVER_ACTION", "user_profile": {}}, role_ids=[r.id for r in actor.roles])
-        job = parse(answer, request, channel.id, now, guild.text_channels)
+        answer = local_drafts.schedule(request)
+        local = answer is not None
+        if not local:
+            answer = await self.ai.generate_response(
+                self.cog._current_http_session(), guild.id, actor.id, channel.id,
+                PROMPT + json.dumps({"now": stamp(now), "request": request}, ensure_ascii=False),
+                audit_action="A1 schedule", internal=True, mode="ACTION", include_memories=False,
+                context={"intent": "SERVER_ACTION", "user_profile": {}}, role_ids=[r.id for r in actor.roles])
+        job = parse(answer, request, channel.id, now, guild.text_channels, allow_events=local)
         job.update(guild=guild.id, owner=actor.id, source=channel.id, created=now)
         _, _, _, cfg = await self.check(guild, job)
         if cfg["safety"].get("dry_run", True):
@@ -279,7 +368,7 @@ class Scheduler:
         if action == "list":
             jobs = [j for j in jobs if j["source"] == channel.id]
             rows = [f"`{j['id']}` · {STATES[j['state']]} · {KINDS[j['kind']]} · <#{j['channel']}> · "
-                    f"{stamp(j['due'])} · {REPEATS[j['period']]} {j['last']}" for j in jobs]
+                    f"{stamp(j['due']) + ' · ' + REPEATS[j['period']] if j['kind'] not in EVENTS else 'تلقائي'} {j['last']}" for j in jobs]
             if not rows:
                 raise Notice("ما فيه مهام محفوظة من هذه القناة.")
             for i in range(0, len(rows), 10):
@@ -326,10 +415,12 @@ class Scheduler:
             _, _, _, cfg = await self.check(guild, job)
             if cfg["safety"].get("dry_run", True):
                 raise Notice("وضع المعاينة مفعّل.")
-        await self.ai.record_audit(guild.id, uid, "P1 schedule", action, job.get("id", job["kind"]))
+        await self.ai.record_audit(guild.id, uid, "A1 schedule", action, job.get("id", job["kind"]))
         now = int(time.time())
         if action == "add":
             key = await self.store.add(job, now)
+            if job["kind"] in EVENTS:
+                return f"تم حفظ {KINDS[job['kind']]} برقم `{key}`"
             return f"تم الحفظ برقم `{key}` · {stamp(job['due'])} UTC+3"
         if action == "resume" and job["due"] <= now:
             raise Notice("انتهى الموعد أثناء المراجعة.")
@@ -356,6 +447,18 @@ class Scheduler:
                     or not self.runtime.access_allowed(cfg, actor, ch)[0]):
                 raise AccessDenied("channel_denied")
             guard_targets(guild, actor, guild.me, "schedule", {}, ch, cfg["safety"])
+        if job["kind"] in SERVICES:
+            if not cfg.get("agent", {}).get(SERVICES[job["kind"]], True):
+                raise AccessDenied("integration_disabled")
+            if target.permissions_for(guild.default_role).view_channel:
+                raise Notice("تنبيهات التذاكر والتقديمات تتطلب قناة خاصة.")
+            if not target.permissions_for(actor).view_channel:
+                raise AccessDenied("private_channel")
+            if job.get("form_id"):
+                from community_applications_store import get_application_form
+                form = await get_application_form(guild.id, job["form_id"])
+                if not form:
+                    raise AccessDenied("form_unavailable")
         args = {"channel_id": str(target.id)}
         if job["kind"] == "lock":
             await ensure_command_policy_binding(guild, actor, source, "lock")
@@ -389,18 +492,55 @@ class Scheduler:
             step["arguments"]["content"] = await self.leaderboard(guild, job["due"])
         if await self.cog._take_action_rate_limits(guild, actor, step["tool"], cfg):
             raise AccessDenied("rate_limit")
-        await self.ai.record_audit(guild.id, actor.id, "P1 scheduled run", "بدء", job["id"])
+        await self.ai.record_audit(guild.id, actor.id, "A1 scheduled run", "بدء", job["id"])
         receipt = await self.runtime.execute_tool(self.cog.bot, guild, actor, source, step)
         if not matches_result(step, receipt):
             raise RuntimeError("unconfirmed_result")
         try:
-            await self.ai.record_audit(guild.id, actor.id, "P1 scheduled run", "تم", job["id"])
+            await self.ai.record_audit(guild.id, actor.id, "A1 scheduled run", "تم", job["id"])
         except Exception:
             LOG.warning("P1 schedule final audit unavailable", exc_info=True)
 
+    async def member_joined(self, member):
+        now = int(time.time())
+        if member.bot or not member.joined_at or abs(now-member.joined_at.timestamp()) > 300:
+            return
+        for job in await self.store.event_jobs(member.guild.id):
+            if (job["kind"] != "join" or job["state"] != "active"
+                    or member.joined_at.timestamp() < job["created"]):
+                continue
+            if not matches_join(job, member):
+                continue
+            if not await self.store.claim_join(job, member):
+                continue
+            await self.fire_event(job, now)
+
+    async def service_event(self, guild_id, kind, event_id, form_id=None):
+        """Only dispatch a configured literal, never ticket text, identities or answers."""
+        if kind not in SERVICES or type(event_id) is not int or event_id <= 0:
+            return
+        now = int(time.time())
+        for job in await self.store.event_jobs(guild_id):
+            if job["kind"] != kind or (job.get("form_id") and job["form_id"] != form_id):
+                continue
+            if await self.store.claim_service(job, event_id):
+                await self.fire_event(job, now)
+
+    async def fire_event(self, job, now):
+        state, last = "active", "✅"
+        try:
+            await self.fire(job)
+        except (Notice, AccessDenied, InvalidToolPlan, discord.Forbidden, discord.NotFound) as error:
+            state = "active" if str(error) == "rate_limit" else "paused"
+            last = "لم يُرسل بسبب الحدود أو الصلاحيات"
+        except Exception:
+            LOG.exception("Unconfirmed event announcement %s", job["id"])
+            state, last = "uncertain", "تحقق قبل الاستئناف"
+        await self.store.record_event(job, state, now, last)
+
     async def run_one(self, job):
         now = int(time.time())
-        if job["state"] != "active" or job["due"] > now:
+        if job["kind"] in EVENTS or job["state"] != "active" or job["due"] > now:
             return
         if not await self.store.change(job, "running", now):
             return

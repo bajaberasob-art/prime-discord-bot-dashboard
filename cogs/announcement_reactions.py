@@ -207,7 +207,7 @@ class AnnouncementReactions(commands.Cog):
             return
         extension = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif"}[image["mime"]]
         stream = io.BytesIO(image["payload"])
-        file = discord.File(stream, filename=f"prime-line.{extension}")
+        file = discord.File(stream, filename=f"aiges-line.{extension}")
         try:
             await asyncio.wait_for(
                 message.channel.send(file=file, allowed_mentions=discord.AllowedMentions.none()),

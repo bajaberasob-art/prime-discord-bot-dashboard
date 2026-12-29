@@ -3,61 +3,61 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#080d18">
+  <meta name="theme-color" content="#0c0b09">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="متجر PRIME لتخصيص بطاقة البروفايل. اختر القالب والألوان والخلفيات والتفاصيل التي تعبّر عنك.">
-  <title>PRIME STORE — متجر البروفايل</title>
-  <link rel="stylesheet" href="/profile-store/app.css?v=member-custom-background-1">
-  <script src="/profile-store/app.js?v=member-custom-background-1" defer></script>
+  <meta name="description" content="متجر AIGES لتخصيص بطاقة البروفايل. اختر القالب والألوان والخلفيات والتفاصيل التي تعبّر عنك.">
+  <title>AIGES STORE — متجر البروفايل</title>
+  <link rel="stylesheet" href="/profile-store/app.css?v=aiges-orbit-3">
+  <script src="/profile-store/app.js?v=aiges-stock-1" defer></script>
 </head>
 <body>
   <main class="prime-store" id="primeStore">
     <header class="store-header">
-      <a class="brand-lockup" href="/profile-store" aria-label="متجر PRIME">
+      <a class="brand-lockup" href="/profile-store" aria-label="متجر AIGES">
         <span class="brand-emblem" aria-hidden="true">
           <svg viewBox="0 0 48 48" role="img" focusable="false">
             <path d="M24 3.5 29.4 16l13.1 1.2-9.8 8.8 2.9 12.9L24 32.1 12.4 39l2.9-12.9-9.8-8.8L18.6 16 24 3.5Z" fill="currentColor"/>
-            <path d="M19 17.5h7.5a5.5 5.5 0 0 1 0 11H19v-11Zm0 0v14" stroke="#07111f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            <path d="M18 30 24 16 30 30M20 26H28" stroke="#12110f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
           </svg>
         </span>
-        <span class="brand-type"><strong>PRIME</strong><small>PROFILE LAB</small></span>
+        <span class="brand-type"><strong>AIGES</strong><small>PROFILE LAB</small></span>
       </a>
       <div class="header-account">
-        <div class="wallet-chip wallet-chip--coins" title="عملات PRIME">
-          <span class="currency-mark currency-mark--prime" aria-hidden="true">P</span>
+        <div class="wallet-chip wallet-chip--coins" title="عملات AIGES">
+          <span class="currency-mark currency-mark--prime" aria-hidden="true">A</span>
           <strong id="coinBalance">—</strong>
         </div>
-        <div class="wallet-chip wallet-chip--gems" title="بلورات PRIME">
+        <div class="wallet-chip wallet-chip--gems" title="بلورات AIGES">
           <span class="currency-mark currency-mark--gem" aria-hidden="true">◆</span>
           <strong id="gemBalance">—</strong>
         </div>
         <div class="account-pill">
           <img id="userAvatar" class="account-avatar" alt="" src="https://cdn.discordapp.com/embed/avatars/0.png">
-          <span class="account-copy"><strong id="userName">عضو PRIME</strong><small id="guildName">مساحة التخصيص</small></span>
+          <span class="account-copy"><strong id="userName">عضو AIGES</strong><small id="guildName">مساحة التخصيص</small></span>
         </div>
       </div>
     </header>
 
     <section class="store-hero" aria-labelledby="storeTitle">
       <div class="hero-copy">
-        <span class="eyebrow"><i></i> PRIME COSMETICS</span>
+        <span class="eyebrow"><i></i> AIGES COSMETICS</span>
         <h1 id="storeTitle">خلّ هويتك <span>تتكلم.</span></h1>
-        <p>قوالب، ألوان، خلفيات، وتفاصيل صغيرة تصنع بطاقة تشبهك — وكل شيء يتجهّز على بروفايلك داخل PRIME.</p>
+        <p>قوالب، ألوان، خلفيات، وتفاصيل صغيرة تصنع بطاقة تشبهك — وكل شيء يتجهّز على بروفايلك داخل AIGES.</p>
         <div class="hero-meta">
           <span><b id="catalogTotal">—</b> عنصر قابل للتخصيص</span>
           <span class="meta-divider"></span>
-          <span><i class="secure-dot"></i> مرتبط برصيدك ومقتنياتك</span>
+          <span id="sessionClock" hidden></span>
         </div>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="orbit orbit-one"></div>
         <div class="orbit orbit-two"></div>
         <div class="hero-prime-card">
-          <div class="hero-card-top"><span class="mini-brand">P</span><span class="live-dot"></span></div>
-          <div class="hero-card-symbol">P<span>+</span></div>
-          <div class="hero-card-bottom"><span>PRIME ID</span><b>YOUR STYLE. YOUR RULES.</b></div>
+          <div class="hero-card-top"><span class="mini-brand">A</span><span class="live-dot"></span></div>
+          <div class="hero-card-symbol">A<span>+</span></div>
+          <div class="hero-card-bottom"><span>AIGES ID</span><b>YOUR STYLE. YOUR RULES.</b></div>
         </div>
-        <span class="floating-token token-cyan">P</span>
+        <span class="floating-token token-cyan">A</span>
         <span class="floating-token token-violet">◆</span>
         <span class="floating-star star-one">✦</span>
         <span class="floating-star star-two">✧</span>
@@ -120,7 +120,7 @@
 
     <section class="catalog-section" aria-label="عناصر المتجر">
       <div class="catalog-heading">
-        <div><span class="section-kicker">CATALOG / PRIME</span><h2 id="catalogHeading">اكتشف العناصر</h2></div>
+        <div><span class="section-kicker">CATALOG / AIGES</span><h2 id="catalogHeading">اكتشف العناصر</h2></div>
         <span class="result-count" id="resultCount">—</span>
       </div>
       <div class="notice" id="storeNotice" role="status" hidden></div>
@@ -134,8 +134,8 @@
     </section>
 
     <footer class="store-footer">
-      <span class="footer-brand"><span class="footer-mark">P</span> PRIME</span>
-      <span>مقتنياتك مرتبطة بحسابك وسيرفرك داخل PRIME.</span>
+      <span class="footer-brand"><span class="footer-mark">A</span> AIGES</span>
+      <span>مقتنياتك مرتبطة بحسابك وسيرفرك داخل AIGES.</span>
       <button type="button" id="storeLogout" class="quiet-button">إنهاء الجلسة</button>
     </footer>
   </main>
@@ -147,7 +147,7 @@
     <div class="sheet-content">
       <div class="detail-art" id="detailArt"></div>
       <div class="detail-copy">
-        <div class="detail-labels"><span id="detailRarity" class="rarity-pill">عادي</span><span id="detailType" class="detail-type">قالب PRIME</span></div>
+        <div class="detail-labels"><span id="detailRarity" class="rarity-pill">عادي</span><span id="detailType" class="detail-type">قالب AIGES</span></div>
         <h2 id="detailTitle">اختر عنصراً</h2>
         <p id="detailDescription"></p>
         <div class="detail-price-row" id="detailPriceRow"></div>
@@ -156,12 +156,12 @@
           <div class="live-profile-card" id="liveProfileCard" data-layout="wide">
             <img class="live-template-art" id="previewTemplateArt" alt="" hidden>
             <div class="live-card-glow"></div>
-            <div class="live-card-top"><span class="live-prime-mark">P+</span><span class="live-card-label">PRIME PROFILE</span><span class="live-card-level" id="previewLevel">PREVIEW</span></div>
+            <div class="live-card-top"><span class="live-prime-mark">A+</span><span class="live-card-label">AIGES PROFILE</span><span class="live-card-level" id="previewLevel">PREVIEW</span></div>
             <div class="live-card-main">
               <div class="live-avatar-wrap"><img id="previewAvatar" alt="" src="https://cdn.discordapp.com/embed/avatars/0.png"><span class="live-avatar-ring"></span></div>
-              <div class="live-profile-copy"><strong id="previewName">عضو PRIME</strong><span id="previewHandle">@prime_member</span><div class="live-xp-track"><span></span></div><small id="previewXp">PROFILE / CUSTOMIZED</small></div>
+              <div class="live-profile-copy"><strong id="previewName">عضو AIGES</strong><span id="previewHandle">@aiges_member</span><div class="live-xp-track"><span></span></div><small id="previewXp">PROFILE / CUSTOMIZED</small></div>
             </div>
-            <div class="live-card-footer"><span>◆ <b id="previewGems">0</b></span><span>◈ <b id="previewCoins">0</b></span><span id="previewBadge">PRIME MEMBER</span></div>
+            <div class="live-card-footer"><span>◆ <b id="previewGems">0</b></span><span>◈ <b id="previewCoins">0</b></span><span id="previewBadge">AIGES MEMBER</span></div>
           </div>
           <p class="preview-note" id="previewNote">معاينة تقريبية للمظهر. يتم حفظ التغيير على بطاقتك عند التجهيز.</p>
           <div class="server-preview-actions">
@@ -170,7 +170,7 @@
           </div>
           <div class="server-preview-result" id="serverPreviewResult" hidden>
             <div class="server-preview-status" id="serverPreviewStatus" role="status"></div>
-            <img id="serverPreviewImage" alt="معاينة بطاقة PRIME الناتجة من مولّد البطاقات" hidden>
+            <img id="serverPreviewImage" alt="معاينة بطاقة AIGES الناتجة من مولّد البطاقات" hidden>
           </div>
         </section>
         <div class="detail-actions">

@@ -10,6 +10,7 @@ from typing import Any
 
 import prime_ai_control as control
 from .linked_commands import GROUPED_COMMANDS
+from routed_command_tree import MOVED_SLASH_PATHS
 
 
 # Keep this allowlist aligned with prime_ai/linked_commands.py. A bridge is
@@ -155,6 +156,7 @@ def build_reviewed_command_catalog(bot: Any) -> list[dict[str, Any]]:
     catalog = []
     for name, adapter in _REVIEWED_COMMAND_ADAPTERS.items():
         qualified = GROUPED_COMMANDS.get(name, name)
+        qualified = MOVED_SLASH_PATHS.get(qualified, qualified)
         command = by_name.get(qualified) or by_name.get(name)
         if command is None:
             continue

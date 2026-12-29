@@ -201,8 +201,8 @@ class Prizes(unittest.IsolatedAsyncioTestCase):
             await db.executescript("""
                 CREATE TABLE profile_store_settings(settings_id,enabled);
                 INSERT INTO profile_store_settings VALUES(1,1);
-                CREATE TABLE profile_store_items(item_id INTEGER,name,currency,is_active,deleted_at,sort_order);
-                INSERT INTO profile_store_items VALUES(1,'star','gem',1,NULL,0);
+                CREATE TABLE profile_store_items(item_id INTEGER,name,currency,is_active,deleted_at,sort_order,stock_remaining,updated_at);
+                INSERT INTO profile_store_items VALUES(1,'star','gem',1,NULL,0,1,NULL);
                 CREATE TABLE user_profile_inventory(guild_id,user_id,item_id,currency,acquisition_source,
                     PRIMARY KEY(guild_id,user_id,item_id));
                 CREATE TABLE profile_store_transactions(guild_id,item_id,transaction_type,delta);
@@ -244,6 +244,8 @@ class Prizes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(results.count(None),1)
         self.assertEqual(sum(isinstance(x,ValueError) for x in results),1)
         async with self.connect() as db:
+            self.assertEqual(await db.execute_fetchall("SELECT stock_remaining FROM profile_store_items"), [(0,)])
+            self.assertEqual(await s.store_rows(db, 1, False), ["#1 · star · نفدت الكمية"])
             self.assertEqual(await db.execute_fetchall("SELECT * FROM user_profile_inventory"),[(1,7,1,"gem","event")])
         self.assertEqual((await events.get_event(1,self.eid))["status"],"completed")
 
@@ -255,6 +257,9 @@ class Prizes(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await events.award_item(1,self.eid,7,3,self.expected)
         self.assertEqual((await events.get_event(1,self.eid))["status"],"scheduled")
+
+        async with self.connect() as db:
+            self.assertEqual(await db.execute_fetchall("SELECT stock_remaining FROM profile_store_items"), [(1,)])
 
     async def test_cancelled(self):
         await self.start()

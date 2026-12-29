@@ -41,6 +41,66 @@ class ChatJailTests(unittest.IsolatedAsyncioTestCase):
             except FileNotFoundError:
                 pass
 
+    async def test_showall_restores_only_bulk_hidden_channels_after_restart(self):
+        class Channel:
+            def __init__(self, guild, channel_id, visible, *, synced=False):
+                self.guild = guild
+                self.id = channel_id
+                self.name = f"room-{channel_id}"
+                self.category_id = 70 if synced else None
+                self.category = None
+                self.permissions_synced = synced
+                self.overwrites = (
+                    {} if visible is None else {guild.default_role: discord.PermissionOverwrite(view_channel=visible)}
+                )
+                self.set_permissions = AsyncMock(side_effect=self.apply)
+
+            def overwrites_for(self, role):
+                allow, deny = self.overwrites.get(role, discord.PermissionOverwrite()).pair()
+                return discord.PermissionOverwrite.from_pair(allow, deny)
+
+            def permissions_for(self, role):
+                return discord.Permissions(view_channel=self.overwrites_for(role).view_channel is not False)
+
+            async def apply(self, role, *, overwrite, reason):
+                if overwrite is None:
+                    self.overwrites.pop(role, None)
+                else:
+                    self.overwrites[role] = overwrite
+
+        role = discord.Object(id=700)
+        guild = SimpleNamespace(id=700, default_role=role)
+        inherited, public, private, single, moved, voice, synced = [
+            Channel(guild, index, visible, synced=index == 7)
+            for index, visible in enumerate((None, True, False, True, True, False, None), start=1)
+        ]
+        category = Channel(guild, 70, None)
+        new = Channel(guild, 8, False)
+        guild.text_channels = [inherited, public, private, single, moved, synced]
+        channels = {channel.id: channel for channel in (*guild.text_channels, category, voice, new)}
+        guild.fetch_channel = AsyncMock(side_effect=channels.__getitem__)
+
+        cog = ChatJailCog(SimpleNamespace())
+        self.assertEqual(await cog._restore_bulk_visibility(guild, "before hide"), (0, 0))
+        await cog._hide_channel(guild, single.id, "single")
+        self.assertEqual(await cog._bulk_channel_permissions(guild, hide=True, reason="bulk"), (4, 0))
+        self.assertEqual(await cog._bulk_channel_permissions(guild, hide=True, reason="retry"), (0, 0))
+        public.overwrites[role].send_messages = False
+        moved.category_id = 70
+        category.overwrites[role] = discord.PermissionOverwrite(view_channel=False)
+        guild.text_channels.append(new)
+
+        restarted = ChatJailCog(SimpleNamespace())
+        self.assertEqual(await restarted._restore_bulk_visibility(guild, "restore"), (2, 2))
+        self.assertNotIn(role, inherited.overwrites)
+        self.assertTrue(public.overwrites[role].view_channel)
+        self.assertFalse(public.overwrites[role].send_messages)
+        for channel in (private, single, moved, voice, synced, new):
+            self.assertFalse(channel.overwrites[role].view_channel)
+        for channel in (private, voice, new):
+            channel.set_permissions.assert_not_awaited()
+        self.assertEqual(await restarted._restore_bulk_visibility(guild, "retry restore"), (0, 2))
+
     def test_chat_jail_commands_are_unique_and_do_not_duplicate_moderation(self):
         new_names = command_names(ChatJailCog)
         moderation_names = command_names(Moderation)
@@ -133,3 +193,9 @@ class ChatJailTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(overwrite.view_channel)
         self.assertTrue(overwrite.send_messages)
         self.assertFalse(overwrite.connect)
+
+    async def test_layout_storage(self):
+        layout = {"main": 2, "rooms": {"2": "chat", "3": "read"}, "category": 1}
+        await database.bind_jail_layout(700, layout)
+        self.assertIsNone(await database.get_jail_layout(701))
+        self.assertEqual(await database.get_jail_layout(700), layout)

@@ -29,7 +29,7 @@ def general_question(prompt):
 
 
 def persona_greeting(config):
-    name = config.get("local_name", "P1")
+    name = config.get("local_name", "A1")
     tone = config.get("local_tone", "friendly")
     return {
         "saudi": f"يا هلا، معك {name}. وش ودّك نسوي؟",
@@ -50,12 +50,11 @@ CARD_THEMES = {
 CARD_SIZES = {"compact": 30, "comfortable": 34, "large": 40}
 
 
-def render_card(body, name="P1", color="#6366F1", *, theme="midnight", size="comfortable", footer=""):
+def render_card(body, name="A1", color="#6366F1", *, theme="midnight", size="comfortable", footer=""):
     """Bounded local PNG; fall back to text if Arabic shaping/font is missing."""
-    from PIL import Image, ImageDraw, ImageFont, features
-    from game_engine import _font, draw_arabic_text, arabic_reshaper, get_display
-    if not features.check("raqm") and not (arabic_reshaper and get_display):
-        raise RuntimeError("Arabic shaping unavailable")
+    from PIL import Image, ImageDraw, ImageFont
+    from game_engine import _font, draw_arabic_text
+    from image_text import text_width
     if theme not in CARD_THEMES or size not in CARD_SIZES or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
         raise ValueError("invalid_card_style")
     if len(name) > 24 or len(footer) > 60:
@@ -69,15 +68,13 @@ def render_card(body, name="P1", color="#6366F1", *, theme="midnight", size="com
         raise ValueError("Prefer complete text to a truncated card")
     # Render at mobile-readable size. Each line is wrapped before bidi shaping.
     width, margin = 900, 56
-    image = Image.new("RGB", (width, 200), background)
-    draw = ImageDraw.Draw(image)
     lines = []
     for paragraph in body.splitlines():
         current = ""
         for word in paragraph.split():
             proposed = (current + " " + word).strip()
-            if draw.textlength(proposed, font=font) > width - 2 * margin:
-                if not current or draw.textlength(word, font=font) > width - 2 * margin:
+            if text_width(proposed, font) > width - 2 * margin:
+                if not current or text_width(word, font) > width - 2 * margin:
                     raise ValueError("Unbreakable text")
                 lines.append(current)
                 current = word
@@ -91,14 +88,14 @@ def render_card(body, name="P1", color="#6366F1", *, theme="midnight", size="com
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((20, 20, width - 20, image.height - 20), radius=24, fill=panel)
     draw.rectangle((width - 32, 44, width - 24, image.height - 44), fill=color)
-    if draw.textlength(name, font=heading) > width - 2 * margin:
+    if text_width(name, heading) > width - 2 * margin:
         heading = _font(34, bold=True)
     draw_arabic_text(draw, (width-margin, 50), name, font=heading, anchor="ra", fill=heading_color)
     for i, line in enumerate(lines):
         draw_arabic_text(draw, (width-margin, 145+line_height*i), line, font=font, anchor="ra", fill=text_color)
     if footer:
         footer_font = _font(22)
-        if draw.textlength(footer, font=footer_font) > width - 2 * margin:
+        if text_width(footer, footer_font) > width - 2 * margin:
             raise ValueError("footer_too_wide")
         draw.line((margin, image.height-100, width-margin, image.height-100), fill=color, width=2)
         draw_arabic_text(draw, (width-margin, image.height-75), footer, font=footer_font, anchor="ra", fill=text_color)
@@ -111,7 +108,7 @@ def render_card(body, name="P1", color="#6366F1", *, theme="midnight", size="com
 async def show_knowledge_in_channel(message, actor, answer, config):
     """Use a requester-only button in the source channel; never send a DM."""
     view = discord.ui.View(timeout=120)
-    button = discord.ui.Button(label="عرض إجابة P1", style=discord.ButtonStyle.primary)
+    button = discord.ui.Button(label="عرض إجابة A1", style=discord.ButtonStyle.primary)
     async def callback(interaction):
         if int(interaction.user.id) != int(actor.id) or interaction.guild_id != message.guild.id:
             return await interaction.response.send_message("هذه الإجابة لصاحب السؤال فقط.", ephemeral=True)
@@ -129,7 +126,7 @@ async def show_knowledge_in_channel(message, actor, answer, config):
 async def send_knowledge(actor, answer, config):
     """Render knowledge into a supplied in-server ephemeral sender."""
     kwargs = {"allowed_mentions": discord.AllowedMentions.none()}
-    name = config.get("local_name", "P1")
+    name = config.get("local_name", "A1")
     style = config.get("local_format", "text")
     color = config.get("local_color", "#6366F1")
     if style == "embed":

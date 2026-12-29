@@ -11,6 +11,7 @@ from pathlib import Path
 
 import discord
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from image_text import readable_text
 from discord import app_commands
 from discord.ext import commands
 
@@ -279,7 +280,7 @@ class Engagement(commands.Cog):
                 "welcome_embed_description": values.get("welcome_embed_description", ""),
                 "welcome_embed_image_url": values.get("welcome_embed_image_url", ""),
                 "welcome_embed_sticker_id": values.get("welcome_embed_sticker_id"),
-                "welcome_embed_footer": values.get("welcome_embed_footer", "PRIME | TEAM • تطوير abood2026"),
+                "welcome_embed_footer": values.get("welcome_embed_footer", "AIGES | TEAM • تطوير abood2026"),
                 "welcome_embed_show_avatar": bool(values.get("welcome_embed_show_avatar", True)),
                 "welcome_generated_image_enabled": bool(
                     values.get("welcome_generated_image_enabled", False)
@@ -337,7 +338,7 @@ class Engagement(commands.Cog):
                 "welcome_embed_description": "",
                 "welcome_embed_image_url": "",
                 "welcome_embed_sticker_id": None,
-                "welcome_embed_footer": "PRIME | TEAM • تطوير abood2026",
+                "welcome_embed_footer": "AIGES | TEAM • تطوير abood2026",
                 "welcome_embed_show_avatar": True,
                 "welcome_generated_image_enabled": False,
                 "welcome_canvas_config": {},
@@ -983,9 +984,11 @@ class Engagement(commands.Cog):
     ) -> None:
         """Render mixed-script text with per-glyph fallback, Arabic shaping and emoji."""
         manager = cls._welcome_font_manager(font_family, font_weight, font_style)
+        faces = tuple((entry.path, entry.ttc_index) for entry in manager.default_stack)
+        text = "\n".join(readable_text(line, faces) for line in str(text_value).splitlines())
         manager.draw(
             target,
-            str(text_value),
+            text,
             position=position,
             size=max(6, int(font_size)),
             weight=700 if font_weight == "bold" else 400,
@@ -1277,8 +1280,8 @@ class Engagement(commands.Cog):
                         invite_code=invite_code,
                         template_data=template_data,
                     )
-                    if element_type == "title" and template in {"", "أهلاً بك في PRIME"}:
-                        text_value = "أهلاً بك في PRIME"
+                    if element_type == "title" and template in {"", "أهلاً بك في AIGES", "أهلاً بك في PRIME"}:
+                        text_value = "أهلاً بك في AIGES"
                     elif element_type == "name" and template in {"", "اسم العضو"}:
                         text_value = str(member_name or "عضو جديد")[:32]
                     elif element_type == "server" and template in {"", "اسم السيرفر"}:
@@ -1362,7 +1365,7 @@ class Engagement(commands.Cog):
             image.paste(avatar, (left, top), mask); draw = ImageDraw.Draw(image, "RGBA")
             text_x = int(width * pct("name_x", 94))
             cls._draw_welcome_text(
-                image, "أهلاً بك في PRIME",
+                image, "أهلاً بك في AIGES",
                 position=(text_x, int(height * pct("title_y", 20))),
                 max_width=width - 60, max_height=64, font_size=27,
                 fill=(*rgb, 255), align="right", anchor="rt",
@@ -1447,7 +1450,7 @@ class Engagement(commands.Cog):
                 canvas_config.get("_background_image_data")
                 and bytes(canvas_config["_background_image_data"]).startswith((b"GIF87a", b"GIF89a"))
             )
-            return discord.File(buffer, filename="prime-welcome.gif" if is_animated_gif else "prime-welcome.png")
+            return discord.File(buffer, filename="aiges-welcome.gif" if is_animated_gif else "aiges-welcome.png")
         except (asyncio.TimeoutError, discord.HTTPException, OSError, ValueError):
             logger.info("[WELCOME_IMAGE] تعذر توليد صورة الترحيب في السيرفر %s", guild.id)
         except Exception:

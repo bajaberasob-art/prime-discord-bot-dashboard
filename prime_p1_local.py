@@ -37,7 +37,7 @@ def normalize(value: str) -> str:
 
 # A single wake-name parser is shared by Discord and dashboard sandbox.
 # Match whole names only at the beginning, never embedded mentions or substrings.
-_P1_WAKE = re.compile(r"^\s*(?:(?:يا|hey|hi|hello|yo)\s+)?(?:p1|prime|برايم)(?=$|[\s,،:;.!؟?…—-])", re.I)
+_P1_WAKE = re.compile(r"^\s*(?:(?:يا|hey|hi|hello|yo)\s+)?(?:p1|aiges|إيجوس|ايجوس|a1|prime|برايم)(?=$|[\s,،:;.!؟?…—-])", re.I)
 
 
 def strip_p1_wake(text: str) -> tuple[bool, str]:
@@ -183,7 +183,7 @@ _ALIAS_CANONICAL = {
     "deafen": "امنع السماع", "undeafen": "استعد السماع", "slowmode": "تمهل",
 }
 _ALIAS_FORBIDDEN = {"لا", "مو", "مش", "ليس", "بدون", "كيف", "هل", "ليش",
-                    "لماذا", "لو", "اذا", "مثلا", "الغاء", "الغي", "cancel", "p1", "prime", "برايم"}
+                    "لماذا", "لو", "اذا", "مثلا", "الغاء", "الغي", "cancel", "p1", "prime", "إيجوس", "ايجوس", "aiges", "a1", "برايم"}
 
 
 def validate_local_aliases(raw: str) -> dict[str, str]:

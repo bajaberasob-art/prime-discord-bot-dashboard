@@ -12,7 +12,7 @@ class TaskSupervisor:
     def spawn(self, coroutine, *, name: str):
         if self.closed:
             coroutine.close()
-            raise RuntimeError("PRIME AI background task supervisor is closed")
+            raise RuntimeError("AIGES AI background task supervisor is closed")
         task = asyncio.create_task(coroutine, name=name)
         self.tasks.add(task)
         task.add_done_callback(self._done)
@@ -25,7 +25,7 @@ class TaskSupervisor:
         error = task.exception()
         if error is not None:
             self.logger.error(
-                "PRIME AI background task %s failed.", task.get_name(),
+                "AIGES AI background task %s failed.", task.get_name(),
                 exc_info=(type(error), error, error.__traceback__),
             )
 

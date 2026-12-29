@@ -98,7 +98,7 @@ def entry_command(prompt):
 
 async def service_answer(guild, actor, kind, visible_channel):
     if kind == "help":
-        return ("**مساعد برايم المحلي**\nمعلوماتك: مستواي، رتبي، رصيدي، تذاكري.\n"
+        return ("**مساعد إيجوس المحلي**\nمعلوماتك: مستواي، رتبي، رصيدي، تذاكري.\n"
                 "الخدمات: افتح مركز الخدمات، اعرض بروفايلي، افتح متجر الألعاب، افتح التدريب.\n"
                 "الإدارة: نظف 20 رسالة، قفل الشات، تايم @عضو 10 دقائق.\n"
                 "التذكير: ذكرني بعد 10 دقائق: نص التذكير.\n"
@@ -142,15 +142,15 @@ async def service_answer(guild, actor, kind, visible_channel):
                   ("kick_members", "طرد الأعضاء"), ("ban_members", "حظر الأعضاء"))
         return ("**صلاحياتي العامة في السيرفر**\n" +
                 "\n".join(f"{'✅' if getattr(perms, key, False) else '❌'} {label}" for key, label in labels) +
-                "\nصلاحيات القناة وسياسة الإدارة وإعدادات P1 وترتيب الرتب تُفحص قبل كل إجراء؛ هذه القائمة ليست إذناً بالتنفيذ.")
+                "\nصلاحيات القناة وسياسة الإدارة وإعدادات A1 وترتيب الرتب تُفحص قبل كل إجراء؛ هذه القائمة ليست إذناً بالتنفيذ.")
     if kind == "timeout_help":
-        return ("لإسكات عضو، اكتب: برايم اعطي @العضو تايم اوت 1m\n"
+        return ("لإسكات عضو، اكتب: إيجوس اعطي @العضو تايم اوت 1m\n"
                 "أو استخدم /timeout. حدّد عضواً واحداً والمدة، ثم أكّد الطلب عند ظهور الزر. "
                 "يلزم أن تسمح الصلاحيات وسياسة السيرفر بذلك.")
     if kind == "clear_help":
-        return "اكتب: P1 نظف الشات عشرين رسالة، ثم أكّد الطلب. الحذف يحتاج صلاحية إدارة الرسائل، والحد 100 رسالة."
+        return "اكتب: A1 نظف الشات عشرين رسالة، ثم أكّد الطلب. الحذف يحتاج صلاحية إدارة الرسائل، والحد 100 رسالة."
     if kind == "lock_help":
-        return "اكتب: برايم سكر الشات، أو برايم افتح الشات، ثم أكّد الطلب إذا سمحت الصلاحيات وسياسة السيرفر."
+        return "اكتب: إيجوس سكر الشات، أو إيجوس افتح الشات، ثم أكّد الطلب إذا سمحت الصلاحيات وسياسة السيرفر."
     if kind == "members":
         count = getattr(guild, "member_count", None)
         return f"عدد أعضاء السيرفر: {count:,}." if isinstance(count, int) else "عدد الأعضاء غير متاح حالياً."
@@ -164,7 +164,7 @@ async def service_answer(guild, actor, kind, visible_channel):
         else:
             row = await database.get_user_level(guild.id, actor.id) or {}
             rank = "غير متاح حتى تكتمل قائمة الأعضاء"
-        return (f"**مستواك في برايم**\nالمستوى النصي: {int(row.get('text_level') or 0)}"
+        return (f"**مستواك في إيجوس**\nالمستوى النصي: {int(row.get('text_level') or 0)}"
                 f"\nالخبرة النصية: {int(row.get('text_xp') or 0)}"
                 f"\nالمستوى الصوتي: {int(row.get('voice_level') or 0)}\nترتيبك النصي: {rank}")
     if kind == "roles":
@@ -199,7 +199,7 @@ async def service_answer(guild, actor, kind, visible_channel):
                 row = await cur.fetchone()
         if row is None:
             return "لا توجد محفظة مسجلة باسمك في هذا السيرفر."
-        return f"**رصيدك في برايم**\nالكاش: {row['balance']:,}\nالبنك: {row['bank']:,}"
+        return f"**رصيدك في إيجوس**\nالكاش: {row['balance']:,}\nالبنك: {row['bank']:,}"
     if kind == "store":
         return "افتح /arcade واختر المتجر من الواجهة لعرض العناصر المتاحة؛ الأسعار والشراء يخضعان لنظام المتجر الأصلي."
     if kind == "arcade":

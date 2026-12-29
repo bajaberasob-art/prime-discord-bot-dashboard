@@ -455,11 +455,11 @@
       var n = snap.stats, chans = channelLists();
       root.replaceChildren();
       var hero = node("header", { class: "tv-header" }, node("div", {},
-        node("small", { text: "PRIME • VOICE MANAGEMENT" }),
+        node("small", { text: "AIGES • VOICE MANAGEMENT" }),
         node("h1", { text: "الرومات المؤقتة" }),
         node("p", { class: "tv-muted", text: "إعداد نظام إنشاء الرومات وإدارة الأزرار والإحصائيات المباشرة." })));
       var master = node("label", { class: "tv-master" }, node("span", {},
-        node("b", { text: "لونا فويس" }), node("small", { text: snap.status.message || (snap.status.ready ? "المحرك متصل ويطبّق القواعد المحفوظة." : "محرك الرومات قيد الاتصال.") })),
+        node("b", { text: "AIGES Voice" }), node("small", { text: snap.status.message || (snap.status.ready ? "المحرك متصل ويطبّق القواعد المحفوظة." : "محرك الرومات قيد الاتصال.") })),
         node("input", { type: "checkbox", role: "switch", checked: cfg.enabled,
           onchange: function (event) { set("enabled", event.target.checked); } }));
       hero.append(master); root.append(hero);

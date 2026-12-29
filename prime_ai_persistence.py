@@ -1,6 +1,6 @@
 """Durable storage for selected PRIME AI context and memory records.
 
-Discord server data remains in the existing SQLite database. Only PRIME AI
+Discord server data remains in the existing SQLite database. Only AIGES AI
 conversation turns and mirrors of its user-owned memory/profile records are
 stored in PostgreSQL when DATABASE_URL is configured.
 """
@@ -20,7 +20,7 @@ import aiosqlite
 
 import database
 
-LOGGER = logging.getLogger("PRIME.AI.Persistence")
+LOGGER = logging.getLogger("AIGES.AI.Persistence")
 _SECRET_VALUE_PATTERNS = (
     re.compile(
         r"(?i)(?:api[\s_-]*key|password|passwd|secret|private[\s_-]*key|"
@@ -47,7 +47,7 @@ _SAFE_TOPIC_KEYS = {
     "games and events",
     "subscriptions and economy",
     "dashboard settings",
-    "PRIME AI",
+    "AIGES AI",
 }
 
 _pool: asyncpg.Pool | None = None
@@ -128,7 +128,7 @@ async def start_durable_store() -> bool:
             missing = [name for name in required if name not in found_names]
             if missing:
                 raise RuntimeError(
-                    "PRIME AI durable schema is missing: "
+                    "AIGES AI durable schema is missing: "
                     + ", ".join(missing)
                     + ". Apply schemas/prime_ai_persistence.sql to the development database "
                     "and publish its schema before starting this version."

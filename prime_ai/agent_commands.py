@@ -8,6 +8,7 @@ import secrets
 
 import discord
 
+from . import local_drafts
 from .agent_brain import _unique
 from .agent_routing import agent_enabled
 from .agent_security import guard_targets
@@ -133,6 +134,15 @@ def can_use(item, member, channel=None):
     return not allowed or any(str(role.id) in allowed for role in member.roles)
 
 
+def banner(value):
+    # No remote fetching by the bot. Discord only renders Discord-hosted images.
+    if not isinstance(value, str) or (value and (len(value) > 700 or not re.fullmatch(
+            r"https://cdn\.discordapp\.com/(?:attachments/[0-9]+/[0-9]+|(?:icons|banners)/[0-9]+)/"
+            r"[a-zA-Z0-9_%.-]+\.(?:png|webp|jpeg|jpg|gif)(?:\?[a-zA-Z0-9_=&%-]+)?", value))):
+        raise Notice("اختر رابط صورة من cdn.discordapp.com.")
+    return value
+
+
 def render(guild, item, member=None):
     # Only literal substitutions. No template language, lookups or expressions.
     if member is not None:
@@ -147,6 +157,8 @@ def render(guild, item, member=None):
         embed = discord.Embed(title=item["title"], description=item["text"], color=0x5865F2)
         if item["icon"] and guild.icon:
             embed.set_thumbnail(url=guild.icon.url)
+        if item.get("banner"):
+            embed.set_image(url=banner(item["banner"]))
         kwargs["embed"] = embed
     else:
         kwargs.update(content=item["text"], suppress_embeds=True)
@@ -195,7 +207,7 @@ class Accept(discord.ui.DynamicItem[discord.ui.Button], template=r"p1:join:(?P<r
 
 
 def reply_options(mode, options):
-    if mode not in ("buttons", "menu") or not isinstance(options, list) or len(options) > 4:
+    if mode not in ("buttons", "menu", "lookup") or not isinstance(options, list) or len(options) > 4:
         raise Notice("اختر حتى أربعة ردود باستخدام أزرار أو قائمة.")
     result, labels = [], set()
     for row in options:
@@ -263,13 +275,55 @@ class ReplyMenu(discord.ui.DynamicItem[discord.ui.Select], template=r"p1:menu:(?
         await respond_to_choice(interaction, self.revision, "menu", index)
 
 
+class LookupForm(discord.ui.Modal):
+    _interaction_runtime_private_submit = True
+
+    def __init__(self, it, revision):
+        super().__init__(title="البحث في ردود الأمر", timeout=90)
+        self.binding = (it.guild_id, it.channel_id, it.user.id)
+        self.revision = revision
+        self.query = discord.ui.TextInput(label="اسم الخيار", max_length=50,
+                                          placeholder="اكتب اسم الخيار فقط دون بيانات شخصية")
+        self.add_item(self.query)
+
+    async def on_submit(self, it):
+        await it.response.defer(ephemeral=True, thinking=True)
+        cog = it.client.get_cog("AITools")
+        try:
+            if not cog or not it.guild or self.binding != (it.guild_id, it.channel_id, it.user.id):
+                raise Notice("النموذج غير متاح.")
+            result = await cog.custom.choice(it, self.revision, "lookup", self.query.value)
+        except Notice as exc:
+            result = str(exc)
+        except (AccessDenied, InvalidToolPlan, discord.HTTPException):
+            result = "الصلاحيات الحالية لا تسمح بعرض الرد."
+        await it.followup.send(result, ephemeral=True, suppress_embeds=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+class LookupButton(discord.ui.DynamicItem[discord.ui.Button], template=r"p1:lookup:(?P<revision>[0-9a-f]{32})"):
+    def __init__(self, revision):
+        self.revision = revision
+        super().__init__(discord.ui.Button(label="بحث في الردود", custom_id="p1:lookup:" + revision))
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["revision"])
+
+    async def callback(self, it):
+        if not it.guild or not it.message or it.message.author.id != it.client.user.id:
+            return await it.response.send_message("النموذج غير متاح.", ephemeral=True)
+        await it.response.send_modal(LookupForm(it, self.revision))
+
+
 def command_view(item):
     view = discord.ui.View(timeout=None)
     revision = item["revision"]
     if item["role_id"]:
         view.add_item(Accept(revision, item["button"]))
     options = item.get("replies", [])
-    if options and item["reply_mode"] == "menu":
+    if options and item["reply_mode"] == "lookup":
+        view.add_item(LookupButton(revision))
+    elif options and item["reply_mode"] == "menu":
         view.add_item(ReplyMenu(revision, [discord.SelectOption(label=r["label"], value=str(i))
                                            for i, r in enumerate(options)]))
     else:
@@ -278,7 +332,7 @@ def command_view(item):
     return view
 
 
-DYNAMIC_ITEMS = (Accept, ReplyButton, ReplyMenu)
+DYNAMIC_ITEMS = (Accept, ReplyButton, ReplyMenu, LookupButton)
 
 
 class Review(discord.ui.View):
@@ -356,7 +410,7 @@ class Commands:
             from database import get_guild_settings, get_command_policies
             from management_access import management_role_ids
             if not cfg["actions"]["assign_role"]["enabled"]:
-                raise Notice("إعطاء الرتب معطّل في إعدادات برايم.")
+                raise Notice("إعطاء الرتب معطّل في إعدادات إيجوس.")
             rid = item["role_id"]
             roles = await guild.fetch_roles()
             role = next((r for r in roles if str(r.id) == rid), None)
@@ -385,11 +439,13 @@ class Commands:
         await self.config(guild, actor, channel)
         if self.ai.allow_request(guild.id, actor.id, action="p1-draft", limit=3, window_seconds=60):
             raise Notice("انتظر قليلًا قبل طلب معاينة جديدة.")
-        answer = await self.ai.generate_response(
-            self.cog._current_http_session(), guild.id, actor.id, channel.id,
-            DRAFT + json.dumps(prompt, ensure_ascii=False), audit_action="P1 command draft",
-            internal=True, mode="ACTION", include_memories=False, role_ids=[r.id for r in actor.roles],
-            context={"intent": "SERVER_ACTION", "user_profile": {}})
+        answer = local_drafts.custom(prompt)
+        if answer is None:
+            answer = await self.ai.generate_response(
+                self.cog._current_http_session(), guild.id, actor.id, channel.id,
+                DRAFT + json.dumps(prompt, ensure_ascii=False), audit_action="A1 command draft",
+                internal=True, mode="ACTION", include_memories=False, role_ids=[r.id for r in actor.roles],
+                context={"intent": "SERVER_ACTION", "user_profile": {}})
         item = parse(answer, prompt)
         item["owner"] = actor.id
         old = await self.store.get(guild.id, name=item["name"])
@@ -402,7 +458,9 @@ class Commands:
         if old:
             item["enabled"] = old["enabled"]
             # Editing the reply in Discord must retain dashboard usage restrictions.
-            for field in ("allowed_roles", "allowed_channels", "cooldown", "reply_mode", "replies"):
+            if old.get("banner") and not item["title"]:
+                raise Notice("الأمر يحتوي بنر. عدّله من لوحة التحكم للحفاظ على الإمبد.")
+            for field in ("allowed_roles", "allowed_channels", "cooldown", "reply_mode", "replies", "banner"):
                 if field in old:
                     item[field] = old[field]
         await self.review(channel, actor, item, "تعديل" if replace else "إنشاء",
@@ -413,7 +471,7 @@ class Commands:
         text = preview.pop("content", "")
         details = f"**معاينة · {mode}** `{item['name']}`"
         if item.get("allowed_channels"):
-            details += f" · مقيّد بـ {len(item['allowed_channels'])} قناة ضمن قنوات P1"
+            details += f" · مقيّد بـ {len(item['allowed_channels'])} قناة ضمن قنوات A1"
         if item.get("allowed_roles"):
             details += f" · مقيّد بـ {len(item['allowed_roles'])} رتبة"
         if item["role_id"]:
@@ -437,7 +495,7 @@ class Commands:
         if mode not in ("حذف", "تعطيل"):
             await self.conflict(guild, item["name"])
             await self.authorize(guild, channel, item)
-        await self.ai.record_audit(guild.id, actor.id, "P1 custom command", "طلب " + mode, item["name"])
+        await self.ai.record_audit(guild.id, actor.id, "A1 custom command", "طلب " + mode, item["name"])
         await self.store.change(guild.id, item, review.expected, mode == "حذف")
 
     async def dispatch(self, message, claim):
@@ -478,7 +536,7 @@ class Commands:
             raise Notice("انتظر قليلًا ثم حاول مجددًا.")
         item = await self.store.get(guild.id, revision=revision)
         if (not item or not item["enabled"] or item.get("reply_mode") != mode
-                or type(index) is not int or not 0 <= index < len(item.get("replies", []))):
+                or (mode != "lookup" and (type(index) is not int or not 0 <= index < len(item.get("replies", []))))):
             raise Notice("الخيار قديم أو غير متاح. اطلب النسخة الحالية.")
         member = await guild.fetch_member(uid)
         if member.id != uid or member.bot or member.pending or not can_use(item, member, channel):
@@ -487,6 +545,11 @@ class Commands:
         await self.authorize(guild, channel, item)
         if not await self.store.get(guild.id, revision=revision):
             raise Notice("تغيّر الأمر. اطلب النسخة الحالية.")
+        if mode == "lookup":
+            query = str(index).strip().casefold()
+            index = next((i for i, opt in enumerate(item["replies"]) if opt["label"].casefold() == query), None)
+            if index is None:
+                raise Notice("اختر من " + "، ".join(discord.utils.escape_markdown(opt["label"]) for opt in item["replies"]))
         return render(guild, {"title": "", "text": item["replies"][index]["text"]}, member)["content"]
 
     async def accept(self, interaction, revision):
@@ -513,13 +576,13 @@ class Commands:
             return "الرتبة معك من قبل."
         if await self.cog._take_action_rate_limits(guild, actor, "assign_role", cfg):
             raise Notice("حدّ توزيع الرتب نشط. حاول بعد قليل.")
-        await self.ai.record_audit(guild.id, actor.id, "P1 self role", "طلب قبول",
+        await self.ai.record_audit(guild.id, actor.id, "A1 self role", "طلب قبول",
                                    f"{item['name']} member={target.id} role={role.id}")
         if not await self.store.get(guild.id, revision=revision):
             raise Notice("تغيّر الأمر. اطلب النسخة الحالية.")
-        await target.add_roles(role, reason=f"P1 {item['name']} self-accept by {target.id}", atomic=True)
+        await target.add_roles(role, reason=f"A1 {item['name']} self-accept by {target.id}", atomic=True)
         try:
-            await self.ai.record_audit(guild.id, actor.id, "P1 self role", "تم القبول",
+            await self.ai.record_audit(guild.id, actor.id, "A1 self role", "تم القبول",
                                        f"{item['name']} member={target.id} role={role.id}")
         except Exception:
             LOG.warning("P1 role was granted but audit update failed", exc_info=True)

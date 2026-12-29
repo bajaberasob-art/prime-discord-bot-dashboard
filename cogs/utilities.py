@@ -15,8 +15,11 @@ from typing import Any
 import discord
 import runtime_diagnostics
 import regex as safe_regex
-from command_response_service import CommandOutcome, PUBLIC_RECEIPT_ACTIONS
+from command_response_service import CommandOutcome
 from cogs.command_meta import MASTER_COMMANDS_REGISTRY
+from server_command_access import can_use
+from routed_command_tree import MOVED_SLASH_PATHS
+from command_policy_service import resolve_command_policy
 from discord import app_commands
 from discord.ext import commands
 
@@ -36,7 +39,10 @@ from database import (
     save_command_policy,
     save_shortcut,
 )
-from interaction_runtime import InteractionProxy, defer_if_needed, send_interaction_message
+from interaction_runtime import (
+    InteractionProxy, command_manages_response, command_opens_modal,
+    defer_if_needed, send_interaction_message,
+)
 from management_access import member_has_management_tier
 
 
@@ -70,7 +76,7 @@ def split_discord_message(content: Any, limit: int = DISCORD_MESSAGE_LIMIT) -> l
     return chunks
 _ARABIC_DIACRITICS = re.compile(r"[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed]")
 _ROUTE_LEADERS = (
-    re.compile(r"^(?:يا\s+)?(?:برايم|prime)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
+    re.compile(r"^(?:يا\s+)?(?:إيجوس|ايجوس|aiges|a1|برايم|prime)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
     re.compile(r"^(?:(?:please|kindly)\s+)?(?:run|execute|use|invoke|trigger|call)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
     re.compile(r"^(?:نفّذ|نفذ|شغّل|شغل|استخدم|استعمل|فعّل|فعل|استدع|استدعي|قم\s+بتنفيذ)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
     re.compile(r"^(?:الاختصار|اختصار|الأمر|امر|command|shortcut)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
@@ -304,6 +310,18 @@ class TokenBucket:
     updated_at: float
 
 
+def aigon_alias(content):
+    """Only exact shortcuts. User-defined routes always take precedence."""
+    text = content.strip().casefold()
+    if text == "ag":
+        return "wallet", ""
+    match = re.fullmatch(r"(g|ga|gr) +(<@!?[0-9]{15,20}>) +([0-9٠-٩]{1,10})([km]?)(?: +(?:ag|aigon|آيغون|ايغون))?", text)
+    if match:
+        amount = int(match[3]) * {"": 1, "k": 1000, "m": 1000000}[match[4]]
+        if 0 < amount <= 1_000_000_000:
+            return {"g":"pay", "ga":"give_points", "gr":"take_points"}[match[1]], f"{match[2]} {amount}"
+
+
 class ShortcutInteractionResponse:
     def __init__(self, interaction: "ShortcutInteraction"):
         self.interaction = interaction
@@ -335,8 +353,10 @@ class ShortcutInteraction:
 
     def __init__(self, message: discord.Message, command=None):
         self.message = message
+        self.id = getattr(message, "id", None)
         self.user = message.author
         self.guild = message.guild
+        self.guild_id = getattr(self.guild, "id", None)
         self.channel = message.channel
         self.channel_id = message.channel.id
         self.command = command
@@ -367,14 +387,14 @@ class ShortcutInteraction:
         self._private_reply = private
         kwargs.pop("wait", None)
         kwargs.setdefault("allowed_mentions", discord.AllowedMentions.none())
-        name = str(getattr(self.command, "qualified_name", None) or getattr(self.command, "name", "")).split()[-1:]
-        public_receipt = bool(name and name[0] in PUBLIC_RECEIPT_ACTIONS)
-        if private and not public_receipt:
+        if private:
             # Prefix messages cannot create ephemeral interaction responses.
             # Never DM or expose protected data to a public channel.
             self._last_message = None
+            path = getattr(self.command, "qualified_name", None) or getattr(self.command, "name", None)
+            hint = f"ℹ️ استخدم `/{path}` لعرض الرد لك داخل القناة." if path else "ℹ️ استخدم أمر السلاش لعرض الرد لك داخل القناة."
             await self.channel.send(
-                "ℹ️ استخدم أمر السلاش لعرض هذه المعلومات داخل السيرفر دون كشفها للآخرين.",
+                hint,
                 delete_after=7, allowed_mentions=discord.AllowedMentions.none(),
             )
             return None
@@ -619,7 +639,11 @@ class Utilities(commands.Cog):
         refresh: bool = False,
     ) -> dict[str, dict[str, Any]]:
         guild_id = int(guild_id)
-        controls = await get_command_policies(guild_id, refresh=refresh)
+        stored = await get_command_policies(guild_id, refresh=refresh)
+        controls = {name: policy for name, policy in stored.items() if name not in MOVED_SLASH_PATHS}
+        for old, current in MOVED_SLASH_PATHS.items():
+            if old in stored:
+                controls.setdefault(current, stored[old])
         self.command_controls[guild_id] = controls
         self.command_aliases[guild_id] = _build_command_alias_index(controls)
         return controls
@@ -640,6 +664,7 @@ class Utilities(commands.Cog):
         name = str(command_name).strip().lower()
         if not name or len(name) > 100:
             raise ValueError("command_name must be a non-empty command name")
+        name = MOVED_SLASH_PATHS.get(name, name)
         roles = [str(role_id) for role_id in (allowed_roles or []) if str(role_id).isdigit()]
         if len(roles) > 25:
             raise ValueError("allowed_roles cannot contain more than 25 roles")
@@ -657,8 +682,8 @@ class Utilities(commands.Cog):
                 for alias in aliases
             ):
                 raise ValueError("aliases must contain up to 20 single words")
+        controls = await self._load_command_controls(guild_id, refresh=True)
         if aliases is not None:
-            controls = await get_command_policies(guild_id, refresh=True)
             requested_keys = {_normalize_route_text(alias) for alias in aliases}
             if "" in requested_keys:
                 raise ValueError("الاختصار فارغ بعد التطبيع")
@@ -670,7 +695,7 @@ class Utilities(commands.Cog):
                     raise ValueError(f"الاختصار «{sorted(collision)[0]}» مرتبط بالأمر {other_name}")
         result = await save_command_policy(
             guild_id,
-            name,
+            controls.get(name, {}).get("command_name") or name,
             bool(enabled),
             allowed_roles=roles,
             allowed_channels=channels,
@@ -684,7 +709,7 @@ class Utilities(commands.Cog):
         self.command_aliases[int(guild_id)] = _build_command_alias_index(
             self.command_controls[int(guild_id)]
         )
-        return result
+        return {**result, "command_name": name}
 
     async def sync_auto_responders(self, guild_id: int) -> dict[str, int]:
         """Refresh the in-memory trigger and shortcut registries for one guild."""
@@ -871,7 +896,7 @@ class Utilities(commands.Cog):
                 "[MANAGEMENT_ROLES] تعذر تحميل إعدادات الرتب للسيرفر %s",
                 guild.id,
             )
-            return "⛔ تعذر التحقق من مستوى إدارة PRIME الآن."
+            return "⛔ تعذر التحقق من مستوى إدارة AIGES الآن."
         if member_has_management_tier(
             member,
             guild,
@@ -885,12 +910,14 @@ class Utilities(commands.Cog):
             "admin": "Admin",
         }
         return (
-            f"⛔ يتطلب هذا الأمر رتبة PRIME {labels[required_tier]} "
+            f"⛔ يتطلب هذا الأمر رتبة AIGES {labels[required_tier]} "
             "أو رتبة أعلى."
         )
 
     async def command_interceptor(self, ctx: commands.Context) -> bool:
         """Apply the guild command matrix before a prefix command is invoked."""
+        if ctx.command is not None and not can_use(ctx.command, ctx.guild, ctx.author):
+            raise CommandIntercepted("هذا الأمر للمسؤولين فقط.")
         if ctx.guild is None or ctx.command is None:
             return True
         guild_id = int(ctx.guild.id)
@@ -906,13 +933,10 @@ class Utilities(commands.Cog):
         if not control:
             return True
         member = ctx.author
-        permissions = getattr(member, "guild_permissions", None)
         if not control["enabled"]:
             raise CommandIntercepted(
                 f"الأمر `{ctx.command.qualified_name}` معطّل في هذا السيرفر."
             )
-        if permissions and getattr(permissions, "administrator", False):
-            return True
         allowed_channels = {
             str(channel_id) for channel_id in control.get("allowed_channels", [])
         }
@@ -933,22 +957,28 @@ class Utilities(commands.Cog):
 
     async def app_command_interceptor(self, interaction: discord.Interaction) -> bool:
         """Apply the same policy to Slash Commands before Discord invokes them."""
+        if interaction.command is not None and not can_use(interaction.command, interaction.guild, interaction.user):
+            await self._send_policy_denial(interaction, "هذا الأمر للمسؤولين فقط.")
+            return False
         if interaction.guild is None or interaction.command is None:
             return True
+        autocomplete = getattr(interaction, "type", None) is discord.InteractionType.autocomplete
         # ACK before loading policy state or touching any guild data. The
         # command runtime will pass a follow-up-aware proxy to the callback.
-        await defer_if_needed(interaction)
+        deferred = False
+        if not autocomplete and not command_manages_response(interaction.command):
+            deferred = await defer_if_needed(interaction)
         if self._original_tree_check is not None:
             try:
                 original_allowed = await self._original_tree_check(
-                    InteractionProxy(interaction, deferred=True)
+                    InteractionProxy(interaction, deferred=True) if deferred else interaction
                 )
             except Exception:
                 LOGGER.exception("[COMMAND_POLICY] original interaction check failed")
                 return False
             if original_allowed is False:
                 return False
-        environment_error = self._command_environment_error(interaction)
+        environment_error = None if autocomplete else self._command_environment_error(interaction)
         if environment_error:
             await self._send_policy_denial(interaction, environment_error)
             return False
@@ -966,15 +996,12 @@ class Utilities(commands.Cog):
         controls = self.command_controls.get(guild_id)
         if controls is None:
             controls = await self._load_command_controls(guild_id)
-        control = controls.get(command_name) or controls.get(leaf_name)
+        control = resolve_command_policy(controls, command_name, leaf_name)
         if not control:
             return True
-        permissions = getattr(interaction.user, "guild_permissions", None)
         reason = None
         if not control["enabled"]:
             reason = f"الأمر `/{interaction.command.qualified_name}` معطّل في هذا السيرفر."
-        elif permissions and getattr(permissions, "administrator", False):
-            return True
         else:
             allowed_channels = {
                 str(channel_id) for channel_id in control.get("allowed_channels", [])
@@ -1043,7 +1070,12 @@ class Utilities(commands.Cog):
     @staticmethod
     async def _send_policy_denial(interaction: discord.Interaction, reason: str) -> None:
         try:
-            await send_interaction_message(interaction, reason, ephemeral=True)
+            if getattr(interaction, "type", None) is discord.InteractionType.autocomplete:
+                await interaction.response.autocomplete([])
+                return
+            await send_interaction_message(
+                interaction, reason, ephemeral=getattr(interaction, "_shortcut_adapter", False) is not True,
+            )
         except (discord.Forbidden, discord.HTTPException, discord.NotFound):
             LOGGER.error("[COMMAND_POLICY] تعذر إرسال رسالة الرفض", exc_info=True)
 
@@ -1109,6 +1141,10 @@ class Utilities(commands.Cog):
         if not content.strip():
             return
         if await self._dispatch_shortcut(message):
+            return
+        if shortcut := aigon_alias(content):
+            if self._claim_message_dispatch(message):
+                await self._execute_alias_command(message, *shortcut)
             return
         if content.strip().startswith(".") and not getattr(message, "webhook_id", None):
             custom = getattr(self.bot.get_cog("AITools"), "custom", None)
@@ -1518,6 +1554,9 @@ class Utilities(commands.Cog):
                 await self._send_alias_error(message, requested, "تعذر التحقق من هوية الرتبة.", command=command)
                 return False
             values["role"] = resolved_role
+        if not can_use(command, message.guild, message.author):
+            await self._send_alias_denial(message, "هذا الأمر للمسؤولين فقط.")
+            return False
         interaction = ShortcutInteraction(message, command)
         if requested == "clear" and purge_before is not None:
             interaction._prime_purge_before = discord.Object(id=int(purge_before))
@@ -1528,6 +1567,12 @@ class Utilities(commands.Cog):
                 return False
             if not await command._check_can_run(interaction):
                 raise app_commands.CheckFailure()
+            if command_opens_modal(command):
+                await self._send_alias_error(
+                    message, requested, f"استخدم `/{command.qualified_name}` لفتح النموذج.",
+                    command=command,
+                )
+                return False
             callback = getattr(command, "callback", None)
             if callback is None:
                 raise RuntimeError(f"Slash command /{requested} has no callback")
@@ -1644,6 +1689,7 @@ class Utilities(commands.Cog):
     def _registered_command(self, requested: str):
         """Resolve exact callable leaves first; never guess between two actions."""
         normalized = str(requested or "").strip().lstrip("!/").casefold()
+        normalized = MOVED_SLASH_PATHS.get(normalized, normalized)
         synonyms = {"purge": "clear", "mute": "timeout", "unmute": "untimeout",
                     "lock": "lockdown", "unlock": "lockdown", "قفل": "lockdown",
                     "voice_mute": "vmute", "voice_unmute": "vunmute",
@@ -2331,6 +2377,8 @@ class Utilities(commands.Cog):
         if command is None:
             await message.channel.send(f"⚠️ الأمر `{command_name}` غير موجود حالياً.")
             return
+        if not can_use(command, message.guild, message.author):
+            return
         current_alias = message.content.strip()
         label = COMMAND_HELP_LABELS.get(
             command_name,
@@ -2461,7 +2509,7 @@ class Utilities(commands.Cog):
 
     @app_commands.command(
         name="help",
-        description="عرض دليل أوامر PRIME حسب الأقسام",
+        description="عرض دليل أوامر AIGES حسب الأقسام",
     )
     @app_commands.describe(category="القسم المطلوب، اتركه فارغاً لعرض الأقسام")
     async def help_command(
@@ -2474,6 +2522,7 @@ class Utilities(commands.Cog):
             for command in self.bot.tree.walk_commands()
             if not getattr(command, "hidden", False)
             and command.name != "help"
+            and can_use(command, itx.guild, itx.user)
         ]
         aliases = {
             "mod": {"timeout", "untimeout", "warn", "unwarn", "warnings", "clear", "lockdown", "slowmode"},
@@ -2493,7 +2542,7 @@ class Utilities(commands.Cog):
                 ephemeral=True,
             )
         embed = discord.Embed(
-            title="📚 دليل أوامر PRIME",
+            title="📚 دليل أوامر AIGES",
             description=(
                 "استخدم `/help category:<القسم>` للحصول على أوامر قسم محدد.\n"
                 "الأوامر الحساسة تتطلب صلاحيات Discord مناسبة."
@@ -2522,7 +2571,7 @@ class Utilities(commands.Cog):
     )
     async def status(self, itx: discord.Interaction):
         websocket = round(self.bot.latency * 1000) if self.bot.latency != float("inf") else 0
-        embed = discord.Embed(title="🛰️ حالة PRIME", color=0x2ECC71)
+        embed = discord.Embed(title="🛰️ حالة AIGES", color=0x2ECC71)
         embed.add_field(name="Discord Gateway", value=f"🟢 متصل · `{websocket}ms`", inline=True)
         embed.add_field(name="السيرفرات", value=f"`{len(self.bot.guilds)}`", inline=True)
         embed.add_field(name="الأعضاء", value=f"`{sum(g.member_count or 0 for g in self.bot.guilds):,}`", inline=True)

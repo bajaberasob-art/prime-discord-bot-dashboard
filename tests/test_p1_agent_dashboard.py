@@ -307,3 +307,14 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
             status, _ = await self.post("diagnostics", action="repair", id="missing", fix="ticket", target=123)
         self.assertEqual(status, 400)
         service.repair.assert_not_awaited()
+
+    async def test_local_layout_and_event(self):
+        self.cog._run_action_request = AsyncMock()
+        status, result = await self.post("build", action="preview", layout_prompt="جهز نظام السجن كامل")
+        self.assertEqual(status, 200, result)
+        self.assertIn("يقرؤون فقط", result["message"])
+        self.cog._run_action_request.assert_not_awaited()
+        self.cog.scheduler.check = AsyncMock(return_value=(None, None, None, {"safety": {"dry_run": False}}))
+        status, result = await self.post("jobs", action="add", kind="join", text="مرحبا", repeat="event", when="")
+        self.assertEqual(status, 200, result)
+        self.assertIn("انضمام", (await self.post("jobs", action="list"))[1]["jobs"][0]["description"])

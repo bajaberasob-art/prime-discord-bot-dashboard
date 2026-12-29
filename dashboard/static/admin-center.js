@@ -15,9 +15,9 @@
     const panel = make("section", "prime-control-center");
     const heading = make("div", "prime-control-heading");
     heading.append(
-      make("div", "prime-control-eyebrow", "PRIME • OPERATIONS"),
+      make("div", "prime-control-eyebrow", "AIGES • OPERATIONS"),
       make("h1", "", "مركز الإدارة الموحد"),
-      make("p", "", "ملخص تشغيلي يجمع أنظمة PRIME الحالية دون استبدالها أو إنشاء قواعد بيانات موازية."),
+      make("p", "", "ملخص تشغيلي يجمع أنظمة AIGES الحالية دون استبدالها أو إنشاء قواعد بيانات موازية."),
     );
     const refresh = make("button", "prime-control-refresh", "تحديث البيانات");
     refresh.type = "button";
@@ -42,7 +42,7 @@
       const blob = new Blob([JSON.stringify(snapshot, null, 2)], {type: "application/json"});
       const url = URL.createObjectURL(blob);
       const link = make("a", "");
-      link.href = url; link.download = "prime-operations-" + String(guildId) + ".json";
+      link.href = url; link.download = "aiges-operations-" + String(guildId) + ".json";
       link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
     const grid = make("div", "prime-control-grid");
@@ -218,7 +218,7 @@
           card("متوسط تقييم التذاكر", tickets.average_rating == null ? "—" : Number(tickets.average_rating).toFixed(2) + " / 5", "تقييمات الأعضاء"),
           card("متوسط أول رد", avgResponse ? Math.round(avgResponse / 60).toLocaleString("ar") + " دقيقة" : "—", "من بيانات التذاكر المسجلة"),
           card("تذاكر تجاوزت SLA", number(sla.overdue_count), "بانتظار أول رد لأكثر من " + number(sla.threshold_minutes || 60) + " دقيقة"),
-          card("استجابة PRIME", data.runtime?.latency_ms == null ? "—" : number(data.runtime.latency_ms) + " ms", "اتصال البوت"),
+          card("استجابة AIGES", data.runtime?.latency_ms == null ? "—" : number(data.runtime.latency_ms) + " ms", "اتصال البوت"),
         );
         activity.replaceChildren(make("h2", "", "آخر النشاطات"));
         const lists = [

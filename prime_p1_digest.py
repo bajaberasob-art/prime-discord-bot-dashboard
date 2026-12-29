@@ -60,10 +60,10 @@ async def send_daily_digest(guild, config, now=None):
     if owner.id != guild.owner_id:
         return False
     count = "100+" if len(applications) >= 100 else str(len(applications))
-    lines = ["**تقرير P1 الإداري اليومي**", f"تذاكر بانتظار الفريق منذ 24 ساعة أو أكثر: {waiting}",
+    lines = ["**تقرير A1 الإداري اليومي**", f"تذاكر بانتظار الفريق منذ 24 ساعة أو أكثر: {waiting}",
              f"طلبات تقديم معلقة: {count}"]
     if missing:
         lines.append("صلاحيات البوت العامة الناقصة: " + "، ".join(missing))
-    lines.append("راجع لوحة التحكم. لم ينفذ P1 أي إجراء تلقائي.")
+    lines.append("راجع لوحة التحكم. لم ينفذ A1 أي إجراء تلقائي.")
     await owner.send("\n".join(lines), allowed_mentions=discord.AllowedMentions.none())
     return True

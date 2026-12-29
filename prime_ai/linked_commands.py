@@ -3,12 +3,18 @@
 from typing import Any
 
 import discord
+from routed_command_tree import MOVED_SLASH_PATHS
 
 from .errors import AccessDenied
 
 # Canonical Discord paths for reviewed leaves. Keep leaf policies too, since
 # existing guilds and the original cog checks may still use the short names.
 GROUPED_COMMANDS = {
+    "role_members": "admin role_members",
+    "bot_list": "admin bot_list",
+    "no_role": "admin no_role",
+    "member_stats": "admin member_stats",
+
     "dossier": "admin dossier",
     "bracket": "tournament bracket",
     "create_channel": "channels create_channel",
@@ -31,6 +37,7 @@ GROUPED_COMMANDS = {
     "applications_pending": "services applications_pending",
     "application_view": "services application_view",
     "application_forms": "services application_forms",
+    "application_form_create": "services application_form_create",
     "application_form_toggle": "services application_form_toggle",
 }
 
@@ -71,6 +78,7 @@ _READ_SKILL_POLICY_BINDINGS = {
 
 def read_command_links():
     links = {GROUPED_COMMANDS.get(leaf, leaf): tool for tool, leaf in _READ_SKILL_POLICY_BINDINGS.items()}
+    links.update({MOVED_SLASH_PATHS[path]: tool for path, tool in list(links.items()) if path in MOVED_SLASH_PATHS})
     return {**links, "rank": "query_leveling", "top": "query_leveling"}
 
 
@@ -133,7 +141,7 @@ async def execute_linked_command(
     cog = get_cog(cog_name) if callable(get_cog) else None
     if cog is None:
         raise AccessDenied("linked_command_handler_unavailable")
-    reason = str(args.get("reason") or "PRIME AI action requested")[:512]
+    reason = str(args.get("reason") or "AIGES AI action requested")[:512]
     if tool == "timeout_member":
         target = checked["targets"]["member"]
         expires_at = await cog.execute_timeout_command(

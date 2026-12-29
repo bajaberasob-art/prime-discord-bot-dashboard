@@ -17,16 +17,19 @@ from discord import app_commands
 from discord.ext import commands
 
 from cogs.sanctions_voice import sanctions_policy_check
-from command_policy_service import CommandPolicyDenied, ensure_command_policy
+from command_policy_service import CommandPolicyDenied, command_response_policy, ensure_command_policy
 from database import (
     add_channel_restriction,
+    delete_chat_visibility_backup,
+    get_chat_visibility_backups,
     get_channel_restrictions,
     get_guild_settings,
-    get_command_policies,
     get_jailed_user,
+    get_jail_layout,
     get_logging_channels,
     jail_user,
     list_jailed_users,
+    save_chat_visibility_backup,
     update_jail_snapshot,
     remove_channel_restriction,
     unjail_user,
@@ -76,14 +79,12 @@ class ChatJailCog(commands.Cog):
         self.bot = bot
         self._delete_tasks: set[Any] = set()
         self._jail_locks = defaultdict(asyncio.Lock)
+        self._visibility_locks = defaultdict(asyncio.Lock)
 
     def cog_unload(self) -> None:
         for task in tuple(self._delete_tasks):
             task.cancel()
         self._delete_tasks.clear()
-
-    async def _policy(self, guild_id: int, command_name: str) -> dict[str, Any]:
-        return (await get_command_policies(int(guild_id))).get(command_name.lower(), {})
 
     @staticmethod
     def _render(template: str, values: dict[str, Any], fallback: str) -> str:
@@ -120,7 +121,7 @@ class ChatJailCog(commands.Cog):
     ) -> Any:
         set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
         try:
-            policy = await self._policy(interaction.guild.id, command_name)
+            policy = await command_response_policy(interaction, command_name)
         except Exception:
             logger.exception("Unable to load response policy for %s", command_name)
             policy = {}
@@ -190,7 +191,6 @@ class ChatJailCog(commands.Cog):
             text,
             categories=("log_sanctions",),
             color=0xEF4444,
-            ephemeral=True,
             failed=True,
         )
 
@@ -226,9 +226,12 @@ class ChatJailCog(commands.Cog):
             else {"send_messages": False, "send_messages_in_threads": False}
         )
         command = "unlock" if open_channel else "lock"
-        await self._set_everyone(channel, f"{command} by {actor}", **values)
-        fresh = await channel.guild.fetch_channel(int(channel.id))
-        permissions = fresh.overwrites_for(channel.guild.default_role)
+        guild = channel.guild
+        async with self._visibility_locks[guild.id]:
+            current = await guild.fetch_channel(channel.id)
+            await self._set_everyone(current, f"{command} by {actor}", **values)
+            fresh = await guild.fetch_channel(channel.id)
+        permissions = fresh.overwrites_for(guild.default_role)
         if (
             permissions.send_messages is not open_channel
             or permissions.send_messages_in_threads is not open_channel
@@ -252,23 +255,90 @@ class ChatJailCog(commands.Cog):
         guild: discord.Guild,
         *,
         send_messages: bool | None = None,
-        view_channel: bool | None = None,
+        hide: bool = False,
         reason: str,
     ) -> tuple[int, int]:
         success = failed = 0
-        for channel in await self._managed_text_channels(guild):
-            try:
-                values = {}
-                if send_messages is not None:
-                    values["send_messages"] = send_messages
-                    values["send_messages_in_threads"] = send_messages
-                if view_channel is not None:
-                    values["view_channel"] = view_channel
-                await self._set_everyone(channel, reason, **values)
-                success += 1
-            except (discord.Forbidden, discord.HTTPException):
-                failed += 1
+        values = {}
+        if send_messages is not None:
+            values = dict(send_messages=send_messages, send_messages_in_threads=send_messages)
+        async with self._visibility_locks[guild.id]:
+            for channel in await self._managed_text_channels(guild):
+                try:
+                    if hide:
+                        success += await self._hide_channel(guild, channel.id, reason, bulk=True, **values)
+                    else:
+                        current = await guild.fetch_channel(channel.id)
+                        await self._set_everyone(current, reason, **values)
+                        success += 1
+                except discord.HTTPException:
+                    failed += 1
         return success, failed
+
+    async def _hide_channel(
+        self, guild, channel_id, reason: str, *, bulk: bool = False, **other_permissions
+    ) -> bool:
+        channel = await guild.fetch_channel(channel_id)
+        role = guild.default_role
+        overwrite = channel.overwrites_for(role)
+        if overwrite.view_channel is not False and channel.permissions_for(role).view_channel:
+            # Record the original before touching Discord, including when a hide is retried.
+            await save_chat_visibility_backup(
+                guild.id, channel.id, overwrite.view_channel, had_overwrite=role in channel.overwrites,
+                category_id=channel.category_id, was_synced=channel.permissions_synced, bulk=bulk,
+            )
+            other_permissions["view_channel"] = False
+        if not other_permissions:
+            return False
+        await self._set_everyone(channel, reason, **other_permissions)
+        return True
+
+    async def _restore_channel_visibility(self, guild, channel_id, backup, reason: str) -> bool:
+        channel = await guild.fetch_channel(channel_id)
+        role = guild.default_role
+        overwrite = channel.overwrites_for(role)
+        original = backup["view_channel"]
+        original = None if original is None else bool(original)
+        if overwrite.view_channel is original:
+            await delete_chat_visibility_backup(guild.id, channel.id)
+            return False
+        if overwrite.view_channel is not False or channel.category_id != backup["category_id"]:
+            raise RuntimeError("channel_visibility_changed")
+        overwrite.view_channel = original
+        if backup["was_synced"] and channel.category_id is not None:
+            category = await guild.fetch_channel(channel.category_id)
+            overrides = {
+                target: perms.view_channel for target, perms in channel.overwrites.items()
+                if target != role and perms.view_channel is not None
+            }
+            if original is not None:
+                overrides[role] = original
+            category_overrides = {
+                target: perms.view_channel for target, perms in category.overwrites.items()
+                if perms.view_channel is not None
+            }
+            if overrides != category_overrides:
+                raise RuntimeError("category_visibility_changed")
+        await channel.set_permissions(
+            role, overwrite=None if overwrite.is_empty() and not backup["had_overwrite"] else overwrite,
+            reason=reason,
+        )
+        await delete_chat_visibility_backup(guild.id, channel.id)
+        return True
+
+    async def _restore_bulk_visibility(self, guild, reason: str) -> tuple[int, int]:
+        restored = failed = 0
+        async with self._visibility_locks[guild.id]:
+            backups = await get_chat_visibility_backups(guild.id)
+            for channel in await self._managed_text_channels(guild):
+                backup = backups.get(channel.id)
+                if not backup or not backup["bulk"]:
+                    continue
+                try:
+                    restored += await self._restore_channel_visibility(guild, channel.id, backup, reason)
+                except (discord.HTTPException, RuntimeError):
+                    failed += 1
+        return restored, failed
 
     @staticmethod
     def _message_id(value: str) -> int | None:
@@ -298,7 +368,20 @@ class ChatJailCog(commands.Cog):
     def _saved_roles(member: discord.Member) -> list[int]:
         return [role.id for role in member.roles if not role.is_default() and not role.managed]
 
-    async def _general_jail_channel(self, guild, reason):
+    @staticmethod
+    def _room_mode(channel, layout):
+        if (not isinstance(channel, discord.TextChannel)
+                or channel.category_id != layout["category"]
+                or channel.overwrites_for(channel.guild.default_role).view_channel is not False):
+            return None
+        return layout["rooms"].get(str(channel.id))
+
+    async def _general_jail_channel(self, guild, reason, layout=None):
+        if layout:
+            for key, mode in layout["rooms"].items():
+                if self._room_mode(guild.get_channel(int(key)), layout) != mode:
+                    raise RuntimeError("Configured jail room missing, moved or public")
+            return guild.get_channel(layout["main"])
         channel = discord.utils.find(
             lambda item: item.name == "prime-jail"
             and item.overwrites_for(guild.default_role).view_channel is False,
@@ -330,23 +413,30 @@ class ChatJailCog(commands.Cog):
             "view_channel": overwrite.view_channel,
             "send_messages": overwrite.send_messages,
             "send_messages_in_threads": overwrite.send_messages_in_threads,
+            "create_public_threads": overwrite.create_public_threads,
+            "create_private_threads": overwrite.create_private_threads,
             "connect": overwrite.connect,
             "speak": overwrite.speak,
             "read_message_history": overwrite.read_message_history,
         }
 
     @staticmethod
-    async def _restrict_jail_channel(channel, member, jail_channel_id, reason):
-        allowed = channel.id == jail_channel_id
+    async def _restrict_jail_channel(channel, member, jail_channel_id, reason, layout=None):
+        mode = ChatJailCog._room_mode(channel, layout) if layout else (
+            "chat" if channel.id == jail_channel_id else None
+        )
+        allowed = mode in {"chat", "read"}
         overwrite = channel.overwrites_for(member)
         values = {
             "view_channel": allowed,
-            "send_messages": allowed,
+            "send_messages": mode == "chat",
             "send_messages_in_threads": False,
             "connect": False,
             "speak": False,
             "read_message_history": allowed,
         }
+        if mode == "read":
+            values.update(create_public_threads=False, create_private_threads=False)
         if all(getattr(overwrite, key) is value for key, value in values.items()):
             return
         for key, value in values.items():
@@ -403,7 +493,9 @@ class ChatJailCog(commands.Cog):
             jail_role = await guild.create_role(name="Jailed", reason=reason)
         if jail_role >= bot_member.top_role or jail_role.managed or jail_role.permissions.administrator:
             return None
-        jail_channel = (private_channel or guild.get_channel(private_channel_id)) if private_channel_id else await self._general_jail_channel(guild, reason)
+        layout = None if private_channel_id else await get_jail_layout(guild.id)
+        jail_channel = ((private_channel or guild.get_channel(private_channel_id)) if private_channel_id
+                        else await self._general_jail_channel(guild, reason, layout))
         if jail_channel is None:
             raise RuntimeError("jail channel unavailable")
         saved = [role_id for role_id in self._saved_roles(member) if role_id != jail_role.id]
@@ -417,7 +509,7 @@ class ChatJailCog(commands.Cog):
                         jail_channel.id, jail_role.id)
         try:
             for channel in channels:
-                await self._restrict_jail_channel(channel, member, jail_channel.id, reason)
+                await self._restrict_jail_channel(channel, member, jail_channel.id, reason, layout)
             manageable = [role for role in member.roles if role.id in saved]
             if manageable:
                 await member.remove_roles(*manageable, reason=reason)
@@ -437,17 +529,24 @@ class ChatJailCog(commands.Cog):
             raise
         return saved
 
-    async def _enforce_jail_channel(self, channel, member, record):
+    async def _enforce_jail_channel(self, channel, member, record, *, layouts=None):
         if isinstance(channel, discord.CategoryChannel):
             return
         snapshot = json.loads(record.get("permission_snapshot") or "{}")
         if str(channel.id) not in snapshot:
             snapshot[str(channel.id)] = self._jail_snapshot(channel, member)
             await update_jail_snapshot(member.guild.id, member.id, json.dumps(snapshot))
-        await self._restrict_jail_channel(
-            channel, member, int(record.get("jail_channel_id") or record.get("private_channel_id") or 0),
-            "PRIME jail isolation",
-        )
+        main = int(record.get("jail_channel_id") or record.get("private_channel_id") or 0)
+        layout = None
+        if not record.get("private_channel_id") and record.get("jail_type") == "general":
+            if layouts is None:
+                layouts = {}
+            if member.guild.id not in layouts:
+                layouts[member.guild.id] = await get_jail_layout(member.guild.id)
+            configured = layouts[member.guild.id]
+            if configured and main == configured["main"]:
+                layout = configured
+        await self._restrict_jail_channel(channel, member, main, "AIGES jail isolation", layout)
 
     async def _reconcile_member_jail(self, member):
         key = (member.guild.id, member.id)
@@ -458,7 +557,7 @@ class ChatJailCog(commands.Cog):
                 if role and role in member.roles:
                     await self._apply_jail_roles(
                         SimpleNamespace(guild=member.guild, user=member.guild.me),
-                        member, "PRIME jail reconciliation", "general",
+                        member, "AIGES jail reconciliation", "general",
                     )
                 return
             # Older records did not save channel permissions. Preserve their
@@ -466,7 +565,7 @@ class ChatJailCog(commands.Cog):
             if not record.get("jail_channel_id"):
                 guild = member.guild
                 channel_id = int(record.get("private_channel_id") or 0)
-                channel = guild.get_channel(channel_id) if channel_id else await self._general_jail_channel(guild, "PRIME jail migration")
+                channel = guild.get_channel(channel_id) if channel_id else await self._general_jail_channel(guild, "AIGES jail migration")
                 if channel is None:
                     logger.warning("Legacy jail channel missing for %s", member.id)
                     return
@@ -496,14 +595,15 @@ class ChatJailCog(commands.Cog):
             extra_roles = [role for role in member.roles
                            if not role.is_default() and not role.managed and role != jail_role]
             if extra_roles:
-                await member.remove_roles(*extra_roles, reason="PRIME jail reconciliation")
+                await member.remove_roles(*extra_roles, reason="AIGES jail reconciliation")
             if jail_role and jail_role not in member.roles:
-                await member.add_roles(jail_role, reason="PRIME jail reconciliation")
+                await member.add_roles(jail_role, reason="AIGES jail reconciliation")
             if any(role.managed and role.permissions.administrator for role in member.roles):
                 logger.warning("Managed administrator role prevents jail isolation for %s", member.id)
                 return
+            layouts = {}
             for channel in self._jail_channels(member.guild):
-                await self._enforce_jail_channel(channel, member, record)
+                await self._enforce_jail_channel(channel, member, record, layouts=layouts)
                 # Keep the accumulated snapshot when more than one channel is new.
                 record = await get_jailed_user(*key)
 
@@ -548,7 +648,8 @@ class ChatJailCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_guild_channel_update(self, before, after):
-        if before.overwrites == after.overwrites:
+        if (before.overwrites == after.overwrites
+                and getattr(before, "category_id", None) == getattr(after, "category_id", None)):
             return
         # Category synchronisation can replace a child's member overwrite.
         channels = list(after.channels) if isinstance(after, discord.CategoryChannel) else [after]
@@ -595,6 +696,7 @@ class ChatJailCog(commands.Cog):
         *,
         color: int = 0x10B981,
         fields: Iterable[tuple[str, str, bool]] = (),
+        failed: bool = False,
     ):
         return await self._respond(
             interaction,
@@ -604,6 +706,7 @@ class ChatJailCog(commands.Cog):
             categories=("log_channel",),
             color=color,
             fields=fields,
+            failed=failed,
         )
 
     @app_commands.command(name="clear_user", description="حذف رسائل عضو")
@@ -679,35 +782,54 @@ class ChatJailCog(commands.Cog):
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def hide(self, interaction: discord.Interaction):
+        if not isinstance(interaction.channel, discord.abc.GuildChannel):
+            return await self._error(interaction, "hide", "استخدم الأمر داخل قناة في السيرفر.")
         try:
-            await self._set_everyone(interaction.channel, f"hide by {interaction.user}", view_channel=False)
-        except (discord.Forbidden, discord.HTTPException):
+            async with self._visibility_locks[interaction.guild.id]:
+                changed = await self._hide_channel(
+                    interaction.guild, interaction.channel.id, f"hide by {interaction.user}",
+                )
+        except discord.HTTPException:
             return await self._error(interaction, "hide", "تعذر إخفاء القناة.")
-        return await self._channel_response(interaction, "hide", "🙈 إخفاء القناة", f"تم إخفاء {interaction.channel.mention}.", color=0xF59E0B)
+        detail = f"تم إخفاء {interaction.channel.mention} عن الرتبة العامة." if changed else "القناة مخفية بالفعل عن الرتبة العامة."
+        return await self._channel_response(interaction, "hide", "🙈 إخفاء القناة", detail, color=0xF59E0B)
 
-    @app_commands.command(name="show", description="إظهار القناة")
+    @app_commands.command(name="show", description="استعادة إذن رؤية القناة قبل إخفائها")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def show(self, interaction: discord.Interaction):
         try:
-            await self._set_everyone(interaction.channel, f"show by {interaction.user}", view_channel=True)
-        except (discord.Forbidden, discord.HTTPException):
-            return await self._error(interaction, "show", "تعذر إظهار القناة.")
-        return await self._channel_response(interaction, "show", "👁️ إظهار القناة", f"تم إظهار {interaction.channel.mention}.", color=0x22C55E)
+            async with self._visibility_locks[interaction.guild.id]:
+                channel_id = interaction.channel_id
+                backup = (await get_chat_visibility_backups(interaction.guild.id, channel_id)).get(channel_id)
+                changed = bool(backup) and await self._restore_channel_visibility(
+                    interaction.guild, channel_id, backup, f"show by {interaction.user}",
+                )
+        except (discord.HTTPException, RuntimeError):
+            return await self._error(interaction, "show", "تعذرت استعادة إذن الرؤية. راجع صلاحيات القناة والفئة في ديسكورد.")
+        detail = "تمت استعادة إذن الرؤية السابق." if changed else "لا يوجد إذن رؤية محفوظ يحتاج إلى استعادة."
+        return await self._channel_response(interaction, "show", "👁️ استعادة الرؤية", detail, color=0x22C55E)
 
     @app_commands.command(name="hideall", description="إخفاء الشاتات")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def hideall(self, interaction: discord.Interaction):
-        success, failed = await self._bulk_channel_permissions(interaction.guild, view_channel=False, reason=f"hideall by {interaction.user}")
-        return await self._channel_response(interaction, "hideall", "🙈 إخفاء الكل", f"تم إخفاء **{success}** قناة وفشل **{failed}**.", color=0xF59E0B)
+        success, failed = await self._bulk_channel_permissions(interaction.guild, hide=True, reason=f"hideall by {interaction.user}")
+        return await self._channel_response(
+            interaction, "hideall", "🙈 إخفاء الكل",
+            f"تم إخفاء **{success}** قناة وفشل **{failed}**.", color=0xF59E0B, failed=failed > 0,
+        )
 
-    @app_commands.command(name="showall", description="إظهار الشاتات")
+    @app_commands.command(name="showall", description="استعادة إذن رؤية الشاتات التي أخفاها البوت")
     @app_commands.check(chat_policy_check)
     @app_commands.checks.has_permissions(manage_channels=True)
     async def showall(self, interaction: discord.Interaction):
-        success, failed = await self._bulk_channel_permissions(interaction.guild, view_channel=True, reason=f"showall by {interaction.user}")
-        return await self._channel_response(interaction, "showall", "👁️ إظهار الكل", f"تم إظهار **{success}** قناة وفشل **{failed}**.", color=0x22C55E)
+        restored, failed = await self._restore_bulk_visibility(interaction.guild, f"showall by {interaction.user}")
+        return await self._channel_response(
+            interaction, "showall", "👁️ استعادة رؤية القنوات",
+            f"استُعيد إذن الرؤية في **{restored}** قناة، وتعذرت الاستعادة في **{failed}**.",
+            color=0x22C55E, failed=failed > 0,
+        )
 
     @app_commands.command(name="emergency", description="تفعيل وضع الطوارئ")
     @app_commands.check(chat_policy_check)
@@ -716,7 +838,7 @@ class ChatJailCog(commands.Cog):
         success, failed = await self._bulk_channel_permissions(
             interaction.guild,
             send_messages=False,
-            view_channel=False,
+            hide=True,
             reason=f"emergency by {interaction.user}",
         )
         try:

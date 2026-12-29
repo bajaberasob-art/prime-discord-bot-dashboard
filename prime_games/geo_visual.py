@@ -87,9 +87,9 @@ def map_art(location,rows,features,avatars):
         d.text((mx+24,my-24),str(i+1),font=_font(17,True),fill="#17212D",stroke_width=2,stroke_fill="#FFFFFF",anchor="mm")
     d.ellipse((tx-12,ty-12,tx+12,ty+12),fill="#CFA05A",outline="#FFFFFF",width=3)
     image.paste(pane,(30,90))
-    draw.text((600,690),"GEO HUNT  /  PRIME ARCADE",font=_font(23,True),fill="#D7E1EC",anchor="mm")
+    draw.text((600,690),"GEO HUNT  /  AIGES ARCADE",font=_font(23,True),fill="#D7E1EC",anchor="mm")
     draw.text((600,730),"Natural Earth boundaries" if features else "Coordinate grid • map data unavailable",font=_font(16),fill="#A9B9C9",anchor="mm")
-    return image_to_file(image,"prime-geo-map.png")
+    return image_to_file(image,"aiges-geo-map.png")
 
 
 def score_art(players,totals,gains,names,avatars,index,count,*,unanswered=()):
@@ -107,4 +107,4 @@ def score_art(players,totals,gains,names,avatars,index,count,*,unanswered=()):
         else:
             d.text((x+135,y+240),f"+{gains.get(uid,0):,}",font=_font(23,True),fill=color,anchor="mm")
     d.text((600,727),"TOTAL SCORE  /  ROUND GAIN",font=_font(19),fill="#A9B9C9",anchor="mm")
-    return image_to_file(image,"prime-geo-scores.png")
+    return image_to_file(image,"aiges-geo-scores.png")

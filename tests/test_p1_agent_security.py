@@ -156,3 +156,15 @@ class TestApproval(unittest.IsolatedAsyncioTestCase):
             await db.commit()
         op["expires_at"] = "2001-01-01"
         self.assertFalse(await self.c.claim_agent_operation(op))
+
+    async def test_resume_and_reversal_are_one_choice_for_a_prior_plan(self):
+        parent = await self.operation()
+        async def followup(mode, name):
+            op = await self.c.create_operation(guild_id=1,user_id=2,channel_id=3,
+                request=f"p1_agent:{mode}:{parent['operation_id']}", intent="SERVER_ACTION",
+                skill="actions", steps=[{"tool":"rename_channel","arguments":{"name":name}}], permissions={})
+            await self.c.attach_operation_message(op["operation_id"], 55)
+            return await self.c.get_operation(op["operation_id"])
+        resume, undo = await followup("resume","first"), await followup("undo","second")
+        results = await asyncio.gather(self.c.claim_agent_operation(resume), self.c.claim_agent_operation(undo))
+        self.assertEqual(sum(results), 1)

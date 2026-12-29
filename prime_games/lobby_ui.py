@@ -39,19 +39,19 @@ _ERRORS = {
 def lobby_embed(lobby, *, with_image=True):
     game = registry.get(lobby["game_key"])
     status = {"waiting": "في انتظار اللاعبين", "cancelled": "مغلقة", "started": "بدأت المباراة"}.get(lobby["status"], lobby["status"])
-    embed = discord.Embed(title=f"PRIME ARCADE | {lobby.get('display_name',game.name)}", description=f"**{status}** · {len(lobby['players'])}/{lobby['capacity']} لاعب", color=0x7459EF)
+    embed = discord.Embed(title=f"AIGES ARCADE | {lobby.get('display_name',game.name)}", description=f"**{status}** · {len(lobby['players'])}/{lobby['capacity']} لاعب", color=0x7459EF)
     embed.add_field(name="نوع الغرفة", value="بالدعوة · رمز مطلوب" if lobby.get("locked") else "عامة")
     embed.add_field(name="القائد", value=f"<@{lobby['host_id']}>")
     embed.add_field(name="المكافأة", value="حسب إعدادات السيرفر وقت انتهاء المباراة")
     embed.add_field(name="اللاعبون", value="\n".join(f"<@{uid}>" for uid in lobby["players"]), inline=False)
-    embed.set_footer(text="PRIME ARCADE • الغرفة محفوظة • تنتهي بعد 24 ساعة من الخمول")
+    embed.set_footer(text="AIGES ARCADE • الغرفة محفوظة • تنتهي بعد 24 ساعة من الخمول")
     if with_image:
-        embed.set_image(url="attachment://prime-arcade-room.png")
+        embed.set_image(url="attachment://aiges-arcade-room.png")
     return embed
 
 
 def _render_room(lobby, avatars, names):
-    canvas = create_luxury_canvas(1200, 600, "PRIME ARCADE", "MATCH LOBBY", accent="#8B5CF6")
+    canvas = create_luxury_canvas(1200, 600, "AIGES ARCADE", "MATCH LOBBY", accent="#8B5CF6")
     draw = ImageDraw.Draw(canvas)
     game = registry.get(lobby["game_key"])
     draw_arabic_text(draw, (600, 170), lobby.get("display_name",game.name), font=_font(34, True), anchor="mm")
@@ -74,13 +74,13 @@ def _render_room(lobby, avatars, names):
         else:
             draw.text((x+cell_w//2,y+cell_h//2), "+", font=_font(42,True), fill="#A78BFA", anchor="mm")
     draw.text((600, 560), f"{len(avatars):02d} / {capacity:02d}  PLAYERS", font=_font(24,True), fill="#DCE5FF", anchor="mm")
-    return image_to_file(canvas,"prime-arcade-room.png")
+    return image_to_file(canvas,"aiges-arcade-room.png")
 
 
 async def room_file(lobby, guild):
     lobby["display_name"]=(await game_entry(guild.id,"room",lobby["game_key"]))["name"]
     from prime_games.studio_assets import cover_file
-    cover=await cover_file(guild.id,lobby["game_key"],"prime-arcade-room.png")
+    cover=await cover_file(guild.id,lobby["game_key"],"aiges-arcade-room.png")
     if cover:return cover
     members = [guild.get_member(uid) for uid in lobby["players"]]
     avatars = await asyncio.gather(*(get_circular_avatar(member,90,timeout=2.0) for member in members))
@@ -136,7 +136,7 @@ class ArcadeLobbyView(discord.ui.View):
         return run
 
 
-class RoomInviteModal(discord.ui.Modal, title="رمز دعوة PRIME"):
+class RoomInviteModal(discord.ui.Modal, title="رمز دعوة AIGES"):
     code=discord.ui.TextInput(label="رمز الدعوة",min_length=20,max_length=100)
 
     def __init__(self,view,message_id):

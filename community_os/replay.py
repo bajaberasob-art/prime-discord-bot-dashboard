@@ -30,7 +30,7 @@ class Replay(discord.ui.View):
         if self.next.disabled:
             body += "\n\n" + (f"🏆 <@{self.winner}>" if self.winner else "تعادل")
         return discord.Embed(
-            title=f"PRIME • الحركة {row['turn']} / {self.rows[-1]['turn']}",
+            title=f"AIGES • الحركة {row['turn']} / {self.rows[-1]['turn']}",
             description=body,
             color=0x72DAC0,
         )

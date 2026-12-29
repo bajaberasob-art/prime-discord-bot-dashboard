@@ -45,7 +45,7 @@ def register(routes, authorize, read_json_body, json_error):
             p = await profile(s, uid)
             hidden = await s.get("hidden", uid, [])
             if "title" in hidden:
-                p.update(title=None, titles=["عضو برايم"])
+                p.update(title=None, titles=["عضو إيجوس"])
             for field in ("bio", "clan", "level"):
                 if field in hidden:
                     p[field] = "—"
@@ -57,11 +57,11 @@ def register(routes, authorize, read_json_body, json_error):
         )
         page = f"""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>PRIME ID • {uid}</title><style>
+        <title>AIGES ID • {uid}</title><style>
         body{{background:#0c1019;color:#f3f6ff;display:grid;place-items:center;min-height:95vh;font:17px/1.8 system-ui}}
         main{{width:min(78vw,410px);padding:7%;border:1px solid #ffffff26;border-radius:30px;background:linear-gradient(150deg,{color}20,#151927);overflow-wrap:anywhere}}
         b,h1{{color:{color}}}progress{{width:100%;accent-color:{color}}}</style>
-        <main><b>PRIME ID　 /　 {p['season']}</b><h1>{html.escape(title)}</h1>
+        <main><b>AIGES ID　 /　 {p['season']}</b><h1>{html.escape(title)}</h1>
         <small>{uid}</small><p>{html.escape(p['bio'])}</p>الفريق • {html.escape(p['clan'] or '—')}<br>
         المستوى {p['level']} · أيام النشاط {p['days']} · الخبرة {p['xp']}<br>
         {p['games']} مباريات · {p['wins']} انتصارات<p>PASS {p['tier']} / 50</p>

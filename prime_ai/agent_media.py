@@ -11,7 +11,7 @@ import discord
 
 import prime_ai_multimodal as media
 from . import agent_brain, agent_builder
-from .agent_routing import STAFF_PERMISSIONS, agent_enabled, should_listen
+from .agent_routing import agent_enabled, should_listen
 from .errors import AccessDenied, InvalidToolPlan
 
 LOG = logging.getLogger(__name__)
@@ -49,7 +49,8 @@ def source_for(message, referenced, config):
 
 
 def staff(guild, actor):
-    return actor.id == guild.owner_id or any(getattr(actor.guild_permissions, k, False) for k in STAFF_PERMISSIONS)
+    from server_command_access import administrator
+    return administrator(guild, actor)
 
 
 def wants_layout(text):
@@ -131,7 +132,7 @@ class Media:
         self.cog, self.ai, self.runtime, self.control, self.failure = cog, ai, runtime, control, failure
         self.slots = asyncio.Semaphore(2)
 
-    async def fresh(self, guild, channel, uid, *, write=False):
+    async def fresh(self, guild, channel, uid, *, write=False, member_action=False):
         actor = await guild.fetch_member(uid)
         settings, snapshot = await self.cog._load_runtime_policies(guild.id)
         config = snapshot["config"]
@@ -142,7 +143,7 @@ class Media:
                 or not self.runtime.access_allowed(config, actor, channel)[0]
                 or (settings["allowed_channel_ids"] and str(channel.id) not in settings["allowed_channel_ids"])):
             raise AccessDenied("agent_unavailable")
-        if write and (not staff(guild, actor) or not config["safety"]["enabled"]
+        if write and ((not member_action and not staff(guild, actor)) or not config["safety"]["enabled"]
                       or config["safety"].get("p1_paused")):
             raise AccessDenied("writes_unavailable")
         return turn, config
@@ -180,7 +181,7 @@ class Media:
                 turn, cfg = await self.fresh(message.guild, message.channel, message.author.id)
                 policy = cfg.get("agent", {})
                 if not any(policy.get(k, True) for k in ("images", "audio", "files")):
-                    return await reply("تحليل المرفقات متوقف في إعدادات P1.")
+                    return await reply("تحليل المرفقات متوقف في إعدادات A1.")
                 if source is not message:
                     if (source_for(message, source, cfg) is not source
                             or not message.channel.permissions_for(turn.author).read_message_history):
@@ -210,7 +211,7 @@ class Media:
                 answer = await self.ai.generate_response(
                     session, message.guild.id, turn.author.id, message.channel.id,
                     instructions + "\n" + json.dumps(prompt, ensure_ascii=False),
-                    audit_action="P1 media", internal=True, mode=mode, include_memories=False,
+                    audit_action="A1 media", internal=True, mode=mode, include_memories=False,
                     context={"intent": "CHAT", "user_profile": {}}, conversation=[],
                     role_ids=[r.id for r in turn.author.roles], media_parts=parts)
             view = None

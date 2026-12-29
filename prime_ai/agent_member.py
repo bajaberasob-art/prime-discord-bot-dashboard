@@ -19,6 +19,14 @@ _TARGET = re.compile(
 
 
 def target(text):
+    if text in {"وش وضعي", "ايش وضعي", "متي انضميت", "متي دخلت السيرفر"}:
+        return "self"
+    if text in {"وش وضعه", "ايش وضعه", "متي انضم", "متي دخل السيرفر"}:
+        return "reply"
+    if hit := re.fullmatch(r"كم (علي|عندي|عليه|عنده) (?:تحذير|تحذيرات|انذار|انذارات|مخالفات)", text):
+        return "reply" if hit[1].endswith("ه") else "self"
+    if hit := re.fullmatch(r"(?:وش وضع|ايش وضع|متي انضم|متي دخل) <@!?([0-9]{15,22})>(?: السيرفر)?", text):
+        return hit[1]
     match = _TARGET.fullmatch(text)
     if not match:
         named = _NAMED.fullmatch(text)
@@ -51,7 +59,7 @@ async def summary(db, guild, channel, actor, uid):
     except AccessDenied:
         return "\n".join(lines)
     count = await db.member_warning_count(guild.id, user.id)
-    lines.append(f"التحذيرات المسجّلة في برايم · {count}")
+    lines.append(f"التحذيرات المسجّلة في إيجوس · {count}")
     lines.append("التايم أوت الحالي · " + ("نشط" if user.is_timed_out() else "غير نشط"))
     if not (perms.view_audit_log and guild.me.guild_permissions.view_audit_log):
         lines.append("عدد مرات التايم أوت غير متاح دون صلاحية سجل التدقيق.")

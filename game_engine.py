@@ -1,6 +1,6 @@
 """Reusable visual lobby and Pillow rendering utilities for PRIME multiplayer games.
 
-The module intentionally stays separate from PRIME's durable two-player game
+The module intentionally stays separate from AIGES's durable two-player game
 engine: lobby membership and real-time round state belong to each live game.
 """
 from __future__ import annotations
@@ -15,14 +15,9 @@ from typing import Awaitable, Callable, Sequence
 
 import aiohttp
 import discord
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter, features
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 
-try:
-    import arabic_reshaper
-    from bidi.algorithm import get_display
-except ImportError:  # Arabic support is optional at runtime; English remains usable.
-    arabic_reshaper = None
-    get_display = None
+from image_text import GRAPHEME, draw_text, ellipsize, readable_name, text_width
 
 logger = logging.getLogger("PrimeGameEngine")
 
@@ -73,18 +68,6 @@ def _safe_text(value: object, limit: int = 240) -> str:
     return text[:limit]
 
 
-def _shape_arabic(value: object) -> str:
-    """Shape Arabic text for Pillow; degrade gracefully if optional libraries fail."""
-    text = _safe_text(value)
-    if arabic_reshaper is None or get_display is None:
-        return text
-    try:
-        return get_display(arabic_reshaper.reshape(text))
-    except Exception:
-        logger.debug("Arabic text shaping failed; using unshaped text", exc_info=True)
-        return text
-
-
 def draw_arabic_text(
     draw: ImageDraw.ImageDraw,
     xy: tuple[int, int],
@@ -97,41 +80,11 @@ def draw_arabic_text(
     stroke_width: int = 0,
     stroke_fill: str | tuple[int, int, int] | None = None,
 ) -> None:
-    """Draw Arabic and mixed-direction text using Pillow's shaping engine when available.
-
-    Prefer libraqm's native shaping/bidi support because applying the legacy
-    reshape+reorder path to mixed Arabic, Latin, numbers and emoji can scramble
-    their visual order. Keep the legacy path as a compatibility fallback.
-    """
-    raw_text = _safe_text(text)
-    text_font = font or _font(22)
-    options = {
-        "font": text_font,
-        "fill": fill,
-        "stroke_width": max(0, int(stroke_width)),
-    }
-    if anchor:
-        options["anchor"] = anchor
-    if stroke_fill is not None:
-        options["stroke_fill"] = stroke_fill
-
-    has_arabic = any("\u0600" <= char <= "\u06ff" or "\ufb50" <= char <= "\ufdff"
-                     or "\ufe70" <= char <= "\ufeff" for char in raw_text)
-    if has_arabic:
-        try:
-            if features.check("raqm"):
-                # Let libraqm handle shaping and bidi exactly once. Do not pre-reorder.
-                draw.text(xy, raw_text, direction=direction or "rtl", language="ar", **options)
-                return
-        except (AttributeError, TypeError, ValueError, OSError):
-            logger.debug("Native Arabic rendering unavailable; trying compatibility path", exc_info=True)
-
-    shaped = _shape_arabic(raw_text)
-    try:
-        draw.text(xy, shaped, **options)
-    except (TypeError, ValueError, OSError):
-        logger.debug("Pillow rejected styled text options; using basic text", exc_info=True)
-        draw.text(xy, shaped, font=text_font, fill=fill)
+    """Draw a mixed-script label with the same fallback used for measurement."""
+    draw_text(
+        draw, xy, _safe_text(text), font=font or _font(22), anchor=anchor, direction=direction,
+        fill=fill, stroke_width=max(0, int(stroke_width)), stroke_fill=stroke_fill,
+    )
 
 def fit_text(
     value: object,
@@ -150,35 +103,13 @@ def fit_text(
     max_width = max(1, int(max_width))
     min_size = max(8, int(min_font_size))
     size = max(min_size, int(font_size))
-    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     while size > min_size:
         font = _font(size, bold)
-        try:
-            if probe.textlength(text, font=font) <= max_width:
-                return text, font
-        except (TypeError, ValueError, OSError):
-            break
+        if text_width(text, font) <= max_width:
+            return text, font
         size -= 1
     font = _font(min_size, bold)
-    try:
-        if probe.textlength(text, font=font) <= max_width:
-            return text, font
-    except (TypeError, ValueError, OSError):
-        return text[: max(1, max_width // max(1, min_size // 2))], font
-
-    # Truncate by characters until the ellipsis also fits. Pillow's native
-    # RAQM path measures the original logical string, matching draw_arabic_text.
-    ellipsis = "…"
-    candidate = text
-    while candidate:
-        candidate = candidate[:-1]
-        shortened = candidate + ellipsis
-        try:
-            if probe.textlength(shortened, font=font) <= max_width:
-                return shortened, font
-        except (TypeError, ValueError, OSError):
-            break
-    return ellipsis, font
+    return ellipsize(text, max_width, font), font
 
 
 def draw_progress_bar(
@@ -221,11 +152,9 @@ def _placeholder_avatar(size: int, label: str = "?") -> Image.Image:
     image = Image.new("RGBA", (size, size), (20, 25, 42, 255))
     draw = ImageDraw.Draw(image)
     draw.ellipse((2, 2, size - 3, size - 3), fill="#25213c", outline=PURPLE, width=max(2, size // 32))
-    initial = (_safe_text(label, 2).strip() or "?")[0].upper()
+    initial = GRAPHEME.match(readable_name(label, fallback="?")).group().upper()
     font = _font(max(12, size // 2), bold=True)
-    box = draw.textbbox((0, 0), initial, font=font)
-    draw.text(((size - (box[2] - box[0])) / 2, (size - (box[3] - box[1])) / 2 - box[1]),
-              initial, font=font, fill=WHITE)
+    draw_arabic_text(draw, (size // 2, size // 2), initial, font=font, fill=WHITE, anchor="mm")
     return image
 
 
@@ -302,7 +231,7 @@ def _frame_avatar(image: Image.Image, size: int, border_color: str) -> Image.Ima
 def create_base_canvas(
     width: int = 1200,
     height: int = 700,
-    title: str = "PRIME GAMES",
+    title: str = "AIGES GAMES",
     subtitle: str = "",
 ) -> Image.Image:
     """Create a reusable dark neon canvas with a framed title and subtitle."""
@@ -334,7 +263,7 @@ def create_base_canvas(
 def create_luxury_canvas(
     width: int = 1240,
     height: int = 760,
-    title: str = "PRIME GAMES",
+    title: str = "AIGES GAMES",
     subtitle: str = "",
     *,
     accent: str = PURPLE,
@@ -465,7 +394,7 @@ def draw_status_avatar(
                                   outline=ring, width=max(2, size // 24))
 
 
-def image_to_file(image: Image.Image, filename: str = "prime-game.png") -> discord.File:
+def image_to_file(image: Image.Image, filename: str = "aiges-game.png") -> discord.File:
     """Encode a Pillow image as a Discord-uploadable PNG file."""
     buffer = io.BytesIO()
     image.convert("RGB").save(buffer, format="PNG", optimize=True)
@@ -703,7 +632,7 @@ class UniversalLobbyView(discord.ui.View):
             column, row = index % 4, index // 4
             x, y = 60 + column * 260, 176 + row * 118
             image.alpha_composite(avatar, (x + 14, y + 18))
-        return image_to_file(image, "prime-lobby.png")
+        return image_to_file(image, "aiges-lobby.png")
 
     def lobby_embed(self) -> discord.Embed:
         status = "مغلق" if self.closed else "بانتظار اللاعبين"
@@ -720,7 +649,7 @@ class UniversalLobbyView(discord.ui.View):
         from prime_games.computer_seats import is_ai
         computers=[m.name for m in self.players.values() if is_ai(m)]
         if computers:embed.add_field(name="خصوم الكمبيوتر · غير مصنف",value=" · ".join(computers)[:1024],inline=False)
-        embed.set_footer(text="PRIME • Multiplayer Arcade")
+        embed.set_footer(text="AIGES • Multiplayer Arcade")
         return embed
 
     async def _refresh_message(self) -> None:

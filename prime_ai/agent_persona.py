@@ -67,7 +67,9 @@ def guidance(text, config, context, personality, preferences, *, mode, internal)
     else:
         tone = "chat"
 
-    lines = ["أسلوب P1 لهذه الرسالة فقط", _STYLE[tone]]
+    lines = ["أسلوب A1 لهذه الرسالة فقط", _STYLE[tone]]
+    if re.search(r"[\u0600-\u06ff]", value):
+        lines.append("جاوب بالعربية الطبيعية. أبقِ الاسم أو المصطلح التقني بلغته فقط إذا احتاجه الرد.")
     if not humor:
         lines.append("التزم برد خالٍ من المزاح حتى لو طلبه العضو.")
     if re.search(r"بالتفصيل|فصل لي|اشرح لي خطوة خطوة|in detail", value):

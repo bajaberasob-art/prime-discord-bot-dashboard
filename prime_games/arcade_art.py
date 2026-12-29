@@ -21,10 +21,10 @@ STYLE={
 
 
 def render_game_cover(key):
-    approved = banner_file(key, "prime-arcade-portal.png")
+    approved = banner_file(key, "aiges-arcade-portal.png")
     if approved is not None:
         return approved
-    title,accent=STYLE.get(key,("PRIME GAME","#A78BFA"))
+    title,accent=STYLE.get(key,("AIGES GAME","#A78BFA"))
     game=registry.get(key)
     image=Image.new("RGBA",(1200,520),"#090E1D")
     glow=Image.new("RGBA",image.size,(0,0,0,0))
@@ -37,7 +37,7 @@ def render_game_cover(key):
     draw.rounded_rectangle((35,35,1165,485),radius=32,outline="#475877",width=2)
     draw.rounded_rectangle((70,66,570,454),radius=25,fill="#10192C",outline="#25374E",width=2)
     draw.rounded_rectangle((99,99,282,137),radius=18,fill=accent)
-    draw.text((190,118),"PRIME ARCADE",font=_font(16,True),fill="#09111E",anchor="mm")
+    draw.text((190,118),"AIGES ARCADE",font=_font(16,True),fill="#09111E",anchor="mm")
     # Fit the longest titles within the panel.
     size=46
     while draw.textlength(title,font=_font(size,True))>435 and size>20:
@@ -83,4 +83,4 @@ def render_game_cover(key):
     else:
         draw.ellipse((710,120,990,400),fill="#1C2C48",outline=accent,width=7)
         draw.text((850,260),"?" if key=="quiz" else "VS",font=_font(100,True),fill=accent,anchor="mm")
-    return image_to_file(image,"prime-arcade-portal.png")
+    return image_to_file(image,"aiges-arcade-portal.png")

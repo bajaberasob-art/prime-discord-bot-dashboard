@@ -13,7 +13,7 @@ def card(title, body, started, color=0x9284FA, *, initial=False):
     seconds = f"{elapsed:.1f}" if elapsed < 10 else str(int(elapsed))
     heading = f"{title}  ·  {seconds} ث" if not initial else title
     embed = discord.Embed(title=heading, description=body, color=color)
-    return embed.set_footer(text="PRIME  •  P1 Agent")
+    return embed.set_footer(text="AIGES  •  A1 Agent")
 
 
 def outcome(steps, registry, started):

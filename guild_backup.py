@@ -259,7 +259,7 @@ def _parse_backup(raw: bytes | str, guild_id: int) -> dict[str, Any]:
         raise GuildBackupError("ملف النسخة غير صالح.")
     if backup.get("format") != BACKUP_FORMAT or backup.get("version") != BACKUP_VERSION:
         raise GuildBackupError(
-            "صيغة النسخة غير مدعومة. استخدم ملفاً أُنشئ من لوحة PRIME.",
+            "صيغة النسخة غير مدعومة. استخدم ملفاً أُنشئ من لوحة AIGES.",
             409,
         )
     if backup.get("guild_id") != str(guild_id):
@@ -285,7 +285,7 @@ def restore_guild_backup(guild_id: int, raw: bytes | str) -> dict[str, int | str
         if set(source_tables) != set(scoped):
             raise GuildBackupError(
                 "مخطط النسخة مختلف عن قاعدة البيانات الحالية؛ لم يتم تغيير أي بيانات. "
-                "أنشئ نسخة جديدة من إصدار PRIME الحالي.",
+                "أنشئ نسخة جديدة من إصدار AIGES الحالي.",
                 409,
             )
 

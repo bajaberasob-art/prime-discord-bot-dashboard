@@ -1,6 +1,6 @@
 """Database schema for PRIME's profile-card customization store.
 
-This module deliberately uses PRIME's existing aiosqlite connection manager.
+This module deliberately uses AIGES's existing aiosqlite connection manager.
 The profile store lives in the same SQLite database as the bot's wallet and
 leveling data; it must never silently create a separate database.
 
@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 import aiosqlite
 import database
 
-PROFILE_STORE_SCHEMA_VERSION = 6
+PROFILE_STORE_SCHEMA_VERSION = 7
 DEFAULT_SESSION_TTL_SECONDS = 15 * 60
 DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
@@ -573,6 +573,21 @@ _SCHEMA_STATEMENTS = (
 )
 
 
+async def consume_catalog_unit(db, item_id: int) -> bool:
+    """Within the acquisition transaction. Legacy products have unlimited stock."""
+    async with db.execute("SELECT stock_remaining FROM profile_store_items WHERE item_id=? AND is_active=1 AND deleted_at IS NULL",
+                          (item_id,)) as cursor:
+        row = await cursor.fetchone()
+    if not row:
+        return False
+    if row[0] is None:
+        return True
+    async with db.execute("""UPDATE profile_store_items SET stock_remaining=stock_remaining-1,
+                          updated_at=CURRENT_TIMESTAMP WHERE item_id=? AND stock_remaining>0""",
+                          (item_id,)) as cursor:
+        return cursor.rowcount == 1
+
+
 async def ensure_profile_store_schema() -> None:
     """Create the profile-store tables atomically; safe to run at every startup."""
     async with database.connect() as db:
@@ -681,6 +696,7 @@ async def ensure_profile_store_schema() -> None:
             ) as cursor:
                 item_columns = {str(row[1]) for row in await cursor.fetchall()}
             for column_name, declaration in (
+                ("stock_remaining", "INTEGER CHECK (stock_remaining IS NULL OR stock_remaining BETWEEN 0 AND 1000000000)"),
                 ("sale_price", "INTEGER CHECK (sale_price IS NULL OR sale_price >= 0)"),
                 ("sale_starts_at", "TEXT"),
                 ("sale_ends_at", "TEXT"),
@@ -693,7 +709,7 @@ async def ensure_profile_store_schema() -> None:
 
             async with db.execute(
                 "SELECT 1 FROM profile_store_migrations WHERE version = ?",
-                (PROFILE_STORE_SCHEMA_VERSION,),
+                (6,),  # Do not reorder an existing v6 catalog when adding inventory.
             ) as cursor:
                 migration_done = await cursor.fetchone()
             if not migration_done:
@@ -715,8 +731,10 @@ async def ensure_profile_store_schema() -> None:
                     INSERT OR IGNORE INTO profile_store_migrations (version, description)
                     VALUES (?, ?)
                     """,
-                    (PROFILE_STORE_SCHEMA_VERSION, "Add catalog ordering and scheduled sale prices"),
+                    (6, "Add catalog ordering and scheduled sale prices"),
                 )
+            await db.execute("INSERT OR IGNORE INTO profile_store_migrations (version, description) VALUES (?, ?)",
+                             (PROFILE_STORE_SCHEMA_VERSION, "Optional shared stock for sales and event prizes"))
             await db.commit()
         except BaseException:
             await db.rollback()
@@ -738,7 +756,7 @@ def _utc_iso(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-async def create_profile_store_session(guild_id: int, user_id: int) -> tuple[str, str]:
+async def create_profile_store_session(guild_id: int, user_id: int, *, replace_hash: str | None = None) -> tuple[str, str]:
     """Create a short-lived, single-use-by-policy browser token and persist only its hash.
 
     The token's one-time consumption is enforced by the Phase 3/4 web endpoint.
@@ -763,6 +781,12 @@ async def create_profile_store_session(guild_id: int, user_id: int) -> tuple[str
             ttl = max(60, min(DEFAULT_SESSION_TTL_SECONDS, ttl))
             expires = now + timedelta(seconds=ttl)
             created_text, expires_text = _utc_iso(now), _utc_iso(expires)
+            if replace_hash:
+                await db.execute(
+                    """DELETE FROM profile_store_sessions
+                       WHERE guild_id=? AND user_id=? AND token_hash=? AND consumed_at IS NULL""",
+                    (int(guild_id), int(user_id), replace_hash),
+                )
             await db.execute(
                 "DELETE FROM profile_store_sessions WHERE expires_at <= ? OR revoked_at IS NOT NULL",
                 (created_text,),
@@ -829,15 +853,9 @@ async def get_profile_card_configuration(guild_id: int, user_id: int) -> dict:
 
         template = await fetch_item(settings.get("template_item_id"))
         if not template:
-            async with db.execute(
-                """
-                SELECT item_id FROM profile_store_items
-                WHERE slug = 'profile-neon-wide' AND item_type = 'card_template'
-                    AND is_active = 1 AND deleted_at IS NULL
-                """
-            ) as cursor:
-                default_template = await cursor.fetchone()
-            template = await fetch_item(default_template["item_id"]) if default_template else None
+            # The default is not an inventory item. Explicit catalog selections
+            # (including profile-neon-wide) keep their own layout and artwork.
+            template = {"builtin_prime": True}
 
         background = await fetch_item(settings.get("background_item_id"))
         flag = await fetch_item(settings.get("flag_item_id"))

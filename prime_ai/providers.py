@@ -15,6 +15,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .errors import AIProviderUnavailable
+from . import cloudflare, provider_health as health, xkiro
 
 PROVIDER_NAME = "Groq"
 PROVIDER_MODEL = "qwen/qwen3.8-27b"
@@ -316,6 +317,7 @@ class GeminiProvider:
         if streaming:
             options["params"] = {"alt": "sse"}
         async with session.post(url, **options) as response:
+            health.observe_headers(getattr(response, "headers", {}))
             if response.status != 200:
                 # Google returns a structured error status (for example
                 # INVALID_ARGUMENT or RESOURCE_EXHAUSTED). Preserve only that
@@ -334,11 +336,13 @@ class GeminiProvider:
                             reason_code = "_" + raw_reason.lower()
                 except (aiohttp.ClientError, ValueError, TypeError, AttributeError):
                     pass
-                raise AIProviderUnavailable(
+                failure = AIProviderUnavailable(
                     f"gemini_status_{response.status}{reason_code}",
                     retryable=response.status in RETRYABLE_PROVIDER_STATUSES,
                     status_code=response.status,
                 )
+                failure.retry_after = getattr(response, "headers", {}).get("Retry-After")
+                raise failure
             try:
                 tokens_used = None
                 if streaming:
@@ -487,18 +491,19 @@ class GroqProvider:
             if response.status != 200:
                 if response.status == 429:
                     header = getattr(response, "headers", {}).get("Retry-After", "")
-                    try:
-                        delay = float(header)
-                    except (ValueError, TypeError):
-                        delay = 30
+                    delay = health.retry_delay(header)
                     loop = asyncio.get_running_loop()
-                    deadline = loop.time() + min(3600, max(1, delay))
+                    deadline = loop.time() + delay
                     self.retry_at[loop] = max(deadline, self.retry_at.get(loop, 0))
-                raise AIProviderUnavailable(
+                failure = AIProviderUnavailable(
                     f"groq_status_{response.status}",
                     retryable=response.status in RETRYABLE_PROVIDER_STATUSES,
                     status_code=response.status,
                 )
+                failure.retry_after = getattr(response, "headers", {}).get("Retry-After")
+                health.observe_headers(getattr(response, "headers", {}))
+                raise failure
+            health.observe_headers(getattr(response, "headers", {}))
             try:
                 data = await response.json(content_type=None)
             except (aiohttp.ClientError, ValueError, TypeError) as error:
@@ -584,18 +589,21 @@ class OpenRouterFreeProvider:
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
                 "HTTP-Referer": os.getenv("OPENROUTER_SITE_URL", "https://prime-panel.discloud.app"),
-                "X-Title": "PRIME Discord Bot",
+                "X-Title": "AIGES Discord Bot",
             },
             timeout=aiohttp.ClientTimeout(
                 total=max(3, min(int(timeout_seconds), 45)), connect=8,
             ),
         ) as response:
+            health.observe_headers(getattr(response, "headers", {}))
             if response.status != 200:
-                raise AIProviderUnavailable(
+                failure = AIProviderUnavailable(
                     f"openrouter_status_{response.status}",
                     retryable=response.status in FALLBACK_PROVIDER_STATUSES,
                     status_code=response.status,
                 )
+                failure.retry_after = getattr(response, "headers", {}).get("Retry-After")
+                raise failure
             try:
                 data = await response.json(content_type=None)
             except (aiohttp.ClientError, ValueError, TypeError) as error:
@@ -657,7 +665,8 @@ async def complete_with_retries(
                 session, payload, timeout_seconds=timeout_seconds,
             )
         except AIProviderUnavailable as error:
-            if not error.retryable or attempt >= retries:
+            if (error.status_code == 429 or getattr(error, "retry_after", None)
+                    or not error.retryable or attempt >= retries):
                 raise
         except (aiohttp.ClientError, asyncio.TimeoutError):
             if attempt >= retries:
@@ -670,8 +679,9 @@ async def request_with_gemini_openrouter_fallback(
     session, payload: dict, *, timeout_seconds: float, retry_count: int,
     logger, allow_fallback: bool = False, primary_provider=None,
     allow_gemini_fallback: bool = False, allow_groq: bool = True,
+    allow_cloudflare: bool = False, xkiro_model=None, chat_order=None, guild_id=None, only_provider=None,
 ) -> tuple[str, int | None, str, str]:
-    """Try Groq, then OpenRouter Free, then explicitly enabled Gemini.
+    """Select among eligible providers within a shared deadline.
 
     Each provider receives an isolated payload and a bounded share of one
     caller-visible deadline. Binary media is never silently dropped: Groq
@@ -693,11 +703,15 @@ async def request_with_gemini_openrouter_fallback(
     )
     attempts = []
     loop = asyncio.get_running_loop()
+    xkiro_enabled = (isinstance(xkiro_model, str) and xkiro_model in xkiro.MODELS and xkiro.configured()
+                     and not binary_media and not payload.get("response_format"))
     if (allow_groq and groq_media_supported and os.getenv("GROQ_API_KEY", "").strip()
             and (primary_provider is None or type(primary_provider) is GroqProvider)
             and loop.time() < GroqProvider.retry_at.get(loop, 0)):
         allow_groq = False
         if not ((allow_fallback and os.getenv("OPENROUTER_API_KEY", "").strip() and not binary_media)
+                or (allow_cloudflare and cloudflare.configured() and not binary_media)
+                or xkiro_enabled
                 or (allow_gemini_fallback and os.getenv("GEMINI_API_KEY", "").strip())):
             raise AIProviderUnavailable("groq_status_429", status_code=429)
     if allow_groq and os.getenv("GROQ_API_KEY", "").strip() and groq_media_supported:
@@ -712,6 +726,10 @@ async def request_with_gemini_openrouter_fallback(
             os.getenv("OPENROUTER_FREE_MODEL", "").strip() or "openrouter/free",
             OpenRouterFreeProvider(),
         ))
+    if allow_cloudflare and cloudflare.configured() and not binary_media and not payload.get("response_format"):
+        attempts.append(("Cloudflare Workers AI", cloudflare.model_name(), cloudflare.CloudflareProvider()))
+    if xkiro_enabled:
+        attempts.append(("xKiro", xkiro_model, xkiro.XKiroProvider()))
     if allow_gemini_fallback and os.getenv("GEMINI_API_KEY", "").strip():
         gemini_model = (
             os.getenv("PRIME_GEMINI_FALLBACK_MODEL", "").strip()
@@ -721,26 +739,47 @@ async def request_with_gemini_openrouter_fallback(
             raise AIProviderUnavailable("gemini_fallback_model_invalid")
         attempts.append(("Google Gemini", gemini_model, GeminiProvider()))
 
+    if only_provider:
+        attempts = [attempt for attempt in attempts if health.KEYS[attempt[0]] == only_provider]
     if not attempts:
         if os.getenv("GEMINI_API_KEY", "").strip() and not allow_gemini_fallback:
             raise AIProviderUnavailable("gemini_fallback_disabled")
         raise AIProviderUnavailable("no_free_provider_configured")
 
-    total_budget = max(3.0, min(float(timeout_seconds), 90.0))
+    total_budget = max(0.1, min(float(timeout_seconds), 90.0))
     deadline = loop.time() + total_budget
     last_error = None
     async with asyncio.timeout(total_budget):
-        for index, (name, model, adapter) in enumerate(attempts):
+        for index in range(min(len(attempts), 3)):
             remaining = deadline - loop.time()
             if remaining <= 0.05:
                 break
-            slots_left = len(attempts) - index
-            provider_budget = max(0.25, remaining / slots_left)
+            available = [a for a in attempts if health.circuit(*a[:2]).available(loop.time())
+                         and (a[0] != "xKiro" or xkiro.has_capacity(a[1]))]
+            if not available:
+                if last_error:
+                    break
+                if all(a[0] == "xKiro" for a in attempts) and xkiro.quota_wait():
+                    raise xkiro.quota_error()
+                states = [health.circuit(*a[:2]) for a in attempts]
+                if all(state.cooldown_until > loop.time() for state in states):
+                    raise AIProviderUnavailable("provider_cooldown", status_code=min(states, key=lambda s: s.cooldown_until).status)
+                raise AIProviderUnavailable("provider_capacity", status_code=503)
+            attempt = health.choose(available, chat_order) if chat_order is not None else available[0]
+            attempts.remove(attempt)
+            name, model, adapter = attempt
+            state = health.circuit(name, model)
+            # Leave a meaningful window for a healthy fallback without waiting on
+            # every route for the entire request timeout.
+            provider_budget = remaining if len(available) == 1 or index == 2 else min(remaining * .6, 12)
             provider_payload = copy.deepcopy(request_payload)
             provider_payload["model"] = model
+            started = loop.time()
+            token = health.begin(state)
+            outcome, tokens, cancelled = None, None, False
             try:
                 async with asyncio.timeout(provider_budget):
-                    if name == "OpenRouter Free":
+                    if name in {"OpenRouter Free", "Cloudflare Workers AI", "xKiro"}:
                         answer, tokens = await adapter.complete(
                             session, provider_payload,
                             timeout_seconds=max(3, int(provider_budget)),
@@ -750,7 +789,7 @@ async def request_with_gemini_openrouter_fallback(
                             answer, tokens = await complete_with_retries(
                                 session, provider_payload, provider=adapter,
                                 timeout_seconds=max(3, int(provider_budget)),
-                                retry_count=0 if len(attempts) > 1 else min(1, retry_count),
+                                retry_count=0 if len(available) > 1 else min(1, retry_count),
                             )
                         except AIProviderUnavailable as exc:
                             if name != "Groq" or binary_media:
@@ -772,7 +811,7 @@ async def request_with_gemini_openrouter_fallback(
                     raise AIProviderUnavailable(f"{name.lower().replace(' ', '_')}_empty_response")
                 return answer.strip(), tokens, name, model
             except (AIProviderUnavailable, aiohttp.ClientError, asyncio.TimeoutError) as error:
-                last_error = error
+                last_error = outcome = error
                 try:
                     error.provider_name = name
                     error.provider_model = model
@@ -783,6 +822,16 @@ async def request_with_gemini_openrouter_fallback(
                     name, model, str(error)[:100] if isinstance(error, AIProviderUnavailable) else type(error).__name__,
                 )
                 continue
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
+            except Exception as error:
+                outcome = error
+                raise
+            finally:
+                health.finish(state, token, guild_id=guild_id, name=name, model=model,
+                              elapsed=loop.time()-started, error=outcome, tokens=tokens,
+                              fallback=index > 0, cancelled=cancelled)
     if last_error is not None:
         raise last_error
     raise AIProviderUnavailable("provider_stack_timeout")

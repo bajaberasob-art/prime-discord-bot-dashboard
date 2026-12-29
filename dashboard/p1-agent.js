@@ -17,7 +17,7 @@
     ["media", "الوسائط", "M3 4h18v16H3z M4 18l6-6 4 4 3-3 4 4M15 9h.1"],
     ["diagnostics", "الفحص والإصلاح", "M2 12h5l4-9 4 18 3-9h4"],
     ["actions", "سجل النشاط", "M5 3h14v18H5z M9 8h6M9 12h6M9 16h3"],
-    ["playground", "مختبر P1", "M9 3h6M10 3v6L3 20q0 1 2 1h14q2 0 2-1L14 9V3M7 14h10"],
+    ["playground", "مختبر A1", "M9 3h6M10 3v6L3 20q0 1 2 1h14q2 0 2-1L14 9V3M7 14h10"],
   ];
 
   const tabs = {
@@ -33,7 +33,7 @@
   };
   const hints = ["", "المزوّدون وحدود الطلبات", "اللهجة وطول الرد", "قناة الإدارة والنداء", "السياق والحذف",
     "القراءة والتنفيذ والجرد", "الرتب وقيود الوصول", "الموافقة والإيقاف", "المهام والتذكيرات", "الردود والأزرار",
-    "مخطط ومعاينة", "خدمات PRIME والتقارير", "الصوت والصور والملفات", "حالة إعدادات السيرفر", "الموافقات والأخطاء", "جرّب الرد قبل نشره"];
+    "مخطط ومعاينة", "خدمات AIGES والتقارير", "الصوت والصور والملفات", "حالة إعدادات السيرفر", "الموافقات والأخطاء", "جرّب الرد قبل نشره"];
   const perms = Object.entries({everyone:"الجميع",manage_messages:"إدارة الرسائل",moderate_members:"الإشراف",
     manage_roles:"إدارة الرتب",manage_channels:"إدارة القنوات",manage_guild:"إدارة السيرفر",administrator:"مسؤول",owner:"المالك"});
   const clone = value => JSON.parse(JSON.stringify(value));
@@ -64,7 +64,7 @@
     for (let i=0; i<5; i++) art.append(svg("ellipse",{cx:225,cy:115,rx:69+i*6,ry:69,transform:"rotate("+(i*33)+" 225 115)",stroke:"#ccddff","stroke-opacity":.25, fill:"none"}));
     art.append(svg("circle",{cx:225,cy:115,r:56,fill:"#171737",stroke:"#a1aeff"}));
     const logo = svg("text",{x:225,y:130,"text-anchor":"middle",fill:"white","font-size":45,"font-weight":800,"font-family":"system-ui",direction:"ltr"});
-    logo.textContent="P1";
+    logo.textContent="A1";
     art.append(logo);
     return art;
   }
@@ -137,19 +137,19 @@
     }
     async function load() {
       state.busy=true;
-      root.replaceChildren(card("جارٍ قراءة إعدادات P1…"));
+      root.replaceChildren(card("جارٍ قراءة إعدادات A1…"));
       try {
         const data=await api("GET","/control");
         if (state.disposed) return;
         if (!data.agent?.defaults || !data.settings) throw new Error(errorText());
         Object.assign(state,{settings:data.settings,controlSnapshot:data.control,isGuildOwner:data.is_guild_owner,agent:data.agent,
           controlChannels:data.channels,roles:data.roles,savedSkills:data.skills,analytics:data.analytics,
-          providerFallbacks:data.provider_fallbacks,memories:data.memories,operations:data.operations,registry:data.action_registry});
+          providerFallbacks:data.provider_fallbacks,providerEngine:data.provider_engine,memories:data.memories,operations:data.operations,registry:data.action_registry});
         reset();
         render();
       } catch (error) {
         if (state.disposed) return;
-        const box=card("تعذّر فتح لوحة P1",error.message);
+        const box=card("تعذّر فتح لوحة A1",error.message);
         box.append(actionButton("إعادة المحاولة",load,true));
         root.replaceChildren(box);
       } finally { state.busy=false; }
@@ -185,6 +185,7 @@
         cfg.talk_channel=clone(state.agent.defaults.talk_channel);
         cfg.modes.chat=true;
       }
+      if (state.page==="providers") cfg.provider.chat_order=clone(state.agent.defaults.provider.chat_order);
       render();
     }
     async function save() {
@@ -243,7 +244,8 @@
     function providers() {
       const paths = state.providerFallbacks;
       return [["groq", "Groq", paths.groq_primary], ["openrouter", "OpenRouter Free", paths.openrouter_free],
-        ["gemini", "Gemini", paths.gemini_enabled]].map(([key, name, ready]) =>
+        ["cloudflare", "Cloudflare Workers AI", paths.cloudflare], ["gemini", "Gemini", paths.gemini_enabled],
+        ["xkiro", "xKiro", paths.xkiro]].map(([key, name, ready]) =>
         ({ key, name, model: state.agent.models[key], ready: ready && Boolean(state.agent.models[key]) }));
     }
     function panelState(id) {
@@ -346,10 +348,74 @@
       const cfg = controlConfig(), form = panelState(id), result = results[id] || {};
       const toggle = (key, title, detail) => controlToggle("agent." + key, title, cfg.agent[key], detail);
       if (id === "providers") {
-        const box = card("ترتيب المزوّدين", "يجرّب P1 المسارات المسموحة والمهيّأة بالترتيب. تحدد الاستضافة النماذج المعتمدة ومفاتيحها.");
-        providers().forEach(({key, name, ready, model}, i) => box.append(toggle(key, (i+1) + " · " + name,
-          (model || "نموذج غير معتمد") + " · " + (ready ? "مهيّأ" : "غير متاح في الاستضافة") +
-          (key === "gemini" ? " · قد يترتب على استخدامه رسوم" : ""))));
+        const order = cfg.provider.chat_order || state.agent.defaults.provider.chat_order;
+        const box = card("ترتيب المزوّدين", "هذا ترتيب تفضيل المحادثة. يختار A1 من المسارات السليمة حسب التأخير والضغط والحصة المتاحة.");
+        const engine = state.providerEngine || {}, queue = engine.queue || {};
+        box.append(el("p", "p1-help", `الطلبات الجارية ${queue.active ?? "—"} · في الطابور ${queue.queued ?? "—"}`));
+        box.append(actionButton("تحديث الإحصاءات", async () => {
+          try {
+            state.providerEngine = (await api("GET", "/control")).provider_engine;
+            if (!state.disposed) render();
+          } catch (_) {
+            if (!state.disposed) box.append(el("p", "p1-help", "تعذّر تحديث الإحصاءات. حاول مرة ثانية."));
+          }
+        }));
+        if (engine.cloudflare_budget) {
+          const budget = engine.cloudflare_budget;
+          box.append(el("p", "p1-help", `Cloudflare · تقدير البوت ${budget.neurons} من ${budget.limit} Neurons اليوم بتوقيت UTC. الاستهلاك الفعلي في Cloudflare.`));
+        }
+        const source = Object.fromEntries(providers().map(provider => [provider.key, provider]));
+        order.forEach((key, i) => {
+          const {name, ready, model} = source[key];
+          const selected = key === "xkiro" ? cfg.provider.xkiro_model : model;
+          const route = engine.routes?.[key];
+          const stats = key === "xkiro" && route?.model !== selected ? {} : route || {};
+          const check = results["probe-" + key + (key === "xkiro" ? selected : "")] || {};
+          const quota = key === "xkiro" ? engine.xkiro_budget : null;
+          const status = !ready ? "غير متاح في الاستضافة" :
+            quota?.cooldown_seconds ? "الحصة متوقفة حتى التجدد" :
+              ({cooldown:"متوقف مؤقتًا", probe:"بانتظار إعادة التحقق", available:"متاح"}[stats.health] || "مهيّأ");
+          box.append(toggle(key, (i+1) + " · " + name,
+            (stats.model || selected || "نموذج غير معتمد") + " · " +
+            status +
+            (key === "gemini" ? " · قد يترتب على استخدامه رسوم" : "")));
+          if (key === "xkiro") {
+            const choices = Object.entries(state.agent.xkiro_models || {});
+            box.append(setting("provider.xkiro_model", "نموذج xKiro",
+              "يتحقق البوت من السعر وإتاحة النموذج لحسابك قبل إرسال طلب المحادثة.", {choices, onchange: render}));
+            box.append(el("p", "p1-help", quota?.kind === "actual" ?
+              `الحصة الفعلية من xKiro عند آخر قراءة · متبقٍ ${quota.remaining ?? "بلا سقف يومي"} · مستخدم ${quota.used} · ${quota.checked_at}` :
+              "الحصة الفعلية غير متاحة الآن. توكنات البوت المعلنة تظهر ضمن إحصاءات الطلبات."));
+            const usageKey = "usage-xkiro";
+            box.append(actionButton("قراءة حصة xKiro", () => run(usageKey, "provider-usage", {model: selected},
+              data => {state.providerEngine=data.providers;}), false, !ready || !!results[usageKey]?.busy));
+            if (results[usageKey]?.error) box.append(el("p", "p1-help", results[usageKey].error));
+          }
+          const move = step => {
+            const next = [...order];
+            [next[i], next[i + step]] = [next[i + step], next[i]];
+            cfg.provider.chat_order = next;
+            render();
+          };
+          box.append(el("p", "p1-help", `نجح ${stats.successful || 0} · فشل ${stats.failed || 0} · نسبة النجاح ${stats.success_percent == null ? "—" : stats.success_percent + "%"} · متوسط ${stats.average_ms ?? "—"} مللي ثانية · جارية ${stats.inflight || 0} · تحويلات ${stats.fallbacks || 0} · توكنات معلنة ${stats.metered_requests ? stats.tokens : "—"}`));
+          if (stats.observed_rpm != null) box.append(el("p", "p1-help",
+            `آخر دقيقة ${stats.observed_rpm} طلب${stats.rpm_limit ? " من " + stats.rpm_limit : ""} و${stats.observed_tpm} توكن معلن · اليوم ${stats.observed_rpd} طلب من البوت`));
+          if (stats.cooldown_seconds) box.append(el("p", "p1-help", `إعادة التحقق بعد نحو ${stats.cooldown_seconds} ث`));
+          if (stats.limits && Object.keys(stats.limits).length)
+            box.append(el("p", "p1-help", "حدود المزوّد المعلنة · " + Object.entries(stats.limits).map(([label, value]) => label + " " + value).join(" · ")));
+          if (stats.errors && Object.keys(stats.errors).length) {
+            const reasons = {quota:"الحصة",rate_limit:"حد الطلبات",timeout:"المهلة",connection:"الاتصال",invalid_response:"استجابة غير صالحة"};
+            box.append(el("p", "p1-help", "أسباب الفشل · " + Object.entries(stats.errors).map(([reason, count]) => (reasons[reason] || reason) + " " + count).join(" · ")));
+          }
+          box.append(actionButton("رفع الأولوية", () => move(-1), false, i === 0),
+            actionButton("خفض الأولوية", () => move(1), false, i === order.length - 1),
+            actionButton(check.busy ? "جارٍ الاختبار…" : "اختبار " + name,
+              () => run("probe-" + key + (key === "xkiro" ? selected : ""), "provider-test",
+                {provider:key, model:cfg.provider.xkiro_model}, data => {state.providerEngine=data.providers;}),
+              false, !ready || !!check.busy || !!quota?.cooldown_seconds));
+          if (check.ok || check.error) box.append(el("p", "p1-help", check.error || `اتصل بنجاح خلال ${check.latency_ms} مللي ثانية`));
+        });
+        box.append(el("p", "p1-help", "إحصاءات المزود منذ تشغيل البوت. حد Cloudflare اليومي المقدّر محفوظ ويُعاد ضبطه عند منتصف الليل UTC."));
         return box;
       }
       if (id === "media") {
@@ -363,7 +429,7 @@
         return box;
       }
       if (id === "integrations") {
-        const box = card("ربط أنظمة برايم", "الخيارات تخص P1 فقط. تستعمل التقارير الإعدادات المحفوظة وصلاحياتك الحالية.");
+        const box = card("ربط أنظمة إيجوس", "الخيارات تخص A1 فقط. تستعمل التقارير الإعدادات المحفوظة وصلاحياتك الحالية.");
         const grid = el("div", "p1-control-grid");
         grid.append(toggle("games", "الألعاب", "القائمة وفتح جولة ونتائج المباريات وترتيب الموسم وفرق البطولات. في ديسكورد اكتب «شجرة البطولة 12» مع رقم بطولتك"), toggle("tickets", "التذاكر", "التقارير والاستلام والترك والتصعيد ونقل القسم"),
           toggle("applications", "التقديمات", "عرض الطلبات ومراجعتها وتفعيل النماذج وإيقافها"), toggle("store", "المتجر", "المنتجات والمبيعات"),
@@ -374,7 +440,7 @@
         return box;
       }
       if (id === "tools") {
-        const box = card("سجل الأدوات", "تتطلب كل عملية اجتياز فحوص Discord وسياسات برايم وقت التنفيذ. يعكس العرض المسودة الحالية.");
+        const box = card("سجل الأدوات", "تتطلب كل عملية اجتياز فحوص Discord وسياسات إيجوس وقت التنفيذ. يعكس العرض المسودة الحالية.");
         for (const t of state.agent.tools) {
           const skill = state.skills.find(s => s.key === t.skill);
           const enabled = skill ? skill.enabled && skill.available : cfg.actions[t.key]?.enabled;
@@ -387,7 +453,7 @@
         return box;
       }
       if (id === "inventory") {
-        const box = card("الأوامر المحمّلة", "السهم بجوار السلاش يحدّد أداة P1 المرتبطة به، وتخضع لصلاحيات الطلب. تظهر الأسماء البديلة والاختصارات مع وجهاتها. تظهر الخدمات المحدودة مع وصف نطاقها.");
+        const box = card("الأوامر المحمّلة", "السهم بجوار السلاش يحدّد أداة A1 المرتبطة به، وتخضع لصلاحيات الطلب. تظهر الأسماء البديلة والاختصارات مع وجهاتها. تظهر الخدمات المحدودة مع وصف نطاقها.");
         const list = el("div", "p1-result p1-scroll");
         const refresh = () => {
           const rows = result.commands?.filter(r => {
@@ -415,7 +481,7 @@
         return box;
       }
       if (id === "diagnostics") {
-        const box = card("فحص السيرفر", "يراجع القنوات والرتب والتذاكر والترحيب وإعدادات P1. لا يضغط أزرار اللوحات. تتطلب الإصلاحات موافقة منفصلة.");
+        const box = card("فحص السيرفر", "يراجع القنوات والرتب والتذاكر والترحيب وإعدادات A1. لا يضغط أزرار اللوحات. تتطلب الإصلاحات موافقة منفصلة.");
         const scan = () => run(id, id, {channel: form.channel, action: "scan"});
         box.append(channelField(form, id), actionButton("تشغيل الفحص", scan, true, result.busy), outcome(id));
         if (result.counts) {
@@ -483,11 +549,24 @@
       form.replies ??= [];
       const refresh = () => {
         preview.replaceChildren(el("strong", "", form.title || form.name || "معاينة الرد"), el("p", "p1-result", form.text || ""));
+        if (/^https:\/\/cdn\.discordapp\.com\/(attachments|icons|banners)\//.test(form.banner || "")) {
+          const img = el("img", "");
+          img.alt = "معاينة البنر"; img.loading = "lazy"; img.referrerPolicy = "no-referrer";
+          img.style.maxWidth = "100%"; img.src = form.banner;
+          preview.append(img);
+        }
         if (form.button) preview.append(el("span", "p1-chip", form.button + " · " + (state.roles.find(r => r.id === form.role_id)?.name || "اختر رتبة")));
         const response = el("p", "p1-result");
         if (!form.replies.length) return;
         const options = el("div", "p1-actions");
-        if (form.reply_mode === "menu") {
+        if (form.reply_mode === "lookup") {
+          const query = el("input", "p1-control-input");
+          query.placeholder = "اسم الخيار"; query.maxLength = 50;
+          options.append(query, actionButton("بحث في الردود", () => {
+            const match = form.replies.find(r => r.label.trim().toLowerCase() === query.value.trim().toLowerCase());
+            response.textContent = match?.text || "اختر من " + form.replies.map(r => r.label).join("، ");
+          }));
+        } else if (form.reply_mode === "menu") {
           const select = el("select", "p1-control-input");
           select.setAttribute("aria-label", "معاينة قائمة الردود");
           select.append(new Option("اختر لعرض الرد", ""));
@@ -504,18 +583,19 @@
       const grid = el("div", "p1-control-grid");
       grid.append(input("name", "اسم الأمر مثل .قوانين", {max: 29, disabled: !!form.revision, dir: "ltr"}),
         input("title", "عنوان الإمبد · اختياري", {max: 120}),
+        input("banner", "رابط بنر الإمبد", {max:700, dir:"ltr", help:"صورة من cdn.discordapp.com فقط. قد تنتهي صلاحية رابط المرفق."}),
         input("icon", "أيقونة السيرفر داخل الإمبد", {type: "checkbox"}),
         input("cooldown", "الانتظار لكل عضو بالثواني", {type:"number", value: 0, help:"صفر يعطّل الانتظار الإضافي."}),
         input("button", "نص زر القبول", {max: 50}), input("role_id", "رتبة الزر", {choices: [["", "بدون رتبة"], ...roleChoices()]}),
         input("allowed_channels", "قنوات الاستخدام", {choices: textChannels(), multiple: true, value: [],
-          help:"اتركها فارغة لاستخدام قنوات P1 المسموحة. يسري القيد على الأمر وأزراره وقوائمه مع شرط الرتب."}),
-        input("allowed_roles", "رتب الاستخدام", {choices: roleChoices(), multiple: true, value: [], help:"اتركها فارغة للسماح لكل من يحق له استخدام P1."}));
+          help:"اتركها فارغة لاستخدام قنوات A1 المسموحة. يسري القيد على الأمر وأزراره وقوائمه مع شرط الرتب."}),
+        input("allowed_roles", "رتب الاستخدام", {choices: roleChoices(), multiple: true, value: [], help:"اتركها فارغة للسماح لكل من يحق له استخدام A1."}));
       box.append(channelField(form, "editor"), input("text", "الرد", {rows: 4, max: 1500,
         help: "المتغيرات المدعومة هي {user} لاسم العضو، {server} للسيرفر و{id} لمعرّف العضو."}), grid);
       const choices = el("div", "p1-item p1-options");
       choices.append(el("strong", "", "ردود إضافية"), el("p", "p1-help",
         "تظهر الإجابة لمن اختارها داخل القناة فقط. لا تمنح هذه الخيارات رتبًا ولا تنفّذ أوامر."),
-        input("reply_mode", "طريقة العرض", {choices: [["buttons","أزرار"],["menu","قائمة منسدلة"]], onchange: refresh}));
+        input("reply_mode", "طريقة العرض", {choices: [["buttons","أزرار"],["menu","قائمة منسدلة"],["lookup","نموذج بحث باسم الخيار"]], onchange: refresh}));
       const changed = () => { form.changed = true; refresh(); };
       form.replies.forEach((reply, i) => {
         const row = el("div", "p1-item");
@@ -545,23 +625,38 @@
     }
     function schedulePanel() {
       const form = panelState("schedule");
-      const box = card("جدولة مهمة", "توقيت الرياض وعدن UTC+3. تُطبّق حدود P1 حتى 30 مهمة نشطة أو معلّقة.");
+      const box = card("جدولة مهمة", "توقيت الرياض وعدن UTC+3. تُطبّق حدود A1 حتى 30 مهمة نشطة أو معلّقة.");
       const grid = el("div", "p1-control-grid");
+      const service = ["ticket_open", "ticket_closed", "application_new"].includes(form.kind);
+      const event = form.kind === "join" || service;
       grid.append(channelField(form, "schedule", "قناة التنفيذ"), field(form, "kind", "المهمة", {
-        choices: [["post","إعلان"],["remind","تذكير"],["lock","قفل الكتابة للجميع"],["top","ترتيب أعلى خمسة"]], onchange: render, draft:true}),
+        choices: [["post","إعلان"],["remind","تذكير"],["lock","قفل الكتابة للجميع"],["top","ترتيب أعلى خمسة"],["join","عند انضمام عضو جديد"],
+          ["ticket_open","عند فتح تذكرة"],["ticket_closed","عند إغلاق تذكرة"],["application_new","عند نشر تقديم للمراجعة"]], onchange: render, draft:true}));
+      if (form.kind === "application_new") grid.append(
+        field(form, "form_id", "رقم نموذج التقديم", {type:"number", draft:true, help:"اتركه فارغًا لمتابعة كل النماذج."}));
+      if (form.kind === "join") grid.append(
+        field(form, "age_days", "أقل عمر للحساب بالأيام", {type:"number", draft:true, help:"اختياري، من 1 إلى 9999 يومًا."}),
+        field(form, "above", "عدد الأعضاء أكبر من", {type:"number", draft:true, help:"اختياري، اختر حدًا واحدًا لعدد الأعضاء."}),
+        field(form, "below", "عدد الأعضاء أقل من", {type:"number", draft:true}));
+      if (!event) grid.append(
         field(form, "repeat", "التكرار", {choices: [["once","مرة واحدة"],["daily","يوميًا"],["weekly","أسبوعيًا"]],
           onchange: () => { form.time = ""; render(); }, draft:true}));
-      if (form.repeat === "weekly") grid.append(field(form, "day", "اليوم", {choices:
+      if (!event && form.repeat === "weekly") grid.append(field(form, "day", "اليوم", {choices:
         ["الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت","الأحد"].map((day,i) => [String(i),day]), draft:true}));
-      grid.append(field(form, "time", "الموعد", {type: form.repeat === "once" ? "datetime-local" : "time", draft:true}));
+      if (!event) grid.append(field(form, "time", "الموعد", {type: form.repeat === "once" ? "datetime-local" : "time", draft:true}));
       box.append(grid);
-      const needsText = ["post", "remind"].includes(form.kind);
+      if (service) box.append(el("p","p1-help","اختر قناة خاصة. يُرسل النص أدناه فقط دون تفاصيل الطلب أو بيانات العضو."));
+      const needsText = event || ["post", "remind"].includes(form.kind);
       if (needsText) box.append(field(form, "text", "نص الرسالة دون منشن", {rows: 4, max:1200, draft:true}));
       box.append(actionButton("اعتماد المهمة", () => {
-        const when = (form.repeat === "weekly" ? form.day + " " : "") + form.time;
+        const when = event ? "" : (form.repeat === "weekly" ? form.day + " " : "") + form.time;
         const summary = Array.from(box.querySelectorAll("select"), s => s.selectedOptions[0]?.text).join(" · ");
-        if (confirm("جدولة " + summary + " · " + form.time + "؟")) run("schedule", "jobs",
-          {...form, when, action:"add", text: needsText ? form.text : ""}, saved => {
+        const rules = [["age_days","أقل عمر بالأيام"],["above","العدد أكبر من"],["below","العدد أقل من"]]
+          .filter(([key]) => form[key] != null).map(([key,label]) => label + " " + form[key]).join(" · ");
+        const scope = service ? (form.kind === "application_new" && form.form_id != null
+          ? "نموذج رقم " + form.form_id : "كل الطلبات الجديدة") : (event ? rules || "لكل عضو بشري جديد" : form.time);
+        if (confirm("جدولة " + summary + " · " + scope + "؟")) run("schedule", "jobs",
+          {...form, repeat:event ? "event" : form.repeat, when, action:"add", text: needsText ? form.text : ""}, saved => {
             forms.schedule = {}; delete results.jobs; setToast(saved.message,"success"); navigate("jobs");
           });
       }, true, results.schedule?.busy), outcome("schedule"));
@@ -579,7 +674,13 @@
         if (review) review.disabled = true;
       };
       box.append(channelField(form, "build", "قناة إرسال طلب المراجعة"));
-      items.forEach((row, i) => {
+      box.append(field(form, "template", "طريقة البناء", {choices: [["manual","تحرير يدوي"],["local","طلب عربي محلي"]],
+        onchange: () => {invalidate(); render();}, draft:true}));
+      const local = form.template === "local";
+      if (local) box.append(field(form, "prompt", "وصف الهيكل", {rows:3, max:800, draft:true,
+        help:"جرّب «جهز نظام السجن كامل» أو «سوي قسم المسابقات فيه شات ونتائج وروم صوتي نهائي». المعاينة محلية.",
+        oninput:invalidate}));
+      if (!local) items.forEach((row, i) => {
         const group = el("div", "p1-layout-row");
         const refs = kind => [["0", "بدون"], ...items.slice(0, i).flatMap((r,n) =>
           r[0] === kind ? [[String(n+1), "رقم " + (n+1) + " · " + r[1]]] : [])];
@@ -600,12 +701,12 @@
         box.append(group);
       });
       const buttons = el("div", "p1-actions");
-      const make = action => run("build", "build", {channel:form.channel, items:clone(items), action}, data => {
+      const make = action => run("build", "build", {channel:form.channel, ...(local ? {layout_prompt:form.prompt} : {items:clone(items)}), action}, data => {
         data.preview = action === "preview";
       });
-      buttons.append(actionButton("إضافة عنصر", () => {items.push(["text","",0,0]); invalidate(); render();}, false, items.length >= 12),
-        actionButton("إزالة الأخير", () => {items.pop(); invalidate(); render();}, false, items.length <= 1),
-        actionButton("معاينة المخطط", () => make("preview"), true, results.build?.busy));
+      if (!local) buttons.append(actionButton("إضافة عنصر", () => {items.push(["text","",0,0]); invalidate(); render();}, false, items.length >= 12),
+        actionButton("إزالة الأخير", () => {items.pop(); invalidate(); render();}, false, items.length <= 1));
+      buttons.append(actionButton("معاينة المخطط", () => make("preview"), true, results.build?.busy));
       box.append(buttons, outcome("build"));
       if (results.build?.preview) {
         const review = actionButton("إرسال للمراجعة في القناة", () => {
@@ -623,8 +724,8 @@
       const hero=el("section","p1-hero");
       const copy=el("div"), actions=el("div","p1-actions");
       const status=agentStatus();
-      copy.append(el("span","p1-chip"+(status==="الوكيل مفعّل"?" active":""),status),el("h2","","وكيل PRIME"),
-        el("p","","اضبط كيف يتحدّث P1، وأين يستجيب، وما يمكنه تنفيذه."));
+      copy.append(el("span","p1-chip"+(status==="الوكيل مفعّل"?" active":""),status),el("h2","","وكيل AIGES"),
+        el("p","","اضبط كيف يتحدّث A1، وأين يستجيب، وما يمكنه تنفيذه."));
       const start=link("general","إعداد التشغيل");
       start.classList.add("p1-button-primary");
       actions.append(start,link("playground","تجربة الوكيل"));
@@ -657,25 +758,25 @@
     function policyPage(id) {
       const cfg=controlConfig();
       const group=card(...({
-        general:["تشغيل P1","يلزم أيضًا تفعيل الوكيل وتحديد قناة الإدارة من صفحة القنوات."],
+        general:["تشغيل A1","يلزم أيضًا تفعيل الوكيل وتحديد قناة الإدارة من صفحة القنوات."],
         personality:["شخصية الوكيل","جرّب المسودة قبل الحفظ. تُطبّق تعليمات السيرفر ضمن سياسات الحماية."],
         responses:["إخراج الردود","خيارات رسائل Discord في القنوات المسموحة."],
         channels:["استقبال الطلبات","داخل قناة الإدارة يستجيب للمشرفين دون نداء. في بقية القنوات يحتاج إلى استدعاء صريح."],
         memory:["سياق المحادثة","السياق منفصل بحسب السيرفر والقناة والعضو. تقليل مدة الاحتفاظ قد يحذف بيانات عند التنظيف."],
-        permissions:["الوصول إلى P1","القائمة الفارغة لا تضيف قيدًا. الحظر له الأولوية وتبقى صلاحيات Discord مطلوبة."],
-        moderation:["مراقبة المحتوى","خيار مستقل عن نداء P1. تُرسل رسائل القنوات المختارة إلى المزوّد للتصنيف عند تفعيله. لا تُنفّذ عقوبة تلقائية."],
+        permissions:["الوصول إلى A1","القائمة الفارغة لا تضيف قيدًا. الحظر له الأولوية وتبقى صلاحيات Discord مطلوبة."],
+        moderation:["مراقبة المحتوى","خيار مستقل عن نداء A1. تُرسل رسائل القنوات المختارة إلى المزوّد للتصنيف عند تفعيله. لا تُنفّذ عقوبة تلقائية."],
         budget:["ميزانية الاستهلاك","التكلفة تقديرية حسب السعر المُدخل وعدد الرموز المسجّلة. لا تمثّل فاتورة المزوّد."],
         security:["حواجز التنفيذ","الإيقاف الطارئ يوقف الإجراءات ويلغي طلبات الموافقة المعلّقة."],
         limits:["حدود الطلبات","عدد الطلبات المسموح بها خلال النافذة بالثواني، لكل فئة على حدة."],
       })[id]);
       const grid=el("div","p1-control-grid");
       if (id==="general") {
-        group.append(bind(state.general,"enabled","تشغيل الذكاء لهذا السيرفر","يتطلب تفعيل مسار P1.",{type:"checkbox"}),
+        group.append(bind(state.general,"enabled","تشغيل الذكاء لهذا السيرفر","يتطلب تفعيل مسار A1.",{type:"checkbox"}),
           bind(state.general,"system_prompt","تعليمات السيرفر","لا تضع مفاتيح أو بيانات خاصة هنا.",{rows:5}),link("channels","قنوات الاستجابة"));
       }
       if (id==="channels") {
         const channels=state.controlChannels.filter(c=>c.type==="TextChannel").map(c=>[c.id,"#"+c.name]);
-        group.append(setting("talk_channel.agent_routing","تفعيل وكيل P1 V2","إيقافه يوقف الاستجابة في جميع القنوات.",{
+        group.append(setting("talk_channel.agent_routing","تفعيل وكيل A1 V2","إيقافه يوقف الاستجابة في جميع القنوات.",{
           type:"checkbox",onedit:v=>{cfg.talk_channel.enabled=v;}}),
           setting("talk_channel.channel_id","قناة الإدارة","قناة نصية يحق لك وللبوت الوصول إليها.",{choices:[["","اختر القناة"],...channels]}),
           toggle("natural_commands.enabled","استقبال الطلبات الطبيعية","يشمل محادثات الوكيل وطلبات الإدارة."),
@@ -683,7 +784,7 @@
           toggle("activation.command","أوامر ‎/ask و‎/ask_ai"),toggle("activation.mention","منشن البوت"),toggle("activation.reply","الرد على رسالة البوت"),
           toggle("activation.wake_word","النداء بالاسم أو الاختصار"),link("permissions","قيود القنوات والرتب"));
         if (!cfg.talk_channel.agent_routing && cfg.talk_channel.enabled) {
-          group.append(el("p","p1-help","يوجد إعداد قناة سابق محفوظ. يتطلب الانتقال إلى P1 اختيار التفعيل صراحةً."));
+          group.append(el("p","p1-help","يوجد إعداد قناة سابق محفوظ. يتطلب الانتقال إلى A1 اختيار التفعيل صراحةً."));
         }
       }
       if (id==="personality") {
@@ -763,7 +864,7 @@
       if (read) box.append(fieldFor("required_permission","الصلاحية","",{choices:perms}),
         fieldFor("rate_limit.limit","عدد الطلبات","",{type:"number"}),fieldFor("rate_limit.window_seconds","المدة بالثواني","",{type:"number"}));
       else box.append(fieldFor("minimum_role_id","الحد الأدنى للرتبة","",{choices:[["","بدون"],...roleChoices()]}),
-        el("p","p1-help","تتطلب إجراءات P1 الموافقة داخل Discord."));
+        el("p","p1-help","تتطلب إجراءات A1 الموافقة داخل Discord."));
       return box;
     }
     function memoryList() {
@@ -799,7 +900,7 @@
       if (!list?.length) box.append(el("p","p1-help",audit&&state.auditStatus||"لا توجد سجلات."));
       for (const item of list||[]) {
         const row=el("article","p1-item");
-        row.append(el("strong","",item.action||item.skill||"P1"),el("small","p1-help",[item.created_at,item.status,item.confirmation].filter(Boolean).join(" · ")),
+        row.append(el("strong","",item.action||item.skill||"A1"),el("small","p1-help",[item.created_at,item.status,item.confirmation].filter(Boolean).join(" · ")),
           el("p","",item.detail||item.request||""),el("p","",item.execution_result),el("p","p1-error",item.error));
         box.append(row);
       }
@@ -833,7 +934,7 @@
       const [parent,title,path]=pages.find(([k])=>k===id || Object.hasOwn(tabs[k]||{},id));
       root.dataset.destination=id;
       const head=el("header","p1-head");
-      const brand=link("overview","P1 Agent");
+      const brand=link("overview","A1 Agent");
       brand.prepend(icon(pages[0][2]));
       const select=el("select","p1-picker");
       select.setAttribute("aria-label","صفحات الوكيل");

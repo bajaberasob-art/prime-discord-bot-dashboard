@@ -24,12 +24,12 @@
     tournament: "بطولة وتسجيل",
   };
   const labels = {
-    enabled: "تفعيل المجتمع وأمر .برايم",
+    enabled: "تفعيل المجتمع وأمر .إيجوس",
     dual: "اعتماد تعديلات الاستوديو والأوامر الجماعية بمسؤول ثانٍ",
     world: "المشاركة في كأس السيرفرات وإظهار رقم السيرفر",
     channel: "قناة النشر",
     staff: "قناة إدارة خاصة",
-    greeting: "تحية P1",
+    greeting: "تحية A1",
     edition: "اسم الإصدار",
     price: "سعر النسخة",
     stock: "الحد الأقصى للنسخ",
@@ -40,12 +40,12 @@
     answer: "الإجابات بنفس الترتيب والفاصل",
     rules: "قواعد الأتمتة",
     responses: "الردود",
-    aliases: "مرادفات P1",
+    aliases: "مرادفات A1",
   };
   const tabs = [
     "البداية",
     "الأتمتة",
-    "P1 والأوامر",
+    "A1 والأوامر",
     "الموسم والسوق",
     "الفريق والقضايا",
     "مختبر النشاط",
@@ -145,7 +145,7 @@
               const registration =
                 await navigator.serviceWorker?.getRegistration();
               if (registration)
-                await registration.showNotification("PRIME • تنبيهات الإدارة", {
+                await registration.showNotification("AIGES • تنبيهات الإدارة", {
                   body: summary,
                   tag: alertsKey,
                 });
@@ -179,7 +179,7 @@
     function render() {
       const title = el("header", "os-head");
       title.append(
-        el("strong", "", "استوديو برايم"),
+        el("strong", "", "استوديو إيجوس"),
         el(
           "span",
           "",
@@ -223,7 +223,7 @@
       if (tab === 0) {
         const base = card(
           "تشغيل المجتمع",
-          "بعد النشر اكتب .برايم في السيرفر. تظهر النتائج لصاحب الطلب داخل القناة. الموافقة الثنائية تشمل massban وmasskick وmassmute وroleall وremoveroleall وmassrole عند تشغيل المجتمع.",
+          "بعد النشر اكتب .إيجوس في السيرفر. تظهر النتائج لصاحب الطلب داخل القناة. الموافقة الثنائية تشمل massban وmasskick وmassmute وroleall وremoveroleall وmassrole عند تشغيل المجتمع.",
         );
         options(base, ["enabled", "dual", "world"]);
         if (window.Notification && navigator.serviceWorker)
@@ -418,7 +418,7 @@
           const preview = el("div", "os-preview");
           const paint = () =>
             (preview.textContent =
-              "PRIME  •  الآن\n" +
+              "AIGES  •  الآن\n" +
               r.text
                 .replaceAll("{member}", "@عضو")
                 .replaceAll("{value}", "20"));
@@ -473,14 +473,14 @@
       }
       if (tab === 2) {
         const b = card(
-          "لغة P1",
-          "كل سطر مرادف معتمد مثل هجد=timeout. يحتفظ P1 بفحوص الصلاحيات والتأكيد.",
+          "لغة A1",
+          "كل سطر مرادف معتمد مثل هجد=timeout. يحتفظ A1 بفحوص الصلاحيات والتأكيد.",
         );
         field(b, cfg, "greeting");
         field(b, cfg, "aliases", null, null, "area");
         const replies = card(
           "أوامر محلية",
-          "يكتب العضو P1 ثم اسم الأمر. أمثلة مدمجة • وش فاتني، جهز نموذج إدارة، افتح بطولة الجمعة.",
+          "يكتب العضو A1 ثم اسم الأمر. أمثلة مدمجة • وش فاتني، جهز نموذج إدارة، افتح بطولة الجمعة.",
         );
         replies.append(
           button("إضافة رد", () => {
@@ -589,7 +589,7 @@
       if (tab === 4) {
         const staff = card(
           "المناوبات والأداء",
-          "تسجيل الدوام داخل .برايم. متوسط أول رد بالدقائق للتذاكر التي أغلقها المسؤول خلال 30 يوماً.",
+          "تسجيل الدوام داخل .إيجوس. متوسط أول رد بالدقائق للتذاكر التي أغلقها المسؤول خلال 30 يوماً.",
         );
         Object.entries(data.shifts).forEach(([k, v]) =>
           line(

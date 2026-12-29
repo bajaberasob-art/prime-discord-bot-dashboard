@@ -10,7 +10,7 @@ import aiohttp
 from PIL import Image,ImageDraw,ImageOps
 from game_engine import _font,draw_arabic_text,image_to_file
 
-UA="PRIME-ARCADE/1.0 (https://github.com/bajaberasob-art/prime-discord-bot-dashboard)"
+UA="AIGES-ARCADE/1.0 (https://github.com/bajaberasob-art/prime-discord-bot-dashboard)"
 MAP_URL="https://raw.githubusercontent.com/datasets/geo-boundaries-world-110m/main/countries.geojson"
 MAX_BYTES=8*1024*1024
 
@@ -115,8 +115,8 @@ def prompt_art(title,prompt,photo=None):
         shown=lines[:8]
         for i,line in enumerate(shown):
             text(draw,(600,390+(i-(len(shown)-1)/2)*49),line,32,WHITE,width=1040,bold=True)
-    pill(draw,(375,682,825,722),"PRIME PARTY / LIVE ROUND",t,color=t.secondary)
-    return image_to_file(image,"prime-party.png")
+    pill(draw,(375,682,825,722),"AIGES PARTY / LIVE ROUND",t,color=t.secondary)
+    return image_to_file(image,"aiges-party.png")
 
 
 _MAP_CACHE=None
@@ -169,4 +169,4 @@ def reveal_map(location,rows,features):
     draw.text((x+14,y-17),"TARGET",font=_font(16,True),fill="#F7D58C",stroke_width=2,stroke_fill="#172033")
     draw.text((600,680),"Gold: actual location  /  Blue: player guesses",font=_font(22,True),fill="#D0D9E6",anchor="mm")
     draw.text((600,720),"Natural Earth / illustrative world map" if features else "Coordinate grid / map source unavailable",font=_font(17),fill="#A0AEC0",anchor="mm")
-    return image_to_file(image,"prime-geo-result.png")
+    return image_to_file(image,"aiges-geo-result.png")

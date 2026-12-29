@@ -10,10 +10,10 @@ LEVELS={"easy":"سهل","medium":"متوسط","hard":"صعب"}
 
 
 def practice_art(board,difficulty):
-    image=create_luxury_canvas(1000,650,"PRIME TRAINING","SOLO / TACTICAL XO",accent="#38D9CA")
+    image=create_luxury_canvas(1000,650,"AIGES TRAINING","SOLO / TACTICAL XO",accent="#38D9CA")
     draw=ImageDraw.Draw(image)
     draw.text((200,250),"YOU",font=_font(30,True),fill="#38D9CA",anchor="mm")
-    draw.text((800,250),"PRIME AI",font=_font(30,True),fill="#E27DFF",anchor="mm")
+    draw.text((800,250),"AIGES AI",font=_font(30,True),fill="#E27DFF",anchor="mm")
     for i,mark in enumerate(board):
         x=348+i%3*104;y=185+i//3*104
         draw.rounded_rectangle((x,y,x+92,y+92),radius=16,fill="#101D31",outline="#3D5973",width=3)
@@ -25,7 +25,7 @@ def practice_art(board,difficulty):
     status={None:"YOUR TURN","X":"VICTORY","O":"AI WINS","draw":"DRAW"}[outcome(board)]
     draw.text((500,545),status,font=_font(31,True),fill="#E6F5FF",anchor="mm")
     draw.text((500,590),f"{difficulty.upper()} / NO RANKED REWARDS",font=_font(19,True),fill="#94A8C9",anchor="mm")
-    return image_to_file(image,"prime-training.png")
+    return image_to_file(image,"aiges-training.png")
 
 
 class PracticeView(discord.ui.View):
@@ -47,8 +47,8 @@ class PracticeView(discord.ui.View):
     def embed(self):
         result=outcome(self.board)
         status={None:"دورك الآن", "X":"انتصرت!", "O":"فاز الخصم الآلي", "draw":"تعادل"}[result]
-        embed=discord.Embed(title="PRIME ARCADE | أكاديمية التدريب",description=f"**{status}** · مستوى {LEVELS[self.difficulty]}\nتدريب فردي مجاني، بلا مكافآت أو نقاط تصنيف.",color=0x38D9CA)
-        embed.set_image(url="attachment://prime-training.png")
+        embed=discord.Embed(title="AIGES ARCADE | أكاديمية التدريب",description=f"**{status}** · مستوى {LEVELS[self.difficulty]}\nتدريب فردي مجاني، بلا مكافآت أو نقاط تصنيف.",color=0x38D9CA)
+        embed.set_image(url="attachment://aiges-training.png")
         return embed
 
     def _rebuild(self):

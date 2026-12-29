@@ -121,9 +121,25 @@ def explicit_moderation(prompt):
 
 def instant_allowed(guild, actor, safety, steps):
     if (not safety.get("enabled") or safety.get("dry_run", True) or safety.get("p1_paused")
-            or len(steps) != 1 or steps[0]["tool"] not in {"ban_member", "kick_member", "timeout_member", "rename_channel", "summon_member", "set_channel_mode"}):
+            or len(steps) != 1 or "delete_days" in steps[0] or steps[0]["tool"] not in {"ban_member", "kick_member", "timeout_member", "rename_channel", "summon_member", "set_channel_mode"}):
         return False
     if actor.id == guild.owner_id:
         return safety.get("instant_owner") is True
     roles = set(safety.get("instant_role_ids", []))
     return any(role.id != guild.id and str(role.id) in roles and not getattr(role, "managed", True) for role in actor.roles)
+
+
+def ban_history_days(steps, config):
+    """A local-only modifier. Discord removes history across the entire guild."""
+    if not any("delete_days" in step for step in steps):
+        return 0
+    days = steps[0].get("delete_days")
+    if (len(steps) != 1 or steps[0]["tool"] != "ban_member"
+            or type(days) is not int or not 1 <= days <= 7):
+        raise AccessDenied("invalid_ban_history")
+    access = config.get("access", {})
+    policy = config.get("actions", {}).get("ban_member", {})
+    if (config.get("safety", {}).get("protected_channel_ids") or access.get("blocked_channels")
+            or access.get("allowed_channels") or policy.get("allowed_channels")):
+        raise AccessDenied("protected_channels")
+    return days

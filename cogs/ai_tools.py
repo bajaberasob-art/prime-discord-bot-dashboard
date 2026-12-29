@@ -4,6 +4,7 @@ import math
 import logging
 import asyncio
 import re
+from collections import OrderedDict
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 from datetime import datetime, timezone
@@ -24,11 +25,12 @@ import prime_ai_intelligence
 import prime_ai_persistence
 import database
 import management_access
-from interaction_runtime import send_interaction_message
+from interaction_runtime import mark_manual_response, send_interaction_message
 from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
-from prime_ai import agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_schedule, agent_security, agent_tools, dialogue
+from server_command_access import administrator
+from prime_ai import local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -47,15 +49,15 @@ def _provider_failure_message(error: Exception) -> str:
             "Gemini لا يعمل تلقائياً لتجنب أي تكلفة غير مقصودة."
         )
     if "groq_model_not_allowed" in reason:
-        return "تم رفض نموذج Groq غير المعتمد. يستخدم PRIME النموذج المجاني المثبّت qwen/qwen3.8-27b فقط."
+        return "تم رفض نموذج Groq غير المعتمد. يستخدم AIGES النموذج المجاني المثبّت qwen/qwen3.8-27b فقط."
     if reason.startswith("groq_status_429") or status == 429:
-        return "بلغ Groq أو المزوّد الحالي حد الطلبات أو الحصة. ينتقل PRIME للمسار المجاني التالي إن كان مضبوطاً."
+        return "بلغ Groq أو المزوّد الحالي حد الطلبات أو الحصة. ينتقل AIGES للمسار المجاني التالي إن كان مضبوطاً."
     if reason.startswith(("groq_status_401", "groq_status_403")) or status in {401, 403}:
         return "رفض مزوّد الذكاء المفتاح أو صلاحية الوصول. تحقق من GROQ_API_KEY وOPENROUTER_API_KEY في Discloud."
     if "groq_media_unsupported" in reason:
         return "نوع المرفق غير مدعوم في Groq أو OpenRouter. يمكن تفعيل Gemini اختيارياً للوسائط عبر PRIME_AI_ALLOW_GEMINI_FALLBACK=1؛ وقد يخضع لاستهلاك مدفوع."
     if "openrouter_paid_model_blocked" in reason:
-        return "أوقف PRIME نموذج OpenRouter لأن مجانيته غير مؤكدة. استخدم openrouter/free أو معرّفاً ينتهي بـ :free."
+        return "أوقف AIGES نموذج OpenRouter لأن مجانيته غير مؤكدة. استخدم openrouter/free أو معرّفاً ينتهي بـ :free."
     if "openrouter_api_key_missing" in reason:
         return "مفتاح OpenRouter غير مضبوط. أضف OPENROUTER_API_KEY إلى متغيرات بيئة Discloud فقط."
     if "openrouter_status_429" in reason:
@@ -67,7 +69,7 @@ def _provider_failure_message(error: Exception) -> str:
     if "openrouter_status_401" in reason or "openrouter_status_403" in reason:
         return "رفض OpenRouter مفتاح API أو صلاحية الوصول. تحقق من OPENROUTER_API_KEY في Discloud."
     if "provider_stack_timeout" in reason or status == 504:
-        return "انتهت المهلة الإجمالية لمسارات PRIME AI. حاول لاحقاً؛ لم يتم تنفيذ أي إجراء غير مؤكد."
+        return "انتهت المهلة الإجمالية لمسارات AIGES AI. حاول لاحقاً؛ لم يتم تنفيذ أي إجراء غير مؤكد."
     if "gemini_fallback_disabled" in reason:
         return "لم يتم استدعاء Gemini لأن مسار الاحتياطي الثالث معطّل لتجنب أي تكلفة تلقائية. فعّله يدوياً فقط إذا رغبت."
     if reason.startswith("gemini_") and status in {401, 403}:
@@ -77,14 +79,14 @@ def _provider_failure_message(error: Exception) -> str:
     if "gemini_api_key_missing" in reason:
         return "مفتاح Gemini غير مضبوط. Gemini احتياطي اختياري ولا يعمل إلا بعد تفعيله صراحة."
     if status == 404:
-        return "النموذج الحالي غير متاح. سيحاول PRIME المسار المجاني التالي إن كان مضبوطاً."
+        return "النموذج الحالي غير متاح. سيحاول AIGES المسار المجاني التالي إن كان مضبوطاً."
     if status == 400 or "invalid_argument" in reason:
         return "رفض المزوّد الطلب أو أحد إعداداته. اختصر الطلب ثم أعد المحاولة."
     if status == 503:
-        return "المزوّد الحالي غير متاح مؤقتاً. سيحاول PRIME المسار التالي إن كان متاحاً."
+        return "المزوّد الحالي غير متاح مؤقتاً. سيحاول AIGES المسار التالي إن كان متاحاً."
     return (
-        "تعذر إكمال طلب PRIME AI. لم يتم تأكيد أي إجراء؛ أعد المحاولة لاحقاً، "
-        "ولن يستخدم PRIME نموذجاً مدفوعاً تلقائياً."
+        "تعذر إكمال طلب AIGES AI. لم يتم تأكيد أي إجراء؛ أعد المحاولة لاحقاً، "
+        "ولن يستخدم AIGES نموذجاً مدفوعاً تلقائياً."
     )
 
 
@@ -168,7 +170,7 @@ class AgentStop(discord.ui.View):
         self.cog = cog
         self.guild_id = guild_id
 
-    @discord.ui.button(label="إيقاف طارئ لإجراءات P1", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="إيقاف طارئ لإجراءات A1", style=discord.ButtonStyle.danger)
     async def pause(self, interaction, button):
         if (interaction.guild_id != self.guild_id or not interaction.user.guild_permissions.administrator):
             return await interaction.response.send_message("يتطلب صلاحية مسؤول.", ephemeral=True)
@@ -245,6 +247,8 @@ class PrimeAIActionView(discord.ui.View):
                 if not meta:
                     return await interaction.response.send_message("الأداة غير متاحة.", ephemeral=True)
                 lines.append(f"**{number}. {meta['name']}** · الخطورة {risk.get(meta['risk'], meta['risk'])}")
+                if step.get("delete_days"):
+                    lines.append(f"⚠️ حذف رسائل العضو خلال آخر {step['delete_days']} يوم في **كل السيرفر**. الحذف نهائي.")
                 for key, value in step["arguments"].items():
                     text = discord.utils.escape_markdown(str(value)).replace("\n", "\n> ")
                     if key in {"user_id", "role_id", "channel_id"} and text.isdecimal():
@@ -253,7 +257,7 @@ class PrimeAIActionView(discord.ui.View):
                     if key == "mode":
                         text = {"open": "فتح", "read_only": "قراءة فقط"}.get(text, text)
                     lines.append(f"**{labels.get(key, key)}** · {text}")
-            embed = discord.Embed(title="مراجعة طلب P1", color=0xED4245)
+            embed = discord.Embed(title="مراجعة طلب A1", color=0xED4245)
             embed.description = "\n".join(lines)
             if "build_state" in op["steps"][0]:
                 embed.title = "بناء السيرفر · التأكيد للدفعة المحددة فقط · خطورة متوسطة"
@@ -414,7 +418,7 @@ class PrimeAIForgetDataView(discord.ui.View):
             child.disabled = True
         await interaction.response.edit_message(
             content=(
-                "حُذفت بيانات PRIME AI الشخصية: "
+                "حُذفت بيانات AIGES AI الشخصية: "
                 f"{result['memories']} ذاكرة و{result['profile']} ملف مستخدم. "
                 f"ومُسحت {result['conversations']} محادثة محفوظة وسياقاتك المؤقتة "
                 "في هذا الخادم."
@@ -562,7 +566,7 @@ async def translate_text(
 class AITools(commands.Cog):
     memory = app_commands.Group(
         name="memory",
-        description="إدارة الذاكرة الدائمة الخاصة بـ PRIME AI",
+        description="إدارة الذاكرة الدائمة الخاصة بـ AIGES AI",
     )
 
     def __init__(self, bot: commands.Bot):
@@ -574,6 +578,8 @@ class AITools(commands.Cog):
         self._runtime_policy_cache = self._policy_store.entries
         self._runtime_policy_locks = self._policy_store.locks
         self._background_tasks = TaskSupervisor(LOGGER)
+        self._seen_ai_messages = OrderedDict()
+        self._chat_bursts = {}
         self.media = agent_media.Media(self, prime_ai_service, prime_ai_runtime,
                                        prime_ai_control, _provider_failure_message)
         self.services = agent_services.Services(self, database)
@@ -620,7 +626,7 @@ class AITools(commands.Cog):
             await self.scheduler.store.init()
             self.bot.add_dynamic_items(*agent_commands.DYNAMIC_ITEMS)
         except Exception as error:
-            raise RuntimeError("PRIME AI profile storage is not ready") from error
+            raise RuntimeError("AIGES AI profile storage is not ready") from error
         try:
             await self.restore_pending_action_views()
         except Exception:
@@ -636,6 +642,15 @@ class AITools(commands.Cog):
         await self._background_tasks.close()
         self._retention_task = None
         self._policy_store.clear()
+
+    @commands.Cog.listener()
+    async def on_prime_service_created(self, guild_id, kind, event_id, form_id=None):
+        await self.scheduler.service_event(guild_id, kind, event_id, form_id)
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member):
+        if not member.bot and member.joined_at:
+            await self.scheduler.member_joined(member)
 
     async def restore_pending_action_views(self):
         async with self._restore_lock:
@@ -812,8 +827,9 @@ class AITools(commands.Cog):
         except Exception:
             LOGGER.exception("[TRANSLATE_ERR] translation failed")
 
-    @app_commands.command(name="ask_ai", description="اسأل وكيل P1 في هذه القناة")
+    @app_commands.command(name="ask_ai", description="اسأل وكيل A1 في هذه القناة")
     @app_commands.guild_only()
+    @mark_manual_response
     async def ask_ai(
         self, itx: discord.Interaction, question: str, attachment: discord.Attachment | None = None
     ):
@@ -854,7 +870,7 @@ class AITools(commands.Cog):
             "creation_enabled", True
         ):
             return await interaction.followup.send(
-                "إنشاء الذكريات متوقف حالياً في إعدادات PRIME AI.",
+                "إنشاء الذكريات متوقف حالياً في إعدادات AIGES AI.",
                 ephemeral=True,
             )
         if not memory_config.get("user_memory_enabled", True):
@@ -886,7 +902,7 @@ class AITools(commands.Cog):
             if code == "sensitive_memory_rejected":
                 message = "لا يمكن حفظ بيانات سرية أو مالية أو شخصية حساسة."
             elif code in {"memory_creation_disabled", "user_memory_disabled"}:
-                message = "إنشاء الذاكرة الشخصية متوقف في إعدادات PRIME AI."
+                message = "إنشاء الذاكرة الشخصية متوقف في إعدادات AIGES AI."
             else:
                 message = "لم يستوفِ الطلب شروط الذاكرة الآمنة؛ لم يُحفظ أي اقتراح."
             return await interaction.followup.send(message, ephemeral=True)
@@ -973,7 +989,7 @@ class AITools(commands.Cog):
         user_id = int(interaction.user.id)
         if action == "forget":
             await interaction.followup.send(
-                "سيؤدي هذا إلى حذف ذكريات PRIME AI الخاصة بك وملف تفضيلاتك "
+                "سيؤدي هذا إلى حذف ذكريات AIGES AI الخاصة بك وملف تفضيلاتك "
                 "في هذا الخادم، إضافة إلى سياق محادثاتك المؤقت. هل تريد المتابعة؟",
                 view=PrimeAIForgetDataView(guild.id, user_id),
                 ephemeral=True,
@@ -988,7 +1004,7 @@ class AITools(commands.Cog):
                 offset=(page - 1) * 8,
             )
             embed = discord.Embed(
-                title="ذكريات PRIME AI الخاصة بك",
+                title="ذكريات AIGES AI الخاصة بك",
                 color=0x5865F2,
             )
             if not memories:
@@ -1150,7 +1166,7 @@ class AITools(commands.Cog):
         if await self._is_memory_manager(interaction):
             return False
         await interaction.response.send_message(
-            "إدارة الذاكرة تتطلب صلاحية مدير PRIME أو صلاحية إدارة الخادم، "
+            "إدارة الذاكرة تتطلب صلاحية مدير AIGES أو صلاحية إدارة الخادم، "
             "مع الالتزام بسياسة الوصول الحالية.",
             ephemeral=True,
             allowed_mentions=discord.AllowedMentions.none(),
@@ -1173,7 +1189,7 @@ class AITools(commands.Cog):
         ],
     )
     @app_commands.describe(
-        content="معلومة غير حساسة تريد أن تتذكرها PRIME",
+        content="معلومة غير حساسة تريد أن تتذكرها AIGES",
         scope="من يستطيع استخدام هذه الذاكرة",
         expires_in_days="0 تعني ذاكرة دائمة مثبتة؛ القيمة الافتراضية 90 يوماً",
         importance="الأهمية من 1 إلى 5",
@@ -1442,7 +1458,7 @@ class AITools(commands.Cog):
         from types import SimpleNamespace
 
         if not itx.guild or not itx.channel:
-            return await itx.response.send_message("استخدم P1 داخل السيرفر.", ephemeral=True)
+            return await itx.response.send_message("استخدم A1 داخل السيرفر.", ephemeral=True)
         await itx.response.defer(ephemeral=True, thinking=True)
         replied = False
 
@@ -1460,7 +1476,7 @@ class AITools(commands.Cog):
         )
         await self._handle_agent_message(turn, explicit=True)
         if not replied:
-            await respond("لا يتوفر رد هنا. راجع تفعيل P1 وصلاحيات القناة وحدود الاستخدام.")
+            await respond("لا يتوفر رد هنا. راجع تفعيل A1 وصلاحيات القناة وحدود الاستخدام.")
 
     async def _take_action_rate_limits(self, guild, actor, tool, config):
         rates = config.get("rate_limits", {})
@@ -1498,9 +1514,11 @@ class AITools(commands.Cog):
         forced_tool: str | None = None,
         agent_plan: tuple[str, ...] = (),
         layout_items: list | None = None,
+        local_steps=None,
         normalized_request: str | None = None,
         receipt=None,
         direct_message_id=None,
+        require_review=False,
     ) -> str:
         """Only explicit, locally parsed moderation can use owner-delegated execution."""
         direct = agent_actions.explicit_action(question, channel.id) if direct_message_id else None
@@ -1510,7 +1528,7 @@ class AITools(commands.Cog):
             return "تعذّر التحقق من الطلب المباشر."
         if (source != "p1_agent" or not agent_enabled(config)
                 or config.get("safety", {}).get("p1_paused") or not (forced_tool or agent_plan)):
-            return "تعذر اعتماد مسار طلب P1. لم يُنفّذ أي إجراء."
+            return "تعذر اعتماد مسار طلب A1. لم يُنفّذ أي إجراء."
         if len(agent_plan) > agent_plans.limit(config):
             return f"الحد الحالي {agent_plans.limit(config)} خطوات. قسّم الطلب إلى دفعتين."
         try:
@@ -1522,6 +1540,8 @@ class AITools(commands.Cog):
                 "تعذر التحقق من عضويتك الحالية في الخادم؛ لم يُرسل الطلب للتخطيط "
                 "ولم يُنفّذ أي تغيير."
             )
+        if not administrator(guild, actor):
+            return "إجراءات إدارة السيرفر للمسؤولين فقط."
         allowed, access_reason = prime_ai_runtime.access_allowed(
             config, actor, channel
         )
@@ -1547,7 +1567,9 @@ class AITools(commands.Cog):
             if building:
                 if actor.id != guild.owner_id and not actor.guild_permissions.administrator:
                     return "بناء الهيكل متاح لمالك السيرفر والأدمن فقط."
-                if layout_items is not None:
+                if local_steps:
+                    plan = {"steps": local_steps}
+                elif layout_items is not None:
                     # Image proposals are creation-only. No second model may reinterpret them.
                     plan = {"steps": agent_builder.compile_layout(layout_items)}
                 else:
@@ -1555,8 +1577,17 @@ class AITools(commands.Cog):
                         prime_ai_service.generate_response, self._current_http_session(),
                         guild, actor, channel, action_prompt
                     )
+            elif local_steps:
+                plan = {"intent": "SERVER_ACTION", "skill": "actions",
+                        "steps": [prime_ai_runtime._validate_tool_step(s) for s in local_steps],
+                        "permissions": {t: prime_ai_control.ACTION_REGISTRY[t]["discord_permission"] for t in agent_plan}}
             elif direct:
                 step = prime_ai_runtime._validate_tool_step(direct)
+                if "delete_days" in direct:
+                    try:
+                        step["delete_days"] = agent_security.ban_history_days([direct], config)
+                    except prime_ai_runtime.AccessDenied:
+                        return "حذف الرسائل مع الحظر يشمل كل القنوات ويتعارض مع قيود السيرفر. لم يُنفّذ الحظر."
                 plan = {"intent": "SERVER_ACTION", "skill": "actions", "steps": [step],
                         "permissions": {forced_tool: prime_ai_control.ACTION_REGISTRY[forced_tool]["discord_permission"]}}
             else:
@@ -1585,12 +1616,12 @@ class AITools(commands.Cog):
             await prime_ai_control.clear_pending_action_context(
                 guild.id, channel.id, actor.id
             )
-            return "لا توجد إجراءات مفعّلة وفق سياسة PRIME لهذا الخادم؛ لم يتغير شيء."
+            return "لا توجد إجراءات مفعّلة وفق سياسة AIGES لهذا الخادم؛ لم يتغير شيء."
         if plan.get("error") == "action_disabled":
             await prime_ai_control.clear_pending_action_context(
                 guild.id, channel.id, actor.id
             )
-            return "هذا الإجراء متوقف في سياسة PRIME لهذا الخادم؛ لم يتغير شيء."
+            return "هذا الإجراء متوقف في سياسة AIGES لهذا الخادم؛ لم يتغير شيء."
         if agent_plan and plan["steps"] and str(plan.get("clarification") or "").strip():
             return "الخطة فيها تفاصيل ناقصة. وضّح كل خطوة وهدفها. ما تغيّر شيء."
         if not plan["steps"]:
@@ -1635,11 +1666,15 @@ class AITools(commands.Cog):
             await prime_ai_service.record_audit(
                 guild.id,
                 actor.id,
-                "معاينة إجراء PRIME AI",
+                "معاينة إجراء AIGES AI",
                 "Dry Run",
                 f"source={source} · actions="
                 + ",".join(step["tool"] for step in plan["steps"])[:250],
             )
+            if plan["steps"][0].get("delete_days"):
+                actions += f" وحذف رسائل آخر {plan['steps'][0]['delete_days']} يوم في كل السيرفر"
+            if building:
+                actions = agent_builder.preview(agent_builder.page(plan["steps"], [], config))
             return (
                 f"وضع المعاينة مفعّل. الخطة: {actions}. "
                 "لم يُنفّذ أي تغيير؛ عطّل المعاينة وفق سياسة الخادم للسماح بالتنفيذ."
@@ -1647,7 +1682,7 @@ class AITools(commands.Cog):
 
         if building:
             return await self._offer_build(guild, actor, channel, plan["steps"], [], config, receipt=receipt)
-        instant = direct is not None and agent_security.instant_allowed(guild, actor, config["safety"], plan["steps"])
+        instant = not require_review and direct is not None and agent_security.instant_allowed(guild, actor, config["safety"], plan["steps"])
         if instant:
             plan["steps"][0]["confirmation_required"] = False
         operation = await prime_ai_control.create_operation(
@@ -1700,7 +1735,7 @@ class AITools(commands.Cog):
                 )
             else:
                 approval_message = await channel.send(
-                    f"<@{actor.id}> — PRIME يحتاج تأكيدك للإجراء المطلوب.{notice}",
+                    f"<@{actor.id}> — AIGES يحتاج تأكيدك للإجراء المطلوب.{notice}",
                     view=view, allowed_mentions=discord.AllowedMentions(users=[actor], roles=False, everyone=False),
                 )
         except discord.HTTPException:
@@ -1742,6 +1777,7 @@ class AITools(commands.Cog):
             tool = step.get("tool", "")
             metadata = prime_ai_control.ACTION_REGISTRY.get(tool, {})
             external_result = None
+            dispatched = False
             target = {
                 key: value
                 for key, value in step.get("arguments", {}).items()
@@ -1782,6 +1818,8 @@ class AITools(commands.Cog):
                 if int(current_actor.id) != int(operation.get("user_id", -1)):
                     raise prime_ai_runtime.AccessDenied("requester_mismatch")
                 if source == "p1_agent":
+                    if not administrator(guild, current_actor):
+                        raise prime_ai_runtime.AccessDenied("administrator_required")
                     instant = (confirmation_status == "owner_policy" and operation.get("confirmation") == "not_required"
                                and agent_security.instant_allowed(guild, current_actor, live_config["safety"], steps))
                     if (not agent_enabled(live_config) or (confirmation_status != "confirmed" and not instant)
@@ -1791,12 +1829,18 @@ class AITools(commands.Cog):
                     turn = SimpleNamespace(guild=guild, author=current_actor, channel=channel)
                     if not should_listen(live_config, turn, addressed=True):
                         raise prime_ai_runtime.AccessDenied("global_access_denied")
+                days = agent_security.ban_history_days(steps, live_config)
+                if days:
+                    if source != "p1_agent" or confirmation_status != "confirmed" or operation.get("confirmation") != "required":
+                        raise prime_ai_runtime.AccessDenied("explicit_confirmation_required")
+                    audit_details["delete_days"] = days
                 if build:
                     await agent_builder.check_policy(guild, current_actor, channel, step)
                 await prime_ai_runtime.validate_action_policy(
                     self.bot, guild, current_actor, channel, step, live_config
                 )
                 if source == "p1_agent":
+                    await agent_recovery.verify_target(guild, step)
                     if len(steps) > agent_plans.limit(live_config):
                         raise prime_ai_runtime.AccessDenied("invalid_step_count")
                     if index == 0:
@@ -1806,6 +1850,7 @@ class AITools(commands.Cog):
                             await prime_ai_runtime.validate_action_policy(
                                 self.bot, guild, current_actor, channel, later, live_config
                             )
+                            await agent_recovery.verify_target(guild, later)
                         checking_later = None
                 wait = await self._take_action_rate_limits(
                     guild, current_actor, tool, live_config
@@ -1818,15 +1863,21 @@ class AITools(commands.Cog):
                     await prime_ai_service.record_audit(
                         guild.id,
                         actor.id,
-                        f"PRIME AI action · {metadata.get('action_id', tool)}",
+                        f"AIGES AI action · {metadata.get('action_id', tool)}",
                         "بدأ التنفيذ",
                         json.dumps(audit_details, ensure_ascii=False)[:700],
                     )
+                inverse = None
+                if source == "p1_agent" and len(steps) > 1 and not build:
+                    inverse = await agent_recovery.capture(guild, step)
+                dispatched = True
                 if build:
                     result = await agent_builder.create(guild, current_actor, step, done, live_config)
                 else:
                     result = await prime_ai_runtime.execute_tool(
-                        self.bot, guild, current_actor, channel, step
+                        self.bot, guild, current_actor, channel, step,
+                        **({"confirmed_delete_days": days} if days else {}),
+                        **({"restore_expected": step["restore_expected"]} if "restore_expected" in step else {})
                     )
                 if source == "p1_agent" and not agent_tools.matches_result(step, result):
                     raise RuntimeError("unconfirmed_agent_tool_result")
@@ -1834,6 +1885,12 @@ class AITools(commands.Cog):
                 step["status"] = "SUCCESS"
                 step["result"] = external_result
                 outcomes.append(external_result)
+                if inverse:
+                    try:
+                        if inverse := await agent_recovery.observed(guild, inverse, step):
+                            step["undo_step"] = inverse
+                    except Exception:
+                        LOGGER.warning("A1 could not read back channel property for undo.", exc_info=True)
                 try:
                     await prime_ai_control.update_operation_steps(operation_id, steps)
                 except Exception as error:
@@ -1844,7 +1901,7 @@ class AITools(commands.Cog):
                     await prime_ai_service.record_audit(
                         guild.id,
                         actor.id,
-                        f"PRIME AI action · {metadata.get('action_id', tool)}",
+                        f"AIGES AI action · {metadata.get('action_id', tool)}",
                         "نجح",
                         json.dumps(audit_details, ensure_ascii=False)[:700],
                     )
@@ -1868,7 +1925,7 @@ class AITools(commands.Cog):
                         await prime_ai_service.record_audit(
                             guild.id,
                             actor.id,
-                            f"PRIME AI action · {metadata.get('action_id', tool)}",
+                            f"AIGES AI action · {metadata.get('action_id', tool)}",
                             "اكتمل الإجراء وتعذر حفظ حالته",
                             json.dumps({
                                 **audit_details,
@@ -1880,12 +1937,14 @@ class AITools(commands.Cog):
                         LOGGER.exception("[AI] Could not audit an untracked successful action.")
                 else:
                     step["status"] = "FAILED"
+                    step["retryable"] = not dispatched
                     step["error"] = type(error).__name__
                 for skipped in steps[index + 1:]:
                     skipped["status"] = "SKIPPED"
                 if checking_later is not None:
                     step["status"] = "SKIPPED"
                     steps[checking_later]["status"] = "FAILED"
+                    steps[checking_later]["retryable"] = not dispatched
                     steps[checking_later]["error"] = step.pop("error", type(error).__name__)
                 try:
                     await prime_ai_control.update_operation_steps(operation_id, steps)
@@ -1896,7 +1955,7 @@ class AITools(commands.Cog):
                         await prime_ai_service.record_audit(
                             guild.id,
                             actor.id,
-                            f"PRIME AI action · {metadata.get('action_id', tool)}",
+                            f"AIGES AI action · {metadata.get('action_id', tool)}",
                             "فشل",
                             json.dumps({
                                 **audit_details,
@@ -1971,7 +2030,10 @@ class AITools(commands.Cog):
                     LOGGER.exception("[P1] Could not offer next layout page")
                     return message + " تعذر عرض الدفعة التالية. لم تُنفذ بقية الخطة."
                 return message + "\n" + notice
+            if done[-1]["layout"].get("bind_jail"):
+                return message + " تم ربط قنوات السجن بأمر السجن العام للحالات الجديدة."
             return message + " اكتمل بناء الهيكل."
+        recovery_id = f"\nرقم الخطة: `{operation_id}`" if source == "p1_agent" and len(steps) > 1 and not build else ""
         if success:
             completed_names = []
             for step in steps:
@@ -2011,7 +2073,7 @@ class AITools(commands.Cog):
             )
             if tracking_warning:
                 response += "\n⚠️ تعذر تحديث سجل التتبع الداخلي، لكن Discord أكد نجاح التنفيذ."
-            return response
+            return response + recovery_id
         if isinstance(failure, ActionOutcomeTrackingError):
             completed = [
                 str(prime_ai_control.ACTION_REGISTRY.get(step.get("tool"), {}).get(
@@ -2037,9 +2099,9 @@ class AITools(commands.Cog):
             )
         if source == "p1_agent" and len(steps) > 1:
             if checking_later is not None:
-                return f"تعذر فحص الخطوة {checking_later + 1}. {reason} لم يبدأ التنفيذ."
+                return f"تعذر فحص الخطوة {checking_later + 1}. {reason} لم يبدأ التنفيذ." + recovery_id
             return (f"{reason} توقفت الخطة. تبقى التغييرات الناجحة.\n"
-                    + agent_plans.progress(steps, prime_ai_control.ACTION_REGISTRY))
+                    + agent_plans.progress(steps, prime_ai_control.ACTION_REGISTRY) + recovery_id)
         return (
             f"{reason} توقف التنفيذ بعد {len(outcomes)} من {len(steps)} خطوة؛ "
             "لم تُنفّذ الخطوات اللاحقة."
@@ -2067,7 +2129,7 @@ class AITools(commands.Cog):
         ):
             return await send_interaction_message(
                 interaction,
-                "هذا التأكيد لا يطابق رسالة PRIME الخاصة بالطلب.",
+                "هذا التأكيد لا يطابق رسالة AIGES الخاصة بالطلب.",
                 ephemeral=True,
             )
         if operation.get("confirmation") != "required":
@@ -2080,7 +2142,7 @@ class AITools(commands.Cog):
             return await send_interaction_message(interaction, "انتهت صلاحية التأكيد؛ أنشئ طلباً جديداً.", ephemeral=True)
         if not is_agent and not re.fullmatch(r"moderation_event:\d+", str(operation.get("request", ""))):
             return await send_interaction_message(
-                interaction, "هذا الطلب من إصدار سابق. أعد إرساله إلى P1 للمراجعة.", ephemeral=True
+                interaction, "هذا الطلب من إصدار سابق. أعد إرساله إلى A1 للمراجعة.", ephemeral=True
             )
         guild = self.bot.get_guild(int(operation["guild_id"]))
         if guild is None:
@@ -2114,8 +2176,10 @@ class AITools(commands.Cog):
             await prime_ai_control.set_operation_status(operation_id, "CANCELLED", error="Requester no longer meets access policy.")
             return await send_interaction_message(interaction, "لم تعد سياسة الوصول تسمح بهذا الإجراء؛ أُلغي الطلب.", ephemeral=True)
         if is_agent:
+            if not administrator(guild, actor):
+                return await send_interaction_message(interaction, "هذا الأمر للمسؤولين فقط.", ephemeral=True)
             if not agent_enabled(config) or config["safety"].get("p1_paused"):
-                return await send_interaction_message(interaction, "تنفيذ P1 متوقف.", ephemeral=True)
+                return await send_interaction_message(interaction, "تنفيذ A1 متوقف.", ephemeral=True)
             if not operation["steps"] or (operation["request"] == "p1_agent:build" and
                                           "build_state" not in operation["steps"][0]):
                 return await send_interaction_message(interaction, "الطلب غير مكتمل.", ephemeral=True)
@@ -2123,7 +2187,7 @@ class AITools(commands.Cog):
                 return await send_interaction_message(interaction, "انتظر انتهاء مهلة الدفعة.", ephemeral=True)
             if not await prime_ai_control.claim_agent_operation(operation):
                 await prime_ai_service.record_audit(
-                    guild.id, actor.id, "P1 confirmation", "رفض حجز مكرر أو منتهي", operation_id
+                    guild.id, actor.id, "A1 confirmation", "رفض حجز مكرر أو منتهي", operation_id
                 )
                 return await send_interaction_message(
                     interaction, "لم يُنفّذ الطلب. قد يكون منتهيًا أو مكررًا خلال 30 ثانية.", ephemeral=True
@@ -2204,7 +2268,7 @@ class AITools(commands.Cog):
         if not prime_ai_runtime.access_allowed(config, actor, source_channel)[0]:
             return await send_interaction_message(
                 interaction,
-                "لا تسمح سياسة PRIME AI للمراجع باتخاذ إجراء في قناة الرسالة.",
+                "لا تسمح سياسة AIGES AI للمراجع باتخاذ إجراء في قناة الرسالة.",
                 ephemeral=True,
             )
         step = {
@@ -2213,7 +2277,7 @@ class AITools(commands.Cog):
                 "user_id": str(event["user_id"]),
                 "minutes": int(moderation["timeout_minutes"]),
                 "reason": (
-                    f"PRIME AI moderation finding {int(event_id)} reviewed "
+                    f"AIGES AI moderation finding {int(event_id)} reviewed "
                     f"by {int(actor.id)}"
                 ),
             },
@@ -2287,7 +2351,7 @@ class AITools(commands.Cog):
             await prime_ai_service.record_audit(
                 guild.id,
                 actor.id,
-                "PRIME AI moderation review",
+                "AIGES AI moderation review",
                 "confirmation_requested",
                 json.dumps(
                     {"event_id": int(event_id), "operation_id": operation["operation_id"]},
@@ -2380,7 +2444,7 @@ class AITools(commands.Cog):
                 message.channel.id,
                 classifier_prompt,
                 bypass_guild_controls=True,
-                audit_action="تصنيف سلامة PRIME AI",
+                audit_action="تصنيف سلامة AIGES AI",
                 context={
                     "guild": {"id": str(message.guild.id)},
                     "channel": {"id": str(message.channel.id)},
@@ -2447,7 +2511,7 @@ class AITools(commands.Cog):
             await prime_ai_service.record_audit(
                 message.guild.id,
                 message.author.id,
-                "PRIME AI moderation finding",
+                "AIGES AI moderation finding",
                 mode,
                 json.dumps(
                     {
@@ -2472,7 +2536,7 @@ class AITools(commands.Cog):
                     )
                 return
             embed = discord.Embed(
-                title="ملاحظة إشراف من PRIME AI",
+                title="ملاحظة إشراف من AIGES AI",
                 description=(
                     f"الفئة: `{category}`\n"
                     f"مستوى الثقة: `{confidence:.0%}`\n"
@@ -2527,7 +2591,7 @@ class AITools(commands.Cog):
 
     async def _agent_decision(self, message, prompt, pending, history, config, referenced, *, receipt=None):
         """Route one authorized turn. Return None once a notice was sent."""
-        async def notice(text, title="💬 ردّ P1"):
+        async def notice(text, title="💬 ردّ A1"):
             if receipt:
                 return await receipt.finish(title, text)
             return await message.reply(text, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
@@ -2538,20 +2602,28 @@ class AITools(commands.Cog):
                 and config.get("context", {}).get("include_reply_context", True)):
             reply_id = author.id
         key = (message.guild.id, message.channel.id, message.author.id)
+        if not pending and agent_brain.ordinary_chat(prompt):
+            return agent_brain.Decision("CHAT")
         try:
-            catalog = await self._agent_catalog(message.guild.id, config)
-            tools, reads = agent_tools.offers(catalog, config, message.author)
-            decision = await agent_brain.decide(
-                prime_ai_service.generate_response, self._current_http_session(),
-                message, prompt, pending=pending, history=history, tools=tools,
-                reply_member=bool(reply_id), read_tools=reads,
-                negated=prime_ai_runtime.is_negated_action_request(prompt),
-            )
+            decision = None
+            if not pending and not referenced and not prime_ai_runtime.is_negated_action_request(prompt):
+                decision = local_drafts.route(prompt)
+            if decision is None:
+                catalog = await self._agent_catalog(message.guild.id, config)
+                tools, reads = agent_tools.offers(catalog, config, message.author)
+                decision = await agent_brain.decide(
+                    prime_ai_service.generate_response, self._current_http_session(),
+                    message, prompt, pending=pending, history=history, tools=tools,
+                    reply_member=bool(reply_id), read_tools=reads,
+                    negated=prime_ai_runtime.is_negated_action_request(prompt),
+                )
         except (prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
             return None
         except Exception as error:
             LOGGER.warning("[P1] Agent routing stopped (%s)", type(error).__name__)
-            await notice("تعذّر الاتصال بمحرك P1. ما نفّذت أي إجراء. جرّب بعد قليل.", "⚠️ تعذّر الرد")
+            if not pending and not agent_brain.administrative_text(prompt):
+                return agent_brain.Decision("CHAT")
+            await notice("تعذّر إكمال طلب الإدارة. ما نفّذت أي إجراء.", "⚠️ تعذّر الرد")
             return None
         if decision.route == "AUDIT":
             await self.server_audit.invite(message.guild, message.author, message.channel)
@@ -2632,7 +2704,9 @@ class AITools(commands.Cog):
             else:
                 await prime_ai_control.clear_pending_action_context(*key)
                 decision = agent_brain.INVALID
-        await notice(decision.question, "❔ أحتاج توضيح" if decision.route in {"MORE", "CLARIFY"} else "💬 ردّ P1")
+        if not pending and not agent_brain.administrative_text(prompt) and decision.route in {"STOP", "CLARIFY"}:
+            return agent_brain.Decision("CHAT")
+        await notice(decision.question, "❔ أحتاج توضيح" if decision.route in {"MORE", "CLARIFY"} else "💬 ردّ A1")
         return None
 
     async def _agent_catalog(self, guild_id, config):
@@ -2650,7 +2724,7 @@ class AITools(commands.Cog):
         detail = ""
         if mode in {"stop", "resume"}:
             safety["p1_paused"] = mode == "stop"
-            result = ("أوقفت إجراءات P1 وألغيت طلباته المعلّقة. قد يكتمل إجراء أُرسل لديسكورد من قبل."
+            result = ("أوقفت إجراءات A1 وألغيت طلباته المعلّقة. قد يكتمل إجراء أُرسل لديسكورد من قبل."
                       if mode == "stop" else "رفعت الإيقاف الطارئ. بقيت قيود الأدوات والصلاحيات سارية.")
         elif mode in {"protect", "unprotect"}:
             match = re.fullmatch(r"<(#|@&)([0-9]{15,22})>", target)
@@ -2684,20 +2758,20 @@ class AITools(commands.Cog):
             return "تغيّرت الإعدادات بالتزامن مع طلبك. لم يُحفظ التعديل، حاول مجددًا."
         self._runtime_policy_cache.pop(guild.id, None)
         try:
-            await prime_ai_service.record_audit(guild.id, actor.id, "P1 security", mode, detail)
+            await prime_ai_service.record_audit(guild.id, actor.id, "A1 security", mode, detail)
         except Exception:
             LOGGER.exception("[P1] Security policy saved, audit unavailable")
             result += " تعذّر تسجيل التعديل في السجل."
         return result
 
-    @commands.command(name="p1check")
+    @commands.command(name="p1check", aliases=["a1check"])
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def p1_check(self, ctx):
         """Open a private, local server health report."""
         await self.server_audit.invite(ctx.guild, ctx.author, ctx.channel)
 
-    @commands.command(name="p1jobs")
+    @commands.command(name="p1jobs", aliases=["a1jobs"])
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def p1_jobs(self, ctx, action: str = "list", key: str = ""):
@@ -2707,7 +2781,7 @@ class AITools(commands.Cog):
         except agent_schedule.Notice as exc:
             await ctx.send(str(exc), allowed_mentions=discord.AllowedMentions.none())
 
-    @commands.command(name="p1commands")
+    @commands.command(name="p1commands", aliases=["a1commands"])
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def p1_commands(self, ctx, mode: str = "list", name: str = ""):
@@ -2718,7 +2792,7 @@ class AITools(commands.Cog):
             return await ctx.send("\n".join(lines) or "ما فيه أوامر مخصصة محفوظة.")
         actions = {"enable": "تفعيل", "disable": "تعطيل", "delete": "حذف"}
         if mode not in actions or not agent_commands.key(name):
-            return await ctx.send("استخدم p1commands ثم list أو enable أو disable أو delete مع اسم الأمر.")
+            return await ctx.send("استخدم a1commands ثم list أو enable أو disable أو delete مع اسم الأمر.")
         item = await self.custom.store.get(ctx.guild.id, name=agent_commands.key(name))
         if not item:
             return await ctx.send("الأمر غير موجود.")
@@ -2726,7 +2800,7 @@ class AITools(commands.Cog):
         item["owner"] = ctx.author.id
         await self.custom.review(ctx.channel, ctx.author, item, actions[mode], item["revision"])
 
-    @commands.command(name="p1security")
+    @commands.command(name="p1security", aliases=["a1security"])
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def p1_security(self, ctx, mode: str = "status", target: str = ""):
@@ -2742,7 +2816,7 @@ class AITools(commands.Cog):
             return
         await ctx.send(await self._change_agent_security(ctx.guild, ctx.author, mode, target))
 
-    @commands.command(name="p1tools")
+    @commands.command(name="p1tools", aliases=["a1tools"])
     @commands.guild_only()
     @commands.has_guild_permissions(administrator=True)
     async def p1_tools(self, ctx, mode: str = "list", value: str = "1"):
@@ -2802,7 +2876,7 @@ class AITools(commands.Cog):
         self._runtime_policy_cache.pop(gid, None)
         await send(("فعّلت " if enabled else "عطّلت ") + "، ".join(affected) + " في هذا السيرفر.")
 
-    @commands.command(name="p1memory")
+    @commands.command(name="p1memory", aliases=["a1memory"])
     @commands.guild_only()
     async def p1_memory(self, ctx, mode: str = "status"):
         """Inspect retention or discard only the caller's conversation here."""
@@ -2825,10 +2899,10 @@ class AITools(commands.Cog):
             if policy.messages and policy.retention_days else "سجل المحادثة متوقف."
         )
         profile = "مفعّل" if policy.read_profile else "متوقف"
-        await ctx.send(f"{status} استرجاع التفضيلات الشخصية {profile}. لمسح سياقك هنا استخدم {ctx.clean_prefix}p1memory clear",
+        await ctx.send(f"{status} استرجاع التفضيلات الشخصية {profile}. لمسح سياقك هنا استخدم {ctx.clean_prefix}a1memory clear",
                        allowed_mentions=discord.AllowedMentions.none())
 
-    @commands.command(name="p1channel")
+    @commands.command(name="p1channel", aliases=["a1channel"])
     @commands.guild_only()
     @commands.has_guild_permissions(manage_guild=True)
     async def p1_channel(self, ctx, mode: str = "status"):
@@ -2838,9 +2912,9 @@ class AITools(commands.Cog):
         talk = config["talk_channel"]
         if mode == "status":
             if agent_enabled(config):
-                await ctx.send(f"قناة إدارة P1 هي <#{talk['channel_id']}>.")
+                await ctx.send(f"قناة إدارة A1 هي <#{talk['channel_id']}>.")
             else:
-                await ctx.send("وضع قناة إدارة P1 متوقف.")
+                await ctx.send("وضع قناة إدارة A1 متوقف.")
             return
         if mode == "here":
             if talk["enabled"] and not agent_enabled(config):
@@ -2854,13 +2928,13 @@ class AITools(commands.Cog):
                 await ctx.send("راجع قيود الوصول إلى الذكاء في هذه القناة أولًا.")
                 return
             talk.update(enabled=True, channel_id=str(ctx.channel.id), agent_routing=True)
-            result = ("حُفظت قناة إدارة P1 هنا. عند تشغيل الذكاء تُحلّل الطلبات عبر المزوّد المهيّأ. نادني في القنوات الأخرى "
+            result = ("حُفظت قناة إدارة A1 هنا. عند تشغيل الذكاء تُحلّل الطلبات عبر المزوّد المهيّأ. نادني في القنوات الأخرى "
                       "بالاسم أو المنشن أو الرد. تبقى قيود الوصول والصلاحيات سارية.")
         elif mode == "off" and agent_enabled(config):
             talk.update(enabled=False, channel_id="", agent_routing=False)
-            result = "أوقفت استجابة P1 في جميع القنوات."
+            result = "أوقفت استجابة A1 في جميع القنوات."
         else:
-            await ctx.send(f"استخدم {ctx.clean_prefix}p1channel مع here أو status أو off.")
+            await ctx.send(f"استخدم {ctx.clean_prefix}a1channel مع here أو status أو off.")
             return
         try:
             await prime_ai_control.save_control_settings(
@@ -2876,6 +2950,23 @@ class AITools(commands.Cog):
     @runtime_diagnostics.timed_async("discord.ai_message_listener")
     async def on_message(self, message: discord.Message):
         await self._handle_agent_message(message)
+
+    async def _coalesce_chat(self, message, prompt):
+        key = (message.guild.id, message.channel.id, message.author.id)
+        burst = self._chat_bursts.get(key)
+        if burst is not None:
+            if len(burst) < 3:
+                burst.append(prompt)
+                return None
+            return prompt
+        if len(self._chat_bursts) >= 64:
+            return prompt
+        burst = self._chat_bursts[key] = [prompt]
+        try:
+            await asyncio.sleep(.18)
+            return "\n".join(burst)
+        finally:
+            self._chat_bursts.pop(key, None)
 
     async def _handle_agent_message(self, message, *, explicit=False):
         if (
@@ -2972,6 +3063,13 @@ class AITools(commands.Cog):
         addressed = explicit or is_mention or replied_to_bot or wake_triggered
         if not should_listen(config, message, addressed=addressed):
             return
+        ident = getattr(message, "id", None)
+        if ident is not None:
+            if ident in self._seen_ai_messages:
+                return
+            self._seen_ai_messages[ident] = None
+            if len(self._seen_ai_messages) > 4096:
+                self._seen_ai_messages.popitem(last=False)
         pending_action = await prime_ai_control.get_pending_action_context(
             message.guild.id, message.channel.id, message.author.id
         )
@@ -2998,16 +3096,30 @@ class AITools(commands.Cog):
         if len(prompt) > prime_ai_service.MAX_CHAT_PROMPT:
             await message.reply("اختصر طلبك عشان ما ينقص منه شيء.", mention_author=False)
             return
+        if not pending_action and media_source is None and agent_brain.brief_reaction(prompt):
+            # Reactions add little context and should never enter the action classifier.
+            if explicit or is_mention or wake_triggered:
+                reply = "معك، خذ راحتك." if prompt.lstrip().startswith(("م", "هم")) else "هههه 😄"
+                await message.reply(reply, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return
         # A direct directory request replying to a bot attachment is still a read.
         if (not pending_action and media_source is not None and media_source is referenced
                 and (agent_services.local_read(prompt) or agent_services.profile_target(prompt))):
             media_source = None
         if media_source is not None:
             if not await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
-                await self.media.handle(message, media_source, prompt, mode)
+                if (media_source is message and isinstance(message, discord.Message)
+                        and agent_services.slash_edits.attached(prompt, agent_services.norm, agent_services.PHRASES)):
+                    await self.services.handle(message, prompt, attached=True)
+                else:
+                    await self.media.handle(message, media_source, prompt, mode)
             return
         if not prompt:
             prompt = "هلا"
+        if not explicit and not pending_action and not referenced and len(prompt) <= 120 and agent_brain.ordinary_chat(prompt):
+            prompt = await self._coalesce_chat(message, prompt)
+            if prompt is None:
+                return
 
         wait = await self._take_runtime_limits(
             message.guild, message.author, message.channel, config, mode
@@ -3017,6 +3129,24 @@ class AITools(commands.Cog):
         if (not pending_action and natural_settings.get("unknown_command_behavior") == "ignore"
                 and prime_ai_runtime.classify_intent(prompt) == "UNKNOWN"
                 and not any(char.isalnum() for char in prompt)):
+            return
+        if agent_actions.ban_history_request(prompt):
+            local_ban = agent_actions.explicit_action(prompt, message.channel.id)
+            if (pending_action or not natural_settings.get("enabled", True)
+                    or not agent_actions.standalone(message, prompt, bot_id)
+                    or not local_ban or not local_ban.get("delete_days")):
+                await message.reply("لم أنفّذ الحظر. اكتب طلبًا مستقلًا مثل «احظر @العضو واحذف رسائله آخر ٣ أيام». الحد من ١ إلى ٧ أيام.",
+                                    mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                return
+        if pending_action and pending_action.startswith("p1:slash:"):
+            if not agent_actions.standalone(message, prompt, bot_id):
+                await message.reply("أرسل المنشن المطلوب في رسالة مستقلة أو اكتب إلغاء.", mention_author=False)
+                return
+            await self.services.target_followup(message, prompt, pending_action)
+            return
+        if (not pending_action and agent_actions.standalone(message, prompt, bot_id)
+                and agent_services.slash_phrases.incomplete_target(prompt, agent_services.norm, agent_services.PHRASES)
+                and await self.services.target_followup(message, prompt, None)):
             return
         if not pending_action and await self.services.handle(
                 message, prompt, **({"referenced": referenced} if referenced and agent_services.profile_target(prompt) == "reply" else {})):
@@ -3030,7 +3160,14 @@ class AITools(commands.Cog):
         )
         conversation = []
         try:
-            if history_limit and retention_days > 0:
+            local = bool(pending_action and agent_actions.timeout_turn(prompt, pending_action))
+            if not pending_action and natural_settings.get("enabled", True) and agent_actions.standalone(message, prompt, bot_id):
+                local = bool(agent_actions.explicit_action(prompt, message.channel.id)
+                             or agent_actions.timeout_turn(prompt, None))
+            if not local:
+                local = bool(agent_actions.clarification(prompt, pending_action, message.channel.id)
+                             or (not pending_action and local_drafts.route(prompt)))
+            if history_limit and retention_days > 0 and not local:
                 conversation_topic = await prime_ai_persistence.resolve_topic_key(
                     message.guild.id,
                     message.channel.id,
@@ -3072,14 +3209,65 @@ class AITools(commands.Cog):
         normalized_action_request = None
 
         direct = None
-        if (natural_settings.get("enabled", True) and not pending_action and not getattr(message, "reference", None)
-                and not getattr(message, "attachments", None) and not getattr(message, "edited_at", None)
-                and not getattr(message, "webhook_id", None)
-                and getattr(message, "content", "").strip() in {
-                    prompt, "برايم " + prompt, "P1 " + prompt, "p1 " + prompt,
-                    f"<@{bot_id}> " + prompt, f"<@!{bot_id}> " + prompt}):
+        require_review = False
+        enabled = natural_settings.get("enabled", True)
+        standalone = agent_actions.standalone(message, prompt, bot_id)
+        if enabled and standalone and not pending_action:
             direct = agent_actions.explicit_action(prompt, message.channel.id)
-        if direct:
+        clarify = agent_actions.clarification(prompt, pending_action, message.channel.id)
+        if clarify and (pending_action or (enabled and standalone)) and not direct:
+            key = (message.guild.id, message.channel.id, message.author.id)
+            token, note, complete = clarify
+            if not enabled or token is None:
+                await prime_ai_control.clear_pending_action_context(*key)
+                note = "ألغيت الطلب."
+            elif not pending_action:
+                await prime_ai_control.save_pending_action_context(*key, token, expires_in=180)
+            elif complete and standalone and turn_message_id:
+                prompt = complete
+                direct = agent_actions.explicit_action(prompt, message.channel.id)
+                require_review = True
+                note = None
+            if note:
+                if receipt:
+                    return await receipt.finish("تفاصيل الطلب", note)
+                return await message.reply(note, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+        # Never expose a pending target to a provider, or inherit instant execution.
+        timeout = agent_actions.timeout_turn(prompt, pending_action) if not direct else None
+        if timeout and (pending_action or (enabled and standalone)):
+            uid, minutes = timeout
+            key = (message.guild.id, message.channel.id, message.author.id)
+            if not enabled or prompt.strip() in {"الغاء", "إلغاء", "الغ", "إلغ", "خلاص", "cancel"}:
+                await prime_ai_control.clear_pending_action_context(*key)
+                note = "ألغيت طلب التايم أوت."
+            elif not standalone or not minutes or not turn_message_id:
+                if not pending_action:
+                    await prime_ai_control.save_pending_action_context(*key, f"p1:timeout:{uid}", expires_in=180)
+                note = f"كم مدة التايم أوت لـ <@{uid}>؟ اكتب رسالة مستقلة مثل «عشر دقايق» أو «إلغاء»."
+            else:
+                prompt = f"timeout <@{uid}> {minutes} min"
+                direct = agent_actions.explicit_action(prompt, message.channel.id)
+                require_review = True
+                note = None
+            if note:
+                if receipt:
+                    return await receipt.finish("تايم أوت", note)
+                return await message.reply(note, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+        local_steps = None
+        if enabled and standalone and not pending_action and not direct:
+            try:
+                local_steps = local_plans.layout(prompt) or local_plans.actions(prompt, message.channel.id)
+            except prime_ai_runtime.InvalidToolPlan:
+                note = "أحتاج أسماء واضحة ومختلفة، والحد 12 عنصرًا. ما تغيّر شيء."
+                if receipt:
+                    return await receipt.finish("مراجعة الهيكل", note)
+                return await message.reply(note, mention_author=False)
+        if local_steps:
+            if "layout" in local_steps[0]:
+                decision = agent_brain.Decision("BUILD", "build_layout", request=prompt)
+            else:
+                decision = agent_brain.Decision("PLAN", tools=tuple(s["tool"] for s in local_steps), request=prompt)
+        elif direct:
             decision = agent_brain.Decision("ACTION", direct["tool"], request=prompt)
         else:
             decision = await self._agent_decision(
@@ -3135,7 +3323,9 @@ class AITools(commands.Cog):
                     forced_tool=forced_tool,
                     agent_plan=agent_plan,
                     normalized_request=normalized_action_request, receipt=receipt,
+                    **({"local_steps": local_steps} if local_steps else {}),
                     **({"direct_message_id": turn_message_id} if direct else {}),
+                    **({"require_review": True} if require_review else {}),
                 )
             except Exception:
                 LOGGER.exception("[AI] Natural action request failed before returning a result.")
@@ -3275,7 +3465,7 @@ class AITools(commands.Cog):
                         config=config,
                         context=context,
                         mode=mode,
-                        audit_action="تفاعل PRIME AI",
+                        audit_action="تفاعل AIGES AI",
                         turn_key=turn_key,
                         user_message_id=turn_message_id,
                         reference_message_id=getattr(
@@ -3297,7 +3487,7 @@ class AITools(commands.Cog):
                     config=config,
                     context=context,
                     mode=mode,
-                    audit_action="تفاعل PRIME AI",
+                    audit_action="تفاعل AIGES AI",
                     turn_key=turn_key,
                     user_message_id=turn_message_id,
                     reference_message_id=getattr(
@@ -3369,7 +3559,7 @@ class AITools(commands.Cog):
                 "[AI] Mention/reply provider request failed (%s).",
                 str(error)[:80] or "unknown",
             )
-            failure_message = _provider_failure_message(error)
+            failure_message = agent_brain.CHAT_UNAVAILABLE
             if receipt:
                 await receipt.finish("⚠️ تعذّر الرد", failure_message, color=0xEEAD54)
                 return
@@ -3507,10 +3697,10 @@ class AITools(commands.Cog):
                     break
 
                 extension = {"image/jpeg": "jpg", "image/webp": "webp"}.get(mime_type, "png")
-                filename = f"prime-imagine-{index + 1}.{extension}"
+                filename = f"aiges-imagine-{index + 1}.{extension}"
                 files.append(discord.File(io.BytesIO(image_bytes), filename=filename))
                 embed = discord.Embed(
-                    title=f"🎨 PRIME AI · النتيجة {index + 1}",
+                    title=f"🎨 AIGES AI · النتيجة {index + 1}",
                     description=prompt[:900],
                     color=0x9B59B6,
                 )
@@ -3639,7 +3829,7 @@ class AITools(commands.Cog):
                 actor_id,
                 channel_id,
                 summary_prompt,
-                audit_action="تلخيص نقاش PRIME AI",
+                audit_action="تلخيص نقاش AIGES AI",
                 context={"intent": prime_ai_runtime.classify_intent("summarize")},
                 role_ids=[role.id for role in getattr(itx.user, "roles", ())],
                 mode="CHAT",
@@ -3648,7 +3838,7 @@ class AITools(commands.Cog):
             )
         except (prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
             return await itx.followup.send(
-                "لا تسمح إعدادات PRIME AI الحالية بتلخيص هذه القناة.",
+                "لا تسمح إعدادات AIGES AI الحالية بتلخيص هذه القناة.",
                 ephemeral=True,
             )
         except prime_ai_service.AIProviderUnavailable as error:

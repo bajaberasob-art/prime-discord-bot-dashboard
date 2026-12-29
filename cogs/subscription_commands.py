@@ -634,6 +634,6 @@ async def publish_subscription_commands(bot, guild=None) -> bool:
         return True
     except Exception:
         logger.exception(
-            "Cannot register PRIME subscription command; unrelated remote commands are untouched"
+            "Cannot register AIGES subscription command; unrelated remote commands are untouched"
         )
         return False

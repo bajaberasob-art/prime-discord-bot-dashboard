@@ -17,6 +17,7 @@ from database import (
     add_warning,
     delete_warning,
     get_guild_settings,
+    get_logging_channels,
     get_command_policies,
     get_recent_warnings,
     get_warning,
@@ -121,6 +122,10 @@ class Moderation(commands.Cog):
         source_channel=None,
         actor=None,
     ):
+        # The analytics listeners and command bridges already emit these events
+        # into the hub. Avoid a second copy in a legacy mod-logs channel.
+        if category and (await get_logging_channels(guild.id)).get("hub_channel_id"):
+            return
         analytics = self.bot.get_cog("Analytics")
         if (
             category
@@ -150,7 +155,7 @@ class Moderation(commands.Cog):
                 if embed.timestamp is None:
                     embed.timestamp = discord.utils.utcnow()
                 if not getattr(embed.footer, "text", None):
-                    embed.set_footer(text=f"PRIME • سجل الإدارة • {guild.name}")
+                    embed.set_footer(text=f"AIGES • سجل الإدارة • {guild.name}")
                 await channel.send(
                     embed=embed,
                     allowed_mentions=discord.AllowedMentions.none(),

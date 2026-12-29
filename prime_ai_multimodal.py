@@ -361,7 +361,7 @@ async def prepare_inputs(
             continue
         group = "images" if mime.startswith("image/") else "audio" if mime.startswith("audio/") else "files"
         if not policy.get(group, True):
-            return PreparedInput(warnings=["نوع المرفق معطّل في إعدادات P1. لم يُرسل إلى المزوّد."])
+            return PreparedInput(warnings=["نوع المرفق معطّل في إعدادات A1. لم يُرسل إلى المزوّد."])
         try:
             data = await _read_attachment(attachment)
         except (ValueError, OSError, aiohttp.ClientError):

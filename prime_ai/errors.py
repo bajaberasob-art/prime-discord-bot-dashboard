@@ -3,7 +3,7 @@
 
 class AISettingsConflict(RuntimeError):
     def __init__(self, current: dict):
-        super().__init__("PRIME AI settings changed")
+        super().__init__("AIGES AI settings changed")
         self.current = current
 
 

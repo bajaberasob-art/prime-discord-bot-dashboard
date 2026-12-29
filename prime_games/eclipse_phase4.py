@@ -92,7 +92,7 @@ def roulette(players,*,alive_ids,round_number,target_id=None,spin_angle=0,event_
         q=math.radians(a);x=cx+236*math.cos(q);y=cy+236*math.sin(q)
         d.ellipse((x-3,y-3,x+3,y+3),fill=GOLD)
     d.ellipse((cx-57,cy-57,cx+57,cy+57),fill=DARK,outline=GOLD,width=4)
-    text(d,(cx,cy),"PRIME",19,GOLD,width=105,bold=True)
+    text(d,(cx,cy),"AIGES",19,GOLD,width=105,bold=True)
     d.polygon([(cx-18,163),(cx+18,163),(cx,205)],fill=GOLD,outline=WHITE)
     for i,p in enumerate(list(players.values())[:10]):
         x=644+i%2*262;y=150+i//2*100

@@ -70,7 +70,7 @@ SETTINGS_SCHEMA: Dict[str, Tuple[str, Any, str]] = {
     "welcome_embed_description": ("TEXT", "", "str"),
     "welcome_embed_image_url": ("TEXT", "", "str"),
     "welcome_embed_sticker_id": ("INTEGER", None, "id"),
-    "welcome_embed_footer": ("TEXT", "PRIME | TEAM • تطوير abood2026", "str"),
+    "welcome_embed_footer": ("TEXT", "AIGES | TEAM • تطوير abood2026", "str"),
     "welcome_embed_show_avatar": ("INTEGER", True, "bool"),
     "welcome_generated_image_enabled": ("INTEGER", False, "bool"),
     "welcome_canvas_config": ("TEXT", {}, "json_map"),
@@ -647,7 +647,7 @@ async def _migrate_logging_channels(db: aiosqlite.Connection) -> None:
     """Add the dedicated audit routes without rebuilding the live table."""
     async with db.execute("PRAGMA table_info(logging_channels);") as cur:
         existing = {row[1] for row in await cur.fetchall()}
-    missing = [key for key in LOG_ROUTING_KEYS if key not in existing]
+    missing = [key for key in (*LOG_ROUTING_KEYS, "hub_channel_id") if key not in existing]
     for key in missing:
         await db.execute(
             f"ALTER TABLE logging_channels ADD COLUMN {key} INTEGER DEFAULT 0;"
@@ -854,10 +854,19 @@ async def init_db() -> None:
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
             """)
-            # PRIME AI is an additive server-scoped layer. It stores only
-            # operator settings, explicitly supplied memories, and metadata
-            # audit events; it does not duplicate XP, streak, or subscription
-            # state and does not persist chat transcripts.
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS chat_visibility_backups (
+                    guild_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    view_channel INTEGER,
+                    had_overwrite INTEGER NOT NULL,
+                    category_id INTEGER,
+                    was_synced INTEGER NOT NULL,
+                    bulk INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, channel_id)
+                )
+            """)
+            # PRIME AI stores operator settings, explicit memories and audit metadata.
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS prime_ai_settings (
                     guild_id INTEGER PRIMARY KEY,
@@ -1706,6 +1715,12 @@ async def init_db() -> None:
                 );
             """)
             await db.execute("""
+                CREATE TABLE IF NOT EXISTS prime_jail_layouts (
+                    guild_id INTEGER PRIMARY KEY,
+                    layout TEXT NOT NULL
+                );
+            """)
+            await db.execute("""
                 CREATE TABLE IF NOT EXISTS jailed_users (
                     guild_id INTEGER NOT NULL,
                     user_id INTEGER NOT NULL,
@@ -1897,6 +1912,15 @@ async def init_db() -> None:
             # Additive migration for the dedicated audit destinations. Existing
             # columns and rows remain untouched; only missing columns are added.
             await _migrate_logging_channels(db)
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS logging_hub_items (
+                    guild_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    section TEXT NOT NULL,
+                    discord_id INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, channel_id, section)
+                )
+            """)
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS logging_category_settings (
                     guild_id INTEGER NOT NULL,
@@ -2462,7 +2486,7 @@ async def init_db() -> None:
                     embed_title TEXT NOT NULL DEFAULT 'الدعم الفني',
                     embed_description TEXT NOT NULL DEFAULT '',
                     embed_color INTEGER NOT NULL DEFAULT 5793266,
-                    footer_text TEXT NOT NULL DEFAULT 'PR1ME TEAM Support',
+                    footer_text TEXT NOT NULL DEFAULT 'AIGES TEAM Support',
                     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
             """)
@@ -5421,13 +5445,15 @@ async def get_logging_channels(guild_id: int) -> Dict[str, int]:
         return dict(cached)
     async with connect(aiosqlite.Row) as db:
         async with db.execute(
-            "SELECT " + ", ".join(LOG_ROUTING_ALL_KEYS)
+            "SELECT hub_channel_id, " + ", ".join(LOG_ROUTING_ALL_KEYS)
             + " FROM logging_channels WHERE guild_id = ?",
             (guild_id,),
         ) as cur:
             row = await cur.fetchone()
     snapshot = _empty_log_routing()
     if row:
+        if row["hub_channel_id"]:
+            snapshot["hub_channel_id"] = int(row["hub_channel_id"])
         snapshot.update({
             key: int(row[key] or 0)
             for key in LOG_ROUTING_KEYS
@@ -5442,6 +5468,8 @@ async def set_logging_channels(
     guild_id: int,
     channels_dict: Dict[str, Any],
     category_settings: Optional[Dict[str, Dict[str, Any]]] = None,
+    *,
+    hub_channel_id: int = 0,
 ) -> Dict[str, int]:
     """Atomically upsert routing and publish it only after commit."""
     guild_id = int(guild_id)
@@ -5464,6 +5492,10 @@ async def set_logging_channels(
     for legacy, dedicated in LOG_ROUTING_ALIASES.items():
         snapshot[legacy] = snapshot[dedicated]
     clean_settings: Dict[str, Dict[str, Any]] = {}
+    if hub_channel_id:
+        if any(snapshot[key] != hub_channel_id for key in LOG_ROUTING_KEYS):
+            raise ValueError("inconsistent log hub destinations")
+        snapshot["hub_channel_id"] = hub_channel_id
     for category, settings in (category_settings or {}).items():
         if category not in LOG_ROUTING_KEYS or not isinstance(settings, dict):
             raise ValueError("invalid logging category settings")
@@ -5481,14 +5513,14 @@ async def set_logging_channels(
         await db.execute(
             """
             INSERT INTO logging_channels
-                (guild_id, """ + ", ".join(LOG_ROUTING_ALL_KEYS) + """)
-            VALUES (?, """ + ", ".join("?" for _ in LOG_ROUTING_ALL_KEYS) + """)
-            ON CONFLICT(guild_id) DO UPDATE SET
+                (guild_id, hub_channel_id, """ + ", ".join(LOG_ROUTING_ALL_KEYS) + """)
+            VALUES (?, ?, """ + ", ".join("?" for _ in LOG_ROUTING_ALL_KEYS) + """)
+            ON CONFLICT(guild_id) DO UPDATE SET hub_channel_id = excluded.hub_channel_id,
                 """ + ", ".join(
                     f"{key} = excluded.{key}" for key in LOG_ROUTING_ALL_KEYS
                 ) + """
             """,
-            (guild_id, *(snapshot[key] for key in LOG_ROUTING_ALL_KEYS)),
+            (guild_id, hub_channel_id, *(snapshot[key] for key in LOG_ROUTING_ALL_KEYS)),
         )
         for category, settings in clean_settings.items():
             await db.execute(
@@ -5982,6 +6014,8 @@ def _row_to_settings(guild_id: int, row: Optional[Any]) -> Dict[str, Any]:
     settings: Dict[str, Any] = {}
     for key, (_, default, kind) in SETTINGS_SCHEMA.items():
         value = data.get(key)
+        if key == "welcome_embed_footer" and value == "PRIME | TEAM • تطوير abood2026":
+            value = default
         if value is None:
             value = default
         elif kind == "bool":
@@ -8154,6 +8188,21 @@ async def get_text_mutes(guild_id: int) -> list[dict[str, Any]]:
             return [dict(row) for row in await cur.fetchall()]
 
 
+async def bind_jail_layout(guild_id: int, layout: dict) -> None:
+    # Never replace another administrator's layout during concurrent approvals.
+    async with connect() as db:
+        await db.execute("INSERT INTO prime_jail_layouts (guild_id, layout) VALUES (?, ?)",
+                         (int(guild_id), json.dumps(layout)))
+        await db.commit()
+
+
+async def get_jail_layout(guild_id: int) -> Optional[dict]:
+    async with connect() as db:
+        async with db.execute("SELECT layout FROM prime_jail_layouts WHERE guild_id = ?", (int(guild_id),)) as cur:
+            row = await cur.fetchone()
+            return json.loads(row[0]) if row else None
+
+
 async def jail_user(
     guild_id: int,
     user_id: int,
@@ -8216,6 +8265,40 @@ async def list_jailed_users(guild_id: int) -> list[dict]:
     async with connect(aiosqlite.Row) as db:
         async with db.execute("SELECT * FROM jailed_users WHERE guild_id = ?", (int(guild_id),)) as cur:
             return [dict(row) for row in await cur.fetchall()]
+
+
+async def get_chat_visibility_backups(guild_id: int, channel_id: int | None = None) -> dict[int, dict]:
+    async with connect(aiosqlite.Row) as db:
+        query = "SELECT * FROM chat_visibility_backups WHERE guild_id = ?"
+        params = (guild_id,)
+        if channel_id is not None:
+            query += " AND channel_id = ?"
+            params += (channel_id,)
+        async with db.execute(query, params) as cursor:
+            return {row["channel_id"]: dict(row) for row in await cursor.fetchall()}
+
+
+async def save_chat_visibility_backup(
+    guild_id: int, channel_id: int, view_channel: bool | None, *,
+    had_overwrite: bool, category_id: int | None, was_synced: bool, bulk: bool,
+) -> None:
+    async with connect() as db:
+        await db.execute(
+            """INSERT OR IGNORE INTO chat_visibility_backups
+               (guild_id, channel_id, view_channel, had_overwrite, category_id, was_synced, bulk)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (guild_id, channel_id, view_channel, had_overwrite, category_id, was_synced, bulk),
+        )
+        await db.commit()
+
+
+async def delete_chat_visibility_backup(guild_id: int, channel_id: int) -> None:
+    async with connect() as db:
+        await db.execute(
+            "DELETE FROM chat_visibility_backups WHERE guild_id = ? AND channel_id = ?",
+            (guild_id, channel_id),
+        )
+        await db.commit()
 
 
 async def update_jail_snapshot(guild_id: int, user_id: int, snapshot: str) -> None:
@@ -9085,7 +9168,9 @@ def _ticket_config_row(row) -> dict[str, Any] | None:
     item["embed_color"] = int(item.get("embed_color") or 0x5865F2)
     item["embed_title"] = str(item.get("embed_title") or "الدعم الفني")
     item["embed_description"] = str(item.get("embed_description") or "")
-    item["footer_text"] = str(item.get("footer_text") or "PR1ME TEAM Support")
+    if item.get("footer_text") in ("PR1ME TEAM Support", "Help Desk • PR1ME TEAM"):
+        item["footer_text"] = item["footer_text"].replace("PR1ME", "AIGES")
+    item["footer_text"] = str(item.get("footer_text") or "AIGES TEAM Support")
     for key in ("allow_user_close", "send_transcript_dm"):
         if key in item:
             item[key] = bool(item[key])
@@ -9308,7 +9393,7 @@ async def save_ticket_config(
     embed_title: str = "الدعم الفني",
     embed_description: str = "",
     embed_color: int = 0x5865F2,
-    footer_text: str = "PR1ME TEAM Support",
+    footer_text: str = "AIGES TEAM Support",
 ) -> dict[str, Any]:
     async with connect(aiosqlite.Row) as db:
         await db.execute(
@@ -9372,7 +9457,7 @@ async def update_ticket_control_config(
         embed_title=config.get("embed_title") or "الدعم الفني",
         embed_description=config.get("embed_description") or "",
         embed_color=int(config.get("embed_color") or 0x5865F2),
-        footer_text=config.get("footer_text") or "PR1ME TEAM Support",
+        footer_text=config.get("footer_text") or "AIGES TEAM Support",
     )
     async with connect(aiosqlite.Row) as db:
         current_permissions = config.get("permissions_json") or config.get("permissions") or {}

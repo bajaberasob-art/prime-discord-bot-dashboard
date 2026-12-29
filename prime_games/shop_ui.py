@@ -50,7 +50,7 @@ class ConfirmCosmetic(discord.ui.View):
                     self.shop.owned.add(self.sku)
                 await equip_cosmetic(self.shop.guild_id,self.shop.user_id,self.sku)
                 self.stop()
-                await interaction.followup.send("تم تجهيز المظهر في ملف لاعب PRIME ARCADE.",ephemeral=True)
+                await interaction.followup.send("تم تجهيز المظهر في ملف لاعب AIGES ARCADE.",ephemeral=True)
             except ValueError as error:
                 await interaction.followup.send(ERRORS.get(str(error),"تعذر تنفيذ الطلب."),ephemeral=True)
 
@@ -61,7 +61,7 @@ async def open_shop(interaction):
     catalog=await shop_catalog(interaction.guild_id)
     owned=await owned_cosmetics(interaction.guild_id,interaction.user.id)
     view=ShopView(interaction.guild_id,interaction.user.id,catalog,owned)
-    embed=discord.Embed(title="PRIME ARCADE | متجر المظاهر",description="ألقاب وألوان تجميلية لملف اللاعب، بلا أفضلية تنافسية. الدفع من رصيد PRIME الحالي.",color=0xF1BE55)
+    embed=discord.Embed(title="AIGES ARCADE | متجر المظاهر",description="ألقاب وألوان تجميلية لملف اللاعب، بلا أفضلية تنافسية. الدفع من رصيد AIGES الحالي.",color=0xF1BE55)
     for sku,item in view.items.items():
         embed.add_field(name=item["name"],value="مملوك" if sku in owned else f"{item['price']} عملة",inline=False)
     await interaction.followup.send(embed=embed,view=view,ephemeral=True)

@@ -257,7 +257,7 @@ class EngagementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.row())["text_level"], 1)
         event = self.events("lona_text_level_up")[0]
         self.assertEqual((event.old_level, event.new_level, event.current_xp), (0, 1, 103))
-        self.members[123].add_roles.assert_awaited_once_with(self.roles[10], reason="Lona text level reward")
+        self.members[123].add_roles.assert_awaited_once_with(self.roles[10], reason="AIGES text level reward")
 
     async def test_message_fetch_failure_contained_reactor_can_still_award(self):
         self.channel.fetch_message.side_effect = discord.Forbidden(

@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && pip check \
-    && python -c "import discord, cairosvg, PIL, asyncpg, aiosqlite, fontstack" \
+    && python -c "import discord, davey, cairosvg, PIL, asyncpg, aiosqlite, fontstack" \
     && ffmpeg -version && fc-match :lang=ar
 COPY --chown=prime:prime . .
 RUN chown prime:prime /app

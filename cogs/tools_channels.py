@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import discord
+from command_policy_service import command_response_policy
 from command_response_service import CommandOutcome, response_presentation, set_command_outcome, safe_response_mentions
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -90,9 +91,6 @@ class ToolsChannelsCog(commands.Cog):
         for task in tuple(self._delete_tasks):
             task.cancel()
 
-    async def _policy(self, guild_id: int, name: str) -> dict[str, Any]:
-        return (await get_command_policies(int(guild_id))).get(name, {})
-
     async def _reply(
         self, interaction: discord.Interaction, name: str, title: str, text: str,
         *, category: str = "log_member", color: int = 0x5865F2,
@@ -103,7 +101,7 @@ class ToolsChannelsCog(commands.Cog):
         original_text = text
         set_command_outcome(interaction, CommandOutcome.FAILURE if failed else CommandOutcome.SUCCESS)
         try:
-            policy = await self._policy(interaction.guild.id, name)
+            policy = await command_response_policy(interaction, name)
         except Exception:
             logger.exception("Unable to load response policy for %s", name)
             policy = {}
@@ -178,7 +176,7 @@ class ToolsChannelsCog(commands.Cog):
         return message
 
     async def _error(self, interaction: discord.Interaction, name: str, text: str):
-        return await self._reply(interaction, name, "تعذر تنفيذ الأمر", text, category="log_violations", color=0xEF4444, ephemeral=True, failed=True)
+        return await self._reply(interaction, name, "تعذر تنفيذ الأمر", text, category="log_violations", color=0xEF4444, failed=True)
 
     @tasks.loop(seconds=30)
     async def reminder_watcher(self):
@@ -278,10 +276,10 @@ class ToolsChannelsCog(commands.Cog):
     async def ping(self, interaction: discord.Interaction):
         latency = self.bot.latency
         if not math.isfinite(latency):
-            return await self._reply(interaction,"ping","اتصال برايم","بانتظار أول قياس من ديسكورد.",category="log_server")
+            return await self._reply(interaction,"ping","اتصال إيجوس","بانتظار أول قياس من ديسكورد.",category="log_server")
         ms = round(latency*1000)
         quality = "سريع" if ms < 100 else "متوسط" if ms < 250 else "مرتفع"
-        return await self._reply(interaction,"ping","اتصال برايم",f"**{ms} ms** · {quality}\nزمن اتصال البوت ببوابة ديسكورد.",category="log_server")
+        return await self._reply(interaction,"ping","اتصال إيجوس",f"**{ms} ms** · {quality}\nزمن اتصال البوت ببوابة ديسكورد.",category="log_server")
 
     @app_commands.command(name="serverheader", description="عرض صور السيرفر")
     @app_commands.check(tools_policy_check)
@@ -321,8 +319,10 @@ class ToolsChannelsCog(commands.Cog):
     @app_commands.command(name="mutual", description="السيرفرات المشتركة مع عضو")
     @app_commands.check(tools_policy_check)
     async def mutual(self, interaction: discord.Interaction, member: discord.User):
-        names = [g.name for g in self.bot.guilds if g.get_member(member.id)]
-        return await self._reply(interaction, "mutual", "🤝 السيرفرات المشتركة", "\n".join(names)[:3900] or "لا توجد سيرفرات مشتركة.")
+        names = [g.name for g in self.bot.guilds if g.get_member(interaction.user.id) and g.get_member(member.id)]
+        return await self._reply(interaction, "mutual", "🤝 السيرفرات المشتركة",
+                                 "\n".join(names)[:3900] or "لا توجد سيرفرات مشتركة.",
+                                 ephemeral=True, audit_text="طُلب عرض السيرفرات المشتركة.")
 
     @app_commands.command(name="whois", description="فحص حساب عضو")
     @app_commands.check(tools_policy_check)
@@ -335,6 +335,8 @@ class ToolsChannelsCog(commands.Cog):
     @app_commands.check(tools_policy_check)
     async def channelinfo(self, interaction: discord.Interaction, channel: discord.abc.GuildChannel | None = None):
         ch = channel or interaction.channel
+        if not ch.permissions_for(interaction.user).view_channel:
+            return await self._error(interaction, "channelinfo", "معلومات القناة غير متاحة لك.")
         return await self._reply(interaction, "channelinfo", f"📁 #{ch.name}", str(ch.mention), category="log_channel", fields=[("المعرف", str(ch.id), True), ("النوع", str(ch.type), True), ("الموضع", str(getattr(ch, "position", "—")), True), ("الفئة", getattr(getattr(ch, "category", None), "name", "بدون"), True)])
 
     @app_commands.command(name="rolemembers", description="عرض أعضاء رتبة")
@@ -353,7 +355,8 @@ class ToolsChannelsCog(commands.Cog):
         text = f"{item['author'].mention}: {_safe(item['content'], 1600)}\n<t:{int(item['timestamp'].timestamp())}:R>"
         if attachments:
             text += f"\nالمرفقات:\n{_safe(attachments, 900)}"
-        return await self._reply(interaction, "snipe", "🕵️ آخر رسالة محذوفة", text, category="log_message", ephemeral=True)
+        return await self._reply(interaction, "snipe", "🕵️ آخر رسالة محذوفة", text, category="log_message",
+                                 ephemeral=True, audit_text="طُلبت معاينة آخر رسالة محذوفة.")
 
     @app_commands.command(name="editsnipe", description="عرض آخر تعديل")
     @app_commands.check(tools_policy_check)
@@ -361,16 +364,19 @@ class ToolsChannelsCog(commands.Cog):
     async def editsnipe(self, interaction: discord.Interaction):
         item = LAST_EDITED_MESSAGE.get(interaction.channel.id)
         text = f"{item['author'].mention}\nقبل: {_safe(item['before'], 900)}\nبعد: {_safe(item['after'], 900)}" if item else "لا يوجد تعديل محفوظ."
-        return await self._reply(interaction, "editsnipe", "✏️ آخر تعديل", text, category="log_message", ephemeral=True)
+        return await self._reply(interaction, "editsnipe", "✏️ آخر تعديل", text, category="log_message",
+                                 ephemeral=True, audit_text="طُلبت معاينة آخر تعديل.")
 
     @app_commands.command(name="firstmsg", description="عرض أول رسالة في القناة")
     @app_commands.check(tools_policy_check)
     async def firstmsg(self, interaction: discord.Interaction):
+        if not await self._may_read_quote_source(interaction.user, interaction.channel):
+            return await self._error(interaction, "firstmsg", "سجل رسائل هذه القناة غير متاح لك.")
         try:
             msg = await interaction.channel.history(limit=1, oldest_first=True).__anext__()
         except (StopAsyncIteration, discord.Forbidden, discord.HTTPException):
             return await self._error(interaction, "firstmsg", "تعذر العثور على أول رسالة.")
-        return await self._reply(interaction, "firstmsg", "📜 أول رسالة", f"[فتح الرسالة]({msg.jump_url})\n{_safe(msg.content, 1800)}", category="log_message")
+        return await self._reply(interaction, "firstmsg", "📜 أول رسالة", f"[فتح الرسالة]({msg.jump_url})", category="log_message")
 
     async def _download(self, url: str) -> bytes:
         session = getattr(self.bot, "session", None)
@@ -571,21 +577,21 @@ class ToolsChannelsCog(commands.Cog):
     async def rename_channel(self, interaction: discord.Interaction, name: str, channel: discord.abc.GuildChannel | None = None):
         return await self._channel_action(interaction, "rename_channel", "rename", channel, name)
 
-    @app_commands.command(name="summon", description="منشن عضو أو الجميع داخل القناة")
+    @app_commands.command(name="summon", description="إرسال استدعاء خاص لعضو واحد")
     @app_commands.guild_only()
     @app_commands.check(tools_policy_check)
-    @app_commands.checks.has_permissions(manage_messages=True)
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.checks.cooldown(1, 30, key=lambda interaction: interaction.guild_id)
     async def summon_member(self, interaction: discord.Interaction, member: discord.Member | None = None,
                             everyone: bool = False, confirm: bool = False):
-        if everyone and not confirm:
-            return await self._error(interaction, "summon", "اختر تأكيد لإرسال منشن الجميع.")
         try:
-            sent = await summon(interaction.channel, interaction.user, interaction.guild.me, member, everyone=everyone)
-        except (ValueError, PermissionError, discord.HTTPException):
-            return await self._error(interaction, "summon", "اختر عضوًا واحدًا أو الجميع وتحقق من صلاحيات القناة.")
-        return await self._reply(interaction, "summon", "تم إرسال المنشن", sent.jump_url,
-                                 category="log_channel", ephemeral=True)
+            await summon(interaction.channel, interaction.user, member, everyone=everyone)
+        except PermissionError as error:
+            return await self._error(interaction, "summon", str(error))
+        return await self._reply(
+            interaction, "summon", "تم إرسال الاستدعاء",
+            "أُرسل الاستدعاء للعضو المحدد.", category="log_channel",
+        )
 
     @app_commands.command(name="move_channel", description="تغيير موضع قناة")
     @app_commands.check(tools_policy_check)

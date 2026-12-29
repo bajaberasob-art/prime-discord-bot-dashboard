@@ -7,7 +7,7 @@ from prime_ai.agent_brain import parse_decision
 
 class TestAgentTools(unittest.TestCase):
     def setUp(self):
-        self.member = NS(roles=[NS(id=9)])
+        self.member = NS(id=10, guild=NS(owner_id=7), roles=[NS(id=9)], guild_permissions=NS(administrator=True))
         self.config = dict(safety={"enabled": True}, actions={"ban_member": {"enabled": True}})
         self.actions = {"ban_member": dict(name="حظر", risk="CRITICAL", handler="ban_member",
                                           discord_permission="ban_members")}
@@ -46,6 +46,9 @@ class TestAgentTools(unittest.TestCase):
         self.assertFalse(self.offers()[0])
         policy["allowed_roles"] = ["9"]
         self.assertTrue(self.offers()[0])
+        self.member.guild_permissions.administrator = False
+        self.assertFalse(self.offers()[0])
+        self.member.guild_permissions.administrator = True
         self.config["safety"]["enabled"] = False
         self.assertFalse(self.offers()[0])
 

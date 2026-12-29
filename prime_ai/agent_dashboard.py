@@ -18,7 +18,7 @@ import prime_ai_runtime as runtime
 import prime_ai_service as ai
 from . import agent_audit as audit, agent_builder as builder, agent_commands as commands
 from . import agent_schedule as schedule, agent_services as services, agent_tools as tools
-from . import command_catalog, providers
+from . import cloudflare, command_catalog, providers, local_plans, xkiro
 from .errors import AccessDenied
 
 
@@ -39,8 +39,11 @@ def metadata(bot, config, skills):
         "models": {
             "groq": providers.PROVIDER_MODEL if groq == providers.PROVIDER_MODEL else None,
             "openrouter": router if re.fullmatch(r"openrouter/free|[\w./-]{1,75}:free", router) else None,
+            "cloudflare": cloudflare.model_name() if cloudflare.model_name() in cloudflare.NEURON_RATES else None,
             "gemini": gemini if re.fullmatch(r"gemini-[\w.-]{1,93}", gemini) else None,
+            "xkiro": config["provider"]["xkiro_model"],
         },
+        "xkiro_models": xkiro.MODELS,
         "media": {"count": media.MAX_ATTACHMENTS, "each": media.MAX_ATTACHMENT_BYTES,
                   "total": media.MAX_TOTAL_BYTES},
         "reports": services.REPORTS,
@@ -76,6 +79,9 @@ def command_from_form(guild, uid, body, old):
         raise Notice("اختر رتبة العضوية.")
     payload = {key: body[key] for key in ("title", "text", "icon", "button")}
     item = commands.parse(json.dumps(payload, ensure_ascii=False), name + (f" زر <@&{rid}>" if rid else ""))
+    item["banner"] = commands.banner(body.get("banner", (old or {}).get("banner", "")))
+    if item["banner"] and not item["title"]:
+        raise Notice("أضف عنوانًا للإمبد لاستخدام البنر.")
     cooldown, roles = body["cooldown"], body["allowed_roles"]
     if type(cooldown) is not int or not 0 <= cooldown <= 86400:
         raise Notice("فترة الانتظار من صفر إلى 86400 ثانية.")
@@ -130,7 +136,13 @@ def job_from_form(guild, uid, channel, body, now):
     if body["repeat"] == "once":
         when = when.replace("T", " ")
     raw = dict(kind=body["kind"], text=body["text"], repeat=body["repeat"], when=when, target="here")
-    job = schedule.parse(json.dumps(raw, ensure_ascii=False), "هنا", channel.id, now)
+    if body["kind"] == "application_new" and body.get("form_id") is not None:
+        raw["form_id"] = body["form_id"]
+    if body["kind"] == "join":
+        for key in ("age_days", "above", "below"):
+            if body.get(key) is not None:
+                raw[key] = body[key]
+    job = schedule.parse(json.dumps(raw, ensure_ascii=False), "هنا", channel.id, now, allow_events=True)
     return dict(job, owner=uid, source=channel.id, guild=guild.id, created=now)
 
 
@@ -174,6 +186,18 @@ async def diagnostics(service, guild, uid, channel, body):
     ]}
 
 
+def layout_steps(body):
+    if "layout_prompt" not in body:
+        return builder.compile_layout(body["items"])
+    prompt = body["layout_prompt"]
+    if "items" in body or not isinstance(prompt, str):
+        raise Notice("اختر طريقة بناء واحدة.")
+    steps = local_plans.layout(prompt)
+    if not steps:
+        raise Notice("ما فهمت المخطط بالكامل. راجع الوصف أو استخدم التحرير اليدوي.")
+    return steps
+
+
 async def run(bot, guild, uid, operation, body):
     actor = await administrator(guild, uid)
     if operation == "inventory":
@@ -186,15 +210,15 @@ async def run(bot, guild, uid, operation, body):
         shortcuts = await database.get_shortcuts(guild.id)
         entries = [f"shortcut {s['trigger']} → {s['target_type']} {s['target']}" for s in shortcuts]
         return {"commands": rows + sorted(aliases) + entries,
-                "message": (f"{len(rows)} أمرًا محمّلًا · {links} ارتباطًا بأدوات وخدمات P1"
+                "message": (f"{len(rows)} أمرًا محمّلًا · {links} ارتباطًا بأدوات وخدمات A1"
                             f" · {len(aliases)} اسمًا من إعدادات السيرفر · {len(entries)} اختصارًا مفعّلًا")}
     if operation == "build" and body.get("action") == "preview":
         cfg = (await control.get_control_settings(guild.id))["config"]
-        steps = builder.compile_layout(body["items"])
+        steps = layout_steps(body)
         return {"message": builder.preview(builder.page(steps, [], cfg))}
     cog = bot.get_cog("AITools")
     if not cog:
-        raise Notice("وحدة P1 غير محمّلة على البوت.")
+        raise Notice("وحدة A1 غير محمّلة على البوت.")
     if operation == "commands" and body.get("action") == "list":
         items = await cog.custom.store.listing(guild.id)
         return {"commands": [dict(item, owner=str(item["owner"])) for item in items]}
@@ -225,13 +249,13 @@ async def run(bot, guild, uid, operation, body):
         return {"message": await cog.services.report(guild, actor, body["kind"])}
     if operation == "build":
         if body.get("action") == "review":
-            builder.compile_layout(body["items"])
+            steps = layout_steps(body)
             turn, cfg = await cog.media.fresh(guild, channel, uid, write=True)
             if await control.get_pending_action_context(guild.id, channel.id, uid):
                 raise Notice("أكمل طلب التوضيح في القناة قبل إرسال مخطط جديد.")
             return {"message": await cog._run_action_request(
-                guild, turn.author, channel, "مخطط لوحة P1", cfg, source="p1_agent",
-                forced_tool="build_layout", layout_items=body["items"])}
+                guild, turn.author, channel, "مخطط لوحة A1", cfg, source="p1_agent",
+                forced_tool="build_layout", local_steps=steps)}
     if operation == "preview":
         prompt = body["prompt"]
         if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= ai.MAX_TEST_PROMPT:
@@ -242,7 +266,7 @@ async def run(bot, guild, uid, operation, body):
         # Pure generation. Never call Discord dispatch, plan or execute tools.
         answer = await ai.generate_response(
             cog._current_http_session(), guild.id, uid, channel.id, prompt,
-            audit_action="P1 dashboard preview", include_memories=False,
+            audit_action="A1 dashboard preview", include_memories=False,
             preview_personality=body.get("personality"), role_ids=[r.id for r in actor.roles],
             context={"channel": {"id": str(channel.id)}, "user_profile": {}})
         return {"message": answer}

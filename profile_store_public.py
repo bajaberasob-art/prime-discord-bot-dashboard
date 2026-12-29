@@ -166,7 +166,7 @@ async def _authorize_request(request, *, write: bool = False):
         ) as cursor:
             settings = await cursor.fetchone()
     if settings and not int(settings["enabled"]):
-        return None, _error(423, "store_disabled", "متجر PRIME متوقف مؤقتاً.")
+        return None, _error(423, "store_disabled", "متجر AIGES متوقف مؤقتاً.")
     return session, None
 
 
@@ -378,11 +378,11 @@ async def _store_state(request, session) -> dict:
         avatar_url = "https://cdn.discordapp.com/embed/avatars/0.png"
 
     return {
-        "brand": "PRIME",
+        "brand": "AIGES",
         "guild": {"id": str(guild_id), "name": str(getattr(guild, "name", None) or "سيرفر Discord")},
         "user": {
             "id": str(user_id),
-            "name": str(getattr(member, "display_name", None) or getattr(user, "name", None) or "عضو PRIME"),
+            "name": str(getattr(member, "display_name", None) or getattr(user, "name", None) or "عضو AIGES"),
             "username": str(getattr(user, "name", None) or user_id),
             "avatar_url": avatar_url,
             "expires_at": session["expires_at"],
@@ -600,7 +600,7 @@ async def _purchase_item(session, item_id: int) -> dict:
                 balance = int(wallet["balance"] or 0) if wallet else 0
                 if balance < price:
                     await db.rollback()
-                    raise StoreActionError(402, "insufficient_coins", "رصيد عملات PRIME لا يكفي لهذا العنصر.")
+                    raise StoreActionError(402, "insufficient_coins", "رصيد عملات AIGES لا يكفي لهذا العنصر.")
                 # A free item must not create a legacy economy row or grant its
                 # 100-coin schema default just because a member opened the shop.
                 if price > 0:
@@ -631,7 +631,7 @@ async def _purchase_item(session, item_id: int) -> dict:
                 balance = int(wallet["balance"] or 0) if wallet else 0
                 if balance < price:
                     await db.rollback()
-                    raise StoreActionError(402, "insufficient_gems", "رصيد بلورات PRIME لا يكفي لهذا العنصر.")
+                    raise StoreActionError(402, "insufficient_gems", "رصيد بلورات AIGES لا يكفي لهذا العنصر.")
                 cursor = await db.execute(
                     """
                     UPDATE user_profile_gem_wallets
@@ -645,6 +645,9 @@ async def _purchase_item(session, item_id: int) -> dict:
                     raise StoreActionError(409, "wallet_changed", "تغيّر رصيدك أثناء الشراء. حدّث الصفحة وحاول مجدداً.")
                 balance_after = balance - price
 
+            if not await profile_store_db.consume_catalog_unit(db, item_id):
+                await db.rollback()
+                raise StoreActionError(409, "out_of_stock", "نفدت الكمية. لم يُخصم من رصيدك.")
             await db.execute(
                 """
                 INSERT INTO user_profile_inventory
@@ -847,7 +850,7 @@ def register_profile_store_public_routes(routes) -> None:
             return response
         page = DASHBOARD_DIR / "profile-store.html"
         if not page.is_file():
-            raise web.HTTPServiceUnavailable(text="PRIME storefront is not installed")
+            raise web.HTTPServiceUnavailable(text="AIGES storefront is not installed")
         return web.FileResponse(
             page,
             headers={
@@ -963,7 +966,7 @@ def register_profile_store_public_routes(routes) -> None:
                 ) as cursor:
                     upload_settings = await cursor.fetchone()
             if upload_settings and not int(upload_settings["enabled"]):
-                return _error(423, "store_disabled", "متجر PRIME متوقف مؤقتاً.")
+                return _error(423, "store_disabled", "متجر AIGES متوقف مؤقتاً.")
             if not upload_settings or not int(upload_settings["custom_upload_enabled"]):
                 return _error(403, "custom_upload_disabled", "رفع الخلفيات المخصصة غير مفعّل حالياً.")
 
@@ -1023,7 +1026,7 @@ def register_profile_store_public_routes(routes) -> None:
                     current_settings = await cursor.fetchone()
                 if not current_settings or not int(current_settings["enabled"]):
                     await db.rollback()
-                    raise StoreActionError(423, "store_disabled", "متجر PRIME متوقف مؤقتاً.")
+                    raise StoreActionError(423, "store_disabled", "متجر AIGES متوقف مؤقتاً.")
                 if not int(current_settings["custom_upload_enabled"]):
                     await db.rollback()
                     raise StoreActionError(403, "custom_upload_disabled", "رفع الخلفيات المخصصة غير مفعّل حالياً.")
@@ -1053,7 +1056,7 @@ def register_profile_store_public_routes(routes) -> None:
                     balance = int(wallet_row["balance"] or 0) if wallet_row else 0
                     if balance < price:
                         await db.rollback()
-                        raise StoreActionError(402, "insufficient_coins", "رصيد عملات PRIME ما يكفي لرفع الخلفية.")
+                        raise StoreActionError(402, "insufficient_coins", "رصيد عملات AIGES ما يكفي لرفع الخلفية.")
                     if price:
                         cursor = await db.execute(
                             "UPDATE users SET balance = balance - ? WHERE guild_id = ? AND user_id = ? AND balance >= ?",
@@ -1076,7 +1079,7 @@ def register_profile_store_public_routes(routes) -> None:
                     balance = int(wallet_row["balance"] or 0) if wallet_row else 0
                     if balance < price:
                         await db.rollback()
-                        raise StoreActionError(402, "insufficient_gems", "رصيد بلورات PRIME ما يكفي لرفع الخلفية.")
+                        raise StoreActionError(402, "insufficient_gems", "رصيد بلورات AIGES ما يكفي لرفع الخلفية.")
                     if price:
                         cursor = await db.execute(
                             "UPDATE user_profile_gem_wallets SET balance = balance - ?, updated_at = CURRENT_TIMESTAMP WHERE guild_id = ? AND user_id = ? AND balance >= ?",

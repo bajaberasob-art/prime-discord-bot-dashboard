@@ -47,7 +47,7 @@ class PermissionMatrix(unittest.IsolatedAsyncioTestCase):
             self.bot, self.guild, self.actor, self.channel, step, self.config)
 
     async def test_all_writes_require_actor_and_bot_permissions(self):
-        for tool in sorted(agent_tools.WRITES):
+        for tool in sorted(agent_tools.WRITES - {"summon_member", "summon_everyone"}):
             self.config["actions"][tool].update(enabled=True)
             with self.subTest(tool=tool, case="authorized"):
                 self.assertEqual((await self.check(tool))["step"]["tool"], tool)
@@ -61,6 +61,17 @@ class PermissionMatrix(unittest.IsolatedAsyncioTestCase):
                         with patch.object(member, "guild_permissions", limited):
                             with self.assertRaisesRegex(AccessDenied, f"{name}_missing_{bit}"):
                                 await self.check(tool)
+
+    async def test_summon_requires_an_admin_and_one_member(self):
+        self.config["actions"]["summon_member"]["enabled"] = True
+        self.config["actions"]["summon_everyone"]["enabled"] = True
+        with self.assertRaisesRegex(AccessDenied, "summon_target_required"):
+            await self.check("summon_everyone")
+        with patch.object(self.actor, "guild_permissions", discord.Permissions(manage_messages=True)):
+            with self.assertRaisesRegex(AccessDenied, "summon_admin_required"):
+                await self.check("summon_member")
+        with patch.object(self.bot_member, "guild_permissions", discord.Permissions.none()):
+            self.assertEqual((await self.check("summon_member"))["step"]["tool"], "summon_member")
 
     async def test_every_write_respects_disable_role_scope_and_pause(self):
         for tool in sorted(agent_tools.WRITES):

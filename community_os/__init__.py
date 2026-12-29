@@ -114,7 +114,7 @@ class CommunityOS(commands.Cog):
             not message.guild
             or message.author.bot
             or message.webhook_id
-            or message.content.strip() != ".برايم"
+            or message.content.strip() not in {".إيجوس", ".ايجوس", ".برايم"}
         ):
             return
         if self.cooldown.update_rate_limit(message):
@@ -129,7 +129,7 @@ class CommunityOS(commands.Cog):
         if cfg["enabled"]:
             await message.reply(
                 embed=discord.Embed(
-                    title="PRIME  /  المجتمع",
+                    title="AIGES  /  المجتمع",
                     color=0x72DAC0,
                     description=f"{cfg['greeting']} • اكتشف هويتك وموسمك وخدماتك\nابدأ بالدليل واختر عمليتك.",
                 ),
@@ -178,7 +178,7 @@ class CommunityOS(commands.Cog):
                         )
                     await channel.send(
                         embed=discord.Embed(
-                            title="PRIME  /  " + g.name,
+                            title="AIGES  /  " + g.name,
                             description=text[:3800],
                             color=0x72DAC0,
                         ),

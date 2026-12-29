@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, NamedTuple
 
 import aiosqlite
 import discord
@@ -72,6 +72,7 @@ async def ensure_community_events_schema() -> None:
 async def prize_item(db, item_id):
     async with db.execute("""SELECT name,currency FROM profile_store_items
         WHERE item_id=? AND is_active=1 AND deleted_at IS NULL
+        AND (stock_remaining IS NULL OR stock_remaining > 0)
         AND EXISTS(SELECT 1 FROM profile_store_settings WHERE settings_id=1 AND enabled=1)""",
         (item_id,)) as cursor:
         row = await cursor.fetchone()
@@ -104,6 +105,9 @@ async def award_item(guild_id, event_id, winner, actor_id, expected):
             if actual != expected:
                 raise ValueError("تغيّرت الجائزة.")
             item_id, _, currency = actual
+            from profile_store_db import consume_catalog_unit
+            if not await consume_catalog_unit(db, item_id):
+                raise ValueError("نفد مخزون الجائزة.")
             async with db.execute("""INSERT INTO user_profile_inventory
                 (guild_id,user_id,item_id,currency,acquisition_source) VALUES(?,?,?,?,'event')
                 ON CONFLICT(guild_id,user_id,item_id) DO NOTHING""",
@@ -291,33 +295,54 @@ async def cancel_event(guild_id: int, event_id: int) -> bool:
     return changed
 
 
-async def payout_event_rewards(guild_id: int, event_id: int, amount: int, actor_id: int) -> int:
+class RewardState(NamedTuple):
+    channel_id: int | None
+    message_id: int | None
+    title: str
+    recipients: tuple[int, ...]
+
+
+async def _reward_state(db, guild_id: int, event_id: int) -> RewardState:
+    async with db.execute(
+        """SELECT status, starts_at, channel_id, message_id, title FROM prime_community_events WHERE guild_id = ? AND id = ?
+           AND NOT EXISTS(SELECT 1 FROM prime_event_items WHERE event_id=prime_community_events.id)""",
+        (int(guild_id), int(event_id)),
+    ) as cursor:
+        event = await cursor.fetchone()
+    if not event or event["status"] != "scheduled":
+        raise ValueError("الفعالية غير موجودة أو تم إنهاؤها مسبقاً.")
+    event_time = datetime.fromisoformat(str(event["starts_at"]))
+    if event_time > datetime.now(timezone.utc):
+        raise ValueError("لا يمكن صرف المكافآت قبل موعد الفعالية.")
+    async with db.execute(
+        """SELECT user_id FROM prime_community_event_rsvps
+           WHERE guild_id = ? AND event_id = ? AND status = 'going'
+           ORDER BY user_id ASC""",
+        (int(guild_id), int(event_id)),
+    ) as cursor:
+        recipients = tuple(int(row["user_id"]) for row in await cursor.fetchall())
+    if not recipients:
+        raise ValueError("لا يوجد حضور مسجل لصرف المكافآت.")
+    return RewardState(event["channel_id"], event["message_id"], event["title"], recipients)
+
+
+async def review_rewards(guild_id: int, event_id: int) -> RewardState:
+    async with connect(aiosqlite.Row) as db:
+        return await _reward_state(db, guild_id, event_id)
+
+
+async def payout_event_rewards(guild_id: int, event_id: int, amount: int, actor_id: int, *,
+                               expected: RewardState | None = None) -> int:
     reward = int(amount)
     if not 1 <= reward <= 1000000:
         raise ValueError("المكافأة يجب أن تكون بين 1 و1,000,000 عملة.")
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
         try:
-            async with db.execute(
-                """SELECT status, starts_at FROM prime_community_events WHERE guild_id = ? AND id = ?
-                   AND NOT EXISTS(SELECT 1 FROM prime_event_items WHERE event_id=prime_community_events.id)""",
-                (int(guild_id), int(event_id)),
-            ) as cursor:
-                event = await cursor.fetchone()
-            if not event or event["status"] != "scheduled":
-                raise ValueError("الفعالية غير موجودة أو تم إنهاؤها مسبقاً.")
-            event_time = datetime.fromisoformat(str(event["starts_at"]))
-            if event_time > datetime.now(timezone.utc):
-                raise ValueError("لا يمكن صرف المكافآت قبل موعد الفعالية.")
-            async with db.execute(
-                """SELECT user_id FROM prime_community_event_rsvps
-                   WHERE guild_id = ? AND event_id = ? AND status = 'going'
-                   ORDER BY created_at ASC""",
-                (int(guild_id), int(event_id)),
-            ) as cursor:
-                recipients = [int(row["user_id"]) for row in await cursor.fetchall()]
-            if not recipients:
-                raise ValueError("لا يوجد حضور مسجل لصرف المكافآت.")
+            state = await _reward_state(db, guild_id, event_id)
+            if expected is not None and expected != state:
+                raise ValueError("تغيّر الإعلان أو الحضور. راجع المكافأة مجددًا.")
+            recipients = state.recipients
             await db.execute(
                 """INSERT INTO prime_event_reward_payouts
                    (event_id, guild_id, amount, paid_by, recipient_count)
@@ -402,7 +427,7 @@ def event_embed(event: dict[str, Any]) -> discord.Embed:
     embed.add_field(name="الموعد", value=f"<t:{int(datetime.fromisoformat(event['starts_at']).timestamp())}:F>", inline=False)
     embed.add_field(name="الموقع", value=str(event.get("location") or "سيتم الإعلان عنه")[:1024], inline=True)
     embed.add_field(name="السعة", value="غير محدودة" if not event["capacity"] else str(event["capacity"]), inline=True)
-    embed.set_footer(text=f"PRIME Events • Event #{event['id']}")
+    embed.set_footer(text=f"AIGES Events • Event #{event['id']}")
     return embed
 
 
@@ -460,26 +485,30 @@ class CommunityEvents(commands.Cog):
             event = await get_event(interaction.guild.id, event_id)
             count = await payout_event_rewards(
                 interaction.guild.id, event_id, amount, interaction.user.id,
-            )
-            if event and event.get("channel_id") and event.get("message_id"):
-                channel = interaction.guild.get_channel(int(event["channel_id"]))
-                if isinstance(channel, discord.TextChannel):
-                    try:
-                        message = await channel.fetch_message(int(event["message_id"]))
-                        embed = event_embed(event)
-                        embed.description = "تم إنهاء الفعالية وصرف المكافآت للمشاركين."
-                        embed.color = discord.Color.green()
-                        await message.edit(embed=embed, view=None)
-                    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                        logger.warning("Could not close completed event message %s", event_id)
-            await interaction.edit_original_response(
-                content=f"تم صرف {amount:,} عملة لكل مشارك من {count} مشاركاً في الفعالية #{event_id}. لا يمكن تكرار الصرف."
+                expected=getattr(interaction, "p1_reward_snapshot", None),
             )
         except ValueError as error:
-            await interaction.edit_original_response(content=str(error))
+            return await interaction.edit_original_response(content=str(error))
         except Exception:
             logger.exception("Event reward payout failed for event %s", event_id)
-            await interaction.edit_original_response(content="تعذر صرف المكافآت. لم يتم اعتماد عملية الصرف.")
+            return await interaction.edit_original_response(content="تعذر التحقق من نتيجة الصرف. راجع سجل الاقتصاد.")
+
+        # The payment is committed. A Discord edit failure cannot undo it.
+        result = f"تم صرف {amount:,} عملة لكل مشارك من {count} مشاركًا في الفعالية #{event_id}. لا يمكن تكرار الصرف."
+        if event and event.get("channel_id") and event.get("message_id"):
+            try:
+                channel = interaction.guild.get_channel(int(event["channel_id"]))
+                if not isinstance(channel, discord.TextChannel):
+                    raise ValueError("event channel unavailable")
+                message = await channel.fetch_message(int(event["message_id"]))
+                embed = event_embed(event)
+                embed.description = "تم إنهاء الفعالية وصرف المكافآت للمشاركين."
+                embed.color = discord.Color.green()
+                await message.edit(embed=embed, view=None)
+            except (discord.HTTPException, ValueError):
+                logger.warning("Could not close completed event message %s", event_id)
+                result += " تعذّر تحديث رسالة الفعالية."
+        await interaction.edit_original_response(content=result)
 
     @app_commands.command(name="event_cancel", description="إلغاء فعالية")
     @app_commands.guild_only()

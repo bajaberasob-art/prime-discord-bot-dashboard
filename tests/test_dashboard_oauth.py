@@ -5,7 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from aiohttp.test_utils import make_mocked_request
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 import web_server as dashboard
 
@@ -84,6 +85,60 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["status"], "healthy")
         self.assertEqual(payload["bot"], "online")
         self.assertIsInstance(payload["uptime"], int)
+
+    async def test_login_includes_self_contained_tower(self):
+        for path in ("/", "/dashboard"):
+            response = await dashboard.index(request(path))
+            self.assertEqual(response.status, 200)
+            self.assertIn("AIGES CONTROL", response.text)
+            self.assertIn('<svg class="aiges-tower"', response.text)
+            self.assertIn('<g id="floor">', response.text)
+            self.assertGreaterEqual(response.text.count('href="#floor"'), 6)
+
+            self.assertIn("سيرفرك، تحت سيطرتك.", response.text)
+            self.assertIn("./static/login.js", response.text)
+
+    async def test_signature_assets_are_available_without_a_session(self):
+        app = web.Application(middlewares=[dashboard.private_responses])
+        app.add_routes(dashboard.routes)
+        worker = dashboard.service_worker_source()
+        async with TestClient(TestServer(app)) as client:
+            for name in ("royal.css?v=1", "royal-marble.webp", "royal-wings.webp",
+                         "plex-ar-400.woff2", "plex-ar-600.woff2", "plex-ar-700.woff2"):
+                with self.subTest(name=name):
+                    self.assertIn(f'"./static/{name}"', worker)
+                    response = await client.get(f"/static/{name}")
+                    self.assertEqual(response.status, 200)
+                    data = await response.read()
+                    if name.endswith(".woff2"):
+                        self.assertEqual(response.content_type, "font/woff2")
+                        self.assertTrue(data.startswith(b"wOF2"))
+                    elif name.endswith(".webp"):
+                        self.assertEqual(response.content_type, "image/webp")
+                        self.assertEqual(data[8:12], b"WEBP")
+                    else:
+                        self.assertEqual(response.content_type, "text/css")
+                        self.assertIn(b"prefers-reduced-motion", data)
+            for name in ("private.webp", "private.woff2"):
+                self.assertEqual((await client.get(f"/static/{name}")).status, 404)
+
+    async def test_public_login_status(self):
+        guild = SimpleNamespace(member_count=7, unavailable=False, id=123)
+        bot = SimpleNamespace(is_ready=lambda: True, guilds=[guild],
+                              started_at=time.monotonic() - 70)
+        with patch.object(dashboard, "bot_ref", bot), patch.object(
+            dashboard, "_login_probe", None
+        ), patch.object(dashboard, "health_payload", return_value={"database_status": "healthy"}) as probe:
+            response = await dashboard.login_status(request("/api/login/status"))
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            payload = json.loads(response.text)
+            self.assertGreaterEqual(payload.pop("uptime"), 70)
+            self.assertEqual(payload, dict(connected=True, guilds=1, members=7, database=True))
+            guild.unavailable = True
+            response = await dashboard.login_status(request("/api/login/status"))
+            self.assertIsNone(json.loads(response.text)["members"])
+            probe.assert_awaited_once()
+        self.assertEqual(dashboard._login_counts(None), dict(connected=False, guilds=None, members=None))
 
     async def test_login_and_missing_config(self):
         response = await dashboard.login(request())

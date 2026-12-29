@@ -12,7 +12,7 @@
     const base = "api/guild/" + encodeURIComponent(String(guildId)) + "/reputation";
     const root = make("section", "prime-reputation");
     const head = make("header", "prime-reputation-head");
-    head.append(make("span", "prime-reputation-eyebrow", "PRIME • MEMBER TRUST"),
+    head.append(make("span", "prime-reputation-eyebrow", "AIGES • MEMBER TRUST"),
       make("h1", "", "سمعة الأعضاء"),
       make("p", "", "نظام نقاط واضح وموثق؛ كل تعديل مرتبط بسبب ومشرف، ولا تُمنح النقاط تلقائياً بناءً على حجم الرسائل."));
     const refresh = make("button", "prime-reputation-refresh", "تحديث القائمة");

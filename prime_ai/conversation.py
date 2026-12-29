@@ -90,7 +90,7 @@ class ConversationStateStore:
         messages = list(messages)
         messages.extend((
             {"role": "user", "content": f"[أنت]: {user}"},
-            {"role": "assistant", "content": f"[PRIME AI]: {assistant}"},
+            {"role": "assistant", "content": f"[AIGES AI]: {assistant}"},
         ))
         self._entries[clean_key] = (now, messages[-cap:])
         self._prune(now)

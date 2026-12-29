@@ -1,0 +1,198 @@
+/* AIGES Signature. IBM Plex Sans Arabic is bundled under the SIL OFL. */
+@font-face{font-family:"IBM Plex Sans Arabic";src:url(plex-ar-400.woff2) format("woff2");font-weight:400 500;font-display:swap}
+@font-face{font-family:"IBM Plex Sans Arabic";src:url(plex-ar-600.woff2) format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:"IBM Plex Sans Arabic";src:url(plex-ar-700.woff2) format("woff2");font-weight:700 900;font-display:swap}
+:root {
+  --royal-font:"IBM Plex Sans Arabic", system-ui, sans-serif;
+  --wings:url(royal-wings.webp);
+  --marble:url(royal-marble.webp);
+  --gold-foil:linear-gradient(112deg,#ce982e,#f5d78e 34%,#fff1c8 48%,#d4af37 68%,#f5d78e);
+  --chart-members:var(--blue,#d4af37);
+  --chart-messages:#5ed5a4;
+  --chart-joins:#f7e7be;
+  --chart-leaves:#fa7a86;
+  --chart-latency:#bc99da;
+}
+html body, .pc3-shell, .pc3-shell :is(button,textarea,select,input) {font-family:var(--royal-font)}
+.royal-loading {
+  min-height:100svh;display:grid;justify-items:center;align-content:center;gap:12px;
+  background:var(--wings) center / min(90vw,620px) auto no-repeat,#000;
+  color:#bdb4a0;font-size:14px;
+}
+.royal-loading strong {color:#f5f2eb;font:bold 24px Georgia,serif;letter-spacing:.22em}
+.royal-loading .royal-monogram {font-size:clamp(56px,10vw,92px)}
+.royal-monogram {
+  font:bold 72px/1 Georgia,serif;
+  color:#f5d78e;
+  background:var(--gold-foil) 0 50% / 220% 100%;
+  background-clip:text;-webkit-text-fill-color:transparent;
+  filter:drop-shadow(0 1px 10px #d4af3740);
+}
+@keyframes royal-glint {0%,35%{background-position:100% 50%}85%,100%{background-position:0 50%}}
+@keyframes royal-enter {from{opacity:.25;translate:0 4px}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-motion:no-preference) {
+  .royal-monogram,.royal-login .mark {animation:royal-glint 4s ease-in-out infinite alternate}
+  .pc3-shell :is(dialog[open],.pc31-action-menu[open] .pc31-action-list,.pc3-section-panels > :not([hidden])) {animation:royal-enter .17s ease-out}
+  .pc3-shell :is(.analytics-summary-item,.pc3-quick-card,.nav-item,.theme-preset,.overview-pro-card) {transition:background-color .2s,border-color .2s,box-shadow .2s,transform .2s}
+}
+/* Public hero — a self-contained tower in front of the feather illustration. */
+body.royal-login {
+  --gold:#f5d78e;--soft:#b6b4ae;--line:#d4af3726;
+  background:linear-gradient(#08080840,#08080873),var(--marble) center/100% 100% no-repeat,#080808;
+  color:#f5f2eb;font-family:var(--royal-font)
+}
+.royal-login .mark {background:var(--gold-foil);background-size:220% 100%;border-color:#f5d78e;box-shadow:0 4px 22px #d4af371c}
+.royal-login .mark path {fill:#171109;filter:none}
+.royal-login .brand b {font-size:24px}
+.royal-login .brand small {color:var(--gold)}
+.royal-login .art {display:grid;place-items:center;aspect-ratio:1.85;mix-blend-mode:screen}
+.royal-login .art:after {
+  inset:0;background:var(--wings) center / contain no-repeat;opacity:.92;
+  mask-image:linear-gradient(transparent,#000 12%,#000 85%,transparent);
+}
+.royal-login .aiges-tower {width:58%;margin:0;position:relative;top:4%}
+.royal-login h1 {letter-spacing:0;line-height:1.4;font-size:clamp(32px,3.6vw,53px)}
+.royal-login h1 span {background-image:var(--gold-foil)}
+.royal-login p {font-size:17px}
+.royal-login .btn-login {background:linear-gradient(115deg,#d4af37,#f5d78e 54%,#e4be57);box-shadow:0 6px 28px #d4af371c;font-size:18px}
+.royal-login .metric {background:linear-gradient(130deg,#191919b0,#111111ad);border-color:var(--line)}
+.royal-login .metric span,.royal-login .secure {font-size:13px}
+.royal-login .metric svg {color:var(--gold);background:#d4af3712}
+.royal-login .tag:before {background:var(--gold);box-shadow:0 0 8px #d4af3760}
+/* Authenticated shell */
+html[data-aiges-palette] {
+  --accent-prime:var(--blue);--accent-gradient:linear-gradient(125deg,var(--blue),var(--blurple));
+  --text-primary:var(--text);--text-secondary:var(--muted);--text-muted:var(--muted);
+  --bg-pitch:var(--bg);--bg-card:var(--surface);--bg-surface:var(--surface);
+  --border-subtle:var(--line);--prime-pink:var(--blue);
+  --aiges-wash:color-mix(in srgb,var(--blue) 7%,var(--surface));
+}
+html[data-aiges-palette] body {background:radial-gradient(ellipse at 75% 0,color-mix(in srgb,var(--blue) 5%,transparent),transparent 50rem),var(--bg)}
+html[data-aiges-palette] .pc3-shell .topbar {background:color-mix(in srgb,var(--bg) 93%,transparent);backdrop-filter:blur(14px)}
+.pc3-shell .workspace-nav .nav-icon svg,.pc3-shell .pc3-quick-card .nav-icon svg {width:18px;height:18px;stroke-width:1.65}
+html[data-aiges-palette] .pc3-shell .workspace-nav .nav-item.active {
+  background:var(--aiges-wash);color:var(--blue);
+  box-shadow:inset -2px 0 var(--blue),inset -12px 0 20px -16px var(--blue)
+}
+html[data-aiges-palette] .pc3-shell .workspace-nav .nav-item.active .nav-icon {color:inherit;background:none;box-shadow:none}
+.pc3-shell .pc3-breadcrumb,.pc3-shell .pc3-nav-group summary {font-size:14px}
+.pc3-shell .pc3-workspace-toolbar {background:transparent;border:none;padding-inline:0}
+.pc3-shell .pc3-workspace-actions .pc3-tool-button {font-size:13px}
+.pc3-shell .pc3-workspace-actions > .pc31-action-menu {order:1}
+.pc3-shell .pc3-workspace-toolbar:has(details[open]) {position:relative;z-index:36}
+.pc3-shell #main .overview-pro-view {width:100%;max-width:none;padding:0;margin:0}
+.pc3-shell #main .overview-command-center {
+  background:linear-gradient(105deg,var(--bg) 22%,var(--surface) 82%,var(--aiges-wash));
+  padding:clamp(18px,3vw,38px);margin:0 0 18px;
+  border:1px solid color-mix(in srgb,var(--blue) 23%,var(--surface));box-shadow:0 12px 40px #0002;
+}
+.pc3-shell .overview-command-center::after {content:none}
+.pc3-shell .command-center-grid {grid-template-columns:minmax(0,1fr) 45%;position:static}
+.pc3-shell .overview-command-center h1 {font-size:clamp(32px,3.2vw,50px);line-height:1.3;margin:8px 0 12px;color:var(--text);letter-spacing:0}
+.pc3-shell .overview-command-center .overview-kicker {color:var(--blue);font:600 10px/1.6 system-ui;letter-spacing:.19em}
+.pc3-shell .overview-live-meta {font-size:13px;color:var(--muted)}
+.pc3-shell .command-center-orb {
+  position:absolute;inset:0 auto 0 1%;width:47%;height:auto;
+  border:0;box-shadow:none;background:none;animation:none;mix-blend-mode:screen;pointer-events:none;
+}
+.pc3-shell .command-center-orb::before {
+  content:"";position:absolute;inset:0;z-index:-1;background:var(--wings) center/contain no-repeat;
+  mask-image:linear-gradient(transparent,#000 18%,#000 82%,transparent);opacity:.93;
+}
+.pc3-shell .command-center-orb .royal-monogram {font-size:clamp(38px,6vw,90px)}
+.pc3-shell .overview-command-actions button {background:var(--surface);color:var(--text);font-size:14px;border-color:var(--line);min-height:42px;padding-inline:20px}
+.pc3-shell .overview-command-actions button:first-child {background:var(--blue);color:var(--theme-action-foreground)}
+.pc3-shell .overview-command-actions button:hover {border-color:var(--blue);filter:brightness(1.08)}
+.pc3-shell #main .analytics-toolbar {padding:0;margin:0 0 12px;border:none;box-shadow:none;background:none;display:flex;align-items:center;gap:10px}
+.pc3-shell .analytics-toolbar-copy strong {font-size:20px;color:var(--text)}
+.pc3-shell .analytics-range-tabs {background:var(--surface);border:1px solid var(--line);padding:3px;border-radius:14px}
+.pc3-shell .analytics-range-tabs button {font-size:13px;color:var(--muted);min-height:34px;padding:4px 14px;border-radius:10px}
+.pc3-shell .analytics-range-tabs button.active {background:var(--surface-2);color:var(--blue);border-color:var(--line)}
+.royal-explain {position:relative}
+.royal-explain summary {list-style:none;border:1px solid var(--line);color:var(--muted);cursor:pointer;border-radius:50%;width:26px;text-align:center;font:600 14px/24px var(--royal-font)}
+.royal-explain p {position:absolute;top:100%;right:-72px;width:min(260px,72vw);padding:14px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);font-size:14px;color:var(--text);box-shadow:0 6px 24px #0004;z-index:5}
+.pc3-shell #main :is(.analytics-summary-item,.pc3-quick-card,.overview-pro-card,.overview-pro-kpi) {
+  background:linear-gradient(135deg,color-mix(in srgb,var(--surface-2) 65%,transparent),var(--surface) 85%);
+  border:1px solid var(--line);border-radius:16px;box-shadow:inset 0 1px #ffffff06;
+}
+.pc3-shell #main :is(.analytics-summary-item,.pc3-quick-card,.overview-pro-card,.overview-pro-kpi):hover {border-color:color-mix(in srgb,var(--blue) 40%,var(--line));box-shadow:0 6px 24px #0001,inset 0 1px var(--line)}
+.pc3-shell .analytics-summary-item {padding:18px}
+.pc3-shell .analytics-summary-item span {font-size:15px;color:var(--text)}
+.pc3-shell .analytics-summary-item small {font-size:12px;color:var(--muted)}
+.pc3-shell .analytics-summary-item:not(.tone-green,.tone-red) strong {color:var(--blue);font-size:24px}
+.pc3-shell .analytics-summary-item strong {font-size:24px}
+.pc3-shell .pc3-quick-card strong {font-size:15px}
+.pc3-shell .pc3-quick-card small {font-size:10px;letter-spacing:.08em}
+.pc3-shell .theme-preset-swatches i:nth-child(3) {background:var(--swatch-bg)}
+.pc3-shell .theme-preset[data-theme-preset^="aiges-"] strong {font-family:Georgia,serif;font-size:18px}
+.pc3-shell .legend-members {color:var(--chart-members)}
+.pc3-shell .legend-messages {color:var(--chart-messages)}
+.pc3-shell .legend-joins {color:var(--chart-joins)}
+.pc3-shell .legend-leaves {color:var(--chart-leaves)}
+.pc3-shell .legend-latency {color:var(--chart-latency)}
+html[data-aiges-palette="aiges-platinum"] .command-center-orb {filter:grayscale(1)}
+html[data-aiges-palette="aiges-obsidian"] .command-center-orb {filter:saturate(.5)}
+html[data-aiges-palette="aiges-ivory"] {
+  color-scheme:light;--chart-messages:#006844;--chart-joins:#ac5815;--chart-leaves:#a9233d;--chart-latency:#704093;
+}
+html[data-aiges-palette="aiges-ivory"] .command-center-orb {mix-blend-mode:multiply}
+html[data-aiges-palette="aiges-ivory"] .command-center-orb::before {filter:invert(1) sepia(1)}
+html[data-aiges-palette="aiges-ivory"] .royal-monogram {background-image:linear-gradient(115deg,#674714,#ac741c,#583500)}
+@media(max-width:720px){
+  .royal-login h1{font-size:clamp(24px,7.4vw,38px)}
+  .royal-login .brand b{font-size:19px}
+  .royal-login p{font-size:15px}
+  .royal-login .metric span{font-size:11px}
+  body.royal-login{background-size:100% 100%,150% 100%;background-position:center,20% center}
+  .royal-login main{justify-content:center;gap:clamp(12px,4svh,32px)}
+  .royal-login .copy{margin:0}
+  .royal-login .art{aspect-ratio:1.9;width:min(100%,46svh);margin:0}
+  .pc3-shell .pc3-workspace-actions {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .pc3-shell .pc3-workspace-actions .pc3-tool-button {padding-inline:4px;font-size:12px}
+  .pc3-shell .pc3-workspace-toolbar {padding:0;gap:6px}
+  .pc3-shell #main .overview-command-center {padding:16px;margin-bottom:12px}
+  .pc3-shell .overview-command-center .overview-kicker {font-size:8px;letter-spacing:.12em}
+  .pc3-shell .command-center-grid {grid-template-columns:56% auto}
+  .pc3-shell .command-center-orb {width:44%;height:65%;top:0}
+  .pc3-shell .command-center-orb .royal-monogram {font-size:clamp(25px,7.5vw,42px)}
+  .pc3-shell .overview-command-center h1 {font-size:clamp(23px,6.5vw,32px);margin:6px 0}
+  .pc3-shell .overview-live-meta {font-size:11px;gap:5px}
+  .pc3-shell .overview-command-actions button {font-size:13px;padding-inline:6px;min-height:44px}
+  .pc3-shell #main .analytics-toolbar {align-items:stretch;gap:6px}
+  .pc3-shell .analytics-toolbar-copy strong {font-size:17px}
+  .pc3-shell .analytics-range-tabs {display:flex;width:100%}
+  .pc3-shell .analytics-range-tabs button {flex:1;min-width:0;font-size:12px;padding:0 1px;min-height:38px}
+  .pc3-shell .analytics-summary-item {padding:12px}
+  .pc3-shell .analytics-summary-item span {font-size:14px}
+  .pc3-shell .analytics-summary-item small {font-size:11px}
+  .pc3-shell .analytics-summary-item strong,.pc3-shell .analytics-summary-item:not(.tone-green,.tone-red) strong {font-size:20px}
+}
+
+.pc3-shell #main .royal-loading {min-height:55svh;border-radius:20px}
+html.aiges-gold .pc3-shell #main .overview-command-center {
+  background:linear-gradient(110deg,#08080830,#12121275),var(--marble) center/100% 100% no-repeat;
+}
+html.aiges-gold .overview-command-actions button:first-child {background:linear-gradient(110deg,#d4af37,#f5d78e,#dbb84b)}
+.pc3-shell .analytics-summary-item {position:relative}
+.pc3-shell .analytics-summary-item .nav-icon {
+  position:absolute;inset-inline-end:14px;top:14px;display:grid;place-items:center;
+  color:var(--blue);width:32px;height:32px;background:var(--aiges-wash);border-radius:10px
+}
+.pc3-shell .analytics-summary-item .nav-icon + span {padding-inline-end:32px}
+.pc3-shell .overview-pro-kpi-icon .nav-icon {display:grid;place-items:center}
+#app.pc3-shell .nav-item.active .nav-icon {color:var(--blue);box-shadow:none;background:transparent}
+#app.pc3-shell .nav-item.active .nav-copy b, #app.pc3-shell .user > span {color:var(--text)}
+html[data-aiges-palette="aiges-ivory"] .pc3-shell :is(.analytics-summary-item.tone-green,.analytics-summary-item.tone-red) strong {color:var(--text)}
+html[data-aiges-palette="aiges-ivory"] #main :is(.overview-pro-kpi-copy,.overview-pro-card-head,.pc3-section-heading,.overview-live-meta,.analytics-toolbar-copy,.theme-settings-heading) :is(h1,h2,span,strong,small,p) {color:var(--text)}
+html[data-aiges-palette="aiges-ivory"] .pc3-shell .overview-live-chip {color:#006844}
+html[data-aiges-palette="aiges-ivory"] .pc3-shell .overview-live-chip.offline {color:var(--chart-leaves)}
+@media(min-width:721px) {
+  .pc3-shell .overview-view .pc3-quick-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:930px) {
+  .pc3-shell .analytics-summary-item .nav-icon {top:10px;inset-inline-end:10px;width:24px;height:24px}
+  .pc3-shell .analytics-summary-item .nav-icon svg {width:15px;height:15px}
+}
+@media(min-width:721px) and (max-width:1020px) {
+  .pc3-shell .analytics-summary-strip,.pc3-shell .overview-view .pc3-quick-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}

@@ -44,7 +44,7 @@
     function render() {
       host.replaceChildren();
       const header = h("header", { class: "iip-header" },
-        h("div", {}, h("span", { class: "iip-kicker", text: "PRIME / INTERACTIVE INFO" }),
+        h("div", {}, h("span", { class: "iip-kicker", text: "AIGES / INTERACTIVE INFO" }),
           h("h1", { text: "لوحة الأزرار والردود المخفية" }),
           h("p", { text: "أنشئ رسالة ثابتة بأزرار مخصصة، واجعل رد كل زر خاصًا بصاحبه ويُحذف تلقائيًا." })),
         h("span", { class: "iip-status " + (config.enabled ? "is-on" : "is-off"), text: config.enabled ? "مفعّلة" : "متوقفة" }));

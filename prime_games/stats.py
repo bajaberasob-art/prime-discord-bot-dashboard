@@ -22,7 +22,7 @@ async def player_stats(guild_id,user_id):
     result["achievements"]=[label for achieved,label in (
         (result["wins"]>=1,"الانتصار الأول"),
         (result["matches"]>=10,"مخضرم الساحة"),
-        (result["wins"]>=10,"بطل PRIME"),
+        (result["wins"]>=10,"بطل AIGES"),
         (result["coins"]>=100,"جامع العملات"),
     ) if achieved]
     result["daily"]=today

@@ -1,12 +1,12 @@
 /* PRIME subscriptions: scoped to .subscription-view and .subscription-modal.
    Uses dashboard theme variables only (--surface, --line, --text, --muted, --blue ...). */
 .subscription-view {
-  --sub-surface: var(--surface, #0a0e17);
-  --sub-raised: var(--surface-2, #111827);
-  --sub-line: color-mix(in srgb, var(--line, #1e293b) 80%, transparent);
-  --sub-text: var(--text, #f1f5f9);
-  --sub-muted: color-mix(in srgb, var(--muted, #94a3b8) 92%, var(--text, #f1f5f9));
-  --sub-accent: var(--blue, #3b82f6);
+  --sub-surface: var(--surface, #12110f);
+  --sub-raised: var(--surface-2, #191713);
+  --sub-line: color-mix(in srgb, var(--line, #2c2821) 80%, transparent);
+  --sub-text: var(--text, #fffaf2);
+  --sub-muted: color-mix(in srgb, var(--muted, #c7bba6) 92%, var(--text, #fffaf2));
+  --sub-accent: var(--blue, #f1c875);
   min-width: 0;
   width: 100%;
   max-width: 100%;
@@ -126,20 +126,20 @@
 
 /* Fields */
 .subscription-view .subscription-field,
-.subscription-modal .subscription-field { color: var(--text, #f1f5f9); }
+.subscription-modal .subscription-field { color: var(--text, #fffaf2); }
 .subscription-view .subscription-field :is(input, select, textarea),
 .subscription-view .subscription-filter-form :is(input, select),
 .subscription-modal .subscription-field :is(input, select, textarea) {
   border: 1px solid var(--sub-line, var(--line));
   border-radius: 10px;
-  background: var(--bg, #05070b);
-  color: var(--text, #f1f5f9);
+  background: var(--bg, #070706);
+  color: var(--text, #fffaf2);
 }
 .subscription-view .subscription-field :is(input, select, textarea):focus,
 .subscription-view .subscription-filter-form :is(input, select):focus,
 .subscription-modal .subscription-field :is(input, select, textarea):focus {
-  border-color: var(--blue, #3b82f6);
-  outline: 2px solid color-mix(in srgb, var(--blue, #3b82f6) 35%, transparent);
+  border-color: var(--blue, #f1c875);
+  outline: 2px solid color-mix(in srgb, var(--blue, #f1c875) 35%, transparent);
 }
 .subscription-view .subscription-check {
   border: 0;
@@ -196,9 +196,9 @@
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--line, #1e293b);
-  background: var(--surface, #0a0e17);
-  color: var(--text, #f1f5f9);
+  border: 1px solid var(--line, #2c2821);
+  background: var(--surface, #12110f);
+  color: var(--text, #fffaf2);
   padding: 20px;
 }
 .subscription-modal .subscription-form-actions {
@@ -206,8 +206,8 @@
   bottom: -20px;
   margin-inline: -20px;
   padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
-  background: var(--surface, #0a0e17);
-  border-top: 1px solid var(--line, #1e293b);
+  background: var(--surface, #12110f);
+  border-top: 1px solid var(--line, #2c2821);
   flex-wrap: wrap;
   justify-content: flex-end;
 }

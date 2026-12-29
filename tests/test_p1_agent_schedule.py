@@ -214,3 +214,85 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
             await self.service.fire(job(id="deadbeef", kind="lock", text=""))
             policy.assert_awaited_once()
         self.assertEqual(self.runtime.execute_tool.call_args.args[-1]["arguments"]["mode"], "read_only")
+
+    async def test_local_join_once_and_restart(self):
+        message = NS(guild=self.guild, author=self.actor, channel=self.channel)
+        await self.service.plan(message, "عند انضمام عضو أرسل هنا «أهلا وسهلا»")
+        review = self.channel.send.call_args.kwargs["view"]
+        self.ai.generate_response.assert_not_awaited()
+        await self.service.commit(self.guild, 2, review.job, "add")
+        self.assertEqual(await self.store.due(NOW+100), [])
+        member = NS(id=3, guild=self.guild, bot=False, joined_at=datetime.fromtimestamp(NOW, s.ZONE))
+        await asyncio.gather(self.service.member_joined(member), self.service.member_joined(member))
+        self.service.store = s.Store(self.connect)
+        await self.service.member_joined(member)
+        self.runtime.execute_tool.assert_awaited_once()
+        self.assertEqual(self.runtime.execute_tool.await_args.args[-1]["arguments"]["content"], "أهلا وسهلا")
+        self.cfg["safety"]["dry_run"] = True
+        member.id = 4
+        await self.service.member_joined(member)
+        self.runtime.execute_tool.assert_awaited_once()
+        self.assertEqual((await self.store.listing(1))[0]["state"], "paused")
+
+    async def test_local_schedule_literal(self):
+        for request, kind, period in [
+            ("انشر التوب هنا كل يوم 21:30", "top", s.DAY),
+            ("اقفل هنا كل جمعة الساعة ٩ مساءً", "lock", s.DAY*7),
+            ("ذكرني بعد ربع ساعة «اجتماع ١»", "remind", 0),
+            ("انشر هنا يوميا 19:30 «الفعالية»", "post", s.DAY),
+        ]:
+            answer = s.local_drafts.schedule(request)
+            result = s.parse(answer, request, CID, NOW)
+            self.assertEqual((result["kind"], result["period"]), (kind, period))
+            if not period:
+                self.assertEqual(result["text"], "اجتماع ١")
+        for invalid in ("لا تقفل هنا كل يوم 12:30", "اقفل كل يوم 14:30", "اقفل هنا كل جمعة الساعة 9"):
+            self.assertIsNone(s.local_drafts.schedule(invalid))
+        with self.assertRaises(s.Notice):
+            s.parse(s.local_drafts.schedule("عند انضمام عضو ارسل «نص»"), "طلب آخر", CID, NOW)
+
+    async def test_ticket_receipts_and_private_destination(self):
+        self.guild.default_role = NS(id=1)
+        self.channel.permissions_for.side_effect = lambda member: discord.Permissions(view_channel=member.id != 1)
+        m = NS(guild=self.guild, author=self.actor, channel=self.channel)
+        await self.service.plan(m, "عند فتح تذكرة أرسل هنا «راجعوا التذاكر»")
+        self.ai.generate_response.assert_not_awaited()
+        review = self.channel.send.await_args.kwargs["view"]
+        await self.service.commit(self.guild, 2, review.job, "add")
+        await self.service.service_event(2, "ticket_open", 1)
+        await self.service.service_event(1, "application_new", 1)
+        self.runtime.execute_tool.assert_not_awaited()
+        await asyncio.gather(*(self.service.service_event(1, "ticket_open", 1) for _ in range(2)))
+        self.service.store = s.Store(self.connect)
+        await self.service.service_event(1, "ticket_open", 1)
+        self.runtime.execute_tool.assert_awaited_once()
+        self.assertEqual(self.runtime.execute_tool.await_args.args[-1]["arguments"]["content"], "راجعوا التذاكر")
+        self.channel.permissions_for.side_effect = lambda member: discord.Permissions.all()
+        await self.service.service_event(1, "ticket_open", 2)
+        self.runtime.execute_tool.assert_awaited_once()
+        self.assertEqual((await self.store.listing(1))[0]["state"], "paused")
+
+    async def test_form_filter_and_integration_switch(self):
+        from prime_ai.agent_dashboard import job_from_form
+        self.guild.default_role = NS(id=1)
+        self.channel.permissions_for.side_effect = lambda member: discord.Permissions(view_channel=member.id != 1)
+        request = "عند وصول تقديم لنموذج ٧ أرسل هنا «راجعوا التقديم»"
+        raw = s.local_drafts.schedule(request)
+        with self.assertRaises(s.Notice):
+            s.parse(raw, request, CID, NOW)
+        parsed = s.parse(raw, request, CID, NOW, allow_events=True)
+        spec = job_from_form(self.guild, 2, self.channel, json.loads(raw), NOW)
+        self.assertEqual(parsed.items() <= spec.items(), True)
+        with patch("community_applications_store.get_application_form", AsyncMock(return_value={"id":7})):
+            await self.service.commit(self.guild, 2, spec, "add")
+            await self.service.service_event(1, "application_new", 55, 8)
+            self.runtime.execute_tool.assert_not_awaited()
+            await self.service.service_event(1, "application_new", 56, 7)
+            self.cfg["agent"] = {"applications":False}
+            await self.service.service_event(1, "application_new", 57, 7)
+            self.runtime.execute_tool.assert_awaited_once()
+            row, = await self.store.listing(1)
+            self.assertEqual(row["state"], "paused")
+            await self.store.change(row, "cancel", NOW)
+            async with self.connect() as db:
+                self.assertEqual(await db.execute_fetchall("SELECT * FROM p1_service_receipts"), [])

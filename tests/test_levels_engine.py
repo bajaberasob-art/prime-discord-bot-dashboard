@@ -263,8 +263,8 @@ class LevelsEngineTests(unittest.IsolatedAsyncioTestCase):
         await database.add_level_reward(888, "text", 2, 20)
         await self.settings(xp_multiplier=100)
         await self.send()
-        self.member.add_roles.assert_awaited_once_with(self.roles[20], reason="Lona text level reward")
-        self.member.remove_roles.assert_awaited_once_with(self.roles[10], reason="Lona highest text reward")
+        self.member.add_roles.assert_awaited_once_with(self.roles[20], reason="AIGES text level reward")
+        self.member.remove_roles.assert_awaited_once_with(self.roles[10], reason="AIGES highest text reward")
 
     async def test_missing_and_unmanageable_roles_do_not_crash(self):
         await self.settings(xp_multiplier=100, rewards_single_highest=False)

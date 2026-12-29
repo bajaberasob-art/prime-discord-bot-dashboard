@@ -58,3 +58,5 @@ class CommandResponseServiceTests(unittest.TestCase):
     def test_protected_data_is_not_public(self):
         plan = response_presentation({}, "title", "secret", ephemeral=True, command_key="dossier")
         self.assertTrue(plan["ephemeral"])
+        plan = response_presentation({}, "title", "confirmation", ephemeral=True, command_key="delete_channel")
+        self.assertTrue(plan["ephemeral"])

@@ -111,10 +111,10 @@ async def handle(router, message, request, settings):
         return
     if kind == "set":
         await save(guild_id, user_id, style)
-        await router.reply(message, "حفظت اختيارك لطريقة عرض الإجابة لمدة 30 يوماً. احذفه بقول: P1 انس تفضيلاتي.")
+        await router.reply(message, "حفظت اختيارك لطريقة عرض الإجابة لمدة 30 يوماً. احذفه بقول: A1 انس تفضيلاتي.")
     elif kind == "tone":
         await save_tone(guild_id, user_id, style)
-        await router.reply(message, "حفظت أسلوب حديثك المفضل لمدة 30 يوماً. يمكنك حذفه بقول P1 انس تفضيلاتي.")
+        await router.reply(message, "حفظت أسلوب حديثك المفضل لمدة 30 يوماً. يمكنك حذفه بقول A1 انس تفضيلاتي.")
     elif kind == "read":
         current = await get(guild_id, user_id)
         text = next((key for key, val in _FORMATS.items() if val == current), "إعداد السيرفر الافتراضي")

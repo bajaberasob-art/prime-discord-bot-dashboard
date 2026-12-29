@@ -11,6 +11,7 @@ from typing import Any
 import aiosqlite
 
 import database
+from prime_ai import provider_health, xkiro
 from prime_ai.providers import (
     PROVIDER_MODEL, PROVIDER_NAME,
     PROVIDER_NAME as PRIMARY_PROVIDER_NAME,
@@ -110,13 +111,13 @@ ACTION_REGISTRY: dict[str, dict[str, Any]] = {
         "handler": "add_reaction",
     },
     "edit_message": {
-        "action_id": "EDIT_BOT_MESSAGE", "name": "تعديل رسالة PRIME", "description": "تعديل رسالة أرسلها البوت فقط.",
+        "action_id": "EDIT_BOT_MESSAGE", "name": "تعديل رسالة AIGES", "description": "تعديل رسالة أرسلها البوت فقط.",
         "category": "MESSAGE", "risk": "MEDIUM", "discord_permission": "manage_messages",
         "prime_permission": "access.minimum_permission", "confirmation_required": False,
         "handler": "edit_message",
     },
     "delete_message": {
-        "action_id": "DELETE_BOT_MESSAGE", "name": "حذف رسالة PRIME", "description": "حذف رسالة أرسلها البوت فقط.",
+        "action_id": "DELETE_BOT_MESSAGE", "name": "حذف رسالة AIGES", "description": "حذف رسالة أرسلها البوت فقط.",
         "category": "MESSAGE", "risk": "HIGH", "discord_permission": "manage_messages",
         "prime_permission": "access.minimum_permission", "confirmation_required": True,
         "handler": "delete_message",
@@ -210,8 +211,8 @@ ACTION_REGISTRY: dict[str, dict[str, Any]] = {
         "handler": "unban_member",
     },
     "summon_member": {
-        "action_id": "SUMMON_MEMBER", "name": "منشن عضو", "description": "استدعاء عضو في القناة الحالية.",
-        "category": "MESSAGE", "risk": "MEDIUM", "discord_permission": "manage_messages",
+        "action_id": "SUMMON_MEMBER", "name": "استدعاء عضو بالخاص", "description": "يرسل استدعاءً خاصًا للعضو المحدد بصلاحية Administrator.",
+        "category": "MESSAGE", "risk": "MEDIUM", "discord_permission": "administrator",
         "prime_permission": "access.minimum_permission", "confirmation_required": True,
         "handler": "summon_member",
     },
@@ -288,7 +289,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
     "natural_commands": {
         "enabled": True,
         "local_enabled": True,
-        "local_name": "P1",
+        "local_name": "A1",
         "local_tone": "friendly",
         "local_color": "#6366F1",
         "local_format": "text",
@@ -316,7 +317,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "unknown_command_behavior": "respond",
     },
     "agent": {
-        "groq": True, "openrouter": True, "gemini": True,
+        "groq": True, "openrouter": True, "gemini": True, "cloudflare": False, "xkiro": False,
         "images": True, "files": True, "audio": True,
         "games": True, "tickets": True, "applications": True, "store": True,
         "events": True, "economy": True,
@@ -372,6 +373,8 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "max_tokens": 1200,
         "timeout_seconds": 30,
         "retry_count": 0,
+        "chat_order": list(provider_health.DEFAULT_ORDER),
+        "xkiro_model": xkiro.DEFAULT_MODEL,
     },
     "response": {
         "maximum_length": 3500,
@@ -452,7 +455,7 @@ _SAFE_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,80}$")
 SKILL_CATALOG: tuple[dict[str, Any], ...] = (
     {
         "key": "conversation", "skill_id": "GENERAL", "name": "General",
-        "description": "Chat, answer general questions, and explain PRIME.",
+        "description": "Chat, answer general questions, and explain AIGES.",
         "category": "General", "permission": "everyone", "actions": [],
         "action_permissions": {}, "required_context": ["guild", "member", "channel"],
         "supported_intents": ["CHAT", "QUESTION"],
@@ -462,7 +465,7 @@ SKILL_CATALOG: tuple[dict[str, Any], ...] = (
     },
     {
         "key": "help", "skill_id": "HELP", "name": "Help & Skill Discovery",
-        "description": "Explain PRIME and list the currently enabled read-only skills.",
+        "description": "Explain AIGES and list the currently enabled read-only skills.",
         "category": "General", "permission": "everyone", "actions": [],
         "action_permissions": {}, "required_context": ["guild", "member"],
         "supported_intents": ["HELP"], "handler": "prime_ai_control.get_skills",
@@ -471,7 +474,7 @@ SKILL_CATALOG: tuple[dict[str, Any], ...] = (
     },
     {
         "key": "summary", "skill_id": "SUMMARY", "name": "Conversation Summary",
-        "description": "Summarize recent context using PRIME's existing memory and conversation pipeline.",
+        "description": "Summarize recent context using AIGES's existing memory and conversation pipeline.",
         "category": "General", "permission": "everyone", "actions": [],
         "action_permissions": {}, "required_context": ["guild", "member", "channel", "conversation"],
         "supported_intents": ["SUMMARY"], "handler": "prime_ai_service.generate_response",
@@ -646,6 +649,17 @@ def normalize_control_settings(
     except (TypeError, ValueError):
         incoming_policy_version = 1
     value = _merge_known(fixed_defaults, fixed_incoming)
+    order = value["provider"]["chat_order"]
+    keys = set(provider_health.DEFAULT_ORDER)
+    if not isinstance(order, list) or not all(isinstance(key, str) for key in order):
+        raise ValueError("invalid_provider_chat_order")
+    if len(order) == len(keys) - 1 and set(order) == keys - {"xkiro"}:
+        value["provider"]["chat_order"] = [*order, "xkiro"]
+    elif len(order) != len(keys) or set(order) != keys:
+        raise ValueError("invalid_provider_chat_order")
+    model = value["provider"]["xkiro_model"]
+    if not isinstance(model, str) or model not in xkiro.MODELS:
+        raise ValueError("invalid_xkiro_model")
     # Upgrade untouched legacy defaults to the new conversational baseline.
     # Preserve any server that explicitly customized even one personality field.
     legacy_default_personality = {
@@ -715,6 +729,8 @@ def normalize_control_settings(
         raise ValueError("invalid_activation")
     value["activation"]["automatic"] = False
     natural = value["natural_commands"]
+    if natural.get("local_name") == "P1":
+        natural["local_name"] = "A1"
     if (
         not isinstance(natural, dict)
         or not isinstance(natural.get("enabled"), bool)
@@ -1072,7 +1088,7 @@ def normalize_control_settings(
 
 class ControlSettingsConflict(RuntimeError):
     def __init__(self, current: dict):
-        super().__init__("PRIME AI control settings changed")
+        super().__init__("AIGES AI control settings changed")
         self.current = current
 
 
@@ -2155,6 +2171,7 @@ async def set_operation_status(
 async def claim_agent_operation(operation: dict, *, instant=False) -> bool:
     """Compare the exact reviewed plan, then reserve once across workers."""
     from prime_ai.agent_security import reserve
+    from prime_ai.agent_recovery import RECOVERY
 
     async with database.connect() as db:
         await db.execute("BEGIN IMMEDIATE")
@@ -2170,6 +2187,17 @@ async def claim_agent_operation(operation: dict, *, instant=False) -> bool:
                  operation["request"], json.dumps(operation["steps"], ensure_ascii=False),
                  "not_required" if instant else "required", operation["expires_at"], timestamp(now)),
             )
+            recovery = RECOVERY.fullmatch(operation["request"])
+            if recovery:
+                parent = recovery[1]
+                async with db.execute("""
+                    SELECT 1 FROM prime_ai_operations WHERE guild_id=? AND operation_id<>?
+                    AND request IN (?,?) AND status IN ('RUNNING','SUCCESS','FAILED') LIMIT 1
+                    """, (int(operation["guild_id"]), operation["operation_id"],
+                          f"p1_agent:resume:{parent}", f"p1_agent:undo:{parent}")) as query:
+                    if await query.fetchone():
+                        await db.rollback()
+                        return False
             if cur.rowcount != 1 or not await reserve(db, operation, now):
                 await db.rollback()
                 return False
@@ -2316,7 +2344,7 @@ async def _evaluate_usage_alerts(db, guild_id: int, settings: dict) -> None:
     if spike_count >= int(settings["request_spike_count"]):
         bucket = int(now.timestamp() // (spike_window * 60))
         await _emit_usage_alert(
-            db, guild_id, "request_spike", "warning", "ارتفاع مفاجئ في طلبات PRIME AI",
+            db, guild_id, "request_spike", "warning", "ارتفاع مفاجئ في طلبات AIGES AI",
             f"تم تسجيل {spike_count} طلباً خلال {spike_window} دقيقة؛ الحد المضبوط "
             f"{settings['request_spike_count']}.",
             f"request_spike:{bucket}",
@@ -2352,7 +2380,7 @@ async def _evaluate_usage_alerts(db, guild_id: int, settings: dict) -> None:
     if limit > 0 and estimated >= limit * 0.8:
         is_exceeded = estimated >= limit
         kind = "budget_exceeded" if is_exceeded else "budget_warning"
-        title = "تم بلوغ حد ميزانية PRIME AI" if is_exceeded else "اقترب استهلاك PRIME AI من الميزانية"
+        title = "تم بلوغ حد ميزانية AIGES AI" if is_exceeded else "اقترب استهلاك AIGES AI من الميزانية"
         await _emit_usage_alert(
             db, guild_id, kind, "critical" if is_exceeded else "warning", title,
             f"التكلفة التقديرية لهذا الشهر {estimated:.4f} USD من حد {limit:.2f} USD "

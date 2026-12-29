@@ -42,9 +42,9 @@ class Operations(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("command_policy_service.get_command_policies", AsyncMock(return_value=self.policies)))
         self.audit = self.enterContext(patch("prime_ai_service.record_audit", AsyncMock()))
 
-    async def form(self):
-        return await store.create_application_form(11, "الدعم", "", 44, None, 0,
-                                                   [{"key": "q", "label": "Question"}], 33)
+    async def form(self, service=None, role=None):
+        return await store.create_application_form(11, "الدعم", "", 44, role, 0,
+                                                   [{"key": "q", "label": "Question"}], 33, service=service)
 
     async def offer(self, text):
         self.message.reply.reset_mock()
@@ -142,3 +142,115 @@ class Operations(unittest.IsolatedAsyncioTestCase):
         self.channel.fetch_message.return_value.edit.assert_awaited_once()
         self.assertTrue(self.it.followup.send.await_args.kwargs["ephemeral"])
         self.assertIsNone(await self.offer("ألغ الفعالية 1"))
+
+    async def submission(self, service=None, role=None):
+        await self.form(service, role)
+        app = await store.submit_community_application(11, 1, 55, "member", {"q": "جواب خاص"})
+        from cogs.applications import Applications
+        self.actor = MagicMock(spec=discord.Member, id=33, roles=[], guild_permissions=discord.Permissions.all())
+        self.it.user = self.message.author = self.actor
+        self.cog.media.fresh.return_value = (NS(author=self.actor), self.cfg)
+        self.apps = NS(review_application=Applications.review_application, queue_service_delivery=MagicMock())
+        self.apps.review_application = Applications.review_application.__get__(self.apps)
+        self.cog.bot.get_cog = lambda _: self.apps
+        self.it.edit_original_response = AsyncMock()
+        self.it.response.is_done = lambda: True
+        return app["id"]
+
+    async def test_requester_bound_native_decision_without_answer_leak(self):
+        ident = await self.submission()
+        view = await self.offer(f"اقبل التقديم #{ident}")
+        self.assertNotIn("جواب خاص", self.message.reply.await_args.args[0])
+        await view.respond(self.it)
+        modal = self.it.response.send_modal.await_args.args[0]
+        modal.entry._value = f"قبول {ident}"
+        self.assertEqual((await store.get_community_application(11, ident))["status"], "pending")
+        await modal.on_submit(self.it)
+        await modal.on_submit(self.it)
+        app = await store.get_community_application(11, ident)
+        self.assertEqual(app["status"], "approved")
+        self.apps.queue_service_delivery.assert_called_once_with(11, ident)
+        self.assertIsNone(await self.offer(f"ارفض التقديم {ident}"))
+
+    async def test_votes_need_distinct_reviewers_and_reject_stale_previews(self):
+        ident = await self.submission({"approvals_required": 2})
+        prompt = f"اقبل التقديم {ident}"
+        first = await self.offer(prompt)
+        await self.service.execute(self.it, first.req, first.snapshot)
+        with self.assertRaises(services.Notice):
+            await self.service.execute(self.it, first.req, first.snapshot)
+        repeat = await self.offer(prompt)
+        await self.service.execute(self.it, repeat.req, repeat.snapshot)
+        self.assertEqual((await store.get_community_application(11, ident))["status"], "pending")
+        self.apps.queue_service_delivery.assert_not_called()
+        self.actor.id = 34
+        second = await self.offer(prompt)
+        await self.service.execute(self.it, second.req, second.snapshot)
+        self.assertEqual((await store.get_community_application(11, ident))["status"], "approved")
+        self.apps.queue_service_delivery.assert_called_once_with(11, ident)
+
+    async def test_approval_rechecks_role_policy_in_review_channel(self):
+        ident = await self.submission(role=91)
+        prompt = f"اقبل التقديم {ident}"
+        self.guild.me.guild_permissions = discord.Permissions.all()
+        self.guild.me.top_role = 20
+        self.guild.fetch_member = AsyncMock(return_value=NS(
+            id=55, guild=self.guild, top_role=1, bot=False, roles=[], guild_permissions=discord.Permissions.none()))
+        role = MagicMock(spec=discord.Role, id=91, managed=False, permissions=discord.Permissions.none())
+        role.is_default.return_value = False
+        role.__ge__.return_value = False
+        self.guild.get_role = lambda _: role
+        policy = {"allowed_channels": ["44"]}
+        with patch("prime_ai_runtime.action_access", AsyncMock(return_value=({}, policy, self.cfg["safety"]))):
+            view = await self.offer(prompt)
+            self.assertIsNotNone(view)
+            policy["allowed_channels"] = ["45"]
+            with self.assertRaises(AccessDenied):
+                await self.service.execute(self.it, view.req, view.snapshot)
+            policy["allowed_channels"] = ["44"]
+            self.cfg["safety"]["protected_role_ids"] = ["91"]
+            self.assertIsNone(await self.offer(prompt))
+        self.assertEqual((await store.get_community_application(11, ident))["status"], "pending")
+        self.apps.queue_service_delivery.assert_not_called()
+
+    async def test_native_reject_changes_saved_state(self):
+        ident = await self.submission()
+        with patch("cogs.applications.publish_service_event", AsyncMock()), patch(
+                "cogs.applications.send_service_decision_dm", AsyncMock()):
+            self.guild.get_member = lambda _: NS(id=55)
+            view = await self.offer(f"ارفض طلب التقديم {ident}")
+            await self.service.execute(self.it, view.req, view.snapshot)
+        self.assertEqual((await store.get_community_application(11, ident))["status"], "rejected")
+        self.apps.queue_service_delivery.assert_not_called()
+
+    async def test_app_revision_channel_and_reviewer_guards(self):
+        ident = await self.submission()
+        view = await self.offer(f"اقبل التقديم {ident}")
+        self.channel.permissions_for.side_effect = lambda _: self.permissions
+        self.assertIsNone(await self.offer(f"اقبل التقديم {ident}"))
+        self.channel.permissions_for.side_effect = lambda m: (
+            discord.Permissions.none() if m is self.guild.default_role else self.permissions)
+        with patch("application_review_permissions.may_review_application", AsyncMock(return_value=False)):
+            with self.assertRaises(AccessDenied):
+                await self.service.execute(self.it, view.req, view.snapshot)
+        self.assertTrue(await store.add_application_message(11, ident, 33, "request", "استفسار"))
+        self.assertIsNone(await self.offer(f"اقبل التقديم {ident}"))
+        with self.assertRaises(store.ApplicationStoreError):
+            await store.begin_application_review(11, ident, 33, expected=view.snapshot["revision"])
+        self.assertEqual((await store.get_community_application(11, ident))["status"], "pending")
+
+    async def test_claim_priority_and_form_patch_preserve_old_answers(self):
+        ident = await self.submission()
+        for prompt in [f"استلم التقديم {ident}", f"حدد أولوية التقديم {ident} عاجلة",
+                       "عدل اسم نموذج التقديم ١ إلى «إدارة A1»", "غير وصف النموذج ١ «مراجعة»",
+                       "عدل انتظار النموذج ١ إلى ٣ ساعات"]:
+            view = await self.offer(prompt)
+            self.assertIsNotNone(view, prompt)
+            await self.service.execute(self.it, view.req, view.snapshot)
+        app = await store.get_community_application(11, ident)
+        self.assertEqual((app["priority"], app["assigned_reviewer_id"]), (2, 33))
+        self.assertEqual(app["form_name"], "الدعم")
+        self.assertEqual(app["answers"]["q"], "جواب خاص")
+        form = await store.get_application_form(11, 1)
+        self.assertEqual((form["name"], form["description"], form["cooldown_hours"]), ("إدارة A1", "مراجعة", 3))
+        self.assertIsNone(await self.offer(f"استلم التقديم {ident}"))
