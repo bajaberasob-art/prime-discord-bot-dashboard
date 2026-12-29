@@ -1,4 +1,4 @@
-"""Guild-scoped private announcement queue and legacy opt-out safeguards."""
+"""Guild-scoped private announcement queue. Legacy preference data is retained only for compatibility."""
 
 import json
 
@@ -110,37 +110,10 @@ async def _skip_pending(db, guild_id, member_id):
     )
 
 
-async def set_subscription(guild_id, member_id, subscribed):
-    async with connect() as db:
-        await db.execute(
-            """INSERT INTO dm_broadcast_subscribers (guild_id, member_id, subscribed)
-               VALUES (?, ?, ?) ON CONFLICT(guild_id, member_id)
-               DO UPDATE SET subscribed = excluded.subscribed""",
-            (guild_id, member_id, subscribed),
-        )
-        if not subscribed:
-            await _skip_pending(db, guild_id, member_id)
-        await db.commit()
-
-
 async def member_left(guild_id, member_id):
     async with connect() as db:
-        await db.execute(
-            "DELETE FROM dm_broadcast_subscribers WHERE guild_id = ? AND member_id = ? AND subscribed = 1",
-            (guild_id, member_id),
-        )
         await _skip_pending(db, guild_id, member_id)
         await db.commit()
-
-
-async def can_receive(guild_id, member_id, *, requires_subscription):
-    async with connect() as db:
-        async with db.execute(
-            "SELECT subscribed FROM dm_broadcast_subscribers WHERE guild_id = ? AND member_id = ?",
-            (guild_id, member_id),
-        ) as cursor:
-            preference = await cursor.fetchone()
-            return bool(preference[0]) if preference is not None else not requires_subscription
 
 
 async def source_targets_all(guild_id, channel_id):
@@ -249,12 +222,8 @@ async def enqueue(guild_id, request_key, author_id, title, body, *,
                 return (await cursor.fetchone())["id"]
         campaign_id = campaign["id"]
         await db.executemany(
-            """INSERT OR IGNORE INTO dm_broadcast_deliveries (campaign_id, member_id)
-               SELECT ?, ? WHERE NOT EXISTS (
-                 SELECT 1 FROM dm_broadcast_subscribers
-                 WHERE guild_id = ? AND member_id = ? AND subscribed = 0
-               )""",
-            ((campaign_id, member_id, guild_id, member_id) for member_id in recipient_ids),
+            "INSERT OR IGNORE INTO dm_broadcast_deliveries (campaign_id, member_id) VALUES (?, ?)",
+            ((campaign_id, member_id) for member_id in recipient_ids),
         )
         if require_delivery:
             async with db.execute(
@@ -263,8 +232,6 @@ async def enqueue(guild_id, request_key, author_id, title, body, *,
                 count = (await cursor.fetchone())[0]
             if not count:
                 await db.rollback()
-                if dashboard_test:
-                    raise ValueError("حسابك أوقف الإعلانات سابقًا؛ لم تُرسل الرسالة التجريبية.")
                 raise ValueError("لا يوجد أعضاء مؤهلون للإرسال. راجع الأعضاء المحددين أو جرّب الإرسال لنفسك.")
         await db.commit()
         return campaign_id
