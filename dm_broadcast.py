@@ -2,6 +2,9 @@
 
 import json
 
+# Stable style names shared by the dashboard and delivery worker.
+ANNOUNCEMENT_COLORS = {"gold": 0xD8B565, "blue": 0x5865F2, "green": 0x2ECC71, "red": 0xE74C3C}
+
 import aiosqlite
 
 from database import connect
@@ -31,6 +34,7 @@ async def ensure_schema():
                 body TEXT NOT NULL,
                 attachments TEXT NOT NULL DEFAULT '[]',
                 requires_subscription INTEGER NOT NULL DEFAULT 1,
+                appearance TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE (guild_id, request_key)
             );
@@ -55,6 +59,10 @@ async def ensure_schema():
                 columns = {row[1] for row in await cursor.fetchall()}
             if column not in columns:
                 await db.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT {default}")
+        async with db.execute("PRAGMA table_info(dm_broadcast_campaigns)") as cursor:
+            columns = {row[1] for row in await cursor.fetchall()}
+        if "appearance" not in columns:
+            await db.execute("ALTER TABLE dm_broadcast_campaigns ADD COLUMN appearance TEXT NOT NULL DEFAULT '{}'")
         await db.commit()
 
 
@@ -165,10 +173,15 @@ async def dashboard(guild_id):
 
 
 async def enqueue(guild_id, request_key, author_id, title, body, *,
-                  recipient_ids=None, channel_id=None, attachments=()):
+                  recipient_ids=None, channel_id=None, attachments=(), appearance=None,
+                  dashboard_test=False, require_delivery=False):
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
-        requires_subscription = True
+        requires_subscription = not dashboard_test
+        if dashboard_test:
+            if channel_id is not None:
+                raise ValueError("Test delivery cannot relay a channel.")
+            recipient_ids = [author_id]
         if channel_id is not None:
             async with db.execute(
                 """SELECT all_members, recipient_ids FROM dm_broadcast_sources
@@ -186,10 +199,11 @@ async def enqueue(guild_id, request_key, author_id, title, body, *,
                 return None
         async with db.execute(
             """INSERT INTO dm_broadcast_campaigns
-                   (guild_id, request_key, author_id, title, body, attachments, requires_subscription)
-               VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id, request_key) DO NOTHING
+                   (guild_id, request_key, author_id, title, body, attachments, requires_subscription, appearance)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id, request_key) DO NOTHING
                RETURNING id""",
-            (guild_id, request_key, author_id, title, body, json.dumps(attachments), requires_subscription),
+            (guild_id, request_key, author_id, title, body, json.dumps(attachments), requires_subscription,
+             json.dumps(appearance or {})),
         ) as cursor:
             campaign = await cursor.fetchone()
         if campaign is None:
@@ -222,15 +236,39 @@ async def enqueue(guild_id, request_key, author_id, title, body, *,
                    WHERE guild_id = ? AND member_id = ? AND subscribed = 1""",
                 ((campaign_id, guild_id, member_id) for member_id in recipient_ids),
             )
+        if require_delivery:
+            async with db.execute(
+                "SELECT COUNT(*) FROM dm_broadcast_deliveries WHERE campaign_id = ?", (campaign_id,),
+            ) as cursor:
+                count = (await cursor.fetchone())[0]
+            if not count:
+                await db.rollback()
+                if dashboard_test:
+                    raise ValueError("حسابك أوقف الإعلانات سابقًا. فعّل استقبالها من لوحة الاشتراك لإجراء التجربة.")
+                raise ValueError("لا يوجد مستلمون مؤهلون. تأكد من الاشتراك في الإعلانات أو اختر إرسالًا تجريبيًا لنفسك.")
         await db.commit()
         return campaign_id
+
+
+async def campaign_counts(guild_id, campaign_id):
+    async with connect(aiosqlite.Row) as db:
+        async with db.execute(
+            """SELECT COUNT(d.member_id) AS total,
+                      COALESCE(SUM(d.status IN ('pending', 'sending')), 0) AS pending,
+                      COALESCE(SUM(d.status = 'sent'), 0) AS sent
+               FROM dm_broadcast_campaigns c
+               LEFT JOIN dm_broadcast_deliveries d ON c.id = d.campaign_id
+               WHERE c.guild_id = ? AND c.id = ?""",
+            (guild_id, campaign_id),
+        ) as cursor:
+            return dict(await cursor.fetchone())
 
 
 async def claim_delivery():
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
         async with db.execute(
-            """SELECT c.id, c.guild_id, c.title, c.body, c.attachments, d.member_id,
+            """SELECT c.id, c.guild_id, c.title, c.body, c.attachments, c.appearance, d.member_id,
                       d.rowid AS delivery_id, c.requires_subscription
                FROM dm_broadcast_deliveries d JOIN dm_broadcast_campaigns c ON c.id = d.campaign_id
                WHERE d.status = 'pending' ORDER BY d.campaign_id, d.member_id LIMIT 1"""
