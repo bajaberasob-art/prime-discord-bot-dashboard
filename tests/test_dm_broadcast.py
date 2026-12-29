@@ -10,7 +10,7 @@ import discord
 import database
 import dm_broadcast as store
 import dm_broadcast_dashboard as dashboard
-from cogs.dm_broadcast import DMBroadcast, BroadcastSubscription, subscription_view
+from cogs.dm_broadcast import DMBroadcast, BroadcastSubscription, RelayConfirmView
 
 
 class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
@@ -19,19 +19,17 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(database, "DB_NAME", str(Path(directory) / "broadcast.sqlite")))
         await store.ensure_schema()
 
-    async def test_campaign_targets_only_selected_subscribers_and_deduplicates(self):
-        await store.set_subscription(10, 100, True)
-        await store.set_subscription(10, 200, True)
-        await store.set_subscription(11, 300, True)
+    async def test_campaign_targets_roster_without_subscription_and_deduplicates(self):
+        await store.set_subscription(10, 300, False)
         first = await store.enqueue(10, "request", 900, "Announcement", "Hello", recipient_ids=[100, 300])
-        self.assertEqual(first, await store.enqueue(10, "request", 900, "Announcement", "Hello"))
-
+        self.assertEqual(first, await store.enqueue(10, "request", 900, "Announcement", "Hello", recipient_ids=[100, 300]))
         delivery = await store.claim_delivery()
         self.assertEqual((delivery["id"], delivery["member_id"]), (first, 100))
+        self.assertFalse(delivery["requires_subscription"])
         await store.finish_delivery(first, 100, "sent")
         self.assertIsNone(await store.claim_delivery())
         snapshot = await store.dashboard(10)
-        self.assertEqual(snapshot["subscribers"], 2)
+        self.assertNotIn("subscribers", snapshot)
         self.assertEqual(snapshot["campaigns"][0]["sent"], 1)
 
     async def test_source_is_scoped_and_unsubscribe_discards_already_queued_messages(self):
@@ -40,6 +38,10 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         roster = [100, 200, 300]
         self.assertIsNone(await store.enqueue(10, "channel:1", 900, "Title", "Message",
                                               channel_id=801, recipient_ids=roster))
+        await store.register_relay_request(10, 800, 1, 900)
+        self.assertIsNone(await store.enqueue(10, "channel:1", 900, "Title", "Message",
+                                              channel_id=800, recipient_ids=roster))
+        self.assertTrue(await store.resolve_relay_request(10, 800, 1, 900, "approved"))
         campaign = await store.enqueue(10, "channel:1", 900, "Title", "Message",
                                        channel_id=800, recipient_ids=roster)
         await store.set_subscription(10, 100, False)
@@ -52,7 +54,7 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         report = (await store.dashboard(10))["campaigns"][0]
         self.assertEqual((report["id"], report["skipped"], report["uncertain"]), (campaign, 1, 1))
 
-    async def test_old_channel_settings_keep_their_audience_until_admin_saves_again(self):
+    async def test_legacy_source_migrates_to_confirmed_member_roster(self):
         async with database.connect() as db:
             await db.execute("ALTER TABLE dm_broadcast_sources DROP COLUMN all_members")
             await db.execute("ALTER TABLE dm_broadcast_subscribers DROP COLUMN subscribed")
@@ -63,16 +65,10 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
             await db.executemany("INSERT INTO dm_broadcast_subscribers VALUES (10, ?)", [(100,), (200,)])
             await db.commit()
         await store.ensure_schema()
-        self.assertFalse(await store.source_targets_all(10, 800))
-        await store.enqueue(10, "legacy", 900, "Title", "Message", channel_id=800)
-        delivery = await store.claim_delivery()
-        self.assertEqual(delivery["member_id"], 100)
-        self.assertTrue(delivery["requires_subscription"])
-        self.assertIsNone(await store.claim_delivery())
-
-        await store.set_source(10, 800)
         self.assertTrue(await store.source_targets_all(10, 800))
-        await store.enqueue(10, "updated", 900, "Title", "Message", channel_id=800, recipient_ids=[300])
+        await store.register_relay_request(10, 800, 2, 900)
+        self.assertTrue(await store.resolve_relay_request(10, 800, 2, 900, "approved"))
+        await store.enqueue(10, "channel:2", 900, "Title", "Message", channel_id=800, recipient_ids=[300])
         delivery = await store.claim_delivery()
         self.assertEqual(delivery["member_id"], 300)
         self.assertFalse(delivery["requires_subscription"])
@@ -80,7 +76,7 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_is_guild_scoped_and_leaves_inflight_delivery_alone(self):
         for member_id in (100, 200):
             await store.set_subscription(10, member_id, True)
-        campaign = await store.enqueue(10, "request", 900, "Title", "Message")
+        campaign = await store.enqueue(10, "request", 900, "Title", "Message", recipient_ids=[100, 200])
         first = await store.claim_delivery()
         self.assertEqual(await store.cancel_pending(11, campaign), 0)
         self.assertEqual(await store.cancel_pending(10, campaign), 1)
@@ -88,7 +84,7 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         report = (await store.dashboard(10))["campaigns"][0]
         self.assertEqual((report["cancelled"], report["blocked"]), (1, 1))
 
-    async def test_source_listener_enqueues_only_an_admin_post_and_formats_the_dm(self):
+    async def test_source_listener_requires_author_confirmation_and_formats_the_dm(self):
         guild_id, recipient_id = 111111111111111111, 222222222222222222
         channel = Mock(spec=discord.TextChannel, id=333333333333333333)
         member = SimpleNamespace(id=recipient_id, bot=False, send=AsyncMock())
@@ -105,12 +101,28 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         poster = SimpleNamespace(id=555555555555555555, bot=False, guild_permissions=discord.Permissions.none())
         message = SimpleNamespace(guild=guild, channel=channel, author=poster, id=666666666666666666,
                                   webhook_id=None, type=discord.MessageType.default,
-                                  clean_content="Public update", attachments=[])
+                                  clean_content="Public update", attachments=[], reply=AsyncMock(return_value=SimpleNamespace(edit=AsyncMock())))
         await cog.on_message(message)
         self.assertIsNone(await store.claim_delivery())
         poster.guild_permissions = discord.Permissions(administrator=True)
         await cog.on_message(message)
         await cog.on_message(message)
+        self.assertEqual(message.reply.await_count, 1)
+        self.assertIsNone(await store.claim_delivery())
+        view = message.reply.await_args.kwargs["view"]
+        self.assertIsInstance(view, RelayConfirmView)
+        wrong = SimpleNamespace(guild_id=guild_id, channel_id=channel.id, guild=guild,
+                                user=SimpleNamespace(id=123, guild_permissions=discord.Permissions(administrator=True)),
+                                response=SimpleNamespace(send_message=AsyncMock()))
+        await view.decide(wrong, True)
+        self.assertEqual(wrong.response.send_message.await_count, 1)
+        self.assertIsNone(await store.claim_delivery())
+        interaction = SimpleNamespace(guild_id=guild_id, channel_id=channel.id, guild=guild, user=poster,
+                                      response=SimpleNamespace(defer=AsyncMock()),
+                                      followup=SimpleNamespace(send=AsyncMock()), edit_original_response=AsyncMock())
+        await view.decide(interaction, True)
+        await view.decide(interaction, True)
+        self.assertEqual(interaction.followup.send.await_count, 1)
         delivery = await store.claim_delivery()
         self.assertEqual(await cog.deliver(delivery), "sent")
         payload = member.send.await_args.kwargs
@@ -123,18 +135,16 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         member.send.side_effect = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "closed")
         self.assertEqual(await cog.deliver(delivery), "blocked")
 
-    async def test_subscription_buttons_accept_member_consent_and_work_in_dms_to_leave(self):
+    async def test_legacy_join_is_retired_but_legacy_opt_out_still_works(self):
         guild_id, member_id = 111111111111111111, 222222222222222222
         interaction = SimpleNamespace(
             guild_id=guild_id, user=SimpleNamespace(id=member_id, bot=False),
             response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
             followup=SimpleNamespace(send=AsyncMock()),
         )
-        panel = subscription_view(guild_id, invitation=True)
-        self.assertEqual([item.action for item in panel.children], ["join", "leave"])
-        panel.stop()
         await BroadcastSubscription(guild_id, "join").callback(interaction)
-        self.assertTrue(await store.can_receive(guild_id, member_id, requires_subscription=True))
+        self.assertFalse(await store.can_receive(guild_id, member_id, requires_subscription=True))
+        self.assertTrue(await store.can_receive(guild_id, member_id, requires_subscription=False))
         interaction.guild_id = None
         await BroadcastSubscription(guild_id, "leave").callback(interaction)
         self.assertFalse(await store.can_receive(guild_id, member_id, requires_subscription=True))
@@ -144,8 +154,8 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         import web_server
 
         user_id, guild_id = 111111111111111111, 222222222222222222
-        guild = SimpleNamespace(id=guild_id, owner_id=333333333333333333)
-        actor = SimpleNamespace(id=user_id, guild_permissions=discord.Permissions.none())
+        guild = SimpleNamespace(id=guild_id, owner_id=333333333333333333, chunked=True, members=[])
+        actor = SimpleNamespace(id=user_id, bot=False, guild_permissions=discord.Permissions.none())
         request = object()
         session = {"id": str(user_id)}
         payload = {"request_id": "72345678-1234-4234-9234-123456789abc", "title": "Title", "body": "Text"}
@@ -160,7 +170,7 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
             empty = await dashboard.api_send(request)
             self.assertEqual(empty.status, 400)
             self.assertEqual((await store.dashboard(guild_id))["campaigns"], [])
-            await store.set_subscription(guild_id, user_id, True)
+            guild.members = [actor, SimpleNamespace(id=999, bot=True)]
             response = await dashboard.api_send(request)
             self.assertEqual(response.status, 202)
             campaign = (await store.dashboard(guild_id))["campaigns"][0]
@@ -208,3 +218,27 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
             await store.enqueue(10, "test", 100, "Title", "Body", dashboard_test=True, require_delivery=True)
         self.assertEqual((await store.dashboard(10))["campaigns"], [])
         self.assertFalse(await store.can_receive(10, 100, requires_subscription=False))
+
+    async def test_rejected_and_expired_relay_never_queue(self):
+        guild = SimpleNamespace(id=10, owner_id=900)
+        author = SimpleNamespace(id=900, bot=False, guild_permissions=discord.Permissions(administrator=True))
+        channel = SimpleNamespace(id=800)
+        await store.set_source(10, 800)
+        for message_id, reject in ((1, True), (2, False)):
+            message = SimpleNamespace(guild=guild, author=author, channel=channel, id=message_id,
+                                      clean_content="Announcement", attachments=[])
+            await store.register_relay_request(10, 800, message_id, author.id)
+            view = RelayConfirmView(message)
+            interaction = SimpleNamespace(guild_id=10, channel_id=800, guild=guild, user=author,
+                                          response=SimpleNamespace(defer=AsyncMock()),
+                                          followup=SimpleNamespace(send=AsyncMock()), edit_original_response=AsyncMock())
+            if reject:
+                await view.decide(interaction, False)
+            else:
+                await view.on_timeout()
+            await view.decide(interaction, True)
+            self.assertIsNone(await store.enqueue(10, f"channel:{message_id}", 900, "Title", "Text",
+                                                  channel_id=800, recipient_ids=[100]))
+            view.stop()
+        self.assertIsNone(await store.claim_delivery())
+        self.assertEqual((await store.dashboard(10))["campaigns"], [])
