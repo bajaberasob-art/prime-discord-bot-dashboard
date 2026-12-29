@@ -53,7 +53,7 @@ def guidance(text, config, context, personality, preferences, *, mode, internal)
     staff = str(context.get("channel", {}).get("id", "")) == str(config["talk_channel"]["channel_id"])
     serious = (staff or _SERIOUS.search(value) or context.get("intent") in {"ADMIN_COMMAND", "SERVER_ACTION"}
                or personality.get("seriousness", 0) >= 80)
-    humor = personality.get("humor", 35) > 0
+    humor = personality.get("humor", 35) > 0 and preferences.get("tone_preference") != "serious"
     if _SENSITIVE.search(value):
         tone = "support"
     elif serious:
@@ -72,6 +72,8 @@ def guidance(text, config, context, personality, preferences, *, mode, internal)
         lines.append("جاوب بالعربية الطبيعية. أبقِ الاسم أو المصطلح التقني بلغته فقط إذا احتاجه الرد.")
     if not humor:
         lines.append("التزم برد خالٍ من المزاح حتى لو طلبه العضو.")
+    elif preferences.get("tone_preference") == "playful" and tone == "chat":
+        lines.append("يفضل العضو المزاح الخفيف إذا ناسَب موضوع الرسالة؛ لا تجعله إلزاميًا.")
     if re.search(r"بالتفصيل|فصل لي|اشرح لي خطوة خطوة|in detail", value):
         lines.append("اشرح بالتفصيل المطلوب حتى لو كان الأسلوب المعتاد مختصراً.")
     elif preferences.get("response_length") == "short" or re.search(r"اختصر|باختصار|الزبدة|briefly", value):
