@@ -62,8 +62,22 @@ def personal_data(name, number, rule=None):
 
 
 class Market:
-    def __init__(self):
+    def __init__(self, persist=None):
         self.locks = defaultdict(asyncio.Lock)
+        self.persist = persist
+
+    async def checkpoint(self):
+        """Capture committed orders/settings through the existing single writer."""
+        if self.persist is not None:
+            await self.persist()
+
+    async def checkpoint_result(self, result):
+        try:
+            await self.checkpoint()
+        except Exception:
+            log.exception("AIGON completed locally but durable checkpoint failed")
+            return result + "\n⚠️ تم التنفيذ محليًا، لكن النسخة الدائمة لم تتأكد بعد. لا تكرر العملية."
+        return result
 
     async def resolve(self, guild, uid, key, roles, personal, rule=None):
         rule = rule or {}
@@ -140,19 +154,27 @@ class Market:
                 raise ShopError("لديك رتبة شخصية مسجّلة. راجع الإدارة لاستعادتها.")
             await store.reserve(oid, guild.id, uid, key, revision, cost, {str(rid) for rid in held}, payer=payer, **({'coupon': coupon} if coupon else {}))
             if payer is not None and key.isdecimal():
-                return f"أُضيف اللون {key} إلى مقتنيات العضو. التكلفة {cost:,} AG."
+                return await self.checkpoint_result(f"أُضيف اللون {key} إلى مقتنيات العضو. التكلفة {cost:,} AG.")
             try:
                 role = await self.resolve(guild, uid, key, roles, personal, rule)
                 await store.sending(oid, role.id, revision)
+                # A crash after Discord delivery must restore the exact
+                # reservation and role ID so reconciliation can settle once.
+                await self.checkpoint()
             except Exception:
                 await store.settle(oid, False)
+                try:
+                    await self.checkpoint()
+                except Exception:
+                    log.exception("AIGON refund checkpoint failed order=%s",oid)
                 raise
             try:
                 if not renewing:
                     await member.add_roles(role, reason=f"AIGON order {oid}")
             except (discord.Forbidden, discord.NotFound):
                 await store.settle(oid, False)
-                raise ShopError("رفض Discord التسليم. أُلغيت العملية وأُعيد أي مبلغ محجوز.")
+                result=await self.checkpoint_result("رفض Discord التسليم. أُلغيت العملية وأُعيد أي مبلغ محجوز.")
+                raise ShopError(result)
             # On a network timeout the request may have reached Discord. Reconcile
             # the persistent order against live membership before issuing a refund.
             expires = await store.settle(oid, True)
@@ -168,7 +190,7 @@ class Market:
             if not key.startswith("r") and any(r.colour.value and r > role for r in member.roles
                                                if r.id not in roles.values() or r.id == roles.get(f"p{uid}")):
                 text += "\nقد يظهر لون رتبة أعلى. يمكن للإدارة تعديل ترتيب رتب الألوان."
-            return text
+            return await self.checkpoint_result(text)
 
     async def edit_personal(self, guild, user_id, name, number, *, icon=None):
         """Only the owner's recorded cosmetic role can be edited here."""
@@ -250,11 +272,13 @@ class Market:
                         member = await guild.fetch_member(order["buyer"])
                         delivered = any(role.id == order["role"] for role in member.roles)
                     await store.settle(order["id"], delivered)
+                    await self.checkpoint()
                     if delivered and order["product"].isdecimal():
                         await self.remove_colors(member, await store.roles(gid), keep=order["role"])
                 except discord.NotFound as exc:
                     if exc.code == 10007:  # Unknown member
                         await store.settle(order["id"], False)
+                        await self.checkpoint()
                 except Exception:
                     log.exception("AIGON recovery order=%s", order["id"])
 
