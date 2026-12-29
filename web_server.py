@@ -1027,7 +1027,7 @@ const STATIC = [
   "./static/plex-ar-600.woff2",
   "./static/plex-ar-700.woff2",
   "./static/aigon.css?v=4",
-  "./static/aigon.js?v=6",
+  "./static/aigon.js?v=7",
   "./static/app.js?v=aiges-19",
   "./manifest.json",
   "./icon.svg",
