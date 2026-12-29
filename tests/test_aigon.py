@@ -126,18 +126,29 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         from aiohttp import web
         from aiohttp.test_utils import TestClient, TestServer
         from aigon.api import register
-        from aigon.panel import active
+        from aigon.panel import active, PANEL_TITLE
         self.guild.owner_id = 20
+        self.guild.me.id = 999
         self.guild.get_member = lambda uid: NS(display_name="Buyer")
         channel = MagicMock(spec=discord.TextChannel, id=50, guild=self.guild)
         channel.permissions_for.return_value = discord.Permissions.all()
-        channel.send = AsyncMock(return_value=NS(id=70))
+        new_message = NS(id=70, author=NS(id=999), embeds=[NS(title=PANEL_TITLE)],
+                         attachments=[NS(filename="aigon-colors.png")], components=[])
+        async def activate(**kwargs):
+            # The first clickable view must be attached only after persistence.
+            current = await store.shop(10)
+            self.assertEqual((current["channel"], current["message"]), ("50", "70"))
+            new_message.components = [NS(children=kwargs["view"].children)]
+        new_message.edit = AsyncMock(side_effect=activate)
+        channel.send = AsyncMock(return_value=new_message)
+        channel.fetch_message = AsyncMock(return_value=new_message)
         channel.get_partial_message.return_value.edit = AsyncMock()
         self.guild.get_channel = lambda _:channel
         auth = AsyncMock(return_value=({"id":"21"},self.guild))
         routes = web.RouteTableDef()
         market = Market()
-        register(routes, auth, lambda req:req.json(), lambda:NS(market=market))
+        persist = AsyncMock()
+        register(routes, auth, lambda req:req.json(), lambda:NS(market=market, bot=NS(persist_guild_restore=persist)))
         app = web.Application()
         app.add_routes(routes)
         url = "/api/guild/10/economy/market"
@@ -167,16 +178,41 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post(url,json=body)).status,400)
             channel.send.assert_awaited_once()
             kwargs = channel.send.await_args.kwargs
-            self.assertTrue(kwargs["view"].is_persistent())
+            self.assertNotIn("view", kwargs)
+            self.assertTrue(new_message.edit.await_args.kwargs["view"].is_persistent())
+            persist.assert_awaited_once()
             self.assertEqual(kwargs["file"].filename,"aigon-colors.png")
             kwargs["file"].close()
             it = NS(guild_id=10,channel_id=50)
             await active(it,70)
-            with self.assertRaises(ShopError):
+            with self.assertRaisesRegex(ShopError, "discord.com/channels/10/50/70"):
                 await active(it,60)
-            self.assertEqual((await client.post(url,json=dict(action="stop",revision=2))).status,200)
+            fallback = NS(guild_id=10, channel_id=None, message=NS(channel=NS(id=50)))
+            await active(fallback,70)
+            with self.assertRaises(ShopError):
+                await active(NS(guild_id=10,channel_id=51),70)
+            self.assertEqual((await (await client.get(url+"/panel-status")).json())["state"],"active")
+            new_message.components = []
+            self.assertEqual((await (await client.get(url+"/panel-status")).json())["state"],"needs_repair")
+            new_message.author.id = 123
+            self.assertEqual((await client.post(url,json=dict(action="repair",revision=2))).status,400)
+            new_message.author.id = 999
+            repair = await client.post(url,json=dict(action="repair",revision=2))
+            self.assertEqual(repair.status,200)
+            self.assertTrue((await repair.json())["panel_ready"])
+            self.assertEqual((await store.shop(10))["message"], "70")
+            self.assertEqual((await client.post(url,json=dict(action="stop",revision=3))).status,200)
             with self.assertRaises(ShopError):
                 await active(it,70)
+            # Explicit owner adoption restores a valid original message even after identity loss.
+            new_message.edit.side_effect = discord.Forbidden(NS(status=403, reason="denied"), "denied")
+            adoption = await client.post(url,json=dict(action="repair",revision=4,channel="50",message="70"))
+            self.assertEqual(adoption.status, 200)
+            self.assertFalse((await adoption.json())["panel_ready"])
+            new_message.edit.side_effect = activate
+            fixed = await client.post(url,json=dict(action="repair",revision=5))
+            self.assertTrue((await fixed.json())["panel_ready"])
+            await active(it,70)
 
     async def test_admin_role_denied(self):
         role = MagicMock(managed=False, permissions=discord.Permissions.all())
