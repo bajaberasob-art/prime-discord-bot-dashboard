@@ -25,13 +25,13 @@ class AnnouncementAssets(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.status, 200)
             self.assertEqual(result.content_type, content_type)
 
-    def test_worker_matches_html_asset_versions(self):
+    def test_html_assets_are_versioned_and_not_worker_cached(self):
         html = (ROOT / "dashboard/index.html").read_text()
         worker = web_server.service_worker_source()
         for name in ("announcement-space.css", "announcement-space.js", "interactive-info-panel.css", "interactive-info-panel.js", "welcome-editor.css", "welcome-editor.js", "app.js"):
             asset = re.search(rf'static/{re.escape(name)}\?v=[^"]+', html)
             self.assertIsNotNone(asset)
-            self.assertIn("./" + asset.group(), worker)
+            self.assertNotIn("./" + asset.group(), worker)
 
     async def test_dashboard_channels_uses_gateway_cache_without_rest_fetch(self):
         async def unexpected_fetch():
