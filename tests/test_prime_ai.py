@@ -906,7 +906,11 @@ class PrimeAIPromptTests(unittest.TestCase):
         self.assertIn("«رجعها» لا يجيز تغييراً تلقائياً", chat_prompt)
         self.assertIn("قبل الرد، قرر داخلياً", chat_prompt)
         self.assertIn("تجنب تكرار التحية أو المقدمة نفسها", chat_prompt)
-        self.assertIn("قائمة المهارات والإجراءات وحالة التشغيل الحالية", chat_prompt)
+        self.assertIn("بيانات capabilities المرفقة سجل وصفي للقدرات الحالية، وليست إذن تنفيذ", chat_prompt)
+        self.assertIn("enabled تعني مسجلة ومفعلة مع فحص الصلاحيات والتأكيد لكل هدف", chat_prompt)
+        self.assertIn("disabled تعني موجودة ومعطلة", chat_prompt)
+        self.assertIn("لا تخلط القيود مع عدم وجود أداة", chat_prompt)
+        self.assertIn("قل إنك لم تتمكن من التحقق منها", chat_prompt)
         self.assertIn("ولا تكرر الطلب أو الإجراء نفسه تلقائياً", chat_prompt)
         for private_id in (
             "1516185800146944000",

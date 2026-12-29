@@ -2,19 +2,43 @@
 import re
 from datetime import datetime, timedelta, timezone
 
+import discord
+
 from . import category_preview
 
 PREFIX = "p1:bulk-style:"
+_VERB = r"(?:اعد تسمية|اعيد تسمية|اعادة تسمية|غير(?: اسماء)?|تغير(?: اسماء)?|عدل(?: اسماء)?|تعدل(?: اسماء)?|زخرف|تزخرف)"
+_STYLE_WORDS = r"(?:بهذا الخط|لهذا الخط|بنفس الخط|بهاذ[ا]? الخط|بهذا النمط|بالخط الجديد|بهالخط|لهالخط|للخط هذا)"
+_REQUEST_START = r"(?:(?:ابي|ابغى|ابغي|بدي|اريد|ودي)\s+)?"
 REQUEST = re.compile(
-    r"^(?:لا\s+)?(?:اعد تسمية|اعيد تسمية|اعادة تسمية|غير(?: اسماء)?|عدل(?: اسماء)?|زخرف)\s+"
-    r"(?:كل|جميع)\s+(?P<scope>القنوات والاقسام|الاقسام والقنوات|القنوات|الرومات|الاقسام|"
-    r"الكات[ي]?[قج]ور(?:يات|ات|جي)?|الكات[ي]?[قج]وري(?:ات|جي)?|الكاتورجي)\s+"
-    r"(?:بهذا الخط|لهذا الخط|بنفس الخط|بهاذ[ا]? الخط|بهذا النمط)(?:\s+(?P<sample>.+))?$"
+    rf"^(?:لا\s+)?{_REQUEST_START}{_VERB}\s+"
+    r"(?:كل|جميع)\s+(?:اسماء\s+)?(?P<scope>القنوات والاقسام|الاقسام والقنوات|القنوات|الرومات|الاقسام|"
+    r"الكات[ي]?[قجغ]ور(?:يات|ات|جي)?|الكات[ي]?[قجغ]وري(?:ات|جي)?|الكاتورجي)\s+"
+    rf"{_STYLE_WORDS}(?:\s+(?P<sample>.+))?$"
 )
+# Context is accepted only after the same actor received an actual category
+# listing. A passive reference is never an approved action or an inherited target.
+FOLLOWUP = re.compile(
+    rf"^(?:قصدي\s+)?{_REQUEST_START}(?:غير|تغير|عدل|تعدل|زخرف|تزخرف)\s+"
+    r"(?:شكلهم(?:\s+كلهم)?|هم كلهم|اسماءهم|(?:على |ع)?القائم[هة]|(?:على |ع)?القايم[هة])"
+    r"(?:\s+بنفس الاسماء)?(?:\s+بس)?\s+"
+    rf"{_STYLE_WORDS}(?:\s+(?P<sample>.+))?$"
+)
+
+
+def followup(text):
+    if "?" in text or "؟" in text:
+        return None
+    normalized = " ".join(str(text).translate(str.maketrans("أإآى", "اااي")).split())
+    if match := FOLLOWUP.fullmatch(normalized):
+        return "categories", category_preview.sample_style(match["sample"] or "")
+    return None
+
 
 def parse(text):
     normalized = " ".join(str(text).translate(str.maketrans("أإآى", "اااي")).split())
-    if "?" in text or "؟" in text:
+    if ("?" in text or "؟" in text
+            or re.match(r"^لا\s+(?:تغير|تعدل|تزخرف|تعيد)\b", normalized)):
         return None
     match = REQUEST.fullmatch(normalized)
     if not match:
@@ -30,6 +54,52 @@ def pending_scope(pending):
         if value in {"all", "categories", "channels"}:
             return value
     return None
+
+PARTIAL_NOTICE = "تعذر قراءة كل أنواع القنوات من ديسكورد؛ الخطة تشمل الأسماء المعروفة التي تم التحقق منها فقط."
+
+
+def _in_scope(target, scope):
+    category = isinstance(target, discord.CategoryChannel)
+    return not ((scope == "categories" and not category)
+                or (scope == "channels" and category))
+
+
+async def fetch_targets(guild, scope):
+    """Prefer a live listing; recover known targets if a new channel type breaks decoding.
+
+    A partial snapshot is explicitly marked. Never use an unverified cached
+    name or permission, and never bypass a forbidden/failed list request.
+    """
+    try:
+        channels = await guild.fetch_channels()
+    except discord.InvalidData as error:
+        if "unknown channel type" not in str(error).lower():
+            raise
+    else:
+        return [target for target in channels if _in_scope(target, scope)], 0, False
+
+    targets, skipped = [], 0
+    seen = set()
+    supported = (discord.CategoryChannel, discord.TextChannel, discord.VoiceChannel,
+                 discord.StageChannel, discord.ForumChannel)
+    for cached in tuple(guild.channels):
+        if not isinstance(cached, supported):
+            continue
+        if not _in_scope(cached, scope) or cached.id in seen:
+            continue
+        seen.add(cached.id)
+        try:
+            fresh = await guild.fetch_channel(cached.id)
+        except (discord.NotFound, discord.Forbidden, discord.InvalidData):
+            skipped += 1
+            continue
+        if (fresh.id != cached.id or getattr(getattr(fresh, "guild", None), "id", None) != guild.id
+                or not isinstance(fresh, supported) or not _in_scope(fresh, scope)):
+            skipped += 1
+            continue
+        targets.append(fresh)
+    return targets, skipped, True
+
 
 def style_name(old, style, text_channel=False):
     """Apply Unicode lettering, preserving Arabic, meaning and existing symbols."""
@@ -72,12 +142,14 @@ def exact_name(step, expected):
         raise ValueError("style_rename_mismatch")
     return name
 
-def page(remaining, completed, skipped, config, *, now=None):
+def page(remaining, completed, skipped, config, *, now=None, partial_snapshot=False):
     rate = config.get("rate_limits", {}).get("action", {})
     limit = min(5, max(1, int(config.get("safety", {}).get("max_action_count", 3))),
                 max(1, int(rate.get("limit", 3))))
     current = [dict(step, confirmation_required=True) for step in remaining[:limit]]
     state = {"remaining": remaining[limit:], "completed": completed, "skipped": skipped}
+    if partial_snapshot:
+        state["partial_snapshot"] = True
     if completed:
         now = now or datetime.now(timezone.utc)
         state["after"] = (now + timedelta(seconds=int(rate.get("window_seconds", 60)) + 1)).isoformat()
@@ -93,6 +165,8 @@ def preview(steps):
     total = state["completed"] + len(steps) + len(state["remaining"])
     lines = [f"إعادة تسمية فقط · {state['completed'] + 1}–{state['completed'] + len(steps)} من {total}",
              "لا حذف ولا إنشاء ولا تغيير للصلاحيات."]
+    if state.get("partial_snapshot"):
+        lines.append(PARTIAL_NOTICE)
     if state["skipped"]:
         lines.append(f"مستثنى من الخطة: {state['skipped']} (محمي، بلا صلاحية، غير قابل للتعديل أو مطابق).")
     for step in steps:

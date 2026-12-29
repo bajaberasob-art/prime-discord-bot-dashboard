@@ -69,28 +69,37 @@ def catalog(actions, schemas, skills, config):
     return result
 
 
+def availability(tool, config, member):
+    """Describe preflight eligibility; never replace per-target authorization."""
+    from server_command_access import administrator
+    if not tool.enabled:
+        return "disabled"
+    # Reads retain their existing skill policy/permission checks at execution.
+    if tool.skill:
+        return "enabled"
+    if not administrator(getattr(member, "guild", None), member):
+        return "admin_required"
+    roles = {str(role.id) for role in member.roles}
+    allowed = config.get("actions", {}).get(tool.key, {}).get("allowed_roles")
+    if allowed and not roles.intersection(allowed):
+        return "role_restricted"
+    safety = config.get("safety", {})
+    if (not safety.get("enabled") or safety.get("p1_paused")
+            or not safety.get("prompt_injection_protection", True)
+            or not safety.get("mass_action_protection", True)):
+        return "safety_paused"
+    return "enabled"
+
+
 def offers(tools, config, member):
     """Pre-filter obvious denials. Target permissions are checked after resolution."""
-    from server_command_access import administrator
-    can_manage = administrator(getattr(member, "guild", None), member)
-    roles = {str(role.id) for role in member.roles}
-    safety = config.get("safety", {})
-    writes = {}
-    reads = {}
+    writes, reads = {}, {}
     for key, tool in tools.items():
-        if not tool.enabled or key in LOCAL_ONLY:
+        if key in LOCAL_ONLY or availability(tool, config, member) != "enabled":
             continue
         if tool.skill:
             reads[key] = tool.label
-            continue
-        if not can_manage:
-            continue
-        allowed = config["actions"][key].get("allowed_roles")
-        if allowed and not roles.intersection(allowed):
-            continue
-        if (safety.get("enabled") and not safety.get("p1_paused")
-                and safety.get("prompt_injection_protection", True)
-                and safety.get("mass_action_protection", True)):
+        else:
             writes[key] = tool.summary()
     return writes, reads
 

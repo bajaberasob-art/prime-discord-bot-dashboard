@@ -34,9 +34,29 @@ _REACTION = re.compile(r"(?:ه{2,}|م{3,}|هم{2,}|😂+|🤣+|lol+|h(?:a+h)+a*)
 CHAT_UNAVAILABLE = "ما قدرت أرد عليك الحين. جرّب معي بعد شوي."
 
 
+# Explicit imperative cues are used only to avoid misleading chat fallbacks.
+# They never authorize or execute anything.
+_EXPLICIT_EDIT = re.compile(
+    r"^(?:(?:ابي|ابغي|ابغى|بدي|اريد|ودي|لو سمحت)\s+)?"
+    r"(?:غير|تغير|عدل|تعدل|زخرف|تزخرف|اعد تسميه|بدل|احذف|تحذف|اقفل|تقفل|افتح|تفتح|"
+    r"انشي|انشئ|سوي|تسوي|اضف|ضيف|تضيف|اعط|عط|اعطي|تعطي|شيل|استدع|ناد|احظر|اطرد|"
+    r"rename|delete|create|lock|unlock|ban|kick|timeout)\b.{0,180}?"
+    r"(?:الاقسام|اقسام|قسم|كات[ي]?[قجغ]ور|كاتورجي|القنوات|قناه|القناه|روم|رولات|رول|"
+    r"رتب|رتبه|الرتبه|السيرفر|العضو|عضو|تايم اوت|ميوت|باند|الصلاحيات|"
+    r"<[@#]|@everyone|\b(?:channel|category|role|member|server)\b)"
+)
+def explicit_admin_intent(prompt):
+    from .agent_persona import _normalize
+    value = " ".join(_normalize(prompt).translate(str.maketrans("ة", "ه")).split())
+    if "?" in value or "؟" in value or value.startswith(("لا ", "كيف ", "هل ", "وش ", "ايش ", "شو ")):
+        return False
+    return bool(_EXPLICIT_EDIT.search(value)
+                or re.match(r"^(?:احظر|اطرد|ban|kick|timeout)\s+<@!?[0-9]+>", value))
+
+
 def administrative_text(prompt):
     from .agent_persona import _normalize
-    return bool(_ADMIN_WORDS.search(_normalize(prompt)))
+    return bool(_ADMIN_WORDS.search(_normalize(prompt)) or explicit_admin_intent(prompt))
 
 
 def ordinary_chat(prompt):
@@ -45,7 +65,7 @@ def ordinary_chat(prompt):
     if administrative_text(text):
         return False
     return bool(_GREET.fullmatch(text) or _REACTION.fullmatch(text)
-                or re.match(r"(?:خلنا نسولف|سولف معي|ابي اسولف|ودي اسولف|قول نكته|ضحكني|كيف حالك|وش اخبارك)(?:\s|$)", text))
+                or re.fullmatch(r"(?:خلنا نسولف|سولف معي|ابي اسولف|ودي اسولف|قول نكته|ضحكني|كيف حالك|وش اخبارك)(?: اليوم)?[ !؟?.]*", text))
 
 
 def brief_reaction(prompt):
@@ -61,6 +81,7 @@ RULES = """أنت موجّه طلبات A1 في ديسكورد. أعد كائن 
 في التتمة استخدم بيانات الطلب المعلق لصاحبه فقط، واطلب معلومة واحدة ناقصة بدل إعادة السؤال كله.
 للفحص العام أو تشخيص مشاكل القنوات والرتب والتذاكر والترحيب أو طلب إصلاح المشاكل المكتشفة اختر {"route":"AUDIT"}.
 الفحص للقراءة فقط، ولا تحوّل طلب الفحص إلى إجراء حذف أو تعديل مباشر.
+إذا كان الطلب إداريًا صريحًا ولا توجد أداة مناسبة في القائمة، اختر CLARIFY مع scope بدل CHAT. غياب أداة من قائمة إتاحة هذا الطلب لا يثبت عدم وجودها في البوت.
 لسؤال يحتاج بيانات حية من السيرفر اختر {"route":"READ","tool":"اسم الأداة"} من read_tools فقط.
 لا تضف معاملات أو معرفات ولا تستخدم القراءة لتغيير شيء. أدوات التغيير في tools وحدها.
 لأي طلب صريح لإعلان أو تذكير في القناة أو ترتيب الخمسة الأوائل أو قفل قناة لاحقًا أو بتكرار استخدم {"route":"SCHEDULE"}.
@@ -158,8 +179,8 @@ async def decide(generate, session, message, prompt, *, pending, history, tools,
         "tools": tools,
         "read_tools": read_tools or {},
         "recent": [
-            [item["role"], str(item.get("content", ""))[:300]]
-            for item in (history or [])[-4:] if isinstance(item, dict)
+            [item["role"], str(item.get("content", ""))[:600]]
+            for item in (history or [])[-8:] if isinstance(item, dict)
             and item.get("role") in ("assistant", "user")
         ],
         "pending": pending or "",

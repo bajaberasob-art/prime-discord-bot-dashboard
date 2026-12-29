@@ -8,7 +8,7 @@ import prime_ai_control as control
 import prime_ai_runtime as runtime
 from cogs.ai_tools import AITools
 from guild_directory import page
-from prime_ai import agent_services as services
+from prime_ai import agent_services as services, category_preview
 from prime_ai.errors import AccessDenied
 from prime_ai.linked_commands import read_command_links
 
@@ -99,7 +99,8 @@ class LocalReads(unittest.IsolatedAsyncioTestCase):
         cog = NS(bot=bot, services=self.service, moderate_message=AsyncMock(),
                  _runtime_policies=AsyncMock(return_value=(settings, {"config": self.cfg})),
                  _take_runtime_limits=AsyncMock(return_value=0), media=NS(handle=AsyncMock()),
-                 _reply_to_turn=AsyncMock())
+                 _reply_to_turn=AsyncMock(),
+                 _category_references=category_preview.CategoryReferences())
         image = NS(id=27, author=bot.user, guild=self.guild, channel=self.channel, attachments=[object()])
         msg = NS(author=self.actor, content="أعرض لي قنوات السيرفر", guild=self.guild, channel=self.channel,
                  mentions=[], reference=NS(resolved=image, message_id=27), reply=AsyncMock())
