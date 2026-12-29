@@ -133,13 +133,24 @@ class DMBroadcast(commands.Cog):
             guild.id, member_id, requires_subscription=bool(delivery["requires_subscription"]),
         ):
             return "skipped"
+        try:
+            appearance = json.loads(delivery.get("appearance") or "{}")
+            if not isinstance(appearance, dict):
+                appearance = {}
+        except (ValueError, TypeError):
+            appearance = {}
+        color = appearance.get("color", "gold")
+        color = store.ANNOUNCEMENT_COLORS.get(color if isinstance(color, str) else "gold", store.ANNOUNCEMENT_COLORS["gold"])
         embed = discord.Embed(
             title=delivery["title"],
             description=delivery["body"] or None,
-            color=0xD8B565,
+            color=color,
             timestamp=discord.utils.utcnow(),
         )
         embed.set_author(name=guild.name, icon_url=guild.icon.url if guild.icon else None)
+        embed.set_footer(text="AIGES | إعلان تجريبي" if appearance.get("test") else "AIGES | إعلان رسمي من إدارة السيرفر")
+        if appearance.get("image_url"):
+            embed.set_image(url=appearance["image_url"])
         links = []
         for index, url in enumerate(json.loads(delivery["attachments"]), 1):
             label = f"مرفق {index}"
@@ -155,8 +166,11 @@ class DMBroadcast(commands.Cog):
                 allowed_mentions=discord.AllowedMentions.none(), nonce=f"aigdm:{delivery['delivery_id']:x}",
             )
         except discord.Forbidden:
+            logger.info("Private announcement DM blocked (campaign=%s)", delivery["id"])
             return "blocked"
         except discord.HTTPException as error:
+            logger.warning("Private announcement delivery failed (campaign=%s, HTTP=%s, code=%s)",
+                           delivery["id"], error.status, error.code)
             return "uncertain" if error.status >= 500 else "failed"
         return "sent"
 
