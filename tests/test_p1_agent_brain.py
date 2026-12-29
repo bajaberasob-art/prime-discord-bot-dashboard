@@ -57,7 +57,9 @@ class TestRouting(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kw["role_ids"], [4])
         self.assertTrue(kw["agent_routing"])
         self.assertFalse(kw["include_memories"])
-        self.assertEqual(len(json.loads(args[4])["recent"]), 4)
+        # The router deliberately retains eight recent same-user messages.
+        # Verify both the bound and chronological truncation, not just the size.
+        self.assertEqual(json.loads(args[4])["recent"], [["user", str(i)] for i in range(2, 10)])
 
     async def test_cancel_and_negation_do_not_need_provider(self):
         self.assertEqual((await self.route("إلغاء", "اطرد")).route, "CANCEL")
