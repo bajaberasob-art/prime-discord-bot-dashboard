@@ -12,7 +12,13 @@ const cssPaths=[...html.matchAll(/href="static\/([^"?]+\.css)\?[^"]+"/g)].map(m=
 const source=fs.readFileSync(path.join(root,"app.js"),"utf8");
 const labelBlock=source.split("const viewLabels = {")[1].split("\n  };")[0];
 const labels=Object.fromEntries([...labelBlock.matchAll(/^    (\w+): \{ label: "([^"]+)"/gm)].map(m=>[m[1],m[2]]));
-assert.equal(Object.keys(labels).length,26);
+const expectedViews = [
+  "overview", "studio", "controlCenter", "reputation", "tickets", "gaming", "subscriptions",
+  "clan", "broadcast", "dmBroadcast", "announcements", "interactiveInfo", "tempVoice",
+  "commands", "onboarding", "security", "moderation", "analytics", "leveling", "economy",
+  "community", "applications", "ai", "appearance", "settings", "backup", "system",
+];
+assert.deepEqual(Object.keys(labels).sort(), expectedViews.sort(), "dashboard navigation views");
 assert.ok(labels.ai, "P1 Agent is available in the dashboard");
 assert.ok(!Object.hasOwn(labels, "talk"), "the retired Talk page has no separate navigation entry");
 const esc=s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll('"',"&quot;");

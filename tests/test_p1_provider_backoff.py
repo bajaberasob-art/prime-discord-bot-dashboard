@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from prime_ai import providers as p
+from prime_ai import provider_health, providers as p
 
 
 class Backoff(unittest.IsolatedAsyncioTestCase):
@@ -18,13 +18,25 @@ class Backoff(unittest.IsolatedAsyncioTestCase):
                 return await p.request_with_gemini_openrouter_fallback(
                     None, {"messages": []}, timeout_seconds=6, retry_count=1, logger=Mock(),
                     allow_groq=False, allow_fallback=True, allow_gemini_fallback=True)
-            self.assertEqual((await request())[0], "backup")
-            self.assertEqual((await request())[0], "backup")
-            primary.assert_awaited_once()
             loop = asyncio.get_running_loop()
-            self.assertAlmostEqual(next(iter(p._ROUTE_BACKOFF[loop].values()))[0] - loop.time(), 12, delta=1)
-            p._ROUTE_BACKOFF[loop].clear()
-            self.assertEqual((await request())[0], "ok")
+            start = loop.time()
+            # Advance the clock without clearing provider state or sleeping in CI.
+            with patch.object(loop, "time", return_value=start) as clock:
+                self.assertEqual((await request())[0], "backup")
+                route = provider_health.snapshot(None)["openrouter"]
+                self.assertEqual(route["health"], "cooldown")
+                self.assertEqual(route["cooldown_seconds"], 12)
+
+                clock.return_value = start + 11
+                self.assertEqual((await request())[0], "backup")
+                primary.assert_awaited_once()
+
+                clock.return_value = start + 12
+                self.assertEqual(provider_health.snapshot(None)["openrouter"]["health"], "probe")
+                self.assertEqual((await request())[0], "ok")
+                self.assertEqual(provider_health.snapshot(None)["openrouter"]["health"], "available")
+                self.assertEqual(primary.await_count, 2)
+                self.assertEqual(fallback.await_count, 2)
 
     async def test_all_limited_no_retry(self):
         error = p.AIProviderUnavailable("limited", status_code=429, retryable=True)
