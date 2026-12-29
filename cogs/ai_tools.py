@@ -3118,10 +3118,15 @@ class AITools(commands.Cog):
         message_reference = getattr(message, "reference", None)
         reference_message_id = getattr(message_reference, "message_id", None)
         referenced = getattr(message_reference, "resolved", None)
-        if referenced is None and reference_message_id is not None:
+        if (referenced is None and reference_message_id is not None
+                and (access.get("reply", True) or explicit or is_mention or wake_triggered
+                     or str(message.channel.id) == str(config["talk_channel"]["channel_id"]))
+                and group_context.can_read_group(message)
+                and getattr(message_reference, "channel_id", None) in (None, message.channel.id)
+                and getattr(message_reference, "guild_id", None) in (None, message.guild.id)):
             try:
-                referenced = await message.channel.fetch_message(reference_message_id)
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                referenced = await asyncio.wait_for(message.channel.fetch_message(reference_message_id), timeout=1.5)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException, asyncio.TimeoutError):
                 referenced = None
         if (
             access.get("reply", True)
@@ -3389,7 +3394,7 @@ class AITools(commands.Cog):
                 and agent_services.slash_phrases.incomplete_target(prompt, agent_services.norm, agent_services.PHRASES)
                 and await self.services.target_followup(message, prompt, None)):
             return
-        if not pending_action and await self.services.handle(
+        if not pending_action and not group_context.recap_request(prompt) and await self.services.handle(
                 message, prompt, **({"referenced": referenced} if referenced and agent_services.profile_target(prompt) == "reply" else {})):
             return
         history_limit = max(
@@ -3408,6 +3413,12 @@ class AITools(commands.Cog):
             if not local:
                 local = bool(agent_actions.clarification(prompt, pending_action, message.channel.id)
                              or (not pending_action and local_drafts.route(prompt)))
+            # The chat router already handles ordinary greetings locally; no need
+            # to load the same durable history twice before generating the answer.
+            if not pending_action and not referenced and agent_brain.ordinary_chat(prompt):
+                local = True
+            if not pending_action and group_context.recap_request(prompt):
+                local = True
             if history_limit and retention_days > 0 and not local:
                 conversation_topic = await prime_ai_persistence.resolve_topic_key(
                     message.guild.id,
@@ -3503,7 +3514,10 @@ class AITools(commands.Cog):
                 if receipt:
                     return await receipt.finish("مراجعة الهيكل", note)
                 return await message.reply(note, mention_author=False)
-        if local_steps:
+        group_recap = not pending_action and group_context.recap_request(prompt)
+        if group_recap and not direct and not local_steps:
+            decision = agent_brain.Decision("CHAT")
+        elif local_steps:
             if "layout" in local_steps[0]:
                 decision = agent_brain.Decision("BUILD", "build_layout", request=prompt)
             else:
@@ -3628,17 +3642,40 @@ class AITools(commands.Cog):
             return
 
         safe_reply_context = None
-        if config.get("context", {}).get("include_reply_context", True):
+        group_entries = []
+        group_limit = max(0, int(config.get("context", {}).get("max_messages", 12)))
+        if config.get("context", {}).get("include_reply_context", True) and group_limit:
             # Only the selected same-channel human message may cross speaker
             # boundaries. Never load a different member's saved conversation.
-            safe_reply_context = await group_context.reply_origin(message, referenced, bot_id)
+            if group_recap:
+                group_entries = await group_context.recent_group(
+                    message, prime_ai_service.sanitize_discord_text, limit=group_limit)
+            else:
+                safe_reply_context = await group_context.reply_origin(message, referenced, bot_id)
+                group_entries = await group_context.reply_chain(
+                    message, safe_reply_context, bot_id, prime_ai_service.sanitize_discord_text,
+                    limit=group_limit)
+                # Ordinary self replies keep their existing personal context.
+                if all(item["speaker"] == "أنت" for item in group_entries):
+                    group_entries = []
+        if group_recap and not group_entries:
+            notice = "ما عندي رسائل حديثة متاحة للتلخيص هنا. تأكد من صلاحية قراءة السجل وإعداد السياق."
+            if receipt:
+                await receipt.finish("ملخص المحادثة", notice)
+            else:
+                await message.reply(notice, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return
         context, _channel_history = await prime_ai_runtime.build_context(
             message, config, replied_message=safe_reply_context,
             include_channel_history=False, allow_reply_lookup=False,
         )
+        if group_entries:
+            context["group_context"] = group_entries
+            context["group_context_kind"] = "recent" if group_recap else "reply_chain"
+            context.pop("replied_message", None)
         context["talk_channel_auto_reply"] = not addressed
-        context["intent"] = prime_ai_runtime.classify_intent(prompt)
-        skill_request = agent_read or prime_ai_runtime.detect_skill_request(prompt)
+        context["intent"] = "CHAT" if group_recap else prime_ai_runtime.classify_intent(prompt)
+        skill_request = None if group_recap else agent_read or prime_ai_runtime.detect_skill_request(prompt)
         if skill_request and skill_request.get("intent") == "SERVER_ACTION":
             skill_request = None
             context["intent"] = "CHAT"
@@ -3661,7 +3698,7 @@ class AITools(commands.Cog):
             if skill_request.get("intent") not in {"CHAT", "QUESTION"}:
                 context["prime_data"] = skill_result
         elif (
-            not skill_request
+            not skill_request and not group_recap
             and natural_settings.get("unknown_command_behavior", "respond") == "ignore"
             and context["intent"] in {"UNKNOWN", "ADMIN_COMMAND"}
         ):
@@ -3777,7 +3814,7 @@ class AITools(commands.Cog):
                 self._background_tasks.spawn(
                     self._delete_later(sent, auto_delete), name="prime-ai-auto-delete",
                 )
-            if sent:
+            if sent and not group_entries:
                 await prime_ai_persistence.set_assistant_message_id(
                     str(message.id), int(sent[0].id)
                 )
