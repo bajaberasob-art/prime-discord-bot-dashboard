@@ -1,6 +1,7 @@
 """Per-provider capacity, circuit state, and redacted per-guild metrics."""
 
 import asyncio
+import math
 from collections import Counter, OrderedDict, deque
 from collections.abc import Mapping
 from contextvars import ContextVar
@@ -186,10 +187,13 @@ def snapshot(guild_id, *, xkiro_model=None):
         state.prune(now)
         entry = metrics.get((guild_id, name, model), Counter())
         total = entry["successful"] + entry["failed"]
+        # Report the full remaining second, without floating-point boundary noise.
+        remaining = max(0.0, state.cooldown_until - now)
+        cooldown_seconds = max(1, math.ceil(round(remaining, 6))) if remaining else 0
         rows[KEYS[name]] = {
             "model": model, "inflight": state.inflight,
             "health": "cooldown" if state.cooldown_until > now else "probe" if state.opened else "available",
-            "cooldown_seconds": max(0, int(state.cooldown_until - now)),
+            "cooldown_seconds": cooldown_seconds,
             "limits": state.limits, "successful": entry["successful"], "failed": entry["failed"],
             "observed_rpm": len(state.minute), "rpm_limit": state.rpm_limit,
             "observed_rpd": state.daily_requests if state.day == day else 0,
