@@ -10,7 +10,7 @@ import web_server
 
 
 class PrimeAIDashboardAssetContracts(unittest.TestCase):
-    def test_service_worker_matches_ai_assets_in_production_html(self):
+    def test_ai_assets_versioned_without_worker_caching(self):
         html = (web_server.DASHBOARD_DIR / "index.html").read_text("utf-8")
         worker = web_server.service_worker_source()
         paths = re.findall(
@@ -18,11 +18,9 @@ class PrimeAIDashboardAssetContracts(unittest.TestCase):
         )
         self.assertEqual(len(paths), 2)
         for path in paths:
-            self.assertIn(f'"./{path}"', worker)
-        self.assertRegex(
-            worker,
-            r'"\./static/ai-magic-island\.js\?v=[^"]+"',
-        )
+            self.assertNotIn(f'"./{path}"', worker)
+        self.assertNotIn("ai-magic-island.js", worker)
+        self.assertTrue((web_server.DASHBOARD_DIR / "ai-magic-island.js").is_file())
 
     def test_replaced_dashboard_cannot_load_the_old_controller(self):
         for file in ("app.js", "index.html", "announcement-space.js", "p1-agent.js"):
