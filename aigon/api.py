@@ -69,6 +69,11 @@ def register(routes, authorize, read_body, economy):
         missions = [dict(row, id=str(row["id"])) for row in await treasury.missions(guild.id)]
         return web.json_response({"balance": await treasury.balance(guild.id), "missions": missions})
 
+    @routes.get(url + "/analytics")
+    async def analytics(request):
+        guild = await scope(request, False)
+        return web.json_response(await store.analytics(guild.id))
+
     @routes.get(url + "/orders")
     async def orders(request):
         guild = await scope(request, False)
