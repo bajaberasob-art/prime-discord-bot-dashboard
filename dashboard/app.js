@@ -1359,7 +1359,7 @@
       ["controlCenter", "إدارة الأعضاء والسجن", "عقوبة سجن حظر طرد كتم", null],
       ["onboarding", "الترحيب والوداع", "welcome ترحيب صورة عضو جديد", null],
       ["leveling", "البروفايل والمستويات", "rank profile xp لفل بطاقة", null],
-      ["analytics", "قنوات السجل", "logs سجلات audit", null],
+      ["analytics", "قناة السجلات", "logs سجلات audit", null],
       ["settings", "إعدادات الحماية", "spam captcha حماية سبام", null],
     ];
     const normalize = value => String(value ?? "").normalize("NFKC").toLocaleLowerCase().replace(/[\u064b-\u065f\u0670]/g, "").trim();
@@ -9538,8 +9538,25 @@
       ["log_roles", "🎭", "سجل الرتب والصلاحيات", "إنشاء الرتب وصلاحياتها وتعيينها", "#8B5CF6"],
       ["log_security", "🛡️", "سجل التدقيق والأمان", "إجراءات المشرفين من Audit Log", "#F97316"],
     ];
-    const channels = state.meta?.channels || [];
+    const channels = (state.meta?.channels || []).filter(channel => channel.type === "text");
     const routeState = state.logRouting?.channels || {};
+    const hub = state.logRouting?.hub || {};
+    const sections = hub.sections || [];
+    const configured = Boolean(hub.channel_id && hub.channel_id !== "0");
+    const fresh = !configured && !Object.values(routeState).some(id => Number(id));
+    const guildId = state.guild.id;
+    const discordLink = (path, label) => el("a", {
+      href: `https://discord.com/channels/${guildId}/${path}`, text: label, target: "_blank", rel: "noopener",
+    });
+    const parent = el("select", { class: "analytics-channel-select", "aria-label": "قناة السجلات" },
+      el("option", { value: "", text: "اختر قناة نصية خاصة بالإدارة" }),
+      ...channels.map(channel => el("option", { value: channel.id,
+        text: (channel.category ? channel.category + " / " : "") + "#" + channel.name })));
+    if (configured && channels.some(channel => channel.id === hub.channel_id)) parent.value = hub.channel_id;
+    const directory = el("div", { class: "log-hub-directory" },
+      ...sections.map(section => section.thread_id !== "0"
+        ? discordLink(section.thread_id, section.name)
+        : el("span", { text: section.name })));
     const savedSettings = state.logRouting?.settings || {};
     const eventOptions = state.logRouting?.event_options || {};
     const statuses = state.logRouting?.statuses || {};
@@ -9547,25 +9564,17 @@
     const cards = categories.map(([key, icon, title, hint, accent]) => {
       const options = eventOptions[key] || [];
       const defaultEvents = options
-        .filter((item) => !["message_delete_content", "message_edit_content"].includes(item.id))
+        .filter((item) => !["message_delete_content", "message_edit_content", "bot_delete"].includes(item.id))
         .map((item) => item.id);
       const current = savedSettings[key] || {
         enabled: Boolean(routeState[key] && routeState[key] !== "0"),
         events: defaultEvents,
       };
       const setting = {
-        enabled: Boolean(current.enabled),
+        enabled: fresh && !state.logRouting.drafted ? true : Boolean(current.enabled),
         events: Array.isArray(current.events) ? [...current.events] : defaultEvents,
       };
       state.logRouting.settings[key] = setting;
-      const select = el(
-        "select",
-        { class: "analytics-channel-select", "aria-label": title },
-        el("option", { value: "0" }, "✕ غير مفعّلة"),
-        ...channels.map((channel) => el("option", { value: String(channel.id) }, `#${channel.name}`)),
-      );
-      select.value = String(routeState[key] || "0");
-      select.onchange = () => { state.logRouting.channels[key] = select.value; };
       const enabledInput = el("input", { type: "checkbox", "aria-label": `تشغيل ${title}` });
       enabledInput.checked = setting.enabled;
       enabledInput.onchange = () => { setting.enabled = enabledInput.checked; };
@@ -9597,13 +9606,13 @@
         el("div", { class: "analytics-route-head" },
           el("span", { class: "analytics-route-icon", text: icon }),
           el("div", {}, el("strong", { text: title }), el("small", { text: hint })),
-          el("span", { class: `analytics-status analytics-status-${status.state}`, text: status.label, title: status.detail || status.label }),
+          configured ? el("span", { class: `analytics-status analytics-status-${status.state}`, text: status.label, title: status.detail || status.label }) : null,
         ),
         el("label", { class: "analytics-enabled-toggle" },
           enabledInput,
           el("span", { text: "تسجيل أحداث هذا القسم" }),
         ),
-        select,
+        el("small", { class: "log-hub-target", text: hub.destinations?.[key] || title }),
         el("details", { class: "analytics-event-details" },
           eventSummary,
           el("div", { class: "analytics-event-list" }, ...eventChecks),
@@ -9611,9 +9620,10 @@
         status.detail ? el("small", { class: "analytics-status-detail", text: status.detail }) : null,
         el("div", { class: "analytics-route-actions" },
           el("button", {
-            class: "btn analytics-test-button", type: "button", title: "إرسال رسالة اختبار إلى القناة المختارة",
-            text: "🧪 إرسال اختبار",
+            class: "btn analytics-test-button", type: "button", disabled: !configured,
+            text: "اختبار الثريد",
             onClick: async (event) => {
+              if (parent.value !== hub.channel_id) return toast("احفظ قناة السجلات أولًا", "warn");
               pulse();
               const button = event.currentTarget;
               button.disabled = true;
@@ -9621,11 +9631,11 @@
                 const response = await writeApi(`api/guild/${state.guild.id}/logs/test/${key}`, {});
                 const data = await readJson(response, {});
                 const message = {
-                  category_unassigned: "عيّن قناة لهذا التصنيف أولاً ثم احفظ التوزيع",
+                  category_unassigned: "اختر قناة السجلات ثم احفظ الفهرس",
                   missing_send_permission: "البوت لا يملك صلاحية إرسال الرسائل في هذه القناة",
                   discord_unavailable: "تعذر الوصول إلى Discord حالياً",
                 }[data.error] || "تعذر إرسال التجربة";
-                toast(response.ok ? "تم إرسال رسالة الاختبار إلى Discord" : message, response.ok ? "success" : "warn");
+                toast(response.ok ? "وصل الاختبار إلى الثريد" : data.fields?.channel || message, response.ok ? "success" : "warn");
               } catch (error) {
                 toast("تعذر إرسال رسالة الاختبار", "warn");
               } finally {
@@ -9645,6 +9655,7 @@
         ),
       );
     });
+    state.logRouting.drafted = true;
     const grid = el("div", { class: "analytics-route-grid" }, ...cards);
     const search = el("input", { type: "search", class: "pc3-log-search", placeholder: "ابحث عن سجل…", "aria-label": "بحث تصنيفات السجلات" });
     const filter = el("select", { class: "pc3-log-filter", "aria-label": "تصفية السجلات" },
@@ -9672,34 +9683,51 @@
     applyFilter();
     return el("section", { id: "view-analytics", class: "analytics-view" },
       el("div", { class: "studio-hero analytics-hero" },
-        el("div", { class: "eyebrow", text: `${state.guild.name} / ANALYTICS CONTROL` }),
-        el("h2", { text: "موزع السجلات الاحترافي" }),
-        el("p", { text: "اختر قناة مستقلة لكل سجل، ثم فعّل القسم وأنواع الأحداث التي تريدها. الإعدادات محفوظة لكل سيرفر." }),
-        el("div", { class: "analytics-permission-note", text: "تنبيه Discord: محتوى الرسائل لا يُسجل إلا عند تفعيل خيار المحتوى لكل حدث، ويحتاج Message Content Intent من Developer Portal. نسبة الفاعل في Audit Log تحتاج View Audit Log؛ وتتبع الدعوات يحتاج Manage Guild. عند غياب البيانات أو الصلاحية سيظهر الفاعل/المصدر «غير معروف»." }),
+        el("h2", { text: "سجلات المراقبة" }),
+        el("p", { text: "اختر قناة مخفية عن @everyone وراجع الرتب التي تراها. يثبّت البوت فهرسًا فيها، وترث الثريدات صلاحياتها." }),
+        el("label", { class: "log-hub-picker" }, "قناة السجلات", parent),
+        !configured && !fresh ? el("p", { text: "تعمل الوجهات السابقة حتى تحفظ القناة الموحدة." }) : null,
+        el("div", { class: "analytics-permission-note", text: "تسجيل نص الرسائل اختياري من قسم الرسائل. يحتاج البوت صلاحيات إنشاء الثريدات والإرسال فيها والتثبيت وقراءة السجل." }),
         el("button", {
-          class: "btn analytics-save-button", type: "button", text: "💾 حفظ إعدادات السجلات",
+          class: "btn analytics-save-button", type: "button", disabled: !sections.length,
+          text: configured ? "حفظ وتحديث الفهرس" : "حفظ وإنشاء الفهرس",
           onClick: async (event) => {
+            if (!parent.value) return toast("اختر قناة السجلات أولًا", "warn");
             pulse();
             const button = event.currentTarget;
+            const label = button.textContent;
             button.disabled = true;
+            button.textContent = "جارٍ تجهيز الثريدات والفهرس…";
+            parent.disabled = true;
+            grid.inert = true;
             try {
               const response = await writeApi(
-                `api/guild/${state.guild.id}/logs/channels`,
-                { channels: state.logRouting.channels, settings: state.logRouting.settings },
+                `api/guild/${guildId}/logs/channels`,
+                { hub_channel_id: parent.value, settings: state.logRouting.settings },
               );
               const data = await readJson(response, {});
+              if (state.guild?.id !== guildId) return;
               if (response.ok) {
                 state.logRouting = data;
-                toast("تم حفظ القنوات والأحداث وحالة الأقسام", "success");
+                toast("تم تثبيت الفهرس وربط السجلات بالثريدات", "success");
                 renderPage();
               } else {
                 toast(Object.values(data.fields || {})[0] || "تعذر حفظ توزيع السجلات", "warn");
               }
+            } catch {
+              toast("تعذّر تأكيد الحفظ. أعد الحفظ لاستكمال الفهرس.", "warn");
             } finally {
               button.disabled = false;
+              button.textContent = label;
+              parent.disabled = false;
+              grid.inert = false;
             }
           },
         }),
+        sections.length ? el("details", { class: "log-hub-preview", open: configured },
+          el("summary", { text: configured ? "ثريدات السجل" : "معاينة الفهرس" }),
+          configured && hub.index_id !== "0" ? discordLink(`${hub.channel_id}/${hub.index_id}`, "فتح الفهرس المثبّت ↗") : null,
+          directory) : el("p", { text: "تعذّر تحميل أقسام السجلات. حدّث الصفحة للمحاولة مجددًا." }),
       ),
       el("div", { class: "pc3-filter-toolbar" }, search, filter, result),
       grid,

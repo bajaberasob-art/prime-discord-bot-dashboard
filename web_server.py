@@ -992,10 +992,10 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "aiges-dashboard-shell-v98";
+    return """const CACHE = "aiges-dashboard-shell-v99";
 const STATIC = [
   "./",
-  "./static/app.css?v=prime-command-center-2",
+  "./static/app.css?v=prime-command-center-3",
   "./static/p1-agent.css?v=p1-agent-v2-18",
   "./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2",
   "./static/subscriptions.css?v=subs-1",
@@ -1028,7 +1028,7 @@ const STATIC = [
   "./static/plex-ar-700.woff2",
   "./static/aigon.css?v=4",
   "./static/aigon.js?v=5",
-  "./static/app.js?v=aiges-18",
+  "./static/app.js?v=aiges-19",
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
@@ -2291,6 +2291,7 @@ async def api_get_log_channels(req):
     detail = await analytics.dashboard_state(guild) if analytics else {}
     return web.json_response({
         "channels": _public_log_routes(route_snapshot),
+        "hub": detail.get("hub", {}),
         "categories": list(LOG_ROUTING_ALL_KEYS),
         "settings": detail.get("settings", {}),
         "event_options": detail.get("event_options", {}),
@@ -2301,7 +2302,7 @@ async def api_get_log_channels(req):
 
 @routes.post('/api/guild/{guild_id}/logs/channels')
 async def api_set_log_channels(req):
-    _, guild = await authorize(req, write=True)
+    session, guild = await authorize(req, write=True)
     body = await read_json_body(req)
     if not isinstance(body, dict):
         return json_error(400, "validation", fields={"_": "صيغة التوزيع غير صالحة"})
@@ -2358,12 +2359,37 @@ async def api_set_log_channels(req):
         clean[key] = channel_id
     if errors:
         return json_error(400, "validation", fields=errors)
-    snapshot = await set_logging_channels(guild.id, clean, clean_settings)
     analytics = _analytics_cog()
+    if "hub_channel_id" in body:
+        if analytics is None:
+            return json_error(503, "analytics_unavailable")
+        if clean_settings is None or set(clean_settings) != set(LOG_ROUTING_KEYS):
+            return json_error(400, "validation", fields={"settings": "حدّث الصفحة لتحميل جميع أقسام السجل."})
+        raw_id = str(body["hub_channel_id"])
+        parent = guild.get_channel(int(raw_id)) if re.fullmatch(r"[0-9]{15,22}", raw_id) else None
+        if not isinstance(parent, discord.TextChannel):
+            return json_error(400, "validation", fields={"channel": "اختر قناة نصية في هذا السيرفر."})
+        member = await resolve_dashboard_member(guild, int(session["id"]))
+        if member is None or not parent.permissions_for(member).view_channel:
+            return json_error(403, "forbidden", fields={"channel": "اختر قناة تملك صلاحية رؤيتها."})
+        try:
+            snapshot = await analytics.configure_hub(guild, parent, clean_settings)
+        except (ValueError, PermissionError) as error:
+            return json_error(400, "validation", fields={"channel": str(error)})
+        except (discord.HTTPException, asyncio.TimeoutError, aiohttp.ClientError):
+            logger.warning("Log directory setup failed for guild %s", guild.id, exc_info=True)
+            return json_error(502, "discord_unavailable", fields={
+                "channel": "تعذّر إكمال الفهرس. راجع صلاحيات الإنشاء والتثبيت وأعد الحفظ لاستكماله."
+            })
+    else:
+        if (await get_logging_channels(guild.id)).get("hub_channel_id"):
+            return json_error(409, "refresh_required", fields={"channel": "حدّث الصفحة لإدارة قناة السجلات الموحدة."})
+        snapshot = await set_logging_channels(guild.id, clean, clean_settings)
     detail = await analytics.dashboard_state(guild) if analytics else {}
     return web.json_response({
         "ok": True,
         "channels": _public_log_routes(snapshot),
+        "hub": detail.get("hub", {}),
         "settings": detail.get("settings", {}),
         "event_options": detail.get("event_options", {}),
         "statuses": detail.get("statuses", {}),
@@ -2389,11 +2415,13 @@ async def api_test_log_channel(req):
     actor = guild.get_member(int(session["id"])) or guild.me
     try:
         await analytics.send_test(guild, category, actor=actor)
-    except PermissionError:
+    except PermissionError as error:
+        if route.get("hub_channel_id"):
+            return json_error(403, "missing_send_permission", fields={"channel": str(error)})
         return json_error(403, "missing_send_permission")
     except ValueError:
         return json_error(400, "category_unassigned")
-    except (discord.Forbidden, discord.HTTPException):
+    except (discord.HTTPException, asyncio.TimeoutError, aiohttp.ClientError):
         return json_error(502, "discord_unavailable")
     return web.json_response({"ok": True, "category": category, "channel_id": str(channel.id)})
 

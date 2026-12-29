@@ -10,8 +10,10 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
+import aiohttp
 import discord
 from discord.ext import commands, tasks
+from log_hub import LogHub, REASON, SECTIONS, check_parent, destination
 
 from database import (
     LOG_ROUTING_CACHE,
@@ -104,6 +106,7 @@ EVENT_OPTIONS = {
         {"id": "invite_unknown", "label": "انضمام بمصدر غير معروف"},
     ],
     "log_message": [
+        {"id": "bot_delete", "label": "حذف رسائل البوتات خارج قناة السجلات"},
         {"id": "message_delete", "label": "حذف رسالة"},
         {"id": "message_bulk_delete", "label": "حذف جماعي للرسائل"},
         {"id": "message_edit", "label": "تعديل رسالة"},
@@ -112,6 +115,7 @@ EVENT_OPTIONS = {
         {"id": "pins_update", "label": "تثبيت أو إلغاء تثبيت"},
     ],
     "log_voice": [
+        {"id": "voice_stream", "label": "بدء البث أو إيقافه"},
         {"id": "voice_join", "label": "دخول روم صوتي"},
         {"id": "voice_leave", "label": "خروج من روم صوتي"},
         {"id": "voice_move", "label": "الانتقال بين الرومات"},
@@ -135,11 +139,12 @@ EVENT_OPTIONS = {
         {"id": "command_action", "label": "إجراءات الرتب من أوامر AIGES"},
     ],
     "log_security": [
+        {"id": "bot_add", "label": "إضافة بوت إلى السيرفر"},
         {"id": "audit_action", "label": "إجراءات إدارية من Audit Log"},
         {"id": "security_permission_update", "label": "تغييرات الصلاحيات الحساسة"},
     ],
 }
-DEFAULT_OFF_EVENTS = {"message_delete_content", "message_edit_content"}
+DEFAULT_OFF_EVENTS = {"message_delete_content", "message_edit_content", "bot_delete"}
 
 
 def default_event_types(category: str) -> list[str]:
@@ -334,6 +339,7 @@ class Analytics(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self.hub = LogHub()
         self._delivery_status: dict[tuple[int, str], dict[str, Any]] = {}
         self._invite_cache: dict[int, dict[str, dict[str, Any]]] = {}
         self._invite_locks: dict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -362,6 +368,18 @@ class Analytics(commands.Cog):
             return await get_logging_channels(guild.id)
         return get_cached_logging_channels(guild.id)
 
+    async def _is_hub(self, guild, parent_id):
+        if not parent_id:
+            return False
+        return (parent_id in self.hub.preparing
+                or parent_id == (await self._routing(guild)).get("hub_channel_id"))
+
+    async def configure_hub(self, guild, parent, settings):
+        snapshot = await self.hub.configure(guild, parent, settings)
+        for category in EVENT_OPTIONS:
+            self._delivery_status.pop((guild.id, category), None)
+        return snapshot
+
     @staticmethod
     def event_options() -> dict[str, list[dict[str, str]]]:
         return {key: [dict(item) for item in options] for key, options in EVENT_OPTIONS.items()}
@@ -371,7 +389,7 @@ class Analytics(commands.Cog):
         settings = await get_logging_category_settings(guild.id)
         configured = settings.get(canonical)
         if configured is None:
-            return True
+            return event_type not in DEFAULT_OFF_EVENTS
         if not configured["enabled"]:
             return False
         if event_type and event_type not in configured["events"]:
@@ -380,6 +398,15 @@ class Analytics(commands.Cog):
 
     async def dashboard_state(self, guild) -> dict[str, Any]:
         routes = await self._routing(guild)
+        hub_id = routes.get("hub_channel_id")
+        ids = await self.hub.items(guild.id, hub_id) if hub_id else {}
+        parent = guild.get_channel(hub_id) if hub_id else None
+        problem = ""
+        if parent:
+            try:
+                check_parent(parent, setup=True)
+            except (ValueError, PermissionError) as error:
+                problem = str(error)
         settings = await get_logging_category_settings(guild.id)
         member = guild.me
         guild_permissions = getattr(member, "guild_permissions", None)
@@ -407,7 +434,7 @@ class Analytics(commands.Cog):
                 status = "missing_channel"
             else:
                 permissions = channel.permissions_for(member) if member else None
-                if permissions is None or not permissions.send_messages or not permissions.embed_links:
+                if problem or permissions is None or not permissions.send_messages or not permissions.embed_links:
                     status = "missing_permissions"
                 elif category == "log_security" and not can_view_audit:
                     status = "missing_permissions"
@@ -415,6 +442,8 @@ class Analytics(commands.Cog):
             if runtime and runtime.get("status") == "error" and status == "active":
                 status = "delivery_error"
             detail_parts = []
+            if problem:
+                detail_parts.append(problem)
             if runtime and runtime.get("detail"):
                 detail_parts.append(runtime["detail"])
             if category == "log_invites" and not can_manage_guild:
@@ -439,6 +468,19 @@ class Analytics(commands.Cog):
                 "detail": " ".join(detail_parts),
             }
         return {
+            "hub": {
+                "channel_id": str(hub_id or 0),
+                "index_id": str(ids.get("index") or 0),
+                "sections": [
+                    {"name": label, "thread_id": str(ids.get(key) or 0)}
+                    for key, label in SECTIONS.items()
+                ],
+                "destinations": {
+                    key: " · ".join(dict.fromkeys(
+                        SECTIONS[destination(key, option["id"])] for option in options
+                    )) for key, options in EVENT_OPTIONS.items()
+                },
+            },
             "channels": {key: str(int(routes.get(key, 0) or 0)) for key in EVENT_OPTIONS},
             "settings": output_settings,
             "event_options": self.event_options(),
@@ -631,6 +673,10 @@ class Analytics(commands.Cog):
                 raise ValueError("log channel is not configured")
             return False
         try:
+            if routing.get("hub_channel_id"):
+                await self.hub.deliver(channel, destination(canonical, event_type), embed)
+                self._delivery_status.pop((guild.id, canonical), None)
+                return True
             me = guild.me
             if me:
                 permissions = channel.permissions_for(me)
@@ -644,7 +690,12 @@ class Analytics(commands.Cog):
             await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
             self._delivery_status.pop((guild.id, canonical), None)
             return True
-        except (discord.Forbidden, discord.HTTPException):
+        except (PermissionError, ValueError) as error:
+            self._delivery_status[(guild.id, canonical)] = {"status": "error", "detail": str(error)}
+            if strict:
+                raise
+            return False
+        except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError):
             self._delivery_status[(guild.id, canonical)] = {
                 "status": "error", "detail": "رفض Discord الإرسال أو تعذر الاتصال.",
             }
@@ -759,34 +810,65 @@ class Analytics(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message_delete(self, message: discord.Message):
-        if not message.guild or getattr(message.author, "bot", False):
+        if not message.guild:
             return
-        log_event = await self._event_enabled(message.guild, "log_message", "message_delete")
+        is_bot = getattr(message.author, "bot", False)
+        if is_bot:
+            if not await self._event_enabled(message.guild, "log_message", "bot_delete"):
+                return
+            if await self._is_hub(message.guild, getattr(message.channel, "parent_id", None) or message.channel.id):
+                return
+        if not self._claim_recent_event(message.guild.id, "message_delete", message.id):
+            return
+        log_event = is_bot or await self._event_enabled(message.guild, "log_message", "message_delete")
         log_content = await self._event_enabled(message.guild, "log_message", "message_delete_content")
         if not log_event and not log_content:
             return
-        attachments = "\n".join(getattr(item, "url", "") for item in message.attachments) or "لا توجد"
+        age = max(0, (discord.utils.utcnow() - message.created_at).total_seconds())
+        quick = age <= 10
         fields = [
             ("👤 كاتب الرسالة", _member_mention(message.author), True),
             ("💬 القناة", _channel_mention(message.channel), True),
-            ("🔗 الرسالة", f"[فتح الرسالة]({message.jump_url})", True),
-            ("📎 المرفقات", _safe(attachments, 900), False),
+            ("🕒 أُرسلت", discord.utils.format_dt(message.created_at, "f"), True),
+            ("🆔 رقم الرسالة", f"`{message.id}`", False),
         ]
+        if message.attachments:
+            fields.append(("📎 عدد المرفقات", str(len(message.attachments)), True))
         if log_content:
+            if message.attachments:
+                fields.append(("📎 المرفقات", _safe("\n".join(item.url for item in message.attachments), 900), False))
             content = message.content or (
-                "المحتوى غير متاح من Discord Gateway أو الذاكرة المؤقتة؛ لا يمكن الجزم إن كانت الرسالة فارغة."
+                "النص غير متاح في النسخة المحفوظة."
             )
             fields.append(("🗑️ المحتوى المحذوف", _code(content), False))
         await self._log(
             message.guild,
             "log_message",
-            "🗑️ حذف رسالة",
-            "تم رصد حذف رسالة. هوية من حذفها غير مؤكدة من حدث الرسالة وحده.",
-            color=0xEF4444,
+            "👻 رسالة سريعة الحذف" if quick else "🗑️ رسالة محذوفة",
+            f"عمر الرسالة عند الحذف • **{age:.1f} ث**" if quick else "حُذفت الرسالة من القناة.",
+            color=0xA873E8 if quick else 0xEF4444,
             fields=fields,
             thumbnail=_avatar(message.author),
-            event_type="message_delete" if log_event else "message_delete_content",
+            event_type="bot_delete" if is_bot else "message_delete" if log_event else "message_delete_content",
             bypass_settings=True,
+        )
+
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload):
+        if not payload.guild_id or payload.cached_message is not None:
+            return
+        guild = self.bot.get_guild(payload.guild_id)
+        if guild is None or not self._claim_recent_event(guild.id, "message_delete", payload.message_id):
+            return
+        channel = guild.get_channel_or_thread(payload.channel_id)
+        if await self._is_hub(guild, getattr(channel, "parent_id", None) or payload.channel_id):
+            return
+        await self._log(
+            guild, "log_message", "🗑️ رسالة محذوفة",
+            "الرسالة خارج الذاكرة المؤقتة. الكاتب والنص غير متاحين.",
+            fields=[("💬 القناة", _channel_mention(payload.channel_id), True),
+                    ("🆔 رقم الرسالة", f"`{payload.message_id}`", False)],
+            event_type="message_delete",
         )
 
     @commands.Cog.listener()
@@ -808,13 +890,15 @@ class Analytics(commands.Cog):
             ("👤 كاتب الرسالة", _member_mention(before.author), True),
             ("💬 القناة", f"{_channel_mention(before.channel)} • [فتح الرسالة]({after.jump_url})", True),
         ]
-        if attachments_changed:
+        if attachments_changed and log_content:
             fields.append((
                 "📎 تغييرات المرفقات",
                 f"قبل: {', '.join(item[1] for item in before_attachments) or 'لا توجد'}\n"
                 f"بعد: {', '.join(item[1] for item in after_attachments) or 'لا توجد'}",
                 False,
             ))
+        elif attachments_changed:
+            fields.append(("📎 عدد المرفقات", f"{len(before_attachments)} ← {len(after_attachments)}", True))
         if embeds_changed:
             fields.append(("🧩 التضمينات", f"قبل: {len(before.embeds)} • بعد: {len(after.embeds)}", True))
         if log_content and content_changed:
@@ -828,7 +912,7 @@ class Analytics(commands.Cog):
             before.guild,
             "log_message",
             "✏️ تعديل رسالة",
-            "تم رصد تعديل رسالة. إذا كان المحتوى غير ظاهر، فتحقق من تفعيل Message Content Intent في Discord Developer Portal.",
+            "تغيّر نص الرسالة." if content_changed else "تغيّرت المرفقات أو معاينة الروابط.",
             color=0xF59E0B,
             fields=fields,
             thumbnail=_avatar(before.author),
@@ -852,13 +936,13 @@ class Analytics(commands.Cog):
         fields = [
             ("🔢 العدد", str(len(payload.message_ids)), True),
             ("💬 القناة", _channel_mention(channel or payload.channel_id, guild), True),
-            ("🔗 الرسائل", "حذف جماعي؛ Discord لا يوفّر روابط صالحة للرسائل المحذوفة.", False),
+            ("📦 في الذاكرة المؤقتة", f"{len(cached)} من {len(payload.message_ids)}", True),
         ]
         if authors:
             fields.append(("👤 كتّاب معروفون من الذاكرة المؤقتة", ", ".join(authors[:10]), False))
         await self._log(
             guild, "log_message", "🧹 حذف جماعي للرسائل",
-            "رصد Discord حذف مجموعة رسائل؛ قد لا تتوفر الرسائل غير الموجودة في الذاكرة المؤقتة.",
+            "حُذفت مجموعة رسائل دفعة واحدة.",
             fields=fields, color=0xEF4444, event_type="message_bulk_delete",
         )
 
@@ -941,7 +1025,7 @@ class Analytics(commands.Cog):
                     author=moderator,
                     fields=[
                         ("👤 العضو", _member_mention(after), True),
-                        ("⌛ الانتهاء", new_timeout.isoformat() if adding_timeout else "لا يوجد", True),
+                        ("⌛ الانتهاء", discord.utils.format_dt(new_timeout, "R") if adding_timeout else "انتهى", True),
                         ("🧾 المنفذ", moderator.mention if moderator else "غير معروف", True),
                         ("📌 السبب", getattr(entry, "reason", None) or "غير متاح من الحدث", False),
                     ],
@@ -1118,6 +1202,8 @@ class Analytics(commands.Cog):
 
     @commands.Cog.listener()
     async def on_thread_create(self, thread):
+        if await self._is_hub(thread.guild, thread.parent_id):
+            return
         entry = await self._audit(thread.guild, discord.AuditLogAction.thread_create, thread.id)
         await self._log(
             thread.guild, "log_channel", "🧵 إنشاء Thread",
@@ -1132,6 +1218,8 @@ class Analytics(commands.Cog):
 
     @commands.Cog.listener()
     async def on_thread_update(self, before, after):
+        if await self._is_hub(after.guild, after.parent_id):
+            return
         changes = []
         for label, old, new in (
             ("الاسم", before.name, after.name),
@@ -1158,6 +1246,8 @@ class Analytics(commands.Cog):
 
     @commands.Cog.listener()
     async def on_thread_delete(self, thread):
+        if await self._is_hub(thread.guild, thread.parent_id):
+            return
         entry = await self._audit(thread.guild, discord.AuditLogAction.thread_delete, thread.id)
         await self._log(
             thread.guild, "log_channel", "🗑️ حذف Thread",
@@ -1171,6 +1261,8 @@ class Analytics(commands.Cog):
 
     @commands.Cog.listener()
     async def on_guild_channel_pins_update(self, channel, last_pin):
+        if await self._is_hub(channel.guild, channel.id):
+            return
         key = (channel.guild.id, channel.id)
         now = time.monotonic()
         if now - self._last_pin_at.get(key, 0) < 2:
@@ -1311,15 +1403,16 @@ class Analytics(commands.Cog):
         guild = getattr(entry, "guild", None)
         if guild is None:
             return
+        if (getattr(entry, "reason", None) == REASON
+                and getattr(entry, "user_id", None) == getattr(guild.me, "id", 0)):
+            return
         action_name = getattr(getattr(entry, "action", None), "name", "unknown")
         permission_actions = {
             "overwrite_create", "overwrite_update", "overwrite_delete",
         }
-        event_type = (
-            "security_permission_update"
-            if action_name in permission_actions
-            else "audit_action"
-        )
+        event_type = "security_permission_update" if action_name in permission_actions else "audit_action"
+        if action_name == "bot_add" and (await self._routing(guild)).get("hub_channel_id"):
+            event_type = "bot_add"
         if not await self._event_enabled(guild, "log_security", event_type):
             return
         try:
@@ -1344,8 +1437,8 @@ class Analytics(commands.Cog):
             ("🆔 إدخال التدقيق", str(entry.id), True),
         ]
         await self._log(
-            guild, "log_security", "🛡️ إجراء إداري في Audit Log",
-            "إدخال مستلم من سجل تدقيق Discord. تتطلب هوية المنفذ وتفاصيل التغييرات أن تسمح صلاحية View Audit Log بذلك.",
+            guild, "log_security", "🤖 إضافة بوت" if action_name == "bot_add" else "🛡️ إجراء إداري",
+            "من سجل تدقيق ديسكورد.",
             author=entry.user, thumbnail=_avatar(target) if isinstance(target, (discord.User, discord.Member)) else None,
             event_type=event_type, fields=fields,
         )
@@ -1402,6 +1495,14 @@ class Analytics(commands.Cog):
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member, before, after):
+        streaming = getattr(after, "self_stream", False)
+        if (bool(getattr(before, "self_stream", False)) != bool(streaming)
+                and (before.channel or after.channel)):
+            await self._log(
+                member.guild, "log_voice", "📡 بدأ البث" if streaming else "📴 انتهى البث",
+                f"{member.mention} في {_channel_mention(after.channel or before.channel)}",
+                thumbnail=_avatar(member), event_type="voice_stream",
+            )
         if (
             before.channel == after.channel
             and before.mute == after.mute and before.deaf == after.deaf
@@ -1772,11 +1873,11 @@ class Analytics(commands.Cog):
             raise ValueError("unsupported logging category")
         _, label = COLORS[category]
         sent = await self._log(
-            guild, category, f"🧪 اختبار {label}", "هذه رسالة اختبار من موزع السجلات الاحترافي.",
+            guild, category, f"🧪 اختبار {label}", "رسالة تجريبية للتحقق من وصول السجل.",
             author=actor or guild.me,
             fields=[
                 ("✅ الحالة", "القناة مرتبطة وتستقبل السجلات", True),
-                ("🧭 التصنيف", category, True),
+                ("🧭 التصنيف", label, True),
             ],
             strict=True,
             bypass_settings=True,

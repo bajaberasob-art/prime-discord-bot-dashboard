@@ -647,7 +647,7 @@ async def _migrate_logging_channels(db: aiosqlite.Connection) -> None:
     """Add the dedicated audit routes without rebuilding the live table."""
     async with db.execute("PRAGMA table_info(logging_channels);") as cur:
         existing = {row[1] for row in await cur.fetchall()}
-    missing = [key for key in LOG_ROUTING_KEYS if key not in existing]
+    missing = [key for key in (*LOG_ROUTING_KEYS, "hub_channel_id") if key not in existing]
     for key in missing:
         await db.execute(
             f"ALTER TABLE logging_channels ADD COLUMN {key} INTEGER DEFAULT 0;"
@@ -1912,6 +1912,15 @@ async def init_db() -> None:
             # Additive migration for the dedicated audit destinations. Existing
             # columns and rows remain untouched; only missing columns are added.
             await _migrate_logging_channels(db)
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS logging_hub_items (
+                    guild_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    section TEXT NOT NULL,
+                    discord_id INTEGER NOT NULL,
+                    PRIMARY KEY (guild_id, channel_id, section)
+                )
+            """)
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS logging_category_settings (
                     guild_id INTEGER NOT NULL,
@@ -5436,13 +5445,15 @@ async def get_logging_channels(guild_id: int) -> Dict[str, int]:
         return dict(cached)
     async with connect(aiosqlite.Row) as db:
         async with db.execute(
-            "SELECT " + ", ".join(LOG_ROUTING_ALL_KEYS)
+            "SELECT hub_channel_id, " + ", ".join(LOG_ROUTING_ALL_KEYS)
             + " FROM logging_channels WHERE guild_id = ?",
             (guild_id,),
         ) as cur:
             row = await cur.fetchone()
     snapshot = _empty_log_routing()
     if row:
+        if row["hub_channel_id"]:
+            snapshot["hub_channel_id"] = int(row["hub_channel_id"])
         snapshot.update({
             key: int(row[key] or 0)
             for key in LOG_ROUTING_KEYS
@@ -5457,6 +5468,8 @@ async def set_logging_channels(
     guild_id: int,
     channels_dict: Dict[str, Any],
     category_settings: Optional[Dict[str, Dict[str, Any]]] = None,
+    *,
+    hub_channel_id: int = 0,
 ) -> Dict[str, int]:
     """Atomically upsert routing and publish it only after commit."""
     guild_id = int(guild_id)
@@ -5479,6 +5492,10 @@ async def set_logging_channels(
     for legacy, dedicated in LOG_ROUTING_ALIASES.items():
         snapshot[legacy] = snapshot[dedicated]
     clean_settings: Dict[str, Dict[str, Any]] = {}
+    if hub_channel_id:
+        if any(snapshot[key] != hub_channel_id for key in LOG_ROUTING_KEYS):
+            raise ValueError("inconsistent log hub destinations")
+        snapshot["hub_channel_id"] = hub_channel_id
     for category, settings in (category_settings or {}).items():
         if category not in LOG_ROUTING_KEYS or not isinstance(settings, dict):
             raise ValueError("invalid logging category settings")
@@ -5496,14 +5513,14 @@ async def set_logging_channels(
         await db.execute(
             """
             INSERT INTO logging_channels
-                (guild_id, """ + ", ".join(LOG_ROUTING_ALL_KEYS) + """)
-            VALUES (?, """ + ", ".join("?" for _ in LOG_ROUTING_ALL_KEYS) + """)
-            ON CONFLICT(guild_id) DO UPDATE SET
+                (guild_id, hub_channel_id, """ + ", ".join(LOG_ROUTING_ALL_KEYS) + """)
+            VALUES (?, ?, """ + ", ".join("?" for _ in LOG_ROUTING_ALL_KEYS) + """)
+            ON CONFLICT(guild_id) DO UPDATE SET hub_channel_id = excluded.hub_channel_id,
                 """ + ", ".join(
                     f"{key} = excluded.{key}" for key in LOG_ROUTING_ALL_KEYS
                 ) + """
             """,
-            (guild_id, *(snapshot[key] for key in LOG_ROUTING_ALL_KEYS)),
+            (guild_id, hub_channel_id, *(snapshot[key] for key in LOG_ROUTING_ALL_KEYS)),
         )
         for category, settings in clean_settings.items():
             await db.execute(
