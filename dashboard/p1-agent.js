@@ -26,7 +26,7 @@
     security: {security:"حواجز التنفيذ",moderation:"مراقبة المحتوى"},
     personality: {personality:"أسلوب الحديث",responses:"تنسيق الرد"},
     tools: {tools:"الدليل",skills:"القراءة",writes:"التنفيذ",inventory:"جرد الأوامر"},
-    memory: {memory:"الحفظ والسياق",memories:"ذاكرة السيرفر"},
+    memory: {memory:"الحفظ والسياق",memories:"ذاكرة السيرفر",memberMemory:"ذاكرة الأعضاء"},
     jobs: {jobs:"المهام",schedule:"جدولة جديدة"},
     commands: {commands:"الأوامر",editor:"المحرّر"},
     actions: {actions:"العمليات",audit:"سجل التعديلات"},
@@ -867,6 +867,86 @@
         el("p","p1-help","تتطلب إجراءات A1 الموافقة داخل Discord."));
       return box;
     }
+    async function fetchMemberMemory(payload) {
+      if (state.busy || state.disposed) return;
+      state.busy=true;
+      root.inert=true;
+      try {
+        state.memberMemory=await api(payload?"POST":"GET","/member-memory",payload);
+        forms.memberMemory=clone(state.memberMemory.profile);
+        state.memberMemoryError="";
+        if (payload) setToast(payload.action==="forget"?"تم حذف ذاكرتك الشخصية.":"تم حفظ تفضيلاتك.","success");
+      } catch (e) {
+        state.memberMemoryError=e.message;
+        setToast(e.message,"error");
+      } finally {
+        state.busy=false;
+        root.inert=false;
+        if (!state.disposed) render();
+      }
+    }
+    function memberMemoryPanel() {
+      const box=card("مركز ذاكرة الأعضاء","إحصائيات إجمالية لهذا السيرفر. لا تعرض اللوحة أسماء الأعضاء أو تفضيلاتهم الخاصة.");
+      const data=state.memberMemory;
+      const draft=panelState("memberMemory");
+      box.append(actionButton("تحديث",()=>{
+        if (!draft.changed || confirm("تجاهل التغييرات غير المحفوظة؟")) fetchMemberMemory();
+      }));
+      if (state.memberMemoryError) box.append(el("p","p1-error",state.memberMemoryError));
+      if (!data) {
+        box.append(el("p","p1-help","لم تُحمّل بيانات الذاكرة بعد."));
+        return box;
+      }
+      const counts=el("div","p1-control-grid");
+      for (const [key,label] of [["profiles","ملفات الأعضاء"],["named","أسماء مفضلة"],["interested","ملفات بها اهتمامات"],["shared_names","أسماء متاحة للآخرين"]]) {
+        const item=el("article","p1-item");
+        item.append(el("small","p1-help",label),el("strong","",String(data.stats[key]||0)));
+        counts.append(item);
+      }
+      box.append(counts,el("h3","","ذاكرتي الشخصية"),el("p","p1-help","هذه تفضيلات حسابك أنت فقط. يمكنك أيضاً تعديلها من خلال الحديث مع A1 في Discord."));
+      if (!data.can_save) box.append(el("p","p1-help","حفظ ذاكرة الأعضاء متوقف حالياً. يظل حذف بياناتك متاحاً."));
+      const grid=el("div","p1-control-grid");
+      const opts={draft:true,disabled:!data.can_save};
+      const choices=(items)=>[["","افتراضي"],...items];
+      grid.append(
+        field(draft,"preferred_name","الاسم المفضل",{...opts,max:40}),
+        field(draft,"preferred_name_public","السماح للأعضاء بالسؤال عن اسمي المفضل",{...opts,type:"checkbox"}),
+        field(draft,"response_length","طول الرد",{...opts,choices:choices([["short","مختصر"],["long","مفصل"]])}),
+        field(draft,"tone_preference","أسلوب الحديث",{...opts,choices:choices([["serious","بدون طقطقة"],["playful","مزاح خفيف"]])}),
+        field(draft,"arabic_dialect","اللهجة",{...opts,choices:choices(data.dialect_options.map(x=>[x,x]))}),
+        field(draft,"language","اللغة",{...opts,choices:choices([["Arabic","العربية"],["English","English"]])})
+      );
+      // Native selects produce strings; convert only at the API boundary.
+      draft.emoji_usage=String(draft.emoji_usage??-1);
+      grid.append(field(draft,"emoji_usage","الإيموجي",{...opts,choices:[["-1","افتراضي"],["0","بدون إيموجي"],["35","باعتدال"]]}));
+      const interestList=el("div","p1-control-grid");
+      for (const interest of data.interest_options) {
+        const check=el("input","");
+        check.type="checkbox";
+        check.checked=draft.interests.includes(interest);
+        check.disabled=!data.can_save;
+        check.onchange=()=>{
+          if (check.checked && draft.interests.length>=10) {
+            check.checked=false; setToast("يمكنك اختيار 10 اهتمامات فقط.","error");return;
+          }
+          draft.interests=check.checked?[...draft.interests,interest]:draft.interests.filter(x=>x!==interest);
+          draft.changed=true;
+        };
+        interestList.append(controlField(interest,check));
+      }
+      box.append(grid,el("h3","","اهتماماتي"),interestList);
+      box.append(actionButton("حفظ تفضيلاتي",()=>{
+        const {changed:unused,...profile}=draft;
+        profile.emoji_usage=Number(profile.emoji_usage);
+        if (!profile.preferred_name.trim()) profile.preferred_name_public=false;
+        fetchMemberMemory({action:"save",profile,revision:data.revision});
+      },true,!data.can_save));
+      box.append(actionButton("حذف ذاكرتي الشخصية",()=>{
+        if (confirm("سيُحذف ملفك وتفضيلاتك وذكرياتك الخاصة وسياق المحادثة المحفوظ في هذا السيرفر. هل أنت متأكد؟"))
+          fetchMemberMemory({action:"forget",confirm:true});
+      }));
+      return box;
+    }
     function memoryList() {
       const box=card("الذكريات المحفوظة","الذكريات الجديدة مشتركة على مستوى السيرفر. الحذف نهائي.");
       const draft=panelState("memories");
@@ -920,8 +1000,13 @@
         if (!confirm("تجاهل تغييرات الإعدادات غير المحفوظة؟")) {render();return;}
         reset();
       }
+      if (state.page==="memberMemory" && id!=="memberMemory" && forms.memberMemory?.changed) {
+        if (!confirm("تجاهل تغييرات ذاكرتك غير المحفوظة؟")) return;
+        forms.memberMemory=clone(state.memberMemory.profile);
+      }
       state.page=id;
-      if (["commands","jobs"].includes(id) && !results[id]?.busy && Date.now()-(results[id]?.loadedAt||0)>10000)
+      if (id==="memberMemory" && !forms.memberMemory?.changed) fetchMemberMemory();
+      else if (["commands","jobs"].includes(id) && !results[id]?.busy && Date.now()-(results[id]?.loadedAt||0)>10000)
         run(id,id,{action:"list"});
       else if (id==="audit") fetchAudit();
       else render();
@@ -957,7 +1042,7 @@
         }
       }
       const widgets={overview,commands:()=>operationsPanel(id),jobs:()=>operationsPanel(id),editor:editorPanel,
-        schedule:schedulePanel,build:builderPanel,skills:()=>toolsPage(true),writes:()=>toolsPage(false),memories:memoryList,
+        schedule:schedulePanel,build:builderPanel,skills:()=>toolsPage(true),writes:()=>toolsPage(false),memories:memoryList,memberMemory:memberMemoryPanel,
         actions:()=>history(false),audit:()=>history(true),playground:()=>previewPanel(id)};
       main.append(widgets[id]?.()||agentPanel(id)||policyPage(id));
       if (id==="memory") main.append(agentPanel("context"));
