@@ -15,7 +15,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .errors import AIProviderUnavailable
-from . import cloudflare, provider_health as health
+from . import cloudflare, provider_health as health, xkiro
 
 PROVIDER_NAME = "Groq"
 PROVIDER_MODEL = "qwen/qwen3.8-27b"
@@ -679,9 +679,9 @@ async def request_with_gemini_openrouter_fallback(
     session, payload: dict, *, timeout_seconds: float, retry_count: int,
     logger, allow_fallback: bool = False, primary_provider=None,
     allow_gemini_fallback: bool = False, allow_groq: bool = True,
-    allow_cloudflare: bool = False, chat_order=None, guild_id=None, only_provider=None,
+    allow_cloudflare: bool = False, xkiro_model=None, chat_order=None, guild_id=None, only_provider=None,
 ) -> tuple[str, int | None, str, str]:
-    """Try Groq, then OpenRouter Free, then explicitly enabled Gemini.
+    """Select among eligible providers within a shared deadline.
 
     Each provider receives an isolated payload and a bounded share of one
     caller-visible deadline. Binary media is never silently dropped: Groq
@@ -703,12 +703,15 @@ async def request_with_gemini_openrouter_fallback(
     )
     attempts = []
     loop = asyncio.get_running_loop()
+    xkiro_enabled = (isinstance(xkiro_model, str) and xkiro_model in xkiro.MODELS and xkiro.configured()
+                     and not binary_media and not payload.get("response_format"))
     if (allow_groq and groq_media_supported and os.getenv("GROQ_API_KEY", "").strip()
             and (primary_provider is None or type(primary_provider) is GroqProvider)
             and loop.time() < GroqProvider.retry_at.get(loop, 0)):
         allow_groq = False
         if not ((allow_fallback and os.getenv("OPENROUTER_API_KEY", "").strip() and not binary_media)
                 or (allow_cloudflare and cloudflare.configured() and not binary_media)
+                or xkiro_enabled
                 or (allow_gemini_fallback and os.getenv("GEMINI_API_KEY", "").strip())):
             raise AIProviderUnavailable("groq_status_429", status_code=429)
     if allow_groq and os.getenv("GROQ_API_KEY", "").strip() and groq_media_supported:
@@ -725,6 +728,8 @@ async def request_with_gemini_openrouter_fallback(
         ))
     if allow_cloudflare and cloudflare.configured() and not binary_media and not payload.get("response_format"):
         attempts.append(("Cloudflare Workers AI", cloudflare.model_name(), cloudflare.CloudflareProvider()))
+    if xkiro_enabled:
+        attempts.append(("xKiro", xkiro_model, xkiro.XKiroProvider()))
     if allow_gemini_fallback and os.getenv("GEMINI_API_KEY", "").strip():
         gemini_model = (
             os.getenv("PRIME_GEMINI_FALLBACK_MODEL", "").strip()
@@ -749,10 +754,13 @@ async def request_with_gemini_openrouter_fallback(
             remaining = deadline - loop.time()
             if remaining <= 0.05:
                 break
-            available = [a for a in attempts if health.circuit(*a[:2]).available(loop.time())]
+            available = [a for a in attempts if health.circuit(*a[:2]).available(loop.time())
+                         and (a[0] != "xKiro" or xkiro.has_capacity(a[1]))]
             if not available:
                 if last_error:
                     break
+                if all(a[0] == "xKiro" for a in attempts) and xkiro.quota_wait():
+                    raise xkiro.quota_error()
                 states = [health.circuit(*a[:2]) for a in attempts]
                 if all(state.cooldown_until > loop.time() for state in states):
                     raise AIProviderUnavailable("provider_cooldown", status_code=min(states, key=lambda s: s.cooldown_until).status)
@@ -771,7 +779,7 @@ async def request_with_gemini_openrouter_fallback(
             outcome, tokens, cancelled = None, None, False
             try:
                 async with asyncio.timeout(provider_budget):
-                    if name in {"OpenRouter Free", "Cloudflare Workers AI"}:
+                    if name in {"OpenRouter Free", "Cloudflare Workers AI", "xKiro"}:
                         answer, tokens = await adapter.complete(
                             session, provider_payload,
                             timeout_seconds=max(3, int(provider_budget)),

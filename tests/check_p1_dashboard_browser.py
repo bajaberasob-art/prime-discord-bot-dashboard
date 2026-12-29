@@ -110,6 +110,13 @@ async def check_viewport(browser, server, output, width, previews):
     assert not await cloudflare_toggle.is_checked()
     await page.get_by_role("button", name="تحديث الإحصاءات").click()
     assert await page.get_by_role("button", name="اختبار Cloudflare Workers AI").is_disabled()
+    assert not await page.locator('[data-control-path="agent.xkiro"]').is_checked()
+    xkiro_model = page.locator('[data-control-path="provider.xkiro_model"]')
+    assert await xkiro_model.input_value() == "qwen/qwen3.8-omni-flash:free"
+    await xkiro_model.select_option("cohere/aya-expanse-32b")
+    assert await xkiro_model.input_value() == "cohere/aya-expanse-32b"
+    await page.get_by_text("تراجع", exact=True).click()
+    assert await xkiro_model.input_value() == "qwen/qwen3.8-omni-flash:free"
     await page.locator('.p1-tabs [data-destination="budget"]').click()
     limit = page.locator('[data-control-path="monthly_limit_usd"]')
     await limit.fill(str(width))

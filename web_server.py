@@ -992,7 +992,7 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "aiges-dashboard-shell-v97";
+    return """const CACHE = "aiges-dashboard-shell-v98";
 const STATIC = [
   "./",
   "./static/app.css?v=prime-command-center-2",
@@ -1014,7 +1014,7 @@ const STATIC = [
   "./static/admin-center.js?v=prime-control-center-8",
   "./static/member-reputation.js?v=prime-reputation-3",
   "./static/leveling-card-assets.css?v=phase7",
-  "./static/p1-agent.js?v=p1-agent-v2-41",
+  "./static/p1-agent.js?v=p1-agent-v2-42",
   "./static/ai-magic-island.js?v=p1-agent-v2-18",
   "./static/arcade-workspace.css?v=eclipse-1",
   "./static/control-v3.css?v=control-v3-10",
@@ -5921,14 +5921,17 @@ async def api_get_prime_ai_control(req):
             "provider_status": (
                 "configured"
                 if (os.getenv("GROQ_API_KEY", "").strip() or os.getenv("OPENROUTER_API_KEY", "").strip()
-                    or prime_ai_service.cloudflare.configured())
+                    or prime_ai_service.cloudflare.configured() or prime_ai_service.xkiro.configured())
                 else "missing"
             ),
-            "provider_engine": await prime_ai_service.provider_overview(guild.id),
+            "provider_engine": await prime_ai_service.provider_overview(
+                guild.id, xkiro_model=snapshot["config"]["provider"]["xkiro_model"],
+            ),
             "provider_fallbacks": {
                 "groq_primary": bool(os.getenv("GROQ_API_KEY", "").strip()),
                 "openrouter_free": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
                 "cloudflare": prime_ai_service.cloudflare.configured(),
+                "xkiro": prime_ai_service.xkiro.configured(),
                 "gemini_enabled": (
                     os.getenv("PRIME_AI_ALLOW_GEMINI_FALLBACK", "").strip() == "1"
                     and bool(os.getenv("GEMINI_API_KEY", "").strip())
@@ -6008,21 +6011,36 @@ async def api_p1_agent(req):
     session, guild = await authorize(req, write=True)
     uid, op = int(session["id"]), req.match_info["operation"]
     body = await read_json_body(req, max_bytes=16384)
-    if op not in {"inventory", "commands", "jobs", "diagnostics", "forget", "report", "build", "preview", "provider-test"}:
+    if op not in {"inventory", "commands", "jobs", "diagnostics", "forget", "report", "build", "preview",
+                  "provider-test", "provider-usage"}:
         return json_error(404, "not_found")
     if op in {"preview", "diagnostics", "build", "report"} and prime_ai_service.allow_request(
             guild.id, uid, action="dashboard_" + op, limit=5, window_seconds=60):
         return json_error(429, "rate_limited")
     try:
-        if op == "provider-test":
+        if op in {"provider-test", "provider-usage"}:
             await p1_dashboard.administrator(guild, uid)
-            if prime_ai_service.allow_request(guild.id, uid, action="provider-test", limit=2, window_seconds=60):
+            if prime_ai_service.allow_request(guild.id, uid, action=op, limit=2, window_seconds=60):
                 return json_error(429, "rate_limited")
-            session = getattr(bot_ref, "session", None)
-            if session is None or session.closed:
+            http = getattr(bot_ref, "session", None)
+            if http is None or http.closed:
                 return json_error(503, "provider_unavailable")
-            return web.json_response(await prime_ai_service.test_text_provider(session, guild.id, uid, body.get("provider")),
-                                     headers={"Cache-Control": "no-store"})
+            model = body.get("model")
+            if model is None:
+                settings = await prime_ai_control.get_control_settings(guild.id)
+                model = settings["config"]["provider"]["xkiro_model"]
+            if not isinstance(model, str) or model not in prime_ai_service.xkiro.MODELS:
+                raise ValueError("invalid_xkiro_model")
+            if op == "provider-usage":
+                try:
+                    await prime_ai_service.xkiro.refresh_usage(http)
+                except aiohttp.ClientError as error:
+                    raise prime_ai_service.AIProviderUnavailable("xkiro_usage_unavailable", status_code=503) from error
+                result = {"providers": await prime_ai_service.provider_overview(guild.id, xkiro_model=model)}
+            else:
+                result = await prime_ai_service.test_text_provider(http, guild.id, uid,
+                                                                    body.get("provider"), xkiro_model=model)
+            return web.json_response(result, headers={"Cache-Control": "no-store"})
         result = await p1_dashboard.run(bot_ref, guild, uid, op, body)
         return web.json_response(result, headers={"Cache-Control": "no-store"})
     except (p1_dashboard.Notice, p1_dashboard.commands.Notice, p1_dashboard.schedule.Notice,

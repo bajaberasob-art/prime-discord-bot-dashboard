@@ -14,7 +14,7 @@ import aiohttp
 from .concurrency import DEFAULT_ACTIVE_REQUESTS
 
 LABELS = {"groq": "Groq", "openrouter": "OpenRouter Free", "cloudflare": "Cloudflare Workers AI",
-          "gemini": "Google Gemini"}
+          "gemini": "Google Gemini", "xkiro": "xKiro"}
 KEYS = {label: key for key, label in LABELS.items()}
 DEFAULT_ORDER = tuple(LABELS)
 _header_sink = ContextVar("provider_headers", default=None)
@@ -121,12 +121,14 @@ def finish(state, token, *, guild_id, name, model, elapsed, error, tokens=None, 
         if str(error) == "cloudflare_local_daily_budget":
             now = datetime.now(timezone.utc)
             delay = 86400 - (now.hour * 3600 + now.minute * 60 + now.second)
-        state.cooldown_until = asyncio.get_running_loop().time() + delay
+        state.cooldown_until = max(state.cooldown_until, asyncio.get_running_loop().time() + delay)
         state.opened = True
-        reason = "quota" if str(error) == "cloudflare_local_daily_budget" else "rate_limit"
+        reason = ("quota" if str(error) in {"cloudflare_local_daily_budget", "xkiro_free_token_quota_exceeded"}
+                  else "rate_limit")
     elif status in {401, 402, 403, 404}:
         state.status = status
-        state.cooldown_until = asyncio.get_running_loop().time() + 120
+        delay = max(120, retry_delay(getattr(error, "retry_after", None), default=0))
+        state.cooldown_until = max(state.cooldown_until, asyncio.get_running_loop().time() + delay)
         state.opened = True
         reason = f"http_{status}"
     else:
@@ -173,12 +175,14 @@ def choose(attempts, order):
     return min(attempts, key=score)
 
 
-def snapshot(guild_id):
+def snapshot(guild_id, *, xkiro_model=None):
     states, metrics = routes()
     now = asyncio.get_running_loop().time()
     day = datetime.now(timezone.utc).date().isoformat()
     rows = {}
     for (name, model), state in states.items():
+        if name == LABELS["xkiro"] and xkiro_model is not None and model != xkiro_model:
+            continue
         state.prune(now)
         entry = metrics.get((guild_id, name, model), Counter())
         total = entry["successful"] + entry["failed"]
@@ -191,6 +195,7 @@ def snapshot(guild_id):
             "observed_rpd": state.daily_requests if state.day == day else 0,
             "observed_tpm": sum(value or 0 for _, value in state.minute),
             "average_ms": round(entry["elapsed_ms"] / total) if total else None,
+            "success_percent": round(100 * entry["successful"] / total, 1) if total else None,
             "tokens": entry["tokens"], "metered_requests": entry["metered"],
             "fallbacks": entry["fallbacks"],
             "errors": {key.removeprefix("reason:"): count for key, count in entry.items() if key.startswith("reason:")},

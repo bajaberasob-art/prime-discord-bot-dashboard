@@ -35,7 +35,7 @@ from prime_ai.providers import (
     request_with_gemini_openrouter_fallback,
 )
 from prime_ai.limits import SlidingWindowLimiter
-from prime_ai import cloudflare, provider_health
+from prime_ai import cloudflare, provider_health, xkiro
 import runtime_diagnostics
 
 LOGGER = logging.getLogger("PrimeAI")
@@ -73,20 +73,23 @@ GEMINI_PROVIDER = GeminiProvider()
 GEMINI_IMAGE_PROVIDER = GeminiImageProvider()
 
 
-async def provider_overview(guild_id):
+async def provider_overview(guild_id, *, xkiro_model=None):
     budget = None
     if cloudflare.configured():
         try:
             budget = await cloudflare.budget_snapshot()
         except (sqlite3.Error, OSError):
             LOGGER.warning("Workers AI budget telemetry unavailable", exc_info=True)
-    return {"routes": provider_health.snapshot(guild_id), "queue": _PROVIDER_GATE.snapshot(),
-            "cloudflare_budget": budget}
+    return {"routes": provider_health.snapshot(guild_id, xkiro_model=xkiro_model),
+            "queue": _PROVIDER_GATE.snapshot(), "cloudflare_budget": budget,
+            "xkiro_budget": xkiro.usage_snapshot()}
 
 
-async def test_text_provider(session, guild_id, actor_id, key):
-    if key not in provider_health.LABELS:
+async def test_text_provider(session, guild_id, actor_id, key, *, xkiro_model=None):
+    if not isinstance(key, str) or key not in provider_health.LABELS:
         raise ValueError("invalid_provider")
+    if key == "xkiro" and (not isinstance(xkiro_model, str) or xkiro_model not in xkiro.MODELS):
+        raise ValueError("invalid_xkiro_model")
     started = time.monotonic()
     try:
         async with asyncio.timeout(9), _PROVIDER_GATE.slot(member=(guild_id, actor_id)):
@@ -95,6 +98,7 @@ async def test_text_provider(session, guild_id, actor_id, key):
                           "max_tokens": 32, "temperature": 0},
                 timeout_seconds=7, retry_count=0, logger=LOGGER, guild_id=guild_id,
                 only_provider=key, allow_cloudflare=key == "cloudflare",
+                xkiro_model=xkiro_model if key == "xkiro" else None,
                 allow_groq=key == "groq", allow_fallback=key == "openrouter",
                 allow_gemini_fallback=(key == "gemini" and
                                        os.getenv("PRIME_AI_ALLOW_GEMINI_FALLBACK", "").strip() == "1"),
@@ -102,7 +106,7 @@ async def test_text_provider(session, guild_id, actor_id, key):
     except (TimeoutError, aiohttp.ClientError) as error:
         raise AIProviderUnavailable("provider_probe_failed", status_code=503) from error
     return {"ok": True, "model": model, "tokens": tokens, "latency_ms": round((time.monotonic()-started)*1000),
-            "providers": await provider_overview(guild_id)}
+            "providers": await provider_overview(guild_id, xkiro_model=xkiro_model)}
 
 
 async def _complete_with_retries(
@@ -1856,6 +1860,8 @@ async def generate_response(
                     primary_provider=GROQ_PROVIDER,
                     allow_groq=config.get("agent", {}).get("groq", True),
                     allow_cloudflare=casual and config.get("agent", {}).get("cloudflare", False),
+                    xkiro_model=(provider.get("xkiro_model") if casual and
+                                 config.get("agent", {}).get("xkiro", False) else None),
                     chat_order=provider.get("chat_order") if casual else None,
                     guild_id=guild_id,
                     allow_fallback=(

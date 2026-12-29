@@ -11,6 +11,7 @@ from typing import Any
 import aiosqlite
 
 import database
+from prime_ai import provider_health, xkiro
 from prime_ai.providers import (
     PROVIDER_MODEL, PROVIDER_NAME,
     PROVIDER_NAME as PRIMARY_PROVIDER_NAME,
@@ -316,7 +317,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "unknown_command_behavior": "respond",
     },
     "agent": {
-        "groq": True, "openrouter": True, "gemini": True, "cloudflare": False,
+        "groq": True, "openrouter": True, "gemini": True, "cloudflare": False, "xkiro": False,
         "images": True, "files": True, "audio": True,
         "games": True, "tickets": True, "applications": True, "store": True,
         "events": True, "economy": True,
@@ -372,7 +373,8 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "max_tokens": 1200,
         "timeout_seconds": 30,
         "retry_count": 0,
-        "chat_order": ["groq", "openrouter", "cloudflare", "gemini"],
+        "chat_order": list(provider_health.DEFAULT_ORDER),
+        "xkiro_model": xkiro.DEFAULT_MODEL,
     },
     "response": {
         "maximum_length": 3500,
@@ -648,9 +650,16 @@ def normalize_control_settings(
         incoming_policy_version = 1
     value = _merge_known(fixed_defaults, fixed_incoming)
     order = value["provider"]["chat_order"]
-    if (not isinstance(order, list) or len(order) != 4 or not all(isinstance(key, str) for key in order)
-            or set(order) != {"groq", "openrouter", "cloudflare", "gemini"}):
+    keys = set(provider_health.DEFAULT_ORDER)
+    if not isinstance(order, list) or not all(isinstance(key, str) for key in order):
         raise ValueError("invalid_provider_chat_order")
+    if len(order) == len(keys) - 1 and set(order) == keys - {"xkiro"}:
+        value["provider"]["chat_order"] = [*order, "xkiro"]
+    elif len(order) != len(keys) or set(order) != keys:
+        raise ValueError("invalid_provider_chat_order")
+    model = value["provider"]["xkiro_model"]
+    if not isinstance(model, str) or model not in xkiro.MODELS:
+        raise ValueError("invalid_xkiro_model")
     # Upgrade untouched legacy defaults to the new conversational baseline.
     # Preserve any server that explicitly customized even one personality field.
     legacy_default_personality = {

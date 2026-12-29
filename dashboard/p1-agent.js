@@ -185,6 +185,7 @@
         cfg.talk_channel=clone(state.agent.defaults.talk_channel);
         cfg.modes.chat=true;
       }
+      if (state.page==="providers") cfg.provider.chat_order=clone(state.agent.defaults.provider.chat_order);
       render();
     }
     async function save() {
@@ -243,7 +244,8 @@
     function providers() {
       const paths = state.providerFallbacks;
       return [["groq", "Groq", paths.groq_primary], ["openrouter", "OpenRouter Free", paths.openrouter_free],
-        ["cloudflare", "Cloudflare Workers AI", paths.cloudflare], ["gemini", "Gemini", paths.gemini_enabled]].map(([key, name, ready]) =>
+        ["cloudflare", "Cloudflare Workers AI", paths.cloudflare], ["gemini", "Gemini", paths.gemini_enabled],
+        ["xkiro", "xKiro", paths.xkiro]].map(([key, name, ready]) =>
         ({ key, name, model: state.agent.models[key], ready: ready && Boolean(state.agent.models[key]) }));
     }
     function panelState(id) {
@@ -346,7 +348,7 @@
       const cfg = controlConfig(), form = panelState(id), result = results[id] || {};
       const toggle = (key, title, detail) => controlToggle("agent." + key, title, cfg.agent[key], detail);
       if (id === "providers") {
-        const order = cfg.provider.chat_order || ["groq", "openrouter", "cloudflare", "gemini"];
+        const order = cfg.provider.chat_order || state.agent.defaults.provider.chat_order;
         const box = card("ترتيب المزوّدين", "هذا ترتيب تفضيل المحادثة. يختار A1 من المسارات السليمة حسب التأخير والضغط والحصة المتاحة.");
         const engine = state.providerEngine || {}, queue = engine.queue || {};
         box.append(el("p", "p1-help", `الطلبات الجارية ${queue.active ?? "—"} · في الطابور ${queue.queued ?? "—"}`));
@@ -365,20 +367,37 @@
         const source = Object.fromEntries(providers().map(provider => [provider.key, provider]));
         order.forEach((key, i) => {
           const {name, ready, model} = source[key];
-          const stats = engine.routes?.[key] || {}, check = results["probe-" + key] || {};
+          const selected = key === "xkiro" ? cfg.provider.xkiro_model : model;
+          const route = engine.routes?.[key];
+          const stats = key === "xkiro" && route?.model !== selected ? {} : route || {};
+          const check = results["probe-" + key + (key === "xkiro" ? selected : "")] || {};
+          const quota = key === "xkiro" ? engine.xkiro_budget : null;
           const status = !ready ? "غير متاح في الاستضافة" :
-            ({cooldown:"متوقف مؤقتًا", probe:"بانتظار إعادة التحقق", available:"متاح"}[stats.health] || "مهيّأ");
+            quota?.cooldown_seconds ? "الحصة متوقفة حتى التجدد" :
+              ({cooldown:"متوقف مؤقتًا", probe:"بانتظار إعادة التحقق", available:"متاح"}[stats.health] || "مهيّأ");
           box.append(toggle(key, (i+1) + " · " + name,
-            (stats.model || model || "نموذج غير معتمد") + " · " +
+            (stats.model || selected || "نموذج غير معتمد") + " · " +
             status +
             (key === "gemini" ? " · قد يترتب على استخدامه رسوم" : "")));
+          if (key === "xkiro") {
+            const choices = Object.entries(state.agent.xkiro_models || {});
+            box.append(setting("provider.xkiro_model", "نموذج xKiro",
+              "يتحقق البوت من السعر وإتاحة النموذج لحسابك قبل إرسال طلب المحادثة.", {choices, onchange: render}));
+            box.append(el("p", "p1-help", quota?.kind === "actual" ?
+              `الحصة الفعلية من xKiro عند آخر قراءة · متبقٍ ${quota.remaining ?? "بلا سقف يومي"} · مستخدم ${quota.used} · ${quota.checked_at}` :
+              "الحصة الفعلية غير متاحة الآن. توكنات البوت المعلنة تظهر ضمن إحصاءات الطلبات."));
+            const usageKey = "usage-xkiro";
+            box.append(actionButton("قراءة حصة xKiro", () => run(usageKey, "provider-usage", {model: selected},
+              data => {state.providerEngine=data.providers;}), false, !ready || !!results[usageKey]?.busy));
+            if (results[usageKey]?.error) box.append(el("p", "p1-help", results[usageKey].error));
+          }
           const move = step => {
             const next = [...order];
             [next[i], next[i + step]] = [next[i + step], next[i]];
             cfg.provider.chat_order = next;
             render();
           };
-          box.append(el("p", "p1-help", `نجح ${stats.successful || 0} · فشل ${stats.failed || 0} · متوسط ${stats.average_ms ?? "—"} مللي ثانية · جارية ${stats.inflight || 0} · تحويلات ${stats.fallbacks || 0} · توكنات معلنة ${stats.metered_requests ? stats.tokens : "—"}`));
+          box.append(el("p", "p1-help", `نجح ${stats.successful || 0} · فشل ${stats.failed || 0} · نسبة النجاح ${stats.success_percent == null ? "—" : stats.success_percent + "%"} · متوسط ${stats.average_ms ?? "—"} مللي ثانية · جارية ${stats.inflight || 0} · تحويلات ${stats.fallbacks || 0} · توكنات معلنة ${stats.metered_requests ? stats.tokens : "—"}`));
           if (stats.observed_rpm != null) box.append(el("p", "p1-help",
             `آخر دقيقة ${stats.observed_rpm} طلب${stats.rpm_limit ? " من " + stats.rpm_limit : ""} و${stats.observed_tpm} توكن معلن · اليوم ${stats.observed_rpd} طلب من البوت`));
           if (stats.cooldown_seconds) box.append(el("p", "p1-help", `إعادة التحقق بعد نحو ${stats.cooldown_seconds} ث`));
@@ -391,8 +410,9 @@
           box.append(actionButton("رفع الأولوية", () => move(-1), false, i === 0),
             actionButton("خفض الأولوية", () => move(1), false, i === order.length - 1),
             actionButton(check.busy ? "جارٍ الاختبار…" : "اختبار " + name,
-              () => run("probe-" + key, "provider-test", {provider:key}, data => {state.providerEngine=data.providers;}),
-              false, !ready || !!check.busy));
+              () => run("probe-" + key + (key === "xkiro" ? selected : ""), "provider-test",
+                {provider:key, model:cfg.provider.xkiro_model}, data => {state.providerEngine=data.providers;}),
+              false, !ready || !!check.busy || !!quota?.cooldown_seconds));
           if (check.ok || check.error) box.append(el("p", "p1-help", check.error || `اتصل بنجاح خلال ${check.latency_ms} مللي ثانية`));
         });
         box.append(el("p", "p1-help", "إحصاءات المزود منذ تشغيل البوت. حد Cloudflare اليومي المقدّر محفوظ ويُعاد ضبطه عند منتصف الليل UTC."));
