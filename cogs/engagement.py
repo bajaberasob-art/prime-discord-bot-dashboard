@@ -11,6 +11,7 @@ from pathlib import Path
 
 import discord
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from image_text import readable_text
 from discord import app_commands
 from discord.ext import commands
 
@@ -983,9 +984,11 @@ class Engagement(commands.Cog):
     ) -> None:
         """Render mixed-script text with per-glyph fallback, Arabic shaping and emoji."""
         manager = cls._welcome_font_manager(font_family, font_weight, font_style)
+        faces = tuple((entry.path, entry.ttc_index) for entry in manager.default_stack)
+        text = "\n".join(readable_text(line, faces) for line in str(text_value).splitlines())
         manager.draw(
             target,
-            str(text_value),
+            text,
             position=position,
             size=max(6, int(font_size)),
             weight=700 if font_weight == "bold" else 400,

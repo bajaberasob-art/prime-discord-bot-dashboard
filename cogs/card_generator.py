@@ -8,17 +8,15 @@ import asyncio
 import io
 import math
 import random
-import unicodedata
 import weakref
 from pathlib import Path
 
-import arabic_reshaper
 import discord
-from bidi.algorithm import get_display
 from PIL import Image, ImageColor, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from cogs.card_images import MAX_ANIMATED_FRAMES, fetch_image
 from cogs.card_artwork import render_card_artwork
+from image_text import clean_text, draw_text, ellipsize, readable_name, visual_text
 from level_progression import total_xp_for_level, xp_required
 
 LAYOUTS = {"vertical": (560, 900), "stats": (1000, 420), "minimal": (900, 230),
@@ -78,10 +76,7 @@ def level_evolution_stage(level):
 
 
 def display_text(value):
-    text = "".join(c for c in str(value)[:160]
-                   if unicodedata.category(c) not in {"Cc", "Cf", "Cs"})
-    # BASIC font layout + explicit shaping is portable to Pillow builds without RAQM.
-    return get_display(arabic_reshaper.reshape(text))
+    return visual_text(str(value)[:160])
 
 
 def compact(value):
@@ -330,27 +325,15 @@ class Card:
         self.image = Image.alpha_composite(self.image.convert("RGBA"), overlay).convert("RGB")
         self.draw = ImageDraw.Draw(self.image)
 
-    def font(self, size, bold=False, emoji=False):
-        key = (size, bold, emoji)
+    def font(self, size, bold=False):
+        key = (size, bold)
         if key not in self.fonts:
-            path = FONT_DIR / ("NotoEmoji.ttf" if emoji else
-                               ("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"))
+            path = FONT_DIR / ("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf")
             try:
-                self.fonts[key] = ImageFont.truetype(
-                    str(path), size * SCALE, layout_engine=ImageFont.Layout.BASIC)
+                self.fonts[key] = ImageFont.truetype(str(path), size * SCALE)
             except OSError:
                 self.fonts[key] = ImageFont.load_default(size=size * SCALE)
         return self.fonts[key]
-
-    def text_runs(self, text, size, bold):
-        runs = []
-        for char in text:
-            emoji = ord(char) >= 0x1F000 or 0x2600 <= ord(char) <= 0x27BF
-            if runs and runs[-1][0] == emoji:
-                runs[-1][1] += char
-            else:
-                runs.append([emoji, char])
-        return [(part, self.font(size, bold, emoji)) for emoji, part in runs]
 
     def text(self, xy, value, size=18, color=WHITE, bold=False, width=None, center=False):
         # Microtype was nearly unreadable after wide cards were scaled down on phones.
@@ -359,21 +342,15 @@ class Card:
             size = max(size, int(round(size * 1.24)))
         elif size <= 18:
             size = int(round(size * 1.12))
-        text = display_text(value)
-        def measure(content):
-            return sum(self.draw.textlength(part, font=font)
-                       for part, font in self.text_runs(content, size, bold))
+        font = self.font(size, bold)
+        text = clean_text(str(value)[:160])
         if width:
-            while text and measure(text) > width * SCALE:
-                text = text[:-2] + "…" if len(text) > 2 else ""
+            text = ellipsize(text, width * SCALE, font)
         x, y = xy
-        if center:
-            x -= measure(text) / (2 * SCALE)
-        for part, font in self.text_runs(text, size, bold):
-            # A tiny dark offset keeps labels crisp over gradients and uploaded photos.
-            self.draw.text((x * SCALE, y * SCALE + SCALE), part, font=font, fill="#050711", stroke_width=0)
-            self.draw.text((x * SCALE, y * SCALE), part, font=font, fill=color, stroke_width=0)
-            x += self.draw.textlength(part, font=font) / SCALE
+        anchor = "ma" if center else "la"
+        # A tiny dark offset keeps labels crisp over gradients and photos.
+        draw_text(self.draw, (x * SCALE, (y + 1) * SCALE), text, font=font, fill="#050711", anchor=anchor)
+        draw_text(self.draw, (x * SCALE, y * SCALE), text, font=font, fill=color, anchor=anchor)
 
     def panel(self, box, radius=18, fill="#12121c", outline="#35323f"):
         self.draw.rounded_rectangle(tuple(int(v * SCALE) for v in box), radius=radius * SCALE,
@@ -550,6 +527,7 @@ def _render(
     name, handle, level, xp, required, rank, total, settings, avatar, background,
     background_frame=0,
 ):
+    name = readable_name(name, handle.lstrip("@"))
     layout = settings.get("card_layout", "vertical")
     if not isinstance(layout, str) or layout not in LAYOUTS:
         layout = "vertical"
@@ -1258,6 +1236,7 @@ def _draw_streak_progress(card, progress, theme):
 def _render_streak_card(
     user_name, handle, state, stage, next_stage, ranks, avatar, stage_image, stages=None
 ):
+    user_name = readable_name(user_name, handle.lstrip("@"))
     stage = stage or {}
     theme = _streak_card_theme(stage)
     accent = theme["accent"]

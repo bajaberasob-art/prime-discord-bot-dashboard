@@ -17,13 +17,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-import arabic_reshaper
 import cairosvg
-from bidi.algorithm import get_display
 from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from cogs.card_images import fetch_image
 import database
+from image_text import draw_text, ellipsize, readable_name, text_width, visual_text
 
 logger = logging.getLogger("PrimeProfileCard")
 # This module is at the repository root, so .parent is the project root.
@@ -292,7 +291,6 @@ def _fit_font(
     use_family_for_arabic: bool = False,
 ) -> ImageFont.ImageFont:
     """Return the largest available font that fits the rendered text in its box."""
-    shown = _display_text(text)
     width = max(1, int(max_width))
     size = max(minimum_size, int(preferred_size))
     # Use bundled DejaVu Sans Arabic glyphs for consistent readability while retaining
@@ -302,12 +300,9 @@ def _fit_font(
         if use_family_for_arabic or not _contains_arabic(text)
         else "modern"
     )
-    probe = ImageDraw.Draw(Image.new("L", (1, 1)))
     while True:
         font = _load_font(size, bold=bold, font_family=resolved_family)
-        bounds = probe.textbbox((0, 0), shown, font=font, stroke_width=0)
-        measured = max(0, bounds[2] - bounds[0])
-        if measured <= width or size <= minimum_size:
+        if text_width(text, font) <= width or size <= minimum_size:
             return font
         size -= 1
 
@@ -424,11 +419,7 @@ def _contrast_text_color(
 
 
 def _display_text(value: Any) -> str:
-    text = str(value if value is not None else "")
-    try:
-        return get_display(arabic_reshaper.reshape(text))
-    except Exception:
-        return text
+    return visual_text(value)
 
 
 def _contains_arabic(value: Any) -> bool:
@@ -443,22 +434,7 @@ def _draw_display_text(
     value: Any,
     **kwargs: Any,
 ) -> None:
-    """Draw Arabic with Pillow's bidi/shaping engine; use reshaping only as a fallback."""
-    raw_text = str(value if value is not None else "")
-    if _contains_arabic(raw_text):
-        try:
-            # RAQM handles mixed Arabic, digits and Latin tokens as a single bidi paragraph.
-            draw.text(xy, raw_text, direction="rtl", language="ar", **kwargs)
-            return
-        except (TypeError, ValueError, KeyError):
-            pass
-        shown = _display_text(raw_text)
-        try:
-            draw.text(xy, shown, direction="ltr", **kwargs)
-        except (TypeError, ValueError, KeyError):
-            draw.text(xy, shown, **kwargs)
-        return
-    draw.text(xy, raw_text, **kwargs)
+    draw_text(draw, xy, value, **kwargs)
 
 
 def _draw_text_shadow(
@@ -1150,7 +1126,7 @@ def render_profile_card(
     handle_box = metadata.get("handle") or {}
     handle_x = _scale_position(handle_box, "x", name_x, width)
     handle_y = _scale_position(handle_box, "y", name_y + int(32*scale), height)
-    name = str(profile.get("display_name") or profile.get("name") or "Member").strip()[:48]
+    name = readable_name(profile.get("display_name") or profile.get("name"), profile.get("username"))[:48]
     handle = "@" + str(profile.get("username") or "member").strip()[:42].lstrip("@")
     name_available = _clamp(name_box.get("max_width"), 120, width, int(width * .42))
     name_default_size = max(28, min(64, int(min(width, height) * .056)))
@@ -1212,6 +1188,8 @@ def render_profile_card(
     handle_stroke_width = _clamp(handle_box.get("stroke_width"), 0, 6, 1)
     name_anchor = str(name_box.get("anchor") or "ra")
     handle_anchor = str(handle_box.get("anchor") or "ra")
+    name = ellipsize(name, name_available, name_font)
+    handle_text = ellipsize(handle_text, handle_available, handle_font)
     _draw_text_shadow(draw, (name_x, name_y), name, font=name_font, box=name_box, anchor=name_anchor)
     _draw_text_shadow(draw, (handle_x, handle_y), handle_text, font=handle_font, box=handle_box, anchor=handle_anchor)
     _draw_display_text(draw, (name_x, name_y), name, font=name_font, fill=name_color,
