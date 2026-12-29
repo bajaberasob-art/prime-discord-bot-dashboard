@@ -58,8 +58,9 @@
     const title = el("input", { required: true, maxLength: 120 });
     const body = el("textarea", { required: true, maxLength: 4000, rows: 6 });
     const manualAudience = audience();
-    const sourceAudience = audience();
     const source = el("select");
+    const sourceNotice = el("p", { class: "as-muted", hidden: true,
+      text: "القناة تعمل بإعدادها السابق. احفظ قناة المصدر لتفعيل التحويل لكل أعضاء السيرفر." });
     const inviteChannel = el("select", { required: true });
     const status = el("p", { class: "as-muted", role: "status" });
     const subscriberCount = el("strong", { text: "جارٍ تحميل المشتركين…" });
@@ -67,7 +68,7 @@
     const previewTitle = el("strong", { text: "عنوان الإعلان" });
     const previewBody = el("p", { text: "نص الإعلان" });
     const send = button("جدولة الإرسال بالخاص", true);
-    const save = button("حفظ القناة والمستلمين", true);
+    const save = button("حفظ قناة المصدر", true);
     const publish = button("نشر لوحة الاشتراك", true);
     const refresh = button("تحديث السجل");
     const publicBroadcast = button("نشر إعلان في قناة");
@@ -83,20 +84,21 @@
     const manualForm = el("form", { class: "dm-form" },
       field("عنوان الإعلان", title), field("الرسالة", body), ...manualAudience.fields, send);
     const sourceForm = el("form", { class: "dm-form" },
-      field("قناة مصدر الإعلان", source), ...sourceAudience.fields,
-      el("p", { class: "as-muted", text: "كل رسالة جديدة يكتبها الأدمن في قناة المصدر تُجدول للإرسال. اختر «إيقاف التحويل» لتعطيله." }),
+      field("قناة مصدر الإعلان", source),
+      el("p", { class: "as-muted", text: "كل رسالة جديدة يكتبها أدمن هنا يبدأ إرسالها بالخاص لأعضاء السيرفر تلقائيًا. الأعضاء اللي أوقفوا الإعلانات يُستثنون." }),
+      sourceNotice,
       save);
     const inviteForm = el("form", { class: "dm-form" },
       field("قناة لوحة الاشتراك", inviteChannel), publish);
     host.replaceChildren(el("section", { class: "announcement-space dm-broadcast", dir: "rtl" },
       el("header", { class: "as-head" },
         el("h2", { text: "البث بالخاص" }),
-        el("p", { text: "أرسل إعلانات داخل رسائل ديسكورد الخاصة للأعضاء المشتركين." }),
+        el("p", { text: "حوّل رسائل قناة إلى أعضاء السيرفر بالخاص، أو أرسل إعلانًا يدويًا للمشتركين." }),
         publicBroadcast,
       ),
       el("section", { class: "as-status" }, subscriberCount, status),
       el("div", { class: "as-cols dm-columns" },
-        card("رسالة جديدة", manualForm),
+        card("إرسال يدوي للمشتركين", manualForm),
         card("المعاينة", el("div", { class: "as-bubble dm-preview" }, previewTitle, previewBody)),
       ),
       el("div", { class: "as-cols dm-columns" },
@@ -135,7 +137,7 @@
           el("small", { class: "as-muted", text: campaign.created_at }),
           el("div", { class: "as-chips" },
             ...counts.map(([key, label]) => el("span", { class: "as-chip", text: `${label} ${campaign[key]}` })),
-            !campaign.total ? el("span", { class: "as-muted", text: "لا يوجد مستلمون مشتركون في القائمة." }) : null,
+            !campaign.total ? el("span", { class: "as-muted", text: "لا يوجد مستلمون لهذه الحملة." }) : null,
           ),
           campaign.pending ? cancel : null,
         );
@@ -158,7 +160,7 @@
           options(inviteChannel, data.channels, "اختر قناة");
           source.value = data.source.channel_id;
           if (source.selectedIndex < 0) source.value = "";
-          sourceAudience.set(data.source.recipient_ids);
+          sourceNotice.hidden = !data.source.channel_id || data.source.all_members;
         }
         showHistory(data.campaigns);
         loaded = true;
@@ -212,7 +214,7 @@
       perform(async () => {
         await write("/source", {
           channel_id: source.value || null,
-          recipient_ids: source.value ? sourceAudience.value() : null,
+          audience: "all_members",
         });
         status.textContent = source.value ? "حُفظت قناة المصدر." : "توقّف تحويل الرسائل الجديدة.";
       }, true);

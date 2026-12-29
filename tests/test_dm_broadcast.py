@@ -35,19 +35,47 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot["campaigns"][0]["sent"], 1)
 
     async def test_source_is_scoped_and_unsubscribe_discards_already_queued_messages(self):
-        await store.set_source(10, 800, [100, 200])
-        for member_id in (100, 200, 300):
-            await store.set_subscription(10, member_id, True)
-        self.assertIsNone(await store.enqueue(10, "channel:1", 900, "Title", "Message", channel_id=801))
-        campaign = await store.enqueue(10, "channel:1", 900, "Title", "Message", channel_id=800)
+        await store.set_source(10, 800)
+        await store.set_subscription(10, 300, False)
+        roster = [100, 200, 300]
+        self.assertIsNone(await store.enqueue(10, "channel:1", 900, "Title", "Message",
+                                              channel_id=801, recipient_ids=roster))
+        campaign = await store.enqueue(10, "channel:1", 900, "Title", "Message",
+                                       channel_id=800, recipient_ids=roster)
         await store.set_subscription(10, 100, False)
         await store.set_subscription(10, 100, True)
         delivery = await store.claim_delivery()
         self.assertEqual(delivery["member_id"], 200)
+        self.assertFalse(delivery["requires_subscription"])
         await store.recover_interrupted()
         self.assertIsNone(await store.claim_delivery())
         report = (await store.dashboard(10))["campaigns"][0]
         self.assertEqual((report["id"], report["skipped"], report["uncertain"]), (campaign, 1, 1))
+
+    async def test_old_channel_settings_keep_their_audience_until_admin_saves_again(self):
+        async with database.connect() as db:
+            await db.execute("ALTER TABLE dm_broadcast_sources DROP COLUMN all_members")
+            await db.execute("ALTER TABLE dm_broadcast_subscribers DROP COLUMN subscribed")
+            await db.execute("ALTER TABLE dm_broadcast_campaigns DROP COLUMN requires_subscription")
+            await db.execute(
+                "INSERT INTO dm_broadcast_sources (guild_id, channel_id, recipient_ids) VALUES (10, 800, '[100]')"
+            )
+            await db.executemany("INSERT INTO dm_broadcast_subscribers VALUES (10, ?)", [(100,), (200,)])
+            await db.commit()
+        await store.ensure_schema()
+        self.assertFalse(await store.source_targets_all(10, 800))
+        await store.enqueue(10, "legacy", 900, "Title", "Message", channel_id=800)
+        delivery = await store.claim_delivery()
+        self.assertEqual(delivery["member_id"], 100)
+        self.assertTrue(delivery["requires_subscription"])
+        self.assertIsNone(await store.claim_delivery())
+
+        await store.set_source(10, 800)
+        self.assertTrue(await store.source_targets_all(10, 800))
+        await store.enqueue(10, "updated", 900, "Title", "Message", channel_id=800, recipient_ids=[300])
+        delivery = await store.claim_delivery()
+        self.assertEqual(delivery["member_id"], 300)
+        self.assertFalse(delivery["requires_subscription"])
 
     async def test_cancel_is_guild_scoped_and_leaves_inflight_delivery_alone(self):
         for member_id in (100, 200):
@@ -64,12 +92,16 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         guild_id, recipient_id = 111111111111111111, 222222222222222222
         channel = Mock(spec=discord.TextChannel, id=333333333333333333)
         member = SimpleNamespace(id=recipient_id, bot=False, send=AsyncMock())
+        async def fetch_members(*, limit):
+            self.assertIsNone(limit)
+            yield member
+            yield SimpleNamespace(id=777777777777777777, bot=True)
+
         guild = SimpleNamespace(id=guild_id, name="Server", icon=None, owner_id=444444444444444444,
-                                get_member=lambda _: member)
+                                get_member=lambda _: member, chunked=False, fetch_members=fetch_members)
         bot = SimpleNamespace(get_guild=lambda _: guild)
         cog = DMBroadcast(bot)
-        await store.set_source(guild_id, channel.id, None)
-        await store.set_subscription(guild_id, recipient_id, True)
+        await store.set_source(guild_id, channel.id)
         poster = SimpleNamespace(id=555555555555555555, bot=False, guild_permissions=discord.Permissions.none())
         message = SimpleNamespace(guild=guild, channel=channel, author=poster, id=666666666666666666,
                                   webhook_id=None, type=discord.MessageType.default,
@@ -98,10 +130,11 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
             followup=SimpleNamespace(send=AsyncMock()),
         )
         await BroadcastSubscription(guild_id, "join").callback(interaction)
-        self.assertTrue(await store.is_subscribed(guild_id, member_id))
+        self.assertTrue(await store.can_receive(guild_id, member_id, requires_subscription=True))
         interaction.guild_id = None
         await BroadcastSubscription(guild_id, "leave").callback(interaction)
-        self.assertFalse(await store.is_subscribed(guild_id, member_id))
+        self.assertFalse(await store.can_receive(guild_id, member_id, requires_subscription=True))
+        self.assertFalse(await store.can_receive(guild_id, member_id, requires_subscription=False))
 
     async def test_dashboard_checks_live_administrator_and_queues_without_sending(self):
         import web_server

@@ -96,10 +96,12 @@ async def api_source(req):
         body = await read_body(ws, req)
         channel_id = body.get("channel_id")
         if channel_id is None:
-            await store.set_source(guild.id, None, None)
+            await store.set_source(guild.id, None)
         else:
+            if body.get("audience") != "all_members":
+                raise ValueError("حدّث صفحة البث لحفظ التحويل لكل أعضاء السيرفر.")
             channel = channel_for(guild, channel_id, "view_channel")
-            await store.set_source(guild.id, channel.id, selected_recipients(body))
+            await store.set_source(guild.id, channel.id)
     except ValueError as error:
         return web.json_response({"message": str(error)}, status=400)
     return web.json_response({"ok": True})

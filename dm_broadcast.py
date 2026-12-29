@@ -13,11 +13,13 @@ async def ensure_schema():
             CREATE TABLE IF NOT EXISTS dm_broadcast_sources (
                 guild_id INTEGER PRIMARY KEY,
                 channel_id INTEGER NOT NULL,
-                recipient_ids TEXT
+                recipient_ids TEXT,
+                all_members INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS dm_broadcast_subscribers (
                 guild_id INTEGER NOT NULL,
                 member_id INTEGER NOT NULL,
+                subscribed INTEGER NOT NULL DEFAULT 1,
                 PRIMARY KEY (guild_id, member_id)
             );
             CREATE TABLE IF NOT EXISTS dm_broadcast_campaigns (
@@ -28,6 +30,7 @@ async def ensure_schema():
                 title TEXT NOT NULL,
                 body TEXT NOT NULL,
                 attachments TEXT NOT NULL DEFAULT '[]',
+                requires_subscription INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE (guild_id, request_key)
             );
@@ -42,49 +45,81 @@ async def ensure_schema():
             CREATE INDEX IF NOT EXISTS ix_dm_broadcast_history
                 ON dm_broadcast_campaigns (guild_id, id DESC);
         """)
+        await db.execute("BEGIN IMMEDIATE")
+        for table, column, default in (
+            ("dm_broadcast_sources", "all_members", 0),
+            ("dm_broadcast_subscribers", "subscribed", 1),
+            ("dm_broadcast_campaigns", "requires_subscription", 1),
+        ):
+            async with db.execute(f"PRAGMA table_info({table})") as cursor:
+                columns = {row[1] for row in await cursor.fetchall()}
+            if column not in columns:
+                await db.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT {default}")
+        await db.commit()
+
+
+async def _skip_pending(db, guild_id, member_id):
+    await db.execute(
+        """UPDATE dm_broadcast_deliveries SET status = 'skipped'
+           WHERE member_id = ? AND status = 'pending' AND campaign_id IN
+               (SELECT id FROM dm_broadcast_campaigns WHERE guild_id = ?)""",
+        (member_id, guild_id),
+    )
 
 
 async def set_subscription(guild_id, member_id, subscribed):
     async with connect() as db:
-        if subscribed:
-            await db.execute(
-                "INSERT OR IGNORE INTO dm_broadcast_subscribers VALUES (?, ?)",
-                (guild_id, member_id),
-            )
-        else:
-            await db.execute(
-                "DELETE FROM dm_broadcast_subscribers WHERE guild_id = ? AND member_id = ?",
-                (guild_id, member_id),
-            )
-            # A later opt-in starts fresh and does not reactivate old deliveries.
-            await db.execute(
-                """UPDATE dm_broadcast_deliveries SET status = 'skipped'
-                   WHERE member_id = ? AND status = 'pending' AND campaign_id IN
-                       (SELECT id FROM dm_broadcast_campaigns WHERE guild_id = ?)""",
-                (member_id, guild_id),
-            )
+        await db.execute(
+            """INSERT INTO dm_broadcast_subscribers (guild_id, member_id, subscribed)
+               VALUES (?, ?, ?) ON CONFLICT(guild_id, member_id)
+               DO UPDATE SET subscribed = excluded.subscribed""",
+            (guild_id, member_id, subscribed),
+        )
+        if not subscribed:
+            await _skip_pending(db, guild_id, member_id)
         await db.commit()
 
 
-async def is_subscribed(guild_id, member_id):
+async def member_left(guild_id, member_id):
+    async with connect() as db:
+        await db.execute(
+            "DELETE FROM dm_broadcast_subscribers WHERE guild_id = ? AND member_id = ? AND subscribed = 1",
+            (guild_id, member_id),
+        )
+        await _skip_pending(db, guild_id, member_id)
+        await db.commit()
+
+
+async def can_receive(guild_id, member_id, *, requires_subscription):
     async with connect() as db:
         async with db.execute(
-            "SELECT 1 FROM dm_broadcast_subscribers WHERE guild_id = ? AND member_id = ?",
+            "SELECT subscribed FROM dm_broadcast_subscribers WHERE guild_id = ? AND member_id = ?",
             (guild_id, member_id),
         ) as cursor:
-            return await cursor.fetchone() is not None
+            preference = await cursor.fetchone()
+            return bool(preference[0]) if preference is not None else not requires_subscription
 
 
-async def set_source(guild_id, channel_id, recipient_ids):
+async def source_targets_all(guild_id, channel_id):
+    async with connect() as db:
+        async with db.execute(
+            "SELECT all_members FROM dm_broadcast_sources WHERE guild_id = ? AND channel_id = ?",
+            (guild_id, channel_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+            return bool(row[0]) if row is not None else None
+
+
+async def set_source(guild_id, channel_id):
     async with connect() as db:
         if channel_id is None:
             await db.execute("DELETE FROM dm_broadcast_sources WHERE guild_id = ?", (guild_id,))
         else:
             await db.execute(
-                """INSERT INTO dm_broadcast_sources VALUES (?, ?, ?)
+                """INSERT INTO dm_broadcast_sources (guild_id, channel_id, all_members) VALUES (?, ?, 1)
                    ON CONFLICT(guild_id) DO UPDATE
-                   SET channel_id = excluded.channel_id, recipient_ids = excluded.recipient_ids""",
-                (guild_id, channel_id, None if recipient_ids is None else json.dumps(recipient_ids)),
+                   SET channel_id = excluded.channel_id, all_members = 1, recipient_ids = NULL""",
+                (guild_id, channel_id),
             )
         await db.commit()
 
@@ -112,18 +147,17 @@ async def _campaign_status(db, guild_id):
 async def dashboard(guild_id):
     async with connect(aiosqlite.Row) as db:
         async with db.execute(
-            "SELECT channel_id, recipient_ids FROM dm_broadcast_sources WHERE guild_id = ?", (guild_id,)
+            "SELECT channel_id, all_members FROM dm_broadcast_sources WHERE guild_id = ?", (guild_id,)
         ) as cursor:
             source = await cursor.fetchone()
         async with db.execute(
-            "SELECT COUNT(*) FROM dm_broadcast_subscribers WHERE guild_id = ?", (guild_id,)
+            "SELECT COUNT(*) FROM dm_broadcast_subscribers WHERE guild_id = ? AND subscribed = 1", (guild_id,)
         ) as cursor:
             count = (await cursor.fetchone())[0]
         return {
             "source": {
                 "channel_id": str(source["channel_id"]) if source else "",
-                "recipient_ids": [str(item) for item in json.loads(source["recipient_ids"])]
-                if source and source["recipient_ids"] is not None else None,
+                "all_members": bool(source and source["all_members"]),
             },
             "subscribers": count,
             "campaigns": await _campaign_status(db, guild_id),
@@ -134,20 +168,28 @@ async def enqueue(guild_id, request_key, author_id, title, body, *,
                   recipient_ids=None, channel_id=None, attachments=()):
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
+        requires_subscription = True
         if channel_id is not None:
             async with db.execute(
-                "SELECT recipient_ids FROM dm_broadcast_sources WHERE guild_id = ? AND channel_id = ?",
+                """SELECT all_members, recipient_ids FROM dm_broadcast_sources
+                   WHERE guild_id = ? AND channel_id = ?""",
                 (guild_id, channel_id),
             ) as cursor:
                 source = await cursor.fetchone()
             if source is None:
                 return None
-            recipient_ids = json.loads(source["recipient_ids"]) if source["recipient_ids"] is not None else None
+            requires_subscription = not source["all_members"]
+            if requires_subscription:
+                recipient_ids = json.loads(source["recipient_ids"]) if source["recipient_ids"] is not None else None
+            elif recipient_ids is None:
+                # The setting changed while this message was being handled.
+                return None
         async with db.execute(
-            """INSERT INTO dm_broadcast_campaigns (guild_id, request_key, author_id, title, body, attachments)
-               VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id, request_key) DO NOTHING
+            """INSERT INTO dm_broadcast_campaigns
+                   (guild_id, request_key, author_id, title, body, attachments, requires_subscription)
+               VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id, request_key) DO NOTHING
                RETURNING id""",
-            (guild_id, request_key, author_id, title, body, json.dumps(attachments)),
+            (guild_id, request_key, author_id, title, body, json.dumps(attachments), requires_subscription),
         ) as cursor:
             campaign = await cursor.fetchone()
         if campaign is None:
@@ -157,18 +199,28 @@ async def enqueue(guild_id, request_key, author_id, title, body, *,
             ) as cursor:
                 return (await cursor.fetchone())["id"]
         campaign_id = campaign["id"]
-        if recipient_ids is None:
+        if not requires_subscription:
+            await db.executemany(
+                """INSERT OR IGNORE INTO dm_broadcast_deliveries (campaign_id, member_id)
+                   SELECT ?, ? WHERE NOT EXISTS (
+                     SELECT 1 FROM dm_broadcast_subscribers
+                     WHERE guild_id = ? AND member_id = ? AND subscribed = 0
+                   )""",
+                ((campaign_id, member_id, guild_id, member_id) for member_id in recipient_ids),
+            )
+        elif recipient_ids is None:
             await db.execute(
                 """INSERT INTO dm_broadcast_deliveries (campaign_id, member_id)
-                   SELECT ?, member_id FROM dm_broadcast_subscribers WHERE guild_id = ?""",
+                   SELECT ?, member_id FROM dm_broadcast_subscribers
+                   WHERE guild_id = ? AND subscribed = 1""",
                 (campaign_id, guild_id),
             )
         else:
             await db.executemany(
                 """INSERT INTO dm_broadcast_deliveries (campaign_id, member_id)
                    SELECT ?, member_id FROM dm_broadcast_subscribers
-                   WHERE guild_id = ? AND member_id = ?""",
-                [(campaign_id, guild_id, member_id) for member_id in recipient_ids],
+                   WHERE guild_id = ? AND member_id = ? AND subscribed = 1""",
+                ((campaign_id, guild_id, member_id) for member_id in recipient_ids),
             )
         await db.commit()
         return campaign_id
@@ -179,7 +231,7 @@ async def claim_delivery():
         await db.execute("BEGIN IMMEDIATE")
         async with db.execute(
             """SELECT c.id, c.guild_id, c.title, c.body, c.attachments, d.member_id,
-                      d.rowid AS delivery_id
+                      d.rowid AS delivery_id, c.requires_subscription
                FROM dm_broadcast_deliveries d JOIN dm_broadcast_campaigns c ON c.id = d.campaign_id
                WHERE d.status = 'pending' ORDER BY d.campaign_id, d.member_id LIMIT 1"""
         ) as cursor:

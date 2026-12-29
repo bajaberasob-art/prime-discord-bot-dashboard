@@ -1,4 +1,4 @@
-"""Deliver announcements to Discord members who opted into guild broadcasts."""
+"""Deliver dashboard announcements and relay posts from a configured channel."""
 
 import asyncio
 import json
@@ -72,7 +72,7 @@ class DMBroadcast(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_remove(self, member):
-        await store.set_subscription(member.guild.id, member.id, False)
+        await store.member_left(member.guild.id, member.id)
 
     @commands.Cog.listener()
     async def on_message(self, message):
@@ -86,8 +86,17 @@ class DMBroadcast(commands.Cog):
         attachments = tuple(attachment.url for attachment in message.attachments[:10])
         if not body and not attachments:
             return
+        all_members = await store.source_targets_all(guild.id, message.channel.id)
+        if all_members is None:
+            return
+
+        recipient_ids = None
+        if all_members:
+            members = guild.members if guild.chunked else [member async for member in guild.fetch_members(limit=None)]
+            recipient_ids = (member.id for member in members if not member.bot)
         await store.enqueue(
             guild.id, f"channel:{message.id}", message.author.id, "إعلان من إدارة السيرفر", body,
+            recipient_ids=recipient_ids,
             channel_id=message.channel.id, attachments=attachments,
         )
 
@@ -120,7 +129,9 @@ class DMBroadcast(commands.Cog):
             return "skipped"
         except discord.HTTPException:
             return "failed"
-        if member.bot or not await store.is_subscribed(guild.id, member_id):
+        if member.bot or not await store.can_receive(
+            guild.id, member_id, requires_subscription=bool(delivery["requires_subscription"]),
+        ):
             return "skipped"
         embed = discord.Embed(
             title=delivery["title"],
