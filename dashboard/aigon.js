@@ -31,8 +31,8 @@
       save.disabled = false;
       notice("تعديلات غير محفوظة");
     };
-    const name = key => key === "personal" ? "رتبة شخصية" : key.startsWith("r")
-      ? (roles.find(r => "r" + r.id === key)?.name || "رتبة غير متاحة") : "اللون " + key;
+    const name = key => data?.items?.[key]?.name || (key === "personal" ? "رتبة شخصية" : key.startsWith("r")
+      ? (roles.find(r => "r" + r.id === key)?.name || "رتبة غير متاحة") : "اللون " + key);
     const rule = () => ({price:0,level:0,track:"text",waive:false,enabled:true});
     const swatches = new Map();
     const hexFor = key => data.items[key].hex || data.colors[Number(key)-1];
@@ -55,6 +55,7 @@
         for (const key of keys) {
           const r = data.items[key];
           r[field] = value;
+          if (field === 'price' && r.sale_price > value) r.sale_price = value;
           if (!r.price || !r.level) r.waive = false;
         }
         reflect();
@@ -126,6 +127,49 @@
         ...(days ? [label("المدة بالأيام · صفر للدائمة",days)] : []),
         ...(automatic ? [label("منح الرتبة تلقائيًا عند بلوغ المستوى مجانًا",automatic)] : []),
         hint, el("small",{text:"صفر للسعر المجاني أو لإلغاء شرط المستوى. يحتفظ العضو بما اقتناه."}));
+      if (keys.length === 1) {
+        const productName = el("input",{type:"text",maxlength:60,value:entry.name || "",placeholder:name(current)});
+        productName.oninput = () => change("name",productName.value);
+        editor.append(label("اسم العرض (اختياري)",productName));
+      }
+      const rarity = el("select",{},option("common","عادي"),option("rare","نادر"),option("legendary","أسطوري"));
+      rarity.value = entry.rarity || "common";
+      rarity.onchange = () => change("rarity",rarity.value);
+      const sale = number("sale_price",1000000000);
+      sale.value = entry.sale_price ?? entry.price;
+      sale.oninput = () => {
+        if (!sale.value || !sale.validity.valid || keys.some(k=>sale.valueAsNumber > data.items[k].price)) {
+          notice("سعر العرض يجب ألا يتجاوز السعر الأصلي.",true); return;
+        }
+        change("sale_price",sale.valueAsNumber);
+      };
+      const expiry = el("input",{type:"datetime-local"});
+      if (entry.sale_until) {
+        const dt = new Date(entry.sale_until*1000);
+        expiry.value = new Date(dt.getTime()-dt.getTimezoneOffset()*60000).toISOString().slice(0,16);
+      }
+      expiry.onchange = () => {
+        if (expiry.value && (!Number.isFinite(new Date(expiry.value).getTime()) || new Date(expiry.value).getFullYear()>2099)) {
+          notice("تاريخ غير صالح.",true); return;
+        }
+        for (const k of keys) if (data.items[k].sale_price == null) data.items[k].sale_price=data.items[k].price;
+        change("sale_until",expiry.value ? Math.floor(new Date(expiry.value).getTime()/1000) : 0);
+      };
+      const coupon = el("input",{type:"text",maxlength:32,value:entry.coupon || "",placeholder:"PRIME10",dir:"ltr"});
+      coupon.oninput = () => {
+        if (!/^[A-Za-z0-9_-]{0,32}$/.test(coupon.value)) return notice("استخدم حروفًا وأرقامًا إنجليزية.",true);
+        change("coupon",coupon.value);
+      };
+      editor.append(el("h3",{text:"التصنيف والعروض والمخزون"}),
+        box("form",label("الندرة",rarity),label("الكمية · صفر = غير محدودة",number("stock",1000000))),
+        box("form",label("سعر العرض",sale),label("انتهاء العرض · وقت جهازك",expiry)),
+        box("form",label("كود الخصم",coupon),label("نسبة خصم الكوبون %",number("coupon_percent",100))),
+        el("small",{text:"امسح تاريخ الانتهاء لإلغاء العرض. الكوبون يطبق على السعر الحالي بعد العرض. المخزون يحتسب عمليات الشراء غير المستردة."}));
+      if (mode === "colors") {
+        const bundle = el("input",{type:"text",maxlength:40,value:entry.bundle || "",placeholder:"مجموعة الذهب"});
+        bundle.oninput = () => change("bundle",bundle.value.trim());
+        editor.append(box("form",label("اسم الباقة · نفس الاسم لعدة ألوان",bundle),label("خصم الباقة %",number("bundle_percent",100))));
+      }
       if (mode === "roles") editor.append(btn("إزالة من المعروض", () => {
         delete data.items[current]; mark(); selectTab("roles");
       }));
@@ -193,14 +237,36 @@
         content.replaceChildren("تعذّر تحميل الخزينة.", btn("إعادة المحاولة", () => selectTab("treasury")));
       }
     }
+    async function showAnalytics() {
+      const target=box("orders","جارٍ تحميل الإحصائيات…");
+      board.append(target);
+      try {
+        const response=await api(url+"/analytics",{cache:"no-store"});
+        if(!response.ok) throw Error();
+        const info=await response.json();
+        const completed=info.totals.find(x=>x.state==="complete") || {orders:0,amount:0};
+        const returned=info.totals.find(x=>x.state==="refunded") || {orders:0,amount:0};
+        target.replaceChildren(el("h3",{text:"إحصائيات المتجر"}),
+          box("order",el("strong",{text:"إجمالي العمليات المكتملة"}),el("span",{text:completed.orders.toLocaleString()})),
+          box("order",el("strong",{text:"إجمالي المدفوعات المكتملة"}),el("span",{text:completed.amount.toLocaleString()+" AG"})),
+          box("order",el("strong",{text:"المبالغ المستردة"}),el("span",{text:returned.amount.toLocaleString()+" AG"})),
+          el("h3",{text:"الأكثر اقتناءً حسب عدد المشترين"}),
+          ...info.top.map(x=>box("order",el("strong",{text:data.items[x.product]?.name || name(x.product)}),el("span",{text:x.buyers+" عضو · "+x.amount.toLocaleString()+" AG"}))),
+          el("h3",{text:"سجل تعديلات الإدارة"}),
+          ...info.audit.map(x=>box("order",el("strong",{text:"نسخة "+x.revision+" · "+({save:"حفظ",publish:"نشر / اعتماد",stop:"إيقاف"}[x.action] || x.action)}),
+            el("small",{text:x.editor+" · "+new Date(x.created*1000).toLocaleString("ar")}))),
+          btn("تحديث الإحصائيات",()=>selectTab("analytics")));
+      } catch {target.replaceChildren("تعذّر تحميل الإحصائيات.",btn("إعادة المحاولة",()=>selectTab("analytics")));}
+    }
     function selectTab(tab) {
       mode = tab; multi = false; swatches.clear(); board.replaceChildren();
       for (const b of nav.children) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
-      const history = tab === "orders" || tab === "treasury";
+      const history = tab === "orders" || tab === "treasury" || tab === "analytics";
       board.parentElement.classList.toggle("ag-history", history);
       editor.hidden = history;
       if (tab === "orders") { showHistory(); return; }
       if (tab === "treasury") { showTreasury(); return; }
+      if (tab === "analytics") { showAnalytics(); return; }
       if (tab === "colors") {
         current = "1"; selected = new Set([current]);
         const group = btn("تحديد عدة ألوان", () => {
@@ -299,7 +365,7 @@
       edit();
     }
     const nav = box("nav");
-    for (const [key,title] of [["colors","الألوان"],["roles","الرتب"],["personal","الرتبة الشخصية"],["orders","سجل العمليات"],["treasury","الخزينة والمهام"]]) {
+    for (const [key,title] of [["colors","الألوان"],["roles","الرتب"],["personal","الرتبة الشخصية"],["orders","سجل العمليات"],["treasury","الخزينة والمهام"],["analytics","الإحصائيات"]]) {
       const b = btn(title,()=>selectTab(key)); b.dataset.mode = key; nav.append(b);
     }
     const stop = btn("إيقاف اللوحة",()=>submit("stop"));
