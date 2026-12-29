@@ -170,7 +170,7 @@ class Market:
                 text += "\nقد يظهر لون رتبة أعلى. يمكن للإدارة تعديل ترتيب رتب الألوان."
             return text
 
-    async def edit_personal(self, guild, user_id, name, number):
+    async def edit_personal(self, guild, user_id, name, number, *, icon=None):
         """Only the owner's recorded cosmetic role can be edited here."""
         async with self.locks[guild.id]:
             rid = (await store.roles(guild.id)).get(f"p{user_id}")
@@ -193,6 +193,17 @@ class Market:
             style = {}
             if gradients_available(guild):
                 style["secondary_colour"] = discord.Colour(int(secondary[1:], 16)) if secondary else None
+            if icon is not None:
+                if "ROLE_ICONS" not in getattr(guild,"features",()):
+                    raise ShopError("أيقونات الرتب غير متاحة في هذا السيرفر.")
+                import unicodedata
+                icon = icon.strip()
+                if icon == '-':
+                    icon = ''
+                if icon and (len(icon)>16 or not any(unicodedata.category(c)=="So" for c in icon)
+                             or any(unicodedata.category(c) not in ("So","Sk","Mn","Cf") for c in icon)):
+                    raise ShopError("اختر إيموجي Unicode واحدًا، أو اتركه فارغًا لإزالة الأيقونة.")
+                style["display_icon"] = icon or None
             await role.edit(name=name, colour=discord.Colour(primary), reason=f"AIGON cosmetic edit by {user_id}", **style)
             return "تحدّث اسم رتبتك الشخصية ولونها."
 
