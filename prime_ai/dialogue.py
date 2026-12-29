@@ -13,7 +13,10 @@ from dataclasses import dataclass
 import prime_ai_intelligence as intelligence
 import prime_ai_persistence as persistence
 import prime_ai_service as service
-from prime_ai.member_preferences import preferred_name_request, valid_preferred_name
+from prime_ai.member_preferences import (
+    preferred_name_request, valid_preferred_name, preference_request,
+    summarize_preferences, valid_interests,
+)
 
 LOGGER = logging.getLogger("AITools")
 
@@ -47,9 +50,10 @@ class ConversationPolicy:
 async def handle_preferred_name(guild, actor, channel, text, *, store, config):
     """Local, truthful self-profile reads and writes; never use another member's ID."""
     request = preferred_name_request(text)
-    if request is None or guild is None:
+    extra = preference_request(text) if request is None else None
+    if (request is None and extra is None) or guild is None:
         return None
-    action, name = request
+    action, name = request or extra
     policy = ConversationPolicy.from_config(config)
     if action == "get" and not policy.read_profile:
         return "استرجاع التفضيلات الشخصية متوقف في هذا السيرفر."
@@ -60,20 +64,55 @@ async def handle_preferred_name(guild, actor, channel, text, *, store, config):
         async with store.mutation_lock_for(guild.id, actor.id):
             if store.user_epoch(guild.id, actor.id) != epoch:
                 return "تغيرت إعدادات ذاكرتك، أرسل طلبك مرة ثانية."
+            if extra is not None:
+                profile = await intelligence.load_user_profile(guild.id, actor.id)
+                previous = profile.get("preferences") or {}
+                if action == "get":
+                    return summarize_preferences(previous)
+                if action == "clear":
+                    changes = {"interests": [], "tone_preference": "", "response_length": "",
+                               "emoji_usage": -1, "language": "", "arabic_dialect": ""}
+                elif action in {"add_interest", "remove_interest"}:
+                    interests = valid_interests(previous.get("interests"))
+                    item = name["interest"]
+                    if action == "add_interest" and item not in interests:
+                        if len(interests) >= 10:
+                            return "عندك 10 اهتمامات محفوظة. احذف واحد قبل إضافة غيره."
+                        interests.append(item)
+                    elif action == "remove_interest":
+                        interests = [x for x in interests if x != item]
+                    changes = {"interests": interests}
+                else:
+                    changes = name
+                await intelligence.update_user_profile(
+                    guild.id, actor.id, channel_id=getattr(channel, "id", None),
+                    intent="CHAT", preferences=changes,
+                )
+                if action == "clear":
+                    return "مسحت تفضيلات الرد والاهتمامات من ملفك المصغر. اسمك والذكريات المعتمدة منفصلة."
+                if changes.get("preferred_name_public") is False:
+                    return "خليت اسمك المفضل خاص في ملفك."
+                if action == "add_interest":
+                    return f"حفظت اهتمامك بـ{item}."
+                if action == "remove_interest":
+                    return f"شلت {item} من اهتماماتك المحفوظة."
+                return "أبشر، حفظت تفضيلك لهذا السيرفر."
             if action == "get":
                 profile = await intelligence.load_user_profile(guild.id, actor.id)
                 name = valid_preferred_name((profile.get("preferences") or {}).get("preferred_name"))
                 return f"الاسم اللي تبي أناديك فيه هو {name}." if name else "ما عندي اسم مفضل محفوظ لك. قل لي: نادني ثم اسمك."
             await intelligence.update_user_profile(
                 guild.id, actor.id, channel_id=getattr(channel, "id", None),
-                intent="CHAT", preferences={"preferred_name": name},
+                intent="CHAT", preferences={"preferred_name": name, "preferred_name_public": action == "set_public"},
             )
             if action == "clear":
                 return "مسحت اسمك المفضل من ملف التفضيلات."
+            if action == "set_public":
+                return f"أبشر يا {name}، حفظت اسمك المفضل وسمحت للآخرين بالسؤال عنه في هذا السيرفر."
             return f"أبشر يا {name}، حفظت اسمك المفضل لهذا السيرفر."
     except Exception:
         LOGGER.exception("[AI] Could not access the preferred name profile.")
-        return "ما قدرت أكمل طلب الاسم المفضل، جرّب مرة ثانية."
+        return "ما قدرت أكمل طلب التفضيلات، جرّب مرة ثانية."
 
 
 async def _persist_turn(
@@ -110,7 +149,9 @@ async def _persist_turn(
             await intelligence.update_user_profile(
                 guild.id, actor.id, channel_id=channel_id, intent=intent,
                 topic=intelligence._extract_topic(user_text),
-                preferences=intelligence.extract_preference_signals(user_text),
+                # Ordinary one-turn instructions affect the reply, not the durable profile.
+                # Long-term preferences are handled explicitly before generation.
+                preferences={},
             )
         except Exception:
             LOGGER.exception("[AI] Could not persist PRIME user profile.")
