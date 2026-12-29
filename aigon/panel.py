@@ -1,4 +1,5 @@
 """One persistent panel per guild, with private, requester-bound checkout."""
+import asyncio
 import logging
 import discord
 
@@ -18,9 +19,20 @@ async def reply(it, text, **kwargs):
 
 
 async def active(it, message):
-    data = await store.shop(it.guild_id)
-    if data["message"] != str(message) or data["channel"] != str(it.channel_id):
-        raise ShopError("هذه اللوحة قديمة. افتح لوحة المتجر الحالية.")
+    guild_id = getattr(it, "guild_id", None)
+    if guild_id is None:
+        raise ShopError("افتح المتجر داخل السيرفر.")
+    data = await store.shop(guild_id)
+    channel_id = getattr(it, "channel_id", None)
+    if channel_id is None:
+        channel_id = getattr(getattr(getattr(it, "message", None), "channel", None), "id", None)
+    if data["message"] != str(message) or data["channel"] != str(channel_id):
+        log.warning("AIGON panel mismatch guild=%s actual=%s/%s stored=%s/%s revision=%s",
+                    guild_id, channel_id, message, data["channel"], data["message"], data["revision"])
+        if data["message"] and data["channel"]:
+            link = f"https://discord.com/channels/{guild_id}/{data['channel']}/{data['message']}"
+            raise ShopError(f"هذه ليست لوحة المتجر المعتمدة حاليًا. [افتح اللوحة الحالية]({link}).")
+        raise ShopError("المتجر متوقف أو لم تُعتمد لوحته بعد. اطلب من المالك فحص اللوحة وإصلاحها من الداشبورد.")
     return data
 
 
@@ -43,7 +55,10 @@ class Confirm(discord.ui.View):
             cog = it.client.get_cog("Economy")
             text = await cog.market.checkout(it.guild, it.user.id, it.id, *self.args)
             if self.args[2]:
-                await cog._leaderboard_changed(it.guild_id)
+                try:
+                    await cog._leaderboard_changed(it.guild_id)
+                except Exception:
+                    log.exception("AIGON checkout delivered but leaderboard refresh failed id=%s", it.id)
         except ShopError as exc:
             text = str(exc)
         except Exception:
@@ -196,7 +211,7 @@ class Panel(discord.ui.View):
         card = discord.Embed(title="الألوان الإضافية المتاحة لك", colour=GOLD)
         card.set_image(url="attachment://extra-colors.png")
         await reply(it, "اختر الرقم من زر «اختر رقم اللون».", embed=card,
-                    file=discord.File(preview(keys, items), filename="extra-colors.png"))
+                    file=discord.File(await asyncio.to_thread(preview, keys, items), filename="extra-colors.png"))
 
     @discord.ui.button(label="إزالة اللون", custom_id="aigon:clear")
     async def clear_color(self, it, button):
@@ -217,9 +232,44 @@ def terms(rule):
     return text[:100]
 
 
-async def publish(channel):
-    card = discord.Embed(title="متجر الألوان والرتب  ✦  AIGON", colour=GOLD,
-                         description="اختر رقمًا من الصورة. راجع سعره وشرط المستوى قبل الاستلام.\nتقدر تبدّل بين ألوانك المملوكة مجانًا. افتح «الألوان الإضافية» لعرض الألوان المتاحة لرتبك.")
+PANEL_TITLE = "متجر الألوان والرتب  ✦  AIGON"
+PANEL_IDS = {"aigon:pick", "aigon:roles", "aigon:personal", "aigon:owned", "aigon:extras", "aigon:clear"}
+
+
+def panel_card():
+    card = discord.Embed(
+        title=PANEL_TITLE, colour=GOLD,
+        description="**لونك، هويتك.** اختر رقمًا من مجموعة الألوان، أو استكشف الرتب المتاحة.\\n"
+                    "يعرض المتجر السعر وشروط المستوى قبل تأكيد الشراء.",
+    )
+    card.add_field(name="🎨 الألوان", value="بدّل بين الألوان التي اقتنيتها دون شراء مكرر، أو استكشف الألوان الإضافية المتاحة لك.", inline=False)
+    card.add_field(name="💎 الرتب", value="اشترِ رتبة تجميلية أو جدّدها، وأنشئ رتبتك الشخصية إذا كانت الميزة مفعلة.", inline=False)
+    card.set_footer(text="AIGON • المقتنيات محفوظة حتى عند إزالة اللون")
     card.set_image(url="attachment://aigon-colors.png")
-    return await channel.send(embed=card, file=discord.File(ASSETS/"aigon-colors.png"),
-                              view=Panel(), allowed_mentions=NONE)
+    return card
+
+
+def is_shop_panel(message, bot_id):
+    """Never adopt a user message or unrelated bot post as a storefront."""
+    return (
+        getattr(getattr(message, "author", None), "id", None) == bot_id
+        and any(embed.title == PANEL_TITLE for embed in message.embeds)
+        and any(attachment.filename == "aigon-colors.png" for attachment in message.attachments)
+    )
+
+
+def panel_buttons_ready(message):
+    ids = {getattr(component, "custom_id", None)
+           for row in message.components for component in getattr(row, "children", ())
+           if not getattr(component, "disabled", False)}
+    return PANEL_IDS <= ids
+
+
+async def publish(channel):
+    # Nothing clickable until the new message ID and catalog are committed.
+    return await channel.send(embed=panel_card(), file=discord.File(ASSETS/"aigon-colors.png"),
+                              allowed_mentions=NONE)
+
+
+async def activate_panel(message):
+    await message.edit(view=Panel())
