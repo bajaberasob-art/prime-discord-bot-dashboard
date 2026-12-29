@@ -17,13 +17,13 @@ class SubscriptionDashboardAssetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(response.content_type, "text/css")
 
-    def test_html_and_worker_ship_matching_assets(self):
+    def test_html_assets_are_versioned_and_not_worker_cached(self):
         html = (ROOT / "dashboard/index.html").read_text()
         worker = web_server.service_worker_source()
         for filename in ("subscriptions.css", "app.js"):
             asset = re.search(rf'static/{re.escape(filename)}\?v=[^"]+', html)
             self.assertIsNotNone(asset)
-            self.assertIn("./" + asset.group(), worker)
+            self.assertNotIn("./" + asset.group(), worker)
         self.assertLess(html.index("visual-refresh.css"), html.index("subscriptions.css"))
 
     def test_real_stat_fallback_and_cleanup_are_preserved(self):
