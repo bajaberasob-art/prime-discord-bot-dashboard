@@ -1,9 +1,11 @@
 """Read-only category name previews. Never rename Discord objects."""
 import re
 import unicodedata
+from collections import OrderedDict
+from time import monotonic
 
 PENDING = "p1:category-preview"
-_CATEGORY = r"(?:ال)?(?:كات[ي]?قوري|كات[ي]?جوري|كات[ي]?غوري|كات[ي]?جور|كات[ي]?قور)(?:ات|يات)?|الاقسام|categories"
+_CATEGORY = r"(?:ال)?(?:كات[ي]?قوري|كات[ي]?جوري|كات[ي]?غوري|كات[ي]?جور|كات[ي]?قور)(?:ات|يات)?|الكاتورجي|الاقسام|categories"
 _CATEGORY_RE = re.compile(_CATEGORY, re.I)
 
 def request(text):
@@ -50,3 +52,26 @@ def styled(name, style):
                 pass
         chars.append(char)
     return prefix + "".join(chars)
+
+class CategoryReferences:
+    """One-shot, bounded, non-authorizing reference to a delivered list.
+
+    Keep it separate from the stored pending-action row so a read cannot
+    replace a concurrent draft. A restart simply requires a fresh list.
+    """
+    def __init__(self, *, ttl=180, limit=1024, clock=monotonic):
+        self._ttl = ttl
+        self._limit = limit
+        self._clock = clock
+        self._items = OrderedDict()
+
+    def remember(self, guild_id, channel_id, actor_id):
+        key = (guild_id, channel_id, actor_id)
+        self._items.pop(key, None)
+        self._items[key] = self._clock() + self._ttl
+        while len(self._items) > self._limit:
+            self._items.popitem(last=False)
+
+    def consume(self, guild_id, channel_id, actor_id):
+        expires = self._items.pop((guild_id, channel_id, actor_id), None)
+        return expires is not None and expires > self._clock()

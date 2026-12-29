@@ -7,16 +7,38 @@ import discord
 from . import category_preview
 
 PREFIX = "p1:bulk-style:"
+_VERB = r"(?:اعد تسمية|اعيد تسمية|اعادة تسمية|غير(?: اسماء)?|تغير(?: اسماء)?|عدل(?: اسماء)?|تعدل(?: اسماء)?|زخرف|تزخرف)"
+_STYLE_WORDS = r"(?:بهذا الخط|لهذا الخط|بنفس الخط|بهاذ[ا]? الخط|بهذا النمط|بالخط الجديد|بهالخط|لهالخط|للخط هذا)"
+_REQUEST_START = r"(?:(?:ابي|ابغى|ابغي|بدي|اريد|ودي)\s+)?"
 REQUEST = re.compile(
-    r"^(?:لا\s+)?(?:اعد تسمية|اعيد تسمية|اعادة تسمية|غير(?: اسماء)?|عدل(?: اسماء)?|زخرف)\s+"
+    rf"^(?:لا\s+)?{_REQUEST_START}{_VERB}\s+"
     r"(?:كل|جميع)\s+(?:اسماء\s+)?(?P<scope>القنوات والاقسام|الاقسام والقنوات|القنوات|الرومات|الاقسام|"
-    r"الكات[ي]?[قج]ور(?:يات|ات|جي)?|الكات[ي]?[قج]وري(?:ات|جي)?|الكاتورجي)\s+"
-    r"(?:بهذا الخط|لهذا الخط|بنفس الخط|بهاذ[ا]? الخط|بهذا النمط)(?:\s+(?P<sample>.+))?$"
+    r"الكات[ي]?[قجغ]ور(?:يات|ات|جي)?|الكات[ي]?[قجغ]وري(?:ات|جي)?|الكاتورجي)\s+"
+    rf"{_STYLE_WORDS}(?:\s+(?P<sample>.+))?$"
 )
+# Context is accepted only after the same actor received an actual category
+# listing. A passive reference is never an approved action or an inherited target.
+FOLLOWUP = re.compile(
+    rf"^(?:قصدي\s+)?{_REQUEST_START}(?:غير|تغير|عدل|تعدل|زخرف|تزخرف)\s+"
+    r"(?:شكلهم(?:\s+كلهم)?|هم كلهم|اسماءهم|(?:على |ع)?القائم[هة]|(?:على |ع)?القايم[هة])"
+    r"(?:\s+بنفس الاسماء)?(?:\s+بس)?\s+"
+    rf"{_STYLE_WORDS}(?:\s+(?P<sample>.+))?$"
+)
+
+
+def followup(text):
+    if "?" in text or "؟" in text:
+        return None
+    normalized = " ".join(str(text).translate(str.maketrans("أإآى", "اااي")).split())
+    if match := FOLLOWUP.fullmatch(normalized):
+        return "categories", category_preview.sample_style(match["sample"] or "")
+    return None
+
 
 def parse(text):
     normalized = " ".join(str(text).translate(str.maketrans("أإآى", "اااي")).split())
-    if "?" in text or "؟" in text:
+    if ("?" in text or "؟" in text
+            or re.match(r"^لا\s+(?:تغير|تعدل|تزخرف|تعيد)\b", normalized)):
         return None
     match = REQUEST.fullmatch(normalized)
     if not match:

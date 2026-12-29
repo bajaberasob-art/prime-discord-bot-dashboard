@@ -15,7 +15,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from prime_ai import agent_actions
-from prime_ai import agent_progress
+from prime_ai import agent_progress, agent_capabilities
 import prime_ai_service
 import prime_ai_multimodal
 import prime_ai_control
@@ -583,6 +583,7 @@ class AITools(commands.Cog):
         self._runtime_policy_locks = self._policy_store.locks
         self._background_tasks = TaskSupervisor(LOGGER)
         self._seen_ai_messages = OrderedDict()
+        self._category_references = category_preview.CategoryReferences()
         self._chat_bursts = {}
         self.media = agent_media.Media(self, prime_ai_service, prime_ai_runtime,
                                        prime_ai_control, _provider_failure_message)
@@ -2765,6 +2766,15 @@ class AITools(commands.Cog):
                 return None
             return request
         if decision.route == "CHAT":
+            if (not pending and agent_brain.explicit_admin_intent(prompt)
+                    and not prime_ai_runtime.is_negated_action_request(prompt)
+                    and not (prime_ai_runtime.detect_skill_request(prompt) or {}).get("tool")):
+                # The provider's CHAT classification is not evidence that the
+                # requested tool is missing or disabled. Never guess a write.
+                LOGGER.info("[P1] Explicit administrative request classified as chat")
+                await notice("فهمت أنه طلب إدارة، لكن ما تحدد مسار التنفيذ بدقة. حدّد الإجراء والهدف؛ ما تغيّر شيء.",
+                             "❔ أحتاج توضيح")
+                return None
             return decision
         if decision.route in ("ACTION", "CONTINUE", "PLAN", "CONTINUE_PLAN", "BUILD", "CONTINUE_BUILD"):
             request = agent_brain.action_text(
@@ -2795,6 +2805,15 @@ class AITools(commands.Cog):
             prime_ai_control.ACTION_REGISTRY, prime_ai_runtime.TOOL_SCHEMAS,
             await prime_ai_control.get_skills(guild_id), config,
         )
+
+    async def _agent_capabilities(self, guild, actor, config):
+        try:
+            catalog = await self._agent_catalog(guild.id, config)
+            return agent_capabilities.snapshot(catalog, config, actor,
+                                               registered_actions=prime_ai_control.ACTION_REGISTRY)
+        except Exception:
+            LOGGER.exception("[P1] Capability discovery unavailable")
+            return agent_capabilities.unavailable()
 
     async def _change_agent_security(self, guild, actor, mode, target):
         if not actor.guild_permissions.administrator:
@@ -2919,6 +2938,12 @@ class AITools(commands.Cog):
         skills = await prime_ai_control.get_skills(gid)
         catalog = agent_tools.catalog(prime_ai_control.ACTION_REGISTRY,
                                       prime_ai_runtime.TOOL_SCHEMAS, skills, config)
+        if mode == "capabilities":
+            facts = agent_capabilities.snapshot(catalog, config, ctx.author,
+                                                  registered_actions=prime_ai_control.ACTION_REGISTRY)
+            for chunk in _split_discord_answer(agent_capabilities.answer(facts, "all")):
+                await send(chunk)
+            return
         if mode == "list":
             rows = [f"{'🟢' if t.enabled else '⚪'} {t.key} · {t.label} · {t.risk}"
                     for t in catalog.values()]
@@ -2934,7 +2959,7 @@ class AITools(commands.Cog):
                 + ("قراءة فقط" if tool.skill else "يلزم تأكيد صاحب الطلب في وضع الوكيل")
             )
         if mode not in {"enable", "disable"}:
-            return await send("استخدم list أو commands مع رقم الصفحة، أو info أو enable أو disable مع المفتاح.")
+            return await send("استخدم capabilities لحالة القدرات، أو list أو commands مع رقم الصفحة، أو info أو enable أو disable مع المفتاح.")
         enabled = mode == "enable"
         try:
             if tool and not tool.skill:
@@ -3159,6 +3184,9 @@ class AITools(commands.Cog):
         pending_action = await prime_ai_control.get_pending_action_context(
             message.guild.id, message.channel.id, message.author.id
         )
+        category_reference = self._category_references.consume(
+            message.guild.id, message.channel.id, message.author.id
+        )
         if (dot_name := agent_commands.key(message.content)):
             # Only a free name can answer a pending question. Existing commands
             # belong to Utilities and the games router even during clarification.
@@ -3216,6 +3244,12 @@ class AITools(commands.Cog):
                 and prime_ai_runtime.classify_intent(prompt) == "UNKNOWN"
                 and not any(char.isalnum() for char in prompt)):
             return
+        if requested_capability := agent_capabilities.query(prompt):
+            # No writes, no expansion of permissions, no model guess.
+            facts = await self._agent_capabilities(message.guild, message.author, config)
+            for chunk in _split_discord_answer(agent_capabilities.answer(facts, requested_capability)):
+                await message.reply(chunk, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return
         if not pending_action:
             name_answer = await dialogue.handle_preferred_name(
                 message.guild, message.author, message.channel, prompt,
@@ -3263,13 +3297,27 @@ class AITools(commands.Cog):
             await message.reply(answer, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
             return
         bulk_scope = bulk_rename.pending_scope(pending_action)
-        bulk_request = bulk_rename.parse(prompt) if not pending_action else None
+        explicit_bulk = bulk_rename.parse(prompt)
+        if explicit_bulk and (bulk_scope or pending_action == category_preview.PENDING):
+            await prime_ai_control.clear_pending_action_context(message.guild.id, message.channel.id, message.author.id)
+            pending_action = None
+            bulk_scope = None
+        bulk_request = explicit_bulk if not pending_action else None
+        if not pending_action and not bulk_request:
+            followup_style = bulk_rename.followup(prompt)
+            if followup_style:
+                if category_reference and (not reference_message_id or replied_to_bot):
+                    bulk_request = followup_style
+                else:
+                    await message.reply("تقصد أسماء الأقسام أو القنوات؟ حدّدها مع مثال الخط. ما تغيّر شيء.",
+                                        mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                    return
         if bulk_scope or bulk_request:
             key = (message.guild.id, message.channel.id, message.author.id)
             if not administrator(message.guild, message.author):
                 await message.reply("إعادة التسمية الجماعية للإدارة فقط.", mention_author=False)
                 return
-            preview_only = bool(re.search(r"(?:لا\s*(?:تقم|تطبق|تنفذ|تغير)|بدون\s*تطبيق|معاينة\s*فقط)", prompt))
+            preview_only = bool(re.search(r"(?:^لا\s+|لا\s*(?:تقم|تطبق|تنفذ|تغير)|بدون\s*تطبيق|معاينة\s*فقط)", prompt))
             if bulk_scope:
                 if prompt.strip() in {"إلغاء", "الغاء", "cancel"}:
                     await prime_ai_control.clear_pending_action_context(*key)
@@ -3289,9 +3337,21 @@ class AITools(commands.Cog):
             await prime_ai_control.clear_pending_action_context(*key)
             try:
                 answer = await self._prepare_bulk_rename(message, bulk_scope, style, config, preview_only=preview_only)
+            except discord.Forbidden:
+                LOGGER.warning("[P1] Discord denied bulk rename preview")
+                answer = "تعذّر قراءة الأهداف لأن ديسكورد رفض الصلاحية. راجع صلاحيات عرض القنوات وإدارتها. لم يبدأ أي تنفيذ."
+            except discord.NotFound:
+                LOGGER.warning("[P1] Bulk rename target disappeared")
+                answer = "تغيّرت القنوات أثناء تجهيز المعاينة. أعد طلب المعاينة بعد تحديث القائمة. لم يبدأ أي تنفيذ."
+            except discord.InvalidData:
+                LOGGER.exception("[P1] Unsupported Discord response during bulk rename preview")
+                answer = "تعذّر قراءة بيانات القنوات من ديسكورد بسبب استجابة غير مدعومة. لم يبدأ أي تنفيذ."
+            except (discord.HTTPException, asyncio.TimeoutError):
+                LOGGER.exception("[P1] Discord API unavailable during bulk rename preview")
+                answer = "تعذّر الاتصال بديسكورد أثناء تجهيز المعاينة. جرّب بعد قليل. لم يبدأ أي تنفيذ."
             except Exception:
                 LOGGER.exception("[P1] Bulk rename preview failed")
-                answer = "تعذّر تجهيز معاينة إعادة التسمية. لم يبدأ أي تنفيذ."
+                answer = "حدث خطأ داخلي أثناء تجهيز معاينة إعادة التسمية. لم يبدأ أي تنفيذ؛ راجع سجل البوت لتحديد السبب."
             for chunk in _split_discord_answer(answer):
                 await message.reply(chunk, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
             return
@@ -3334,11 +3394,10 @@ class AITools(commands.Cog):
             answer = ("معاينة فقط، لم أغير أي قسم:\n" if style else "الأقسام المتاحة لك:\n") + ("\n".join(names) if names else "ما فيه أقسام متاحة.")
             for chunk in _split_discord_answer(answer):
                 await message.reply(chunk, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
-            return
-        if not pending_action and re.fullmatch(r"(?:تقدر|ممكن|هل تقدر)\s+(?:تعطي|تسوي)\s+(?:تايم\s*[اأ]وت|timeout)(?:\s+(?:للناس|لناس|لاحد|لأحد|لاعضاء|للأعضاء))?[؟? .]*", prompt, re.I):
-            enabled = config.get("actions", {}).get("timeout_member", {}).get("enabled", False)
-            answer = ("أقدر إذا كانت صلاحياتك وصلاحياتي تسمح؛ منشن العضو وحدد المدة." if enabled else "التايم أوت متوقف في إعدادات الذكاء حاليًا.")
-            await message.reply(answer, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            if names:
+                # Short-lived, same user/channel/guild reference only. It is
+                # consumed on the next turn and never constitutes approval.
+                self._category_references.remember(*key)
             return
         # Local voice drafts bypass generic negation/classification: "لا يمكنهم
         # الاتصال" is a channel access constraint, not a cancellation.
@@ -3684,6 +3743,8 @@ class AITools(commands.Cog):
             context["group_context_kind"] = "recent" if group_recap else "reply_chain"
             context.pop("replied_message", None)
         context["talk_channel_auto_reply"] = not addressed
+        if fast_chat.kind(prompt) != "social":
+            context["capabilities"] = await self._agent_capabilities(message.guild, message.author, config)
         context["intent"] = "CHAT" if group_recap else prime_ai_runtime.classify_intent(prompt)
         skill_request = None if group_recap else agent_read or prime_ai_runtime.detect_skill_request(prompt)
         if skill_request and skill_request.get("intent") == "SERVER_ACTION":
