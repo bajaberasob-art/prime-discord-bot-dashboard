@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import prime_ai_intelligence as intelligence
 import prime_ai_persistence as persistence
 import prime_ai_service as service
+from prime_ai import fast_chat
 from prime_ai.member_preferences import (
     preferred_name_request, valid_preferred_name, preference_request,
     summarize_preferences, valid_interests,
@@ -241,7 +242,7 @@ async def generate_user_response(
                 )
                 conversation = [] if reference_message_id else store.get(key)[-policy.messages:]
         answer = await generate(conversation)
-        if intelligence.response_repeats_recent(answer, conversation):
+        if not fast_chat.kind(question) and intelligence.response_repeats_recent(answer, conversation):
             rewrite_request = (
                 f"{question}\n\n"
                 "[INTERNAL RESPONSE QUALITY RULE: rewrite this answer naturally. "
