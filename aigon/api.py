@@ -1,11 +1,31 @@
 """Owner-published shop. A stale panel never authorizes a purchase."""
+import logging
 from aiohttp import web
 import discord
 
 from . import COLORS, store, treasury
 from .market import check_gradient, check_role, gradients_available
-from .panel import publish
+from .panel import activate_panel, is_shop_panel, panel_buttons_ready, publish
 from .store import ShopError
+
+log = logging.getLogger(__name__)
+
+
+def text_channel(guild, raw):
+    raw = str(raw or "")
+    channel = guild.get_channel(int(raw)) if raw.isascii() and raw.isdecimal() and len(raw) <= 20 else None
+    if not isinstance(channel, discord.TextChannel) or channel.guild.id != guild.id:
+        raise ShopError("اختر قناة نصية في هذا السيرفر.")
+    return channel
+
+
+def check_channel(guild, channel):
+    if not guild.me:
+        raise ShopError("البوت غير جاهز داخل السيرفر.")
+    perms = channel.permissions_for(guild.me)
+    if not (perms.view_channel and perms.read_message_history and perms.send_messages and perms.embed_links
+            and perms.attach_files and guild.me.guild_permissions.manage_roles):
+        raise ShopError("تحقق من عرض القناة وقراءة سجل الرسائل والإرسال وإرفاق الصور والإمبد وإدارة الرتب.")
 
 
 def register(routes, authorize, read_body, economy):
@@ -23,6 +43,25 @@ def register(routes, authorize, read_body, economy):
     async def read(request):
         guild = await scope(request, False)
         return web.json_response(dict(**await store.shop(guild.id), colors=COLORS, gradients=gradients_available(guild)))
+
+    @routes.get(url + "/panel-status")
+    async def panel_status(request):
+        guild = await scope(request, False)
+        data = await store.shop(guild.id)
+        if not data["message"] or not data["channel"]:
+            return web.json_response({"state": "unpublished", "message": "لا توجد لوحة معتمدة."})
+        try:
+            channel = text_channel(guild, data["channel"])
+            message = await channel.fetch_message(int(data["message"]))
+            if not guild.me or not is_shop_panel(message, guild.me.id):
+                return web.json_response({"state": "invalid", "message": "الرسالة المسجلة ليست لوحة AIGON."})
+            ready = panel_buttons_ready(message)
+            return web.json_response({"state": "active" if ready else "needs_repair",
+                                      "message": "اللوحة معتمدة وأزرارها موجودة." if ready else "اللوحة معتمدة لكن أزرارها تحتاج إصلاحًا."})
+        except (ShopError, discord.NotFound):
+            return web.json_response({"state": "missing", "message": "اللوحة أو القناة غير موجودة. اعتمد لوحة موجودة أو انشر من جديد."})
+        except discord.HTTPException:
+            return web.json_response({"state": "unavailable", "message": "تعذر فحص اللوحة من Discord. تحقق من صلاحيات القناة."})
 
     @routes.get(url + "/treasury")
     async def treasury_status(request):
@@ -50,19 +89,22 @@ def register(routes, authorize, read_body, economy):
         guild = await scope(request, True)
         body = await read_body(request)
         message = None
-        market = economy().market
+        created = False
+        cog = economy()
+        market = cog.market
         try:
-            if not isinstance(body, dict) or body.get("action") not in ("save", "publish", "stop"):
-                raise ShopError("اختر الحفظ أو النشر أو الإيقاف.")
+            if not isinstance(body, dict) or body.get("action") not in ("save", "publish", "stop", "repair"):
+                raise ShopError("اختر الحفظ أو النشر أو الإصلاح أو الإيقاف.")
             async with market.locks[guild.id]:
                 old = await store.shop(guild.id)
                 if old["revision"] != body.get("revision"):
                     raise ShopError("تغيّرت اللوحة. أعد التحميل.")
                 stop = body["action"] == "stop"
-                items = old["items"] if stop else body.get("items")
+                repair = body["action"] == "repair"
+                items = old["items"] if stop or repair else body.get("items")
                 store.validate(items)
                 panel = (None, None) if stop else None
-                if not stop:
+                if not stop and not repair:
                     assigned = set((await store.roles(guild.id)).values())
                     for key, rule in items.items():
                         required_role = rule.get("requires_role")
@@ -78,32 +120,68 @@ def register(routes, authorize, read_body, economy):
                     for rule in items.values():
                         if rule["enabled"]:
                             check_gradient(guild, rule)
-                    raw = str(body.get("channel", ""))
-                    channel = guild.get_channel(int(raw)) if raw.isdecimal() and len(raw) <= 20 else None
-                    if not isinstance(channel, discord.TextChannel) or channel.guild.id != guild.id:
-                        raise ShopError("اختر قناة نصية في هذا السيرفر.")
-                    perms = channel.permissions_for(guild.me)
-                    if not (perms.view_channel and perms.send_messages and perms.embed_links
-                            and perms.attach_files and guild.me.guild_permissions.manage_roles):
-                        raise ShopError("تحقق من إرسال الرسائل والصور والإمبد وإدارة الرتب.")
+                    channel = text_channel(guild, body.get("channel"))
+                    check_channel(guild, channel)
                     if not any(rule["enabled"] for rule in items.values()):
                         raise ShopError("فعّل منتجًا واحدًا على الأقل قبل النشر.")
                     message = await publish(channel)
+                    created = True
+                    panel = channel.id, message.id
+                elif repair:
+                    if not any(rule["enabled"] for rule in items.values()):
+                        raise ShopError("فعّل منتجًا واحدًا على الأقل قبل اعتماد اللوحة.")
+                    channel = text_channel(guild, body.get("channel") if body.get("message") else old["channel"])
+                    check_channel(guild, channel)
+                    raw = str(body.get("message") or old["message"])
+                    if not raw.isascii() or not raw.isdecimal() or not 1 <= len(raw) <= 20:
+                        raise ShopError("أدخل معرّف رسالة لوحة AIGON الموجودة.")
+                    try:
+                        message = await channel.fetch_message(int(raw))
+                    except discord.NotFound:
+                        raise ShopError("لم نجد هذه الرسالة. تحقق من القناة ومعرّف اللوحة.") from None
+                    if not is_shop_panel(message, guild.me.id):
+                        raise ShopError("هذه الرسالة ليست لوحة AIGON أصلية من البوت.")
                     panel = channel.id, message.id
                 try:
                     await store.save(guild.id, guild.owner_id, body["revision"], items, panel=panel)
                 except Exception:
-                    if message:
-                        await message.delete()
+                    if created:
+                        try:
+                            await message.delete()
+                        except discord.HTTPException:
+                            log.warning("AIGON orphan draft guild=%s message=%s", guild.id, message.id)
                     raise
-                if panel and old["message"]:
+
+                current = await store.shop(guild.id)
+                warning = ""
+                ready = None
+                if panel is not None:
+                    # Remote snapshots can otherwise lose the newly published identity after a restart.
+                    persist = getattr(getattr(cog, "bot", None), "persist_guild_restore", None)
+                    if persist is not None:
+                        try:
+                            await persist()
+                        except Exception:
+                            log.exception("AIGON durable panel snapshot failed guild=%s", guild.id)
+                            warning = "حُفظت اللوحة محليًا لكن تعذر تأكيد النسخة الخارجية؛ افحصها قبل إعادة تشغيل البوت."
+                if message:
+                    if current["message"] != str(message.id) or current["channel"] != str(panel[0]):
+                        raise ShopError("تغيرت هوية اللوحة أثناء الحفظ. أعد تحميل المتجر.")
+                    try:
+                        await activate_panel(message)
+                        ready = True
+                    except discord.HTTPException:
+                        log.exception("AIGON panel activation failed guild=%s message=%s", guild.id, message.id)
+                        ready = False
+                        warning += " حُفظت اللوحة لكن تعذر تفعيل أزرارها. استخدم إصلاح اللوحة."
+                if panel is not None and old["message"] and old["message"] != current["message"]:
                     previous = guild.get_channel(int(old["channel"]))
                     if previous:
                         try:
                             await previous.get_partial_message(int(old["message"])).edit(view=None)
                         except discord.HTTPException:
                             pass  # old message ID already fails the server-side check
-                return web.json_response(await store.shop(guild.id))
+                return web.json_response(dict(current, panel_ready=ready, warning=warning.strip()))
         except ShopError as exc:
             return web.json_response({"error": "market", "message": str(exc)}, status=400)
         except discord.HTTPException:
