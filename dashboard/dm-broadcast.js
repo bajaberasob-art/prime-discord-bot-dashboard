@@ -27,8 +27,8 @@
 
   function audience() {
     const mode = el("select", {},
-      el("option", { value: "all", text: "كل المشتركين" }),
-      el("option", { value: "selected", text: "أعضاء محددون من المشتركين" }),
+      el("option", { value: "all", text: "كل أعضاء السيرفر" }),
+      el("option", { value: "selected", text: "أعضاء محددون" }),
     );
     const ids = el("textarea", { rows: 2, dir: "ltr", placeholder: "123456789012345678" });
     const idField = field("معرّفات الأعضاء، افصل بينها بمسافة أو فاصلة", ids);
@@ -64,11 +64,8 @@
     const charCount = el("small", {class: "as-muted", text: "0 / 4000"});
     const workerState = el("small", {class: "as-muted", text: "جارٍ فحص الاتصال…"});
     const source = el("select");
-    const sourceNotice = el("p", { class: "as-muted", hidden: true,
-      text: "القناة تعمل بإعدادها السابق. احفظ قناة المصدر لتفعيل التحويل لكل أعضاء السيرفر." });
-    const inviteChannel = el("select", { required: true });
     const status = el("p", { class: "as-muted", role: "status" });
-    const subscriberCount = el("strong", { text: "جارٍ تحميل المشتركين…" });
+    const memberCount = el("strong", { text: "جارٍ تحميل عدد الأعضاء…" });
     const history = el("div", { class: "dm-history" });
     const previewTitle = el("strong", { text: "عنوان الإعلان" });
     const previewBody = el("div", { class: "dm-preview-body", text: "نص الإعلان" });
@@ -79,10 +76,9 @@
       el("div", {class: "dm-preview-author"}, previewIcon, previewServer),
       previewTitle, previewBody, previewImage,
       el("small", {class: "dm-preview-footer", text: "AIGES | إعلان رسمي من إدارة السيرفر • اليوم"}));
-    const send = button("إرسال للمشتركين", true);
+    const send = button("إرسال للأعضاء", true);
     const testSend = button("إرسال تجريبي لنفسي");
     const save = button("حفظ قناة المصدر", true);
-    const publish = button("نشر لوحة الاشتراك", true);
     const refresh = button("تحديث السجل");
     const publicBroadcast = button("نشر إعلان في قناة");
     publicBroadcast.addEventListener("click", () => config.navigate("broadcast"));
@@ -145,35 +141,29 @@
       field("عنوان الإعلان", title), toolbar, field("الرسالة", body), charCount,
       field("لون الإعلان", color), field("رابط صورة اختياري (HTTPS)", imageUrl),
       ...manualAudience.fields,
-      el("p", {class: "as-muted", text: "الإرسال العام للمشتركين فقط. جرّب الرسالة لنفسك قبل إرسالها للجميع."}),
+      el("p", {class: "as-muted", text: "لا يلزم الاشتراك. جرّب الرسالة لنفسك قبل إرسالها للأعضاء."}),
       el("div", {class: "as-row dm-send-actions"}, send, testSend));
     const sourceForm = el("form", { class: "dm-form" },
       field("قناة مصدر الإعلان", source),
-      el("p", { class: "as-muted", text: "كل رسالة جديدة يكتبها أدمن هنا يبدأ إرسالها بالخاص لأعضاء السيرفر تلقائيًا. الأعضاء اللي أوقفوا الإعلانات يُستثنون." }),
-      sourceNotice,
+      el("p", { class: "as-muted", text: "كل رسالة جديدة يكتبها أدمن هنا يظهر لها زر تأكيد الإرسال أو رفض. لا يبدأ البث بالخاص إلا بعد التأكيد." }),
       save);
-    const inviteForm = el("form", { class: "dm-form" },
-      field("قناة لوحة الاشتراك", inviteChannel), publish);
     host.replaceChildren(el("section", { class: "announcement-space dm-broadcast", dir: "rtl" },
       el("header", { class: "as-head" },
         el("h2", { text: "البث بالخاص" }),
-        el("p", { text: "حوّل رسائل قناة إلى أعضاء السيرفر بالخاص، أو أرسل إعلانًا يدويًا للمشتركين." }),
+        el("p", { text: "أرسل إعلانًا لأعضاء السيرفر بالخاص من الداشبورد، أو أكّد بث رسالة من قناة الإعلانات." }),
         publicBroadcast,
       ),
-      el("section", { class: "as-status" }, subscriberCount, workerState, status),
+      el("section", { class: "as-status" }, memberCount, workerState, status),
       el("div", { class: "as-cols dm-columns" },
-        card("إرسال يدوي للمشتركين", manualForm),
+        card("إرسال يدوي للأعضاء", manualForm),
         card("معاينة رسالة الخاص", preview),
       ),
-      el("div", { class: "as-cols dm-columns" },
-        card("التحويل من قناة", sourceForm),
-        card("اشتراك الأعضاء", inviteForm),
-      ),
+      card("التحويل من قناة بعد التأكيد", sourceForm),
       card("سجل الحملات", refresh, history),
     ));
 
     function controls() {
-      for (const item of [send, testSend, save, publish]) item.disabled = !loaded || busy;
+      for (const item of [send, testSend, save]) item.disabled = !loaded || busy;
       refresh.disabled = refreshing || busy;
     }
 
@@ -218,16 +208,14 @@
         const data = await config.readJson(response, {});
         if (!response.ok) throw new Error(data.message || (response.status === 403 ? "هذه الصفحة للأدمن فقط." : response.status === 503 ? "خدمة البث بالخاص غير متاحة." : "تعذر تحميل البث بالخاص."));
         if (!active) return;
-        subscriberCount.textContent = `المشتركون: ${data.subscribers}`;
+        memberCount.textContent = `أعضاء السيرفر: ${data.member_count ?? "غير متاح"}`;
         workerState.textContent = data.worker_ready ? "● عامل الإرسال متصل" : "● عامل الإرسال غير جاهز — تابع حالة الطابور";
         previewServer.textContent = data.server_name || "السيرفر";
         if (data.server_icon) { previewIcon.src = data.server_icon; previewIcon.hidden = false; }
         if (!loaded || updateSettings) {
           options(source, data.channels, "إيقاف التحويل");
-          options(inviteChannel, data.channels, "اختر قناة");
           source.value = data.source.channel_id;
           if (source.selectedIndex < 0) source.value = "";
-          sourceNotice.hidden = !data.source.channel_id || data.source.all_members;
         }
         showHistory(data.campaigns);
         loaded = true;
@@ -271,7 +259,7 @@
         };
         if (!draft.title || !draft.body) throw new Error("اكتب عنوان الإعلان ونصه.");
         if (draft.appearance.image_url && !safeImage(draft.appearance.image_url)) throw new Error("أدخل رابط صورة HTTPS صالحًا.");
-        if (!window.confirm(testOnly ? "إرسال نسخة تجريبية إلى حسابك فقط؟" : "جدولة الإعلان للمستلمين المشتركين المحددين؟")) return;
+        if (!window.confirm(testOnly ? "إرسال نسخة تجريبية إلى حسابك فقط؟" : "هل تؤكد إرسال الإعلان بالخاص إلى الأعضاء المحددين؟")) return;
         const fingerprint = JSON.stringify(draft);
         if (request?.fingerprint !== fingerprint) request = { fingerprint, id: crypto.randomUUID() };
         const result = await write("/send", { ...draft, request_id: request.id });
@@ -292,15 +280,8 @@
           channel_id: source.value || null,
           audience: "all_members",
         });
-        status.textContent = source.value ? "حُفظت قناة المصدر." : "توقّف تحويل الرسائل الجديدة.";
+        status.textContent = source.value ? "حُفظت القناة. ستظهر رسالة تأكيد قبل كل بث بالخاص." : "توقّف تحويل الرسائل الجديدة.";
       }, true);
-    });
-    inviteForm.addEventListener("submit", event => {
-      event.preventDefault();
-      perform(async () => {
-        const result = await write("/invitation", { channel_id: inviteChannel.value });
-        status.replaceChildren(el("a", { href: result.url, target: "_blank", rel: "noopener", text: "افتح لوحة الاشتراك المنشورة" }));
-      });
     });
     refresh.addEventListener("click", () => load());
     load();
