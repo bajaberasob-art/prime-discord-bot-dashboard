@@ -1724,8 +1724,8 @@ class AITools(commands.Cog):
         notice = f" مراجعة الدفعة التالية بعد {wait} ثانية." if wait else " راجع مخطط البناء."
         return await self._post_approval(guild, actor, channel, operation, "p1_agent", notice, receipt=receipt)
 
-    async def _offer_bulk_rename(self, guild, actor, channel, remaining, completed, skipped, config):
-        steps = bulk_rename.page(remaining, completed, skipped, config)
+    async def _offer_bulk_rename(self, guild, actor, channel, remaining, completed, skipped, config, *, partial_snapshot=False):
+        steps = bulk_rename.page(remaining, completed, skipped, config, partial_snapshot=partial_snapshot)
         wait = bulk_rename.wait_seconds(steps)
         operation = await prime_ai_control.create_operation(
             guild_id=guild.id, user_id=actor.id, channel_id=channel.id,
@@ -1747,11 +1747,9 @@ class AITools(commands.Cog):
         if not administrator(guild, actor) or not prime_ai_runtime.access_allowed(config, actor, channel)[0]:
             return "إعادة التسمية الجماعية للإدارة المخولة فقط."
         # Snapshot existing channel IDs and original names; no model-supplied targets.
-        steps, skipped = [], 0
-        for target in await guild.fetch_channels():
-            category = isinstance(target, discord.CategoryChannel)
-            if (scope == "categories" and not category) or (scope == "channels" and category):
-                continue
+        steps = []
+        targets, skipped, partial_snapshot = await bulk_rename.fetch_targets(guild, scope)
+        for target in targets:
             if (getattr(target, "guild", None) != guild or not target.permissions_for(actor).view_channel
                     or not target.permissions_for(guild.me).manage_channels):
                 skipped += 1
@@ -1771,13 +1769,15 @@ class AITools(commands.Cog):
                 skipped += 1
                 continue
             steps.append(step)
+        partial_notice = "\n" + bulk_rename.PARTIAL_NOTICE if partial_snapshot else ""
         if not steps:
-            return f"ما فيه أسماء قابلة للتغيير ضمن السياسة. مستثنى: {skipped}. ما تغيّر شيء."
+            return f"ما فيه أسماء قابلة للتغيير ضمن السياسة. مستثنى: {skipped}. ما تغيّر شيء." + partial_notice
         if preview_only or config.get("safety", {}).get("dry_run", True):
             return "معاينة فقط. لن أغير السيرفر.\n" + "\n".join(
                 f"{step['restore_expected']} ← {step['arguments']['name']}" for step in steps[:12]
-            ) + f"\nإجمالي الأسماء المقترحة: {len(steps)}، مستثنى: {skipped}."
-        return await self._offer_bulk_rename(guild, actor, channel, steps, 0, skipped, config)
+            ) + f"\nإجمالي الأسماء المقترحة: {len(steps)}، مستثنى: {skipped}." + partial_notice
+        return await self._offer_bulk_rename(guild, actor, channel, steps, 0, skipped, config,
+                                             partial_snapshot=partial_snapshot)
 
     async def _post_approval(self, guild, actor, channel, operation, source, notice="", receipt=None):
         view = PrimeAIActionView(self, operation["operation_id"])
@@ -2087,11 +2087,13 @@ class AITools(commands.Cog):
                 try:
                     return message + "\n" + await self._offer_bulk_rename(
                         guild, actor, channel, rename_batch["remaining"], count, rename_batch["skipped"], live_config,
+                        partial_snapshot=rename_batch.get("partial_snapshot", False),
                     )
                 except Exception:
                     LOGGER.exception("[P1] Could not offer next rename page")
                     return message + " تعذر عرض الدفعة التالية؛ لم تتغير بقية الأسماء."
-            return message + f" اكتملت الخطة؛ مستثنى: {rename_batch['skipped']}."
+            return message + f" اكتملت الخطة؛ مستثنى: {rename_batch['skipped']}." + (
+                "\n" + bulk_rename.PARTIAL_NOTICE if rename_batch.get("partial_snapshot") else "")
         if success and build:
             message = f"✅ اكتملت الدفعة. تم إنشاء {len(done)} من {len(done)+len(build['remaining'])}."
             if tracking_warning:
