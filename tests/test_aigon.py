@@ -102,6 +102,9 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.balance(),40)
         self.assertEqual(set(await store.inventory(10,30)),{"1","2"})
         self.assertEqual(await store.quote(10,30,"1",2),0)
+        self.items["3"].update(price=50,loyalty_after=2,loyalty_percent=20)
+        await store.save(10,20,2,self.items)
+        self.assertEqual(await store.quote(10,30,"3",3),40)
         with self.assertRaises(ShopError):
             await store.buy_bundle(7,10,30,"Gold",2,(),quote)
         self.assertEqual(await self.balance(),40)
