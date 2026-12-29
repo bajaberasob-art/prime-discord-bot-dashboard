@@ -4,6 +4,7 @@ import math
 import logging
 import asyncio
 import re
+from collections import OrderedDict
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 from datetime import datetime, timezone
@@ -577,6 +578,8 @@ class AITools(commands.Cog):
         self._runtime_policy_cache = self._policy_store.entries
         self._runtime_policy_locks = self._policy_store.locks
         self._background_tasks = TaskSupervisor(LOGGER)
+        self._seen_ai_messages = OrderedDict()
+        self._chat_bursts = {}
         self.media = agent_media.Media(self, prime_ai_service, prime_ai_runtime,
                                        prime_ai_control, _provider_failure_message)
         self.services = agent_services.Services(self, database)
@@ -2599,6 +2602,8 @@ class AITools(commands.Cog):
                 and config.get("context", {}).get("include_reply_context", True)):
             reply_id = author.id
         key = (message.guild.id, message.channel.id, message.author.id)
+        if not pending and agent_brain.ordinary_chat(prompt):
+            return agent_brain.Decision("CHAT")
         try:
             decision = None
             if not pending and not referenced and not prime_ai_runtime.is_negated_action_request(prompt):
@@ -2616,7 +2621,9 @@ class AITools(commands.Cog):
             return None
         except Exception as error:
             LOGGER.warning("[P1] Agent routing stopped (%s)", type(error).__name__)
-            await notice("تعذّر الاتصال بمحرك A1. ما نفّذت أي إجراء. جرّب بعد قليل.", "⚠️ تعذّر الرد")
+            if not pending and not agent_brain.administrative_text(prompt):
+                return agent_brain.Decision("CHAT")
+            await notice("تعذّر إكمال طلب الإدارة. ما نفّذت أي إجراء.", "⚠️ تعذّر الرد")
             return None
         if decision.route == "AUDIT":
             await self.server_audit.invite(message.guild, message.author, message.channel)
@@ -2697,6 +2704,8 @@ class AITools(commands.Cog):
             else:
                 await prime_ai_control.clear_pending_action_context(*key)
                 decision = agent_brain.INVALID
+        if not pending and not agent_brain.administrative_text(prompt) and decision.route in {"STOP", "CLARIFY"}:
+            return agent_brain.Decision("CHAT")
         await notice(decision.question, "❔ أحتاج توضيح" if decision.route in {"MORE", "CLARIFY"} else "💬 ردّ A1")
         return None
 
@@ -2942,6 +2951,23 @@ class AITools(commands.Cog):
     async def on_message(self, message: discord.Message):
         await self._handle_agent_message(message)
 
+    async def _coalesce_chat(self, message, prompt):
+        key = (message.guild.id, message.channel.id, message.author.id)
+        burst = self._chat_bursts.get(key)
+        if burst is not None:
+            if len(burst) < 3:
+                burst.append(prompt)
+                return None
+            return prompt
+        if len(self._chat_bursts) >= 64:
+            return prompt
+        burst = self._chat_bursts[key] = [prompt]
+        try:
+            await asyncio.sleep(.18)
+            return "\n".join(burst)
+        finally:
+            self._chat_bursts.pop(key, None)
+
     async def _handle_agent_message(self, message, *, explicit=False):
         if (
             message.guild is None
@@ -3037,6 +3063,13 @@ class AITools(commands.Cog):
         addressed = explicit or is_mention or replied_to_bot or wake_triggered
         if not should_listen(config, message, addressed=addressed):
             return
+        ident = getattr(message, "id", None)
+        if ident is not None:
+            if ident in self._seen_ai_messages:
+                return
+            self._seen_ai_messages[ident] = None
+            if len(self._seen_ai_messages) > 4096:
+                self._seen_ai_messages.popitem(last=False)
         pending_action = await prime_ai_control.get_pending_action_context(
             message.guild.id, message.channel.id, message.author.id
         )
@@ -3063,6 +3096,12 @@ class AITools(commands.Cog):
         if len(prompt) > prime_ai_service.MAX_CHAT_PROMPT:
             await message.reply("اختصر طلبك عشان ما ينقص منه شيء.", mention_author=False)
             return
+        if not pending_action and media_source is None and agent_brain.brief_reaction(prompt):
+            # Reactions add little context and should never enter the action classifier.
+            if explicit or is_mention or wake_triggered:
+                reply = "معك، خذ راحتك." if prompt.lstrip().startswith(("م", "هم")) else "هههه 😄"
+                await message.reply(reply, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return
         # A direct directory request replying to a bot attachment is still a read.
         if (not pending_action and media_source is not None and media_source is referenced
                 and (agent_services.local_read(prompt) or agent_services.profile_target(prompt))):
@@ -3077,6 +3116,10 @@ class AITools(commands.Cog):
             return
         if not prompt:
             prompt = "هلا"
+        if not explicit and not pending_action and not referenced and len(prompt) <= 120 and agent_brain.ordinary_chat(prompt):
+            prompt = await self._coalesce_chat(message, prompt)
+            if prompt is None:
+                return
 
         wait = await self._take_runtime_limits(
             message.guild, message.author, message.channel, config, mode
@@ -3516,7 +3559,7 @@ class AITools(commands.Cog):
                 "[AI] Mention/reply provider request failed (%s).",
                 str(error)[:80] or "unknown",
             )
-            failure_message = _provider_failure_message(error)
+            failure_message = agent_brain.CHAT_UNAVAILABLE
             if receipt:
                 await receipt.finish("⚠️ تعذّر الرد", failure_message, color=0xEEAD54)
                 return

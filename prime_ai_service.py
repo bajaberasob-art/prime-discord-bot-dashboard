@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import time
 from datetime import datetime, timezone
 import aiohttp
@@ -34,6 +35,7 @@ from prime_ai.providers import (
     request_with_gemini_openrouter_fallback,
 )
 from prime_ai.limits import SlidingWindowLimiter
+from prime_ai import cloudflare, provider_health
 import runtime_diagnostics
 
 LOGGER = logging.getLogger("PrimeAI")
@@ -69,6 +71,38 @@ POLLINATIONS_PROVIDER = PollinationsProvider()
 GROQ_PROVIDER = GroqProvider()
 GEMINI_PROVIDER = GeminiProvider()
 GEMINI_IMAGE_PROVIDER = GeminiImageProvider()
+
+
+async def provider_overview(guild_id):
+    budget = None
+    if cloudflare.configured():
+        try:
+            budget = await cloudflare.budget_snapshot()
+        except (sqlite3.Error, OSError):
+            LOGGER.warning("Workers AI budget telemetry unavailable", exc_info=True)
+    return {"routes": provider_health.snapshot(guild_id), "queue": _PROVIDER_GATE.snapshot(),
+            "cloudflare_budget": budget}
+
+
+async def test_text_provider(session, guild_id, actor_id, key):
+    if key not in provider_health.LABELS:
+        raise ValueError("invalid_provider")
+    started = time.monotonic()
+    try:
+        async with asyncio.timeout(9), _PROVIDER_GATE.slot(member=(guild_id, actor_id)):
+            _, tokens, _, model = await request_with_gemini_openrouter_fallback(
+                session, {"messages": [{"role": "user", "content": "رد بكلمة تم فقط."}],
+                          "max_tokens": 32, "temperature": 0},
+                timeout_seconds=7, retry_count=0, logger=LOGGER, guild_id=guild_id,
+                only_provider=key, allow_cloudflare=key == "cloudflare",
+                allow_groq=key == "groq", allow_fallback=key == "openrouter",
+                allow_gemini_fallback=(key == "gemini" and
+                                       os.getenv("PRIME_AI_ALLOW_GEMINI_FALLBACK", "").strip() == "1"),
+            )
+    except (TimeoutError, aiohttp.ClientError) as error:
+        raise AIProviderUnavailable("provider_probe_failed", status_code=503) from error
+    return {"ok": True, "model": model, "tokens": tokens, "latency_ms": round((time.monotonic()-started)*1000),
+            "providers": await provider_overview(guild_id)}
 
 
 async def _complete_with_retries(
@@ -1719,7 +1753,7 @@ async def generate_response(
     messages.append(user_message)
     if provider_mode in {"CHAT", "ASSISTANT"} and not internal and not safe_media_parts:
         from prime_ai.providers import trim_history
-        messages = trim_history(messages)
+        messages = trim_history(messages, budget=2400 if len(value) <= 180 else 4800)
     configured_model = str(provider.get("model") or prime_ai_control.PRIMARY_PROVIDER_MODEL).strip()
     if configured_model != prime_ai_control.PRIMARY_PROVIDER_MODEL:
         configured_model = prime_ai_control.PRIMARY_PROVIDER_MODEL
@@ -1747,6 +1781,9 @@ async def generate_response(
 
     if agent_routing:
         payload.update(temperature=0, thinking_level="low", max_tokens=256, stream=False)
+    casual = provider_mode in {"CHAT", "ASSISTANT"} and not internal and not safe_media_parts
+    if casual and len(value) <= 120 and not re.search(r"اشرح|بالتفصيل|explain|detail", value, re.I):
+        payload["max_tokens"] = min(int(payload["max_tokens"]), 320)
     active_provider = prime_ai_control.PRIMARY_PROVIDER_NAME
     active_model = active_primary_model
 
@@ -1798,8 +1835,15 @@ async def generate_response(
     tokens_used = None
     try:
         timeout_seconds = max(3, min(int(provider.get("timeout_seconds", 30)), 45))
+        if agent_routing:
+            timeout_seconds = min(timeout_seconds, 8)
         gate_wait_started = time.perf_counter()
-        async with _PROVIDER_GATE.slot():
+        async with asyncio.timeout_at(asyncio.get_running_loop().time() + timeout_seconds), _PROVIDER_GATE.slot(
+            member=(guild_id, actor_id),
+            priority=provider_mode == "ACTION" and (
+                not agent_routing or (context or {}).get("prioritize_administration") is True
+            ),
+        ):
             runtime_diagnostics.record_timing(
                 "ai.provider_queue_wait",
                 (time.perf_counter() - gate_wait_started) * 1000.0,
@@ -1811,6 +1855,9 @@ async def generate_response(
                     retry_count=int(provider.get("retry_count", 0)), logger=LOGGER,
                     primary_provider=GROQ_PROVIDER,
                     allow_groq=config.get("agent", {}).get("groq", True),
+                    allow_cloudflare=casual and config.get("agent", {}).get("cloudflare", False),
+                    chat_order=provider.get("chat_order") if casual else None,
+                    guild_id=guild_id,
                     allow_fallback=(
                         config.get("agent", {}).get("openrouter", True) and
                         bool(os.getenv("OPENROUTER_API_KEY", "").strip())
@@ -1831,7 +1878,7 @@ async def generate_response(
         active_model = str(getattr(error, "provider_model", active_model) or active_model)
         elapsed = time.monotonic() - started
         LOGGER.warning(
-            "[AI] Groq/OpenRouter/Gemini fallback request timed out provider=%s model=%s timeout=%ss total_elapsed=%.1fs",
+            "[AI] Provider request timed out provider=%s model=%s timeout=%ss total_elapsed=%.1fs",
             active_provider, active_model, timeout_seconds, elapsed,
         )
         await record_outcome(

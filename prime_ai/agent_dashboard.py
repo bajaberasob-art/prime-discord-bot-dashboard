@@ -18,7 +18,7 @@ import prime_ai_runtime as runtime
 import prime_ai_service as ai
 from . import agent_audit as audit, agent_builder as builder, agent_commands as commands
 from . import agent_schedule as schedule, agent_services as services, agent_tools as tools
-from . import command_catalog, providers, local_plans
+from . import cloudflare, command_catalog, providers, local_plans
 from .errors import AccessDenied
 
 
@@ -39,6 +39,7 @@ def metadata(bot, config, skills):
         "models": {
             "groq": providers.PROVIDER_MODEL if groq == providers.PROVIDER_MODEL else None,
             "openrouter": router if re.fullmatch(r"openrouter/free|[\w./-]{1,75}:free", router) else None,
+            "cloudflare": cloudflare.model_name() if cloudflare.model_name() in cloudflare.NEURON_RATES else None,
             "gemini": gemini if re.fullmatch(r"gemini-[\w.-]{1,93}", gemini) else None,
         },
         "media": {"count": media.MAX_ATTACHMENTS, "each": media.MAX_ATTACHMENT_BYTES,

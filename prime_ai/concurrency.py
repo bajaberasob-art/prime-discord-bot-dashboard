@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import deque
+from collections import Counter, deque
 from contextlib import asynccontextmanager
 
 import runtime_diagnostics
 from .errors import AIProviderUnavailable
+
+DEFAULT_ACTIVE_REQUESTS = 8
 
 
 class TrackedLock(asyncio.Lock):
@@ -35,10 +37,10 @@ class TrackedLock(asyncio.Lock):
 
 
 class BoundedProviderGate:
-    """FIFO admission with bounded active requests, queue size and queue latency."""
+    """Bounded admission with per-member limits and fair administrative priority."""
 
     def __init__(
-        self, *, max_active: int = 8, max_waiting: int = 32,
+        self, *, max_active: int = DEFAULT_ACTIVE_REQUESTS, max_waiting: int = 64,
         queue_timeout: float = 8.0,
     ):
         self.max_active = max(1, int(max_active))
@@ -46,6 +48,9 @@ class BoundedProviderGate:
         self.queue_timeout = max(0.1, float(queue_timeout))
         self._active = 0
         self._waiters: deque[asyncio.Future] = deque()
+        self._priority: set[asyncio.Future] = set()
+        self._priority_streak = 0
+        self._members = Counter()
         self._lock = asyncio.Lock()
 
     def _publish_gauges(self) -> None:
@@ -53,7 +58,7 @@ class BoundedProviderGate:
         runtime_diagnostics.set_gauge("ai.provider_gate.active", self._active)
         runtime_diagnostics.set_gauge("ai.provider_gate.waiters", len(self._waiters))
 
-    async def acquire(self) -> None:
+    async def acquire(self, *, priority=False) -> None:
         started = time.perf_counter()
         try:
             loop = asyncio.get_running_loop()
@@ -67,6 +72,8 @@ class BoundedProviderGate:
                     raise AIProviderUnavailable("provider_busy", status_code=503)
                 waiter = loop.create_future()
                 self._waiters.append(waiter)
+                if priority:
+                    self._priority.add(waiter)
                 self._publish_gauges()
             try:
                 # wait_for can swallow cancellation when its inner future completes
@@ -91,6 +98,7 @@ class BoundedProviderGate:
         async with self._lock:
             try:
                 self._waiters.remove(waiter)
+                self._priority.discard(waiter)
                 waiter.cancel()
                 self._publish_gauges()
             except ValueError:
@@ -100,7 +108,16 @@ class BoundedProviderGate:
 
     def _release_locked(self) -> None:
         while self._waiters:
-            waiter = self._waiters.popleft()
+            priority = next((item for item in self._waiters if item in self._priority), None)
+            # Allow two expedited handoffs, then serve the oldest queued request.
+            if priority is not None and self._priority_streak < 2:
+                self._waiters.remove(priority)
+                waiter = priority
+                self._priority_streak += 1
+            else:
+                waiter = self._waiters.popleft()
+                self._priority_streak = 0
+            self._priority.discard(waiter)
             if not waiter.done():
                 waiter.set_result(None)
                 self._publish_gauges()
@@ -113,9 +130,23 @@ class BoundedProviderGate:
             self._release_locked()
 
     @asynccontextmanager
-    async def slot(self):
-        await self.acquire()
+    async def slot(self, *, member=None, priority=False):
+        if member is not None:
+            if self._members[member] >= 2:
+                raise AIProviderUnavailable("provider_member_busy", status_code=503)
+            self._members[member] += 1
         try:
-            yield
+            await self.acquire(priority=priority)
+            try:
+                yield
+            finally:
+                await self.release()
         finally:
-            await self.release()
+            if member is not None:
+                self._members[member] -= 1
+                if not self._members[member]:
+                    del self._members[member]
+
+    def snapshot(self):
+        return {"active": self._active, "queued": len(self._waiters),
+                "active_limit": self.max_active, "queue_limit": self.max_waiting}

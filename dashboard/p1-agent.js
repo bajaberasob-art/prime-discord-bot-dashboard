@@ -144,7 +144,7 @@
         if (!data.agent?.defaults || !data.settings) throw new Error(errorText());
         Object.assign(state,{settings:data.settings,controlSnapshot:data.control,isGuildOwner:data.is_guild_owner,agent:data.agent,
           controlChannels:data.channels,roles:data.roles,savedSkills:data.skills,analytics:data.analytics,
-          providerFallbacks:data.provider_fallbacks,memories:data.memories,operations:data.operations,registry:data.action_registry});
+          providerFallbacks:data.provider_fallbacks,providerEngine:data.provider_engine,memories:data.memories,operations:data.operations,registry:data.action_registry});
         reset();
         render();
       } catch (error) {
@@ -243,7 +243,7 @@
     function providers() {
       const paths = state.providerFallbacks;
       return [["groq", "Groq", paths.groq_primary], ["openrouter", "OpenRouter Free", paths.openrouter_free],
-        ["gemini", "Gemini", paths.gemini_enabled]].map(([key, name, ready]) =>
+        ["cloudflare", "Cloudflare Workers AI", paths.cloudflare], ["gemini", "Gemini", paths.gemini_enabled]].map(([key, name, ready]) =>
         ({ key, name, model: state.agent.models[key], ready: ready && Boolean(state.agent.models[key]) }));
     }
     function panelState(id) {
@@ -346,10 +346,56 @@
       const cfg = controlConfig(), form = panelState(id), result = results[id] || {};
       const toggle = (key, title, detail) => controlToggle("agent." + key, title, cfg.agent[key], detail);
       if (id === "providers") {
-        const box = card("ترتيب المزوّدين", "يجرّب A1 المسارات المسموحة والمهيّأة بالترتيب. تحدد الاستضافة النماذج المعتمدة ومفاتيحها.");
-        providers().forEach(({key, name, ready, model}, i) => box.append(toggle(key, (i+1) + " · " + name,
-          (model || "نموذج غير معتمد") + " · " + (ready ? "مهيّأ" : "غير متاح في الاستضافة") +
-          (key === "gemini" ? " · قد يترتب على استخدامه رسوم" : ""))));
+        const order = cfg.provider.chat_order || ["groq", "openrouter", "cloudflare", "gemini"];
+        const box = card("ترتيب المزوّدين", "هذا ترتيب تفضيل المحادثة. يختار A1 من المسارات السليمة حسب التأخير والضغط والحصة المتاحة.");
+        const engine = state.providerEngine || {}, queue = engine.queue || {};
+        box.append(el("p", "p1-help", `الطلبات الجارية ${queue.active ?? "—"} · في الطابور ${queue.queued ?? "—"}`));
+        box.append(actionButton("تحديث الإحصاءات", async () => {
+          try {
+            state.providerEngine = (await api("GET", "/control")).provider_engine;
+            if (!state.disposed) render();
+          } catch (_) {
+            if (!state.disposed) box.append(el("p", "p1-help", "تعذّر تحديث الإحصاءات. حاول مرة ثانية."));
+          }
+        }));
+        if (engine.cloudflare_budget) {
+          const budget = engine.cloudflare_budget;
+          box.append(el("p", "p1-help", `Cloudflare · تقدير البوت ${budget.neurons} من ${budget.limit} Neurons اليوم بتوقيت UTC. الاستهلاك الفعلي في Cloudflare.`));
+        }
+        const source = Object.fromEntries(providers().map(provider => [provider.key, provider]));
+        order.forEach((key, i) => {
+          const {name, ready, model} = source[key];
+          const stats = engine.routes?.[key] || {}, check = results["probe-" + key] || {};
+          const status = !ready ? "غير متاح في الاستضافة" :
+            ({cooldown:"متوقف مؤقتًا", probe:"بانتظار إعادة التحقق", available:"متاح"}[stats.health] || "مهيّأ");
+          box.append(toggle(key, (i+1) + " · " + name,
+            (stats.model || model || "نموذج غير معتمد") + " · " +
+            status +
+            (key === "gemini" ? " · قد يترتب على استخدامه رسوم" : "")));
+          const move = step => {
+            const next = [...order];
+            [next[i], next[i + step]] = [next[i + step], next[i]];
+            cfg.provider.chat_order = next;
+            render();
+          };
+          box.append(el("p", "p1-help", `نجح ${stats.successful || 0} · فشل ${stats.failed || 0} · متوسط ${stats.average_ms ?? "—"} مللي ثانية · جارية ${stats.inflight || 0} · تحويلات ${stats.fallbacks || 0} · توكنات معلنة ${stats.metered_requests ? stats.tokens : "—"}`));
+          if (stats.observed_rpm != null) box.append(el("p", "p1-help",
+            `آخر دقيقة ${stats.observed_rpm} طلب${stats.rpm_limit ? " من " + stats.rpm_limit : ""} و${stats.observed_tpm} توكن معلن · اليوم ${stats.observed_rpd} طلب من البوت`));
+          if (stats.cooldown_seconds) box.append(el("p", "p1-help", `إعادة التحقق بعد نحو ${stats.cooldown_seconds} ث`));
+          if (stats.limits && Object.keys(stats.limits).length)
+            box.append(el("p", "p1-help", "حدود المزوّد المعلنة · " + Object.entries(stats.limits).map(([label, value]) => label + " " + value).join(" · ")));
+          if (stats.errors && Object.keys(stats.errors).length) {
+            const reasons = {quota:"الحصة",rate_limit:"حد الطلبات",timeout:"المهلة",connection:"الاتصال",invalid_response:"استجابة غير صالحة"};
+            box.append(el("p", "p1-help", "أسباب الفشل · " + Object.entries(stats.errors).map(([reason, count]) => (reasons[reason] || reason) + " " + count).join(" · ")));
+          }
+          box.append(actionButton("رفع الأولوية", () => move(-1), false, i === 0),
+            actionButton("خفض الأولوية", () => move(1), false, i === order.length - 1),
+            actionButton(check.busy ? "جارٍ الاختبار…" : "اختبار " + name,
+              () => run("probe-" + key, "provider-test", {provider:key}, data => {state.providerEngine=data.providers;}),
+              false, !ready || !!check.busy));
+          if (check.ok || check.error) box.append(el("p", "p1-help", check.error || `اتصل بنجاح خلال ${check.latency_ms} مللي ثانية`));
+        });
+        box.append(el("p", "p1-help", "إحصاءات المزود منذ تشغيل البوت. حد Cloudflare اليومي المقدّر محفوظ ويُعاد ضبطه عند منتصف الليل UTC."));
         return box;
       }
       if (id === "media") {

@@ -105,6 +105,11 @@ async def check_viewport(browser, server, output, width, previews):
     await page.get_by_text("تراجع", exact=True).click()
     assert await tone.input_value() == previous
     await navigate("providers")
+    cloudflare_toggle = page.locator('[data-control-path="agent.cloudflare"]')
+    await cloudflare_toggle.wait_for()
+    assert not await cloudflare_toggle.is_checked()
+    await page.get_by_role("button", name="تحديث الإحصاءات").click()
+    assert await page.get_by_role("button", name="اختبار Cloudflare Workers AI").is_disabled()
     await page.locator('.p1-tabs [data-destination="budget"]').click()
     limit = page.locator('[data-control-path="monthly_limit_usd"]')
     await limit.fill(str(width))

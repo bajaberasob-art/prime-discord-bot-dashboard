@@ -316,7 +316,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "unknown_command_behavior": "respond",
     },
     "agent": {
-        "groq": True, "openrouter": True, "gemini": True,
+        "groq": True, "openrouter": True, "gemini": True, "cloudflare": False,
         "images": True, "files": True, "audio": True,
         "games": True, "tickets": True, "applications": True, "store": True,
         "events": True, "economy": True,
@@ -372,6 +372,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "max_tokens": 1200,
         "timeout_seconds": 30,
         "retry_count": 0,
+        "chat_order": ["groq", "openrouter", "cloudflare", "gemini"],
     },
     "response": {
         "maximum_length": 3500,
@@ -646,6 +647,10 @@ def normalize_control_settings(
     except (TypeError, ValueError):
         incoming_policy_version = 1
     value = _merge_known(fixed_defaults, fixed_incoming)
+    order = value["provider"]["chat_order"]
+    if (not isinstance(order, list) or len(order) != 4 or not all(isinstance(key, str) for key in order)
+            or set(order) != {"groq", "openrouter", "cloudflare", "gemini"}):
+        raise ValueError("invalid_provider_chat_order")
     # Upgrade untouched legacy defaults to the new conversational baseline.
     # Preserve any server that explicitly customized even one personality field.
     legacy_default_personality = {
