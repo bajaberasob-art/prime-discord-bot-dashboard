@@ -30,7 +30,7 @@ from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
 from server_command_access import administrator
-from prime_ai import local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -1641,7 +1641,7 @@ class AITools(commands.Cog):
         for step in plan["steps"]:
             try:
                 if building:
-                    await agent_builder.check_policy(guild, actor, channel, step)
+                    await agent_builder.check_policy(guild, actor, channel, step, config)
                 await prime_ai_runtime.validate_action_policy(
                     self.bot, guild, actor, channel, step, config
                 )
@@ -1835,7 +1835,7 @@ class AITools(commands.Cog):
                         raise prime_ai_runtime.AccessDenied("explicit_confirmation_required")
                     audit_details["delete_days"] = days
                 if build:
-                    await agent_builder.check_policy(guild, current_actor, channel, step)
+                    await agent_builder.check_policy(guild, current_actor, channel, step, live_config)
                 await prime_ai_runtime.validate_action_policy(
                     self.bot, guild, current_actor, channel, step, live_config
                 )
@@ -1846,7 +1846,7 @@ class AITools(commands.Cog):
                     if index == 0:
                         for checking_later, later in enumerate(steps[1:], 1):
                             if build:
-                                await agent_builder.check_policy(guild, current_actor, channel, later)
+                                await agent_builder.check_policy(guild, current_actor, channel, later, live_config)
                             await prime_ai_runtime.validate_action_policy(
                                 self.bot, guild, current_actor, channel, later, live_config
                             )
@@ -3140,6 +3140,90 @@ class AITools(commands.Cog):
                     name_answer, mention_author=False,
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
+                return
+        # Read-only category names and font previews use the existing skill
+        # policy and quota, not the action planner or a second AI request.
+        category_pending = pending_action == category_preview.PENDING
+        category_request = category_preview.request(prompt) if not pending_action else None
+        if category_pending or category_request:
+            key = (message.guild.id, message.channel.id, message.author.id)
+            style = None
+            if category_pending:
+                if prompt.strip() in {"إلغاء", "الغاء", "cancel"}:
+                    await prime_ai_control.clear_pending_action_context(*key)
+                    await message.reply("ألغيت المعاينة.", mention_author=False)
+                    return
+                style = category_preview.sample_style(prompt)
+                if style is None:
+                    await message.reply("أرسل مثال الخط المزخرف في أول سطر، أو اكتب إلغاء. لن أعدل السيرفر.", mention_author=False)
+                    return
+            elif category_request == "style":
+                await prime_ai_control.save_pending_action_context(*key, category_preview.PENDING, expires_in=600)
+                await message.reply("أرسل مثال الخط، وبعرض أسماء الأقسام هنا فقط بدون تعديل السيرفر.", mention_author=False)
+                return
+            result = await prime_ai_runtime.route_skill_request(
+                message.guild, message.author, message.channel,
+                {"intent": "CHANNEL_INFO", "skill_key": prime_ai_runtime.TOOL_TO_SKILL["fetch_channels"],
+                 "tool": "fetch_channels", "arguments": {"category_only": True}},
+            )
+            if not result.get("success"):
+                await message.reply(prime_ai_runtime.skill_error_text(result), mention_author=False)
+                return
+            if category_pending:
+                await prime_ai_control.clear_pending_action_context(*key)
+            names = [row["name"] for row in result["data"]]
+            if style:
+                names = [category_preview.styled(name, style) for name in names]
+            answer = ("معاينة فقط، لم أغير أي قسم:\n" if style else "الأقسام المتاحة لك:\n") + ("\n".join(names) if names else "ما فيه أقسام متاحة.")
+            for chunk in _split_discord_answer(answer):
+                await message.reply(chunk, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return
+        if not pending_action and re.fullmatch(r"(?:تقدر|ممكن|هل تقدر)\s+(?:تعطي|تسوي)\s+(?:تايم\s*[اأ]وت|timeout)(?:\s+(?:للناس|لناس|لاحد|لأحد|لاعضاء|للأعضاء))?[؟? .]*", prompt, re.I):
+            enabled = config.get("actions", {}).get("timeout_member", {}).get("enabled", False)
+            answer = ("أقدر إذا كانت صلاحياتك وصلاحياتي تسمح؛ منشن العضو وحدد المدة." if enabled else "التايم أوت متوقف في إعدادات الذكاء حاليًا.")
+            await message.reply(answer, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return
+        # Local voice drafts bypass generic negation/classification: "لا يمكنهم
+        # الاتصال" is a channel access constraint, not a cancellation.
+        voice_pending = bool(pending_action and pending_action.startswith(voice_drafts.PREFIX))
+        if voice_pending and not natural_settings.get("enabled", True):
+            await prime_ai_control.clear_pending_action_context(message.guild.id, message.channel.id, message.author.id)
+            await message.reply("الأوامر الطبيعية متوقفة، ألغيت مسودة الروم. ما تغيّر شيء.", mention_author=False)
+            return
+        if (voice_pending or not pending_action) and natural_settings.get("enabled", True):
+            voice = voice_drafts.turn(prompt, pending_action)
+            if voice is not None:
+                draft, question = voice
+                key = (message.guild.id, message.channel.id, message.author.id)
+                # Only the original requesting admin may continue their own draft.
+                if not administrator(message.guild, message.author):
+                    await message.reply("إنشاء الرومات بصلاحيات خاصة متاح للإدارة فقط.", mention_author=False)
+                    return
+                if (getattr(message, "edited_at", None) or getattr(message, "webhook_id", None)
+                        or (referenced is not None and not replied_to_bot)):
+                    await message.reply("أرسل طلب الروم بنفسك في رسالة مستقلة.", mention_author=False)
+                    return
+                if draft is None:
+                    await prime_ai_control.clear_pending_action_context(*key)
+                elif question:
+                    await prime_ai_control.save_pending_action_context(*key, voice_drafts.pack(draft), expires_in=600)
+                else:
+                    try:
+                        steps = agent_builder.compile_voice_draft(draft)
+                        question = await self._run_action_request(
+                            message.guild, message.author, message.channel, prompt, config,
+                            source="p1_agent", forced_tool="build_layout",
+                            local_steps=steps, require_review=True,
+                        )
+                    except (prime_ai_runtime.InvalidToolPlan, prime_ai_runtime.AccessDenied):
+                        question = "تعذر اعتماد الروم أو صلاحيات الرتب. ما تغيّر شيء."
+                    except Exception:
+                        LOGGER.exception("[P1] Voice draft review failed")
+                        question = "تعذّر تجهيز معاينة الروم. ما بدأ التنفيذ."
+                await message.reply(question, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                return
+            if voice_pending:
+                await message.reply("أكمل طلب الروم المعلّق أو اكتب إلغاء. ما تغيّر شيء.", mention_author=False)
                 return
         if agent_actions.ban_history_request(prompt):
             local_ban = agent_actions.explicit_action(prompt, message.channel.id)
