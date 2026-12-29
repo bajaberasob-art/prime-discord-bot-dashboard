@@ -2407,6 +2407,7 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
                 or confirmed_delete_days != ban_history_days([step], config)):
             raise AccessDenied("unconfirmed_history_removal")
         checked["step"]["arguments"]["delete_days"] = confirmed_delete_days
+    style_step = step if step.get("style_rename") else None
     step = checked["step"]
     tool = step["tool"]
     args = step["arguments"]
@@ -2471,7 +2472,13 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
         target = guild.get_channel(int(args["channel_id"]))
         if target is None:
             raise ValueError("channel_not_found")
-        expected_name = _clean_discord_name(args["name"])
+        if style_step is not None:
+            from prime_ai.bulk_rename import exact_name
+            if restore_expected is None or style_step.get("restore_expected") != restore_expected:
+                raise AccessDenied("changed_channel")
+            expected_name = exact_name(style_step, restore_expected)
+        else:
+            expected_name = _clean_discord_name(args["name"])
         if restore_name_from is not None:
             target = await guild.fetch_channel(target.id)
             if (target.guild.id != guild.id or target.name != restore_name_from or
@@ -2480,7 +2487,7 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
             guard_targets(guild, actor, guild.me, tool, {}, target, config["safety"])
         previous = getattr(target, "name", None)
         await rename_channel(target, expected_name, reason=f"AIGES AI action requested by {actor.id}")
-        if restore_name_from is None:
+        if restore_name_from is None or style_step is not None:
             from prime_ai import rename_history
             try:
                 await rename_history.record(guild.id, target.id, channel.id, actor.id, previous, expected_name)
