@@ -30,7 +30,7 @@ from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
 from server_command_access import administrator
-from prime_ai import group_context, bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import fast_chat, group_context, bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -2679,6 +2679,10 @@ class AITools(commands.Cog):
         key = (message.guild.id, message.channel.id, message.author.id)
         if not pending and agent_brain.ordinary_chat(prompt):
             return agent_brain.Decision("CHAT")
+        if fast_chat.eligible(prompt, pending=bool(pending), referenced=bool(getattr(message, "reference", None)),
+                              mentions=any(str(item.id) != str(getattr(self.bot.user, "id", ""))
+                                           for item in message.mentions)):
+            return agent_brain.Decision("CHAT")
         try:
             decision = None
             if not pending and not referenced and not prime_ai_runtime.is_negated_action_request(prompt):
@@ -3418,6 +3422,10 @@ class AITools(commands.Cog):
             if not pending_action and not referenced and agent_brain.ordinary_chat(prompt):
                 local = True
             if not pending_action and group_context.recap_request(prompt):
+                local = True
+            if fast_chat.eligible(prompt, pending=bool(pending_action),
+                                  referenced=bool(message_reference),
+                                  mentions=any(int(item.id) != bot_id for item in message.mentions)):
                 local = True
             if history_limit and retention_days > 0 and not local:
                 conversation_topic = await prime_ai_persistence.resolve_topic_key(
