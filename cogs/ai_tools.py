@@ -30,7 +30,7 @@ from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
 from server_command_access import administrator
-from prime_ai import category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -216,6 +216,7 @@ class PrimeAIActionView(discord.ui.View):
             return await send_interaction_message(interaction, "هذا الطلب ليس لك.", ephemeral=True)
         steps = operation.get("steps", [])
         text = (agent_builder.preview(steps) if steps and "build_state" in steps[0]
+                else bulk_rename.preview(steps) if steps and "rename_state" in steps[0]
                 else json.dumps(steps, ensure_ascii=False, indent=2, default=str)[:1700])
         await send_interaction_message(interaction, "تفاصيل الإجراء المطلوب:\n" + text, ephemeral=True,
                                        allowed_mentions=discord.AllowedMentions.none())
@@ -229,7 +230,7 @@ class PrimeAIActionView(discord.ui.View):
                     or str(interaction.guild_id) != str(op["guild_id"])
                     or not 1 <= len(op["steps"]) <= 5):
                 return await interaction.response.send_message("الطلب غير متاح أو انتهت صلاحيته.", ephemeral=True)
-            wait = agent_builder.wait_seconds(op["steps"])
+            wait = max(agent_builder.wait_seconds(op["steps"]), bulk_rename.wait_seconds(op["steps"]))
             if wait:
                 return await interaction.response.send_message(
                     f"راجع الدفعة التالية بعد {wait} ثانية مراعاةً لحدود السيرفر.", ephemeral=True)
@@ -262,6 +263,9 @@ class PrimeAIActionView(discord.ui.View):
             if "build_state" in op["steps"][0]:
                 embed.title = "بناء السيرفر · التأكيد للدفعة المحددة فقط · خطورة متوسطة"
                 embed.description = agent_builder.preview(op["steps"])
+            if "rename_state" in op["steps"][0]:
+                embed.title = "إعادة تسمية القنوات · تأكيد الدفعة فقط"
+                embed.description = bulk_rename.preview(op["steps"])
             embed.set_footer(text="التأكيد خلال 90 ثانية · يتوقف عند أول تعثّر وتبقى التغييرات السابقة")
             if len(embed.description) > 4096:
                 return await interaction.response.send_message("اختصر الطلب لمراجعة التفاصيل كاملة.", ephemeral=True)
@@ -1720,6 +1724,61 @@ class AITools(commands.Cog):
         notice = f" مراجعة الدفعة التالية بعد {wait} ثانية." if wait else " راجع مخطط البناء."
         return await self._post_approval(guild, actor, channel, operation, "p1_agent", notice, receipt=receipt)
 
+    async def _offer_bulk_rename(self, guild, actor, channel, remaining, completed, skipped, config):
+        steps = bulk_rename.page(remaining, completed, skipped, config)
+        wait = bulk_rename.wait_seconds(steps)
+        operation = await prime_ai_control.create_operation(
+            guild_id=guild.id, user_id=actor.id, channel_id=channel.id,
+            request="p1_agent:bulk_rename", intent="SERVER_ACTION", skill="actions",
+            steps=steps, permissions={"rename_channel": prime_ai_control.ACTION_REGISTRY["rename_channel"]["discord_permission"]},
+            expires_in=600 + wait, confirmation="required",
+        )
+        return await self._post_approval(
+            guild, actor, channel, operation, "p1_agent",
+            f" راجع دفعة الأسماء التالية بعد {wait} ثانية." if wait else " راجع الأسماء قبل وبعد. لا حذف.",
+        )
+
+    async def _prepare_bulk_rename(self, message, scope, style, config, *, preview_only=False):
+        guild, actor, channel = message.guild, message.author, message.channel
+        if (not agent_enabled(config) or not config.get("natural_commands", {}).get("enabled", True)
+                or config.get("safety", {}).get("p1_paused")):
+            return "تنفيذ الإجراءات متوقف. ما تغيّر شيء."
+        actor = await prime_ai_runtime._resolve_member(guild, actor.id, force_refresh=True)
+        if not administrator(guild, actor) or not prime_ai_runtime.access_allowed(config, actor, channel)[0]:
+            return "إعادة التسمية الجماعية للإدارة المخولة فقط."
+        # Snapshot existing channel IDs and original names; no model-supplied targets.
+        steps, skipped = [], 0
+        for target in await guild.fetch_channels():
+            category = isinstance(target, discord.CategoryChannel)
+            if (scope == "categories" and not category) or (scope == "channels" and category):
+                continue
+            if (getattr(target, "guild", None) != guild or not target.permissions_for(actor).view_channel
+                    or not target.permissions_for(guild.me).manage_channels):
+                skipped += 1
+                continue
+            try:
+                step = bulk_rename.make_step(target.id, target.name, style,
+                    text_channel=isinstance(target, (discord.TextChannel, discord.ForumChannel)))
+                if step is None:
+                    skipped += 1
+                    continue
+                await prime_ai_runtime.validate_action_policy(self.bot, guild, actor, channel, step, config)
+                from prime_ai.linked_commands import ensure_command_policy_binding
+                await ensure_command_policy_binding(guild, actor, channel, "rename_channel")
+                if isinstance(target, discord.VoiceChannel):
+                    await ensure_command_policy_binding(guild, actor, channel, "rename_voice")
+            except (ValueError, prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan):
+                skipped += 1
+                continue
+            steps.append(step)
+        if not steps:
+            return f"ما فيه أسماء قابلة للتغيير ضمن السياسة. مستثنى: {skipped}. ما تغيّر شيء."
+        if preview_only or config.get("safety", {}).get("dry_run", True):
+            return "معاينة فقط. لن أغير السيرفر.\n" + "\n".join(
+                f"{step['restore_expected']} ← {step['arguments']['name']}" for step in steps[:12]
+            ) + f"\nإجمالي الأسماء المقترحة: {len(steps)}، مستثنى: {skipped}."
+        return await self._offer_bulk_rename(guild, actor, channel, steps, 0, skipped, config)
+
     async def _post_approval(self, guild, actor, channel, operation, source, notice="", receipt=None):
         view = PrimeAIActionView(self, operation["operation_id"])
         if source == "p1_agent":
@@ -1772,6 +1831,7 @@ class AITools(commands.Cog):
         failure = None
         build = steps[0].get("build_state") if steps and source == "p1_agent" else None
         done = list(build["done"]) if build else []
+        rename_batch = steps[0].get("rename_state") if steps and source == "p1_agent" else None
         checking_later = None
         for index, step in enumerate(steps):
             tool = step.get("tool", "")
@@ -1868,7 +1928,7 @@ class AITools(commands.Cog):
                         json.dumps(audit_details, ensure_ascii=False)[:700],
                     )
                 inverse = None
-                if source == "p1_agent" and len(steps) > 1 and not build:
+                if source == "p1_agent" and len(steps) > 1 and not build and not rename_batch:
                     inverse = await agent_recovery.capture(guild, step)
                 dispatched = True
                 if build:
@@ -2017,6 +2077,21 @@ class AITools(commands.Cog):
                 )
             except Exception:
                 LOGGER.exception("[AI] Could not update moderation review status.")
+        if success and rename_batch:
+            count = rename_batch["completed"] + len(steps)
+            total = count + len(rename_batch["remaining"])
+            message = f"✅ تغيرت أسماء {count} من {total} بدون حذف أي قناة."
+            if tracking_warning:
+                return message + " تعذر حفظ السجل؛ راجع السيرفر قبل المتابعة."
+            if rename_batch["remaining"]:
+                try:
+                    return message + "\n" + await self._offer_bulk_rename(
+                        guild, actor, channel, rename_batch["remaining"], count, rename_batch["skipped"], live_config,
+                    )
+                except Exception:
+                    LOGGER.exception("[P1] Could not offer next rename page")
+                    return message + " تعذر عرض الدفعة التالية؛ لم تتغير بقية الأسماء."
+            return message + f" اكتملت الخطة؛ مستثنى: {rename_batch['skipped']}."
         if success and build:
             message = f"✅ اكتملت الدفعة. تم إنشاء {len(done)} من {len(done)+len(build['remaining'])}."
             if tracking_warning:
@@ -2033,7 +2108,7 @@ class AITools(commands.Cog):
             if done[-1]["layout"].get("bind_jail"):
                 return message + " تم ربط قنوات السجن بأمر السجن العام للحالات الجديدة."
             return message + " اكتمل بناء الهيكل."
-        recovery_id = f"\nرقم الخطة: `{operation_id}`" if source == "p1_agent" and len(steps) > 1 and not build else ""
+        recovery_id = f"\nرقم الخطة: `{operation_id}`" if source == "p1_agent" and len(steps) > 1 and not build and not rename_batch else ""
         if success:
             completed_names = []
             for step in steps:
@@ -2183,7 +2258,7 @@ class AITools(commands.Cog):
             if not operation["steps"] or (operation["request"] == "p1_agent:build" and
                                           "build_state" not in operation["steps"][0]):
                 return await send_interaction_message(interaction, "الطلب غير مكتمل.", ephemeral=True)
-            if agent_builder.wait_seconds(operation["steps"]):
+            if max(agent_builder.wait_seconds(operation["steps"]), bulk_rename.wait_seconds(operation["steps"])):
                 return await send_interaction_message(interaction, "انتظر انتهاء مهلة الدفعة.", ephemeral=True)
             if not await prime_ai_control.claim_agent_operation(operation):
                 await prime_ai_service.record_audit(
@@ -3141,6 +3216,42 @@ class AITools(commands.Cog):
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
                 return
+        bulk_scope = bulk_rename.pending_scope(pending_action)
+        bulk_request = bulk_rename.parse(prompt) if not pending_action else None
+        if bulk_scope or bulk_request:
+            key = (message.guild.id, message.channel.id, message.author.id)
+            if not administrator(message.guild, message.author):
+                await message.reply("إعادة التسمية الجماعية للإدارة فقط.", mention_author=False)
+                return
+            preview_only = bool(re.search(r"(?:لا\s*(?:تقم|تطبق|تنفذ|تغير)|بدون\s*تطبيق|معاينة\s*فقط)", prompt))
+            if bulk_scope:
+                if prompt.strip() in {"إلغاء", "الغاء", "cancel"}:
+                    await prime_ai_control.clear_pending_action_context(*key)
+                    await message.reply("ألغيت طلب إعادة التسمية.", mention_author=False)
+                    return
+                style = category_preview.sample_style(prompt)
+            else:
+                bulk_scope, style = bulk_request
+            if not style and preview_only:
+                await prime_ai_control.clear_pending_action_context(*key)
+                await message.reply("ألغيت التنفيذ. أرسل مثال الخط مع طلب معاينة الأسماء فقط.", mention_author=False)
+                return
+            if not style:
+                await prime_ai_control.save_pending_action_context(*key, bulk_rename.PREFIX + bulk_scope, expires_in=600)
+                await message.reply("أرسل مثال الخط المزخرف. بغيّر الأسماء فقط بعد مراجعتك، بدون حذف أو إنشاء.", mention_author=False)
+                return
+            await prime_ai_control.clear_pending_action_context(*key)
+            try:
+                answer = await self._prepare_bulk_rename(message, bulk_scope, style, config, preview_only=preview_only)
+            except Exception:
+                LOGGER.exception("[P1] Bulk rename preview failed")
+                answer = "تعذّر تجهيز معاينة إعادة التسمية. لم يبدأ أي تنفيذ."
+            for chunk in _split_discord_answer(answer):
+                await message.reply(chunk, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return
+        if re.fullmatch(r"لا\s*تحذف\s*(?:الروم|القناة|القناه|القسم)\s*احذف\s*الاسم[. ]*", prompt):
+            await message.reply("فهمت، تغيير الاسم فقط بدون حذف الروم. حدد الروم والاسم الجديد أو اطلب إعادة تسمية الكل بالخط الجديد.", mention_author=False)
+            return
         # Read-only category names and font previews use the existing skill
         # policy and quota, not the action planner or a second AI request.
         category_pending = pending_action == category_preview.PENDING
