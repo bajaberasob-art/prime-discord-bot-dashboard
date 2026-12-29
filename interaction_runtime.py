@@ -28,6 +28,11 @@ def _exception_info(error: BaseException):
     return (type(error), error, error.__traceback__)
 
 
+def acknowledgement_conflict(error: BaseException) -> bool:
+    """Discord rejected this interaction; never execute it or send another ACK."""
+    return isinstance(error, discord.HTTPException) and error.code in (40060, 10062)
+
+
 async def defer_if_needed(interaction: Any, *, ephemeral: bool = False, thinking: bool = False) -> bool:
     """Acknowledge an interaction once and return whether it is now deferred."""
     response = getattr(interaction, "response", None)
@@ -66,7 +71,11 @@ async def defer_if_needed(interaction: Any, *, ephemeral: bool = False, thinking
             getattr(getattr(interaction, "command", None), "qualified_name", None),
         )
         return False
-    except (discord.NotFound, discord.HTTPException):
+    except (discord.NotFound, discord.HTTPException) as error:
+        if acknowledgement_conflict(error):
+            LOGGER.warning("[INTERACTION] acknowledgement rejected code=%s id=%s; callback skipped",
+                           error.code, getattr(interaction, "id", None))
+            return False
         LOGGER.error(
             "[INTERACTION] acknowledgement failed guild=%s command=%s",
             getattr(getattr(interaction, "guild", None), "id", None),
@@ -131,8 +140,11 @@ async def send_interaction_message(
             getattr(getattr(interaction, "user", None), "id", None),
             exc_info=True,
         )
-    except (discord.Forbidden, discord.HTTPException):
-        LOGGER.error("[INTERACTION] response delivery failed", exc_info=True)
+    except (discord.Forbidden, discord.HTTPException) as error:
+        if acknowledgement_conflict(error):
+            LOGGER.warning("[INTERACTION] response rejected code=%s; no second response", error.code)
+        else:
+            LOGGER.error("[INTERACTION] response delivery failed", exc_info=True)
     return None
 
 
@@ -278,7 +290,9 @@ async def _run_callback(
             deferred,
             (time.perf_counter() - ack_started) * 1000.0,
         )
-        proxy = InteractionProxy(interaction, deferred=deferred)
+        if not deferred:
+            return None
+        proxy = InteractionProxy(interaction, deferred=True)
         replaced = tuple(proxy if value is interaction else value for value in args)
         result = await callback(*replaced, **kwargs)
         LOGGER.info(
@@ -288,6 +302,9 @@ async def _run_callback(
         )
         return result
     except Exception as error:
+        if acknowledgement_conflict(error):
+            LOGGER.warning("[INTERACTION] callback acknowledgement conflict id=%s", getattr(interaction,"id",None))
+            return None
         LOGGER.error(
             "[INTERACTION] %s failed guild=%s user=%s: %s",
             label,
@@ -330,7 +347,9 @@ async def guarded_view_task(
             proxy = interaction
         else:
             deferred = await defer_if_needed(interaction)
-            proxy = InteractionProxy(interaction, deferred=deferred)
+            if not deferred:
+                return
+            proxy = InteractionProxy(interaction, deferred=True)
         allow = await item._run_checks(proxy) and await view.interaction_check(proxy)
         if not allow:
             return
@@ -338,6 +357,9 @@ async def guarded_view_task(
             view._View__timeout_expiry = time.monotonic() + view.timeout
         await item.callback(proxy)
     except Exception as error:
+        if acknowledgement_conflict(error):
+            LOGGER.warning("[UI] view acknowledgement rejected id=%s code=%s",getattr(interaction,"id",None),error.code)
+            return
         LOGGER.error(
             "[INTERACTION] view callback failed custom_id=%s guild=%s",
             getattr(item, "custom_id", None),
@@ -359,10 +381,15 @@ async def guarded_modal_task(
         modal._refresh(interaction, components, resolved)
         private = getattr(modal, "_interaction_runtime_private_submit", False) is True
         deferred = await defer_if_needed(interaction, ephemeral=private, thinking=private)
-        proxy = InteractionProxy(interaction, deferred=deferred)
+        if not deferred:
+            return
+        proxy = InteractionProxy(interaction, deferred=True)
         if await modal.interaction_check(proxy):
             await modal.on_submit(proxy)
     except Exception as error:
+        if acknowledgement_conflict(error):
+            LOGGER.warning("[UI] modal acknowledgement rejected id=%s code=%s",getattr(interaction,"id",None),error.code)
+            return
         LOGGER.error(
             "[INTERACTION] modal callback failed modal=%s guild=%s",
             type(modal).__name__,

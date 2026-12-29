@@ -51,6 +51,27 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await store.inventory(10,30),["1"])
         self.assertEqual(await store.inventory(11,30),[])
 
+    async def test_checkout_checkpoints_before_discord_delivery_and_after_settle(self):
+        snapshots=[]
+        async def persist():
+            async with database.connect() as db:
+                rows=await db.execute_fetchall("SELECT state FROM aigon_orders WHERE id=7")
+                snapshots.append(rows[0][0])
+        async def deliver(*args,**kwargs):
+            self.assertEqual(snapshots,["sending"])
+        self.member.add_roles.side_effect=deliver
+        result=await Market(persist=persist).checkout(self.guild,30,7,"1",1,40)
+        self.assertIn("تم التسليم",result)
+        self.assertEqual(snapshots,["sending","complete"])
+
+    async def test_failed_durable_checkpoint_prevents_discord_delivery(self):
+        persist=AsyncMock(side_effect=RuntimeError("snapshot unavailable"))
+        with self.assertRaises(RuntimeError):
+            await Market(persist=persist).checkout(self.guild,30,7,"1",1,40)
+        self.member.add_roles.assert_not_awaited()
+        self.assertEqual(await self.balance(),100)
+        self.assertEqual(await store.inventory(10,30),[])
+
     async def test_duplicate_and_refund(self):
         results = await asyncio.gather(*(store.reserve(i,10,30,"1",1,40) for i in (7,8)),return_exceptions=True)
         self.assertEqual(results.count(None),1)
@@ -257,6 +278,12 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
             fixed = await client.post(url,json=dict(action="repair",revision=5))
             self.assertTrue((await fixed.json())["panel_ready"])
             await active(it,70)
+            persist.side_effect=RuntimeError("snapshot unavailable")
+            new_message.edit.reset_mock()
+            failed=await client.post(url,json=dict(action="repair",revision=6))
+            self.assertEqual(failed.status,200)
+            self.assertFalse((await failed.json())["panel_ready"])
+            new_message.edit.assert_not_awaited()
 
     async def test_admin_role_denied(self):
         role = MagicMock(managed=False, permissions=discord.Permissions.all())

@@ -48,6 +48,31 @@ class InteractionAcknowledgementTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await defer_if_needed(interaction))
         response.defer.assert_not_awaited()
 
+    async def test_rejected_component_ack_never_runs_check_or_callback(self):
+        from interaction_runtime import guarded_view_task
+        error=discord.HTTPException(SimpleNamespace(status=400,reason="Bad Request"),
+                                    {"code":40060,"message":"Interaction has already been acknowledged"})
+        response=SimpleNamespace(is_done=Mock(return_value=False),defer=AsyncMock(side_effect=error))
+        callback=AsyncMock()
+        item=SimpleNamespace(callback=callback,_refresh_state=Mock(),_run_checks=AsyncMock(return_value=True))
+        view=SimpleNamespace(interaction_check=AsyncMock(return_value=True),timeout=None)
+        interaction=SimpleNamespace(response=response,data={},id=42)
+        await guarded_view_task(view,item,interaction)
+        callback.assert_not_awaited()
+        view.interaction_check.assert_not_awaited()
+
+    async def test_rejected_modal_ack_never_runs_submission(self):
+        from interaction_runtime import guarded_modal_task
+        error=discord.HTTPException(SimpleNamespace(status=400,reason="Bad Request"),
+                                    {"code":40060,"message":"Interaction has already been acknowledged"})
+        interaction=SimpleNamespace(response=SimpleNamespace(is_done=Mock(return_value=False),
+                                    defer=AsyncMock(side_effect=error)),id=43)
+        modal=SimpleNamespace(_refresh_timeout=Mock(),_refresh=Mock(),on_submit=AsyncMock(),
+                              interaction_check=AsyncMock(return_value=True),stop=Mock())
+        await guarded_modal_task(modal,interaction,[],{})
+        modal.on_submit.assert_not_awaited()
+        modal.interaction_check.assert_not_awaited()
+
     async def test_private_followup_after_public_defer_never_edits_secret_into_public_message(self):
         from interaction_runtime import InteractionProxy
 

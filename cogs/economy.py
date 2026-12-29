@@ -66,7 +66,7 @@ class LiveGiveaway(discord.ui.View):
 class Economy(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.market = Market()
+        self.market = Market(persist=getattr(bot, 'persist_guild_restore', None))
         self.panel = Panel()
         self.cooldowns = {}
         self._leaderboard_locks: dict[int, asyncio.Lock] = {}

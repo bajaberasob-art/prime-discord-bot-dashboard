@@ -5,7 +5,7 @@ import time
 import colorsys
 import discord
 
-from interaction_runtime import mark_manual_response
+from interaction_runtime import mark_manual_response, send_interaction_message
 from . import ASSETS, COLORS, store
 from .market import check_gradient, gradients_available, label, personal_data, personal_palette
 from .store import ShopError
@@ -16,8 +16,7 @@ NONE = discord.AllowedMentions.none()
 
 
 async def reply(it, text, **kwargs):
-    send = it.followup.send if it.response.is_done() else it.response.send_message
-    await send(text, ephemeral=True, allowed_mentions=NONE, **kwargs)
+    await send_interaction_message(it, text, ephemeral=True, allowed_mentions=NONE, **kwargs)
 
 
 async def active(it, message):
@@ -34,6 +33,8 @@ async def active(it, message):
         if data["message"] and data["channel"]:
             link = f"https://discord.com/channels/{guild_id}/{data['channel']}/{data['message']}"
             raise ShopError(f"هذه ليست لوحة المتجر المعتمدة حاليًا. [افتح اللوحة الحالية]({link}).")
+        if not data["revision"]:
+            raise ShopError("لم تُحمّل إعدادات المتجر في هذه النسخة من البوت. لا تعِد الشراء؛ اطلب من الإدارة فحص اتصال النسخة الدائمة.")
         raise ShopError("المتجر متوقف أو لم تُعتمد لوحته بعد. اطلب من المالك فحص اللوحة وإصلاحها من الداشبورد.")
     return data
 
@@ -53,7 +54,8 @@ class Confirm(discord.ui.View):
             return await reply(it, "هذا الطلب لصاحبه فقط أو انتهت صلاحيته.")
         self.used = True
         self.stop()
-        await it.response.defer(thinking=True, ephemeral=True)
+        button.disabled = True
+        await it.response.edit_message(view=self)
         try:
             cog = it.client.get_cog("Economy")
             text = await cog.market.checkout(it.guild, it.user.id, it.id, *self.args, **({'coupon': self.coupon} if self.coupon else {}))
@@ -68,10 +70,6 @@ class Confirm(discord.ui.View):
             log.exception("AIGON checkout id=%s", it.id)
             text = f"تعذّر تأكيد التسليم. سيُراجع أي حجز معلّق تلقائيًا. رقم العملية {it.id}"
         await reply(it, text)
-        try:
-            await it.message.edit(view=None)
-        except discord.HTTPException:
-            pass
 
 
 async def offer(it, panel_id, key, personal=None, *, coupon=None):
@@ -251,7 +249,8 @@ class GiftConfirm(discord.ui.View):
             return await reply(it,"الطلب انتهى أو ليس لك.")
         self.used=True
         self.stop()
-        await it.response.defer(thinking=True,ephemeral=True)
+        button.disabled = True
+        await it.response.edit_message(view=self)
         try:
             await active(it,self.panel_id)
             cog=it.client.get_cog("Economy")
@@ -301,7 +300,8 @@ class BundleConfirm(discord.ui.View):
             return await reply(it,"الطلب انتهى أو ليس لك.")
         self.used=True
         self.stop()
-        await it.response.defer(thinking=True,ephemeral=True)
+        button.disabled = True
+        await it.response.edit_message(view=self)
         try:
             data=await active(it,self.panel_id)
             for key,_ in self.items:
@@ -309,7 +309,8 @@ class BundleConfirm(discord.ui.View):
             member=await it.guild.fetch_member(it.user.id)
             count,total=await store.buy_bundle(it.id,it.guild_id,member.id,self.group,self.revision,
                                                {str(r.id) for r in member.roles},self.items)
-            result=f"أُضيفت {count} ألوان إلى مقتنياتك مقابل {total:,} AG. فعّل اللون الذي تريده من مقتنياتي."
+            result=await it.client.get_cog("Economy").market.checkpoint_result(
+                f"أُضيفت {count} ألوان إلى مقتنياتك مقابل {total:,} AG. فعّل اللون الذي تريده من مقتنياتي.")
         except ShopError as exc:
             result=str(exc)
         except Exception:
