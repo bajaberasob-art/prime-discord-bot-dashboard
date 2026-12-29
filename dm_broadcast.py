@@ -1,4 +1,4 @@
-"""Guild-scoped Discord announcement subscriptions and durable delivery queue."""
+"""Guild-scoped private announcement queue and legacy opt-out safeguards."""
 
 import json
 
@@ -44,6 +44,14 @@ async def ensure_schema():
                 status TEXT NOT NULL DEFAULT 'pending',
                 PRIMARY KEY (campaign_id, member_id)
             );
+            CREATE TABLE IF NOT EXISTS dm_broadcast_relay_requests (
+                guild_id INTEGER NOT NULL,
+                channel_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL,
+                author_id INTEGER NOT NULL,
+                decision TEXT NOT NULL DEFAULT 'pending',
+                PRIMARY KEY (guild_id, message_id)
+            );
             CREATE INDEX IF NOT EXISTS ix_dm_broadcast_pending
                 ON dm_broadcast_deliveries (status, campaign_id, member_id);
             CREATE INDEX IF NOT EXISTS ix_dm_broadcast_history
@@ -63,7 +71,34 @@ async def ensure_schema():
             columns = {row[1] for row in await cursor.fetchall()}
         if "appearance" not in columns:
             await db.execute("ALTER TABLE dm_broadcast_campaigns ADD COLUMN appearance TEXT NOT NULL DEFAULT '{}'")
+        # Existing configured source channels now use the same confirmation flow.
+        await db.execute("UPDATE dm_broadcast_sources SET all_members = 1, recipient_ids = NULL WHERE all_members = 0")
         await db.commit()
+
+
+async def register_relay_request(guild_id, channel_id, message_id, author_id):
+    async with connect() as db:
+        cursor = await db.execute(
+            """INSERT OR IGNORE INTO dm_broadcast_relay_requests
+               (guild_id, channel_id, message_id, author_id) VALUES (?, ?, ?, ?)""",
+            (guild_id, channel_id, message_id, author_id),
+        )
+        await db.commit()
+        return cursor.rowcount == 1
+
+
+async def resolve_relay_request(guild_id, channel_id, message_id, author_id, decision):
+    if decision not in ("approved", "rejected", "expired"):
+        raise ValueError("Invalid relay decision.")
+    async with connect() as db:
+        cursor = await db.execute(
+            """UPDATE dm_broadcast_relay_requests SET decision = ?
+               WHERE guild_id = ? AND channel_id = ? AND message_id = ? AND author_id = ?
+               AND decision = 'pending'""",
+            (decision, guild_id, channel_id, message_id, author_id),
+        )
+        await db.commit()
+        return cursor.rowcount == 1
 
 
 async def _skip_pending(db, guild_id, member_id):
@@ -158,16 +193,11 @@ async def dashboard(guild_id):
             "SELECT channel_id, all_members FROM dm_broadcast_sources WHERE guild_id = ?", (guild_id,)
         ) as cursor:
             source = await cursor.fetchone()
-        async with db.execute(
-            "SELECT COUNT(*) FROM dm_broadcast_subscribers WHERE guild_id = ? AND subscribed = 1", (guild_id,)
-        ) as cursor:
-            count = (await cursor.fetchone())[0]
         return {
             "source": {
                 "channel_id": str(source["channel_id"]) if source else "",
                 "all_members": bool(source and source["all_members"]),
             },
-            "subscribers": count,
             "campaigns": await _campaign_status(db, guild_id),
         }
 
@@ -177,26 +207,31 @@ async def enqueue(guild_id, request_key, author_id, title, body, *,
                   dashboard_test=False, require_delivery=False):
     async with connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
-        requires_subscription = not dashboard_test
+        # All new campaigns use an explicit live roster, never subscription membership.
+        requires_subscription = False
         if dashboard_test:
             if channel_id is not None:
                 raise ValueError("Test delivery cannot relay a channel.")
             recipient_ids = [author_id]
         if channel_id is not None:
             async with db.execute(
-                """SELECT all_members, recipient_ids FROM dm_broadcast_sources
-                   WHERE guild_id = ? AND channel_id = ?""",
+                "SELECT 1 FROM dm_broadcast_sources WHERE guild_id = ? AND channel_id = ?",
                 (guild_id, channel_id),
             ) as cursor:
-                source = await cursor.fetchone()
-            if source is None:
+                if await cursor.fetchone() is None:
+                    return None
+            # A channel relay can only be queued after the author confirms it.
+            if not request_key.startswith("channel:"):
                 return None
-            requires_subscription = not source["all_members"]
-            if requires_subscription:
-                recipient_ids = json.loads(source["recipient_ids"]) if source["recipient_ids"] is not None else None
-            elif recipient_ids is None:
-                # The setting changed while this message was being handled.
-                return None
+            async with db.execute(
+                """SELECT 1 FROM dm_broadcast_relay_requests WHERE guild_id = ? AND channel_id = ?
+                   AND message_id = ? AND author_id = ? AND decision = 'approved'""",
+                (guild_id, channel_id, int(request_key.split(":", 1)[1]), author_id),
+            ) as cursor:
+                if await cursor.fetchone() is None:
+                    return None
+        if recipient_ids is None:
+            raise ValueError("لم يتم تحديد قائمة أعضاء السيرفر.")
         async with db.execute(
             """INSERT INTO dm_broadcast_campaigns
                    (guild_id, request_key, author_id, title, body, attachments, requires_subscription, appearance)
@@ -213,29 +248,14 @@ async def enqueue(guild_id, request_key, author_id, title, body, *,
             ) as cursor:
                 return (await cursor.fetchone())["id"]
         campaign_id = campaign["id"]
-        if not requires_subscription:
-            await db.executemany(
-                """INSERT OR IGNORE INTO dm_broadcast_deliveries (campaign_id, member_id)
-                   SELECT ?, ? WHERE NOT EXISTS (
-                     SELECT 1 FROM dm_broadcast_subscribers
-                     WHERE guild_id = ? AND member_id = ? AND subscribed = 0
-                   )""",
-                ((campaign_id, member_id, guild_id, member_id) for member_id in recipient_ids),
-            )
-        elif recipient_ids is None:
-            await db.execute(
-                """INSERT INTO dm_broadcast_deliveries (campaign_id, member_id)
-                   SELECT ?, member_id FROM dm_broadcast_subscribers
-                   WHERE guild_id = ? AND subscribed = 1""",
-                (campaign_id, guild_id),
-            )
-        else:
-            await db.executemany(
-                """INSERT INTO dm_broadcast_deliveries (campaign_id, member_id)
-                   SELECT ?, member_id FROM dm_broadcast_subscribers
-                   WHERE guild_id = ? AND member_id = ? AND subscribed = 1""",
-                ((campaign_id, guild_id, member_id) for member_id in recipient_ids),
-            )
+        await db.executemany(
+            """INSERT OR IGNORE INTO dm_broadcast_deliveries (campaign_id, member_id)
+               SELECT ?, ? WHERE NOT EXISTS (
+                 SELECT 1 FROM dm_broadcast_subscribers
+                 WHERE guild_id = ? AND member_id = ? AND subscribed = 0
+               )""",
+            ((campaign_id, member_id, guild_id, member_id) for member_id in recipient_ids),
+        )
         if require_delivery:
             async with db.execute(
                 "SELECT COUNT(*) FROM dm_broadcast_deliveries WHERE campaign_id = ?", (campaign_id,),
@@ -244,8 +264,8 @@ async def enqueue(guild_id, request_key, author_id, title, body, *,
             if not count:
                 await db.rollback()
                 if dashboard_test:
-                    raise ValueError("حسابك أوقف الإعلانات سابقًا. فعّل استقبالها من لوحة الاشتراك لإجراء التجربة.")
-                raise ValueError("لا يوجد مستلمون مؤهلون. تأكد من الاشتراك في الإعلانات أو اختر إرسالًا تجريبيًا لنفسك.")
+                    raise ValueError("حسابك أوقف الإعلانات سابقًا؛ لم تُرسل الرسالة التجريبية.")
+                raise ValueError("لا يوجد أعضاء مؤهلون للإرسال. راجع الأعضاء المحددين أو جرّب الإرسال لنفسك.")
         await db.commit()
         return campaign_id
 
