@@ -160,16 +160,20 @@ def register(routes, authorize, read_body, economy):
                 current = await store.shop(guild.id)
                 warning = ""
                 ready = None
-                if panel is not None:
-                    # Remote snapshots can otherwise lose the newly published identity after a restart.
-                    persist = getattr(getattr(cog, "bot", None), "persist_guild_restore", None)
-                    if persist is not None:
-                        try:
-                            await persist()
-                        except Exception:
-                            log.exception("AIGON durable panel snapshot failed guild=%s", guild.id)
-                            warning = "حُفظت اللوحة محليًا لكن تعذر تأكيد النسخة الخارجية؛ افحصها قبل إعادة تشغيل البوت."
-                if message:
+                durable = True
+                # Save catalog changes as well as publication, revocation and repair.
+                persist = getattr(getattr(cog, "bot", None), "persist_guild_restore", None)
+                if persist is not None:
+                    try:
+                        await persist()
+                    except Exception:
+                        durable = False
+                        log.exception("AIGON durable panel snapshot failed guild=%s", guild.id)
+                        warning = "حُفظت التغييرات محليًا لكن تعذر حفظ النسخة الدائمة؛ أعد الحفظ/الإصلاح قبل إعادة التشغيل."
+                if message and not durable:
+                    ready = False
+                    warning += " لم تُفعّل اللوحة الجديدة قبل تأكيد النسخة الدائمة."
+                elif message:
                     if current["message"] != str(message.id) or current["channel"] != str(panel[0]):
                         raise ShopError("تغيرت هوية اللوحة أثناء الحفظ. أعد تحميل المتجر.")
                     try:
@@ -179,7 +183,7 @@ def register(routes, authorize, read_body, economy):
                         log.exception("AIGON panel activation failed guild=%s message=%s", guild.id, message.id)
                         ready = False
                         warning += " حُفظت اللوحة لكن تعذر تفعيل أزرارها. استخدم إصلاح اللوحة."
-                if panel is not None and old["message"] and old["message"] != current["message"]:
+                if durable and panel is not None and old["message"] and old["message"] != current["message"]:
                     previous = guild.get_channel(int(old["channel"]))
                     if previous:
                         try:
