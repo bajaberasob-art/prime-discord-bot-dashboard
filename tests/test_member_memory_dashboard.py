@@ -38,3 +38,37 @@ class MemberMemoryDashboardTests(unittest.TestCase):
         self.assertTrue(memory.can_save({}))
         for key in ("enabled","user_memory_enabled","creation_enabled"):
             self.assertFalse(memory.can_save({"memory":{key:False}}))
+
+
+class MemberMemoryDashboardWriteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_write_is_self_scoped_and_requires_current_revision(self):
+        import asyncio
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+
+        profiles = {(1, 10): {"preferred_name": "Leon"}, (1, 11): {"preferred_name": "Other"}}
+        async def load(g, u):
+            return {"preferences": dict(profiles.get((g, u), {}))}
+        async def update(g, u, **kwargs):
+            profiles.setdefault((g, u), {}).update(kwargs["preferences"])
+        storage = SimpleNamespace(load_user_profile=AsyncMock(side_effect=load),
+                                  update_user_profile=AsyncMock(side_effect=update))
+        control = SimpleNamespace(get_control_settings=AsyncMock(return_value={"config": {}}))
+        lock = asyncio.Lock()
+        conversation = SimpleNamespace(CONVERSATION_STATE=SimpleNamespace(
+            user_epoch=lambda g,u: 0, mutation_lock_for=lambda g,u: lock))
+        with patch.dict(sys.modules, {"prime_ai_intelligence":storage, "prime_ai_control":control,
+                                     "prime_ai.conversation":conversation}), \
+             patch.object(memory, "snapshot", AsyncMock(return_value={})):
+            initial = memory.own_fields(profiles[(1,10)])
+            changed = {**initial, "response_length":"short"}
+            await memory.save(1, 10, changed, memory.revision(initial))
+            storage.update_user_profile.assert_awaited_once_with(1,10,preferences=changed)
+            self.assertEqual(profiles[(1,11)], {"preferred_name":"Other"})
+            with self.assertRaises(memory.StaleProfile):
+                await memory.save(1, 10, initial, memory.revision(initial))
+            control.get_control_settings.return_value={"config":{"memory":{"creation_enabled":False}}}
+            with self.assertRaises(PermissionError):
+                await memory.save(1, 10, initial, memory.revision(changed))
+            self.assertEqual(storage.update_user_profile.await_count, 1)
