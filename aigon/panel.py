@@ -146,7 +146,7 @@ class Product(discord.ui.View):
     @discord.ui.button(label="السعر والشراء", style=discord.ButtonStyle.success)
     async def purchase(self, it, button):
         if self.key == "personal":
-            return await it.response.send_modal(Pick(self.panel_id, True, editing=self.key in await store.inventory(it.guild_id,it.user.id)))
+            return await it.response.send_modal(Pick(self.panel_id, True, editing=self.key in await store.inventory(it.guild_id,it.user.id),icons="ROLE_ICONS" in getattr(it.guild,"features",())))
         await offer(it, self.panel_id, self.key)
 
     @discord.ui.button(label="⭐ المفضلة")
@@ -200,6 +200,11 @@ async def preview_product(it, panel_id, key):
             desc += f"\nالسعر الحالي: **{amount:,} AG**"
         except ShopError as exc:
             desc += f"\n{exc}"
+        remaining=await store.stock_remaining(it.guild_id,key,rule)
+        if remaining is not None:
+            desc += f"\nالمتبقي في المخزون: **{remaining}**"
+        if rule.get("loyalty_after") and rule.get("loyalty_percent"):
+            desc += f"\nخصم ولاء {rule['loyalty_percent']}% بعد شراء {rule['loyalty_after']} منتجات مدفوعة مختلفة."
         card = discord.Embed(title=product_title(it.guild,key,rule),description=desc,colour=color)
         if key.isdecimal():
             card.add_field(name="معاينة اسمك", value=discord.utils.escape_markdown(it.user.display_name), inline=False)
@@ -439,7 +444,7 @@ async def show_browse(it,panel_id,section="all",page=0,query="",*,edit=False):
 class Pick(discord.ui.Modal):
     _interaction_runtime_private_submit = True
 
-    def __init__(self, panel_id, personal=False, *, editing=False):
+    def __init__(self, panel_id, personal=False, *, editing=False, icons=False):
         title = "تعديل رتبتي الشخصية" if editing else "رتبتي الشخصية" if personal else "اختر لونك"
         super().__init__(title=title, timeout=150)
         self.panel_id, self.editing = panel_id, editing
@@ -450,6 +455,10 @@ class Pick(discord.ui.Modal):
         number_label = "رقم اللون من لوحتك"
         self.number = discord.ui.TextInput(label=number_label, placeholder="1", max_length=3)
         self.add_item(self.number)
+        self.icon = None
+        if editing and icons:
+            self.icon = discord.ui.TextInput(label="أيقونة إيموجي · - للإزالة", required=False,max_length=16)
+            self.add_item(self.icon)
 
     async def on_submit(self, it):
         value = self.number.value.strip()
@@ -459,7 +468,7 @@ class Pick(discord.ui.Modal):
             try:
                 await active(it, self.panel_id)
                 economy = it.client.get_cog("Economy")
-                result = await economy.market.edit_personal(it.guild,it.user.id,self.name_input.value.strip(),value)
+                result = await economy.market.edit_personal(it.guild,it.user.id,self.name_input.value.strip(),value, **({"icon": self.icon.value} if self.icon is not None and self.icon.value.strip() else {}))
             except ShopError as exc:
                 result = str(exc)
             except discord.HTTPException:
@@ -517,7 +526,7 @@ class Panel(discord.ui.View):
             return await reply(it, "الرتب الشخصية غير مفعلة في هذا السيرفر.")
         # Existing owners use the same button to edit their cosmetic settings.
         owned = "personal" in await store.inventory(it.guild_id, it.user.id)
-        await it.response.send_modal(Pick(it.message.id, True, editing=owned))
+        await it.response.send_modal(Pick(it.message.id, True, editing=owned, icons="ROLE_ICONS" in getattr(it.guild,"features",())))
 
     @discord.ui.button(label="مقتنياتي", custom_id="aigon:owned")
     async def owned(self, it, button):
@@ -557,7 +566,8 @@ class Panel(discord.ui.View):
 
 
 def terms(rule):
-    text = f"{rule['price']:,} AG" if rule["price"] else "مجانًا"
+    amount = store.promotional_price(rule,rule["price"])
+    text = f"{amount:,} AG" if amount else "مجانًا"
     if rule["level"]:
         track = {"text":"كتابي", "voice":"صوتي", "either":"كتابي أو صوتي"}[rule["track"]]
         text += (" · مجاني من " if rule["waive"] else " · يتطلب ") + f"{track} {rule['level']}"
