@@ -150,7 +150,8 @@ class DMBroadcast(commands.Cog):
                 embed.add_field(name=label, value=f"<{url}>", inline=False)
         try:
             await member.send(
-                content="\n".join(links) or None, embed=embed, view=subscription_view(guild.id),
+                # Keep subscription controls on the server invitation panel, not on DMs.
+                content="\n".join(links) or None, embed=embed,
                 allowed_mentions=discord.AllowedMentions.none(), nonce=f"aigdm:{delivery['delivery_id']:x}",
             )
         except discord.Forbidden:
