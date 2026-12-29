@@ -33,24 +33,106 @@ class BroadcastSubscription(discord.ui.DynamicItem[discord.ui.Button],
 
     @mark_manual_response
     async def callback(self, interaction: discord.Interaction):
-        joining = self.action == "join"
-        if joining and (interaction.guild_id != self.guild_id or interaction.user.bot):
-            await interaction.response.send_message("اشترك من لوحة الإعلانات داخل السيرفر.", ephemeral=True)
+        # Historical controls may still exist in old messages. No new subscriptions.
+        if self.action == "join":
+            await interaction.response.send_message("نظام الاشتراك القديم أُلغي؛ لا يلزم الاشتراك.", ephemeral=True)
+            return
+        if interaction.user.bot:
             return
         await interaction.response.defer(ephemeral=True, thinking=True)
-        await store.set_subscription(self.guild_id, interaction.user.id, joining)
-        await interaction.followup.send(
-            "اشتركت في إعلانات هذا السيرفر بالخاص." if joining else "أوقفت إعلانات هذا السيرفر بالخاص.",
-            ephemeral=True,
+        await store.set_subscription(self.guild_id, interaction.user.id, False)
+        await interaction.followup.send("تم احترام تفضيلك بعدم استقبال الإعلانات.", ephemeral=True)
+
+
+async def member_roster(guild, selected=None):
+    """Return only current human members; do not require prior subscriptions."""
+    if selected is not None:
+        members = []
+        for member_id in selected:
+            try:
+                member = guild.get_member(member_id) or await guild.fetch_member(member_id)
+            except discord.NotFound:
+                continue
+            members.append(member)
+    else:
+        members = guild.members if guild.chunked else [member async for member in guild.fetch_members(limit=None)]
+    return list(dict.fromkeys(member.id for member in members if not member.bot))
+
+
+class RelayConfirmView(discord.ui.View):
+    def __init__(self, message):
+        super().__init__(timeout=300)
+        self.guild_id = message.guild.id
+        self.channel_id = message.channel.id
+        self.message_id = message.id
+        self.author_id = message.author.id
+        self.body = message.clean_content.strip()[:4000]
+        self.attachments = tuple(attachment.url for attachment in message.attachments[:10])
+        self.prompt = None
+
+    def disable(self):
+        for child in self.children:
+            child.disabled = True
+
+    async def decide(self, interaction, approved):
+        if (interaction.guild_id != self.guild_id or interaction.channel_id != self.channel_id
+                or interaction.user.id != self.author_id or not administrator(interaction.guild, interaction.user)):
+            await interaction.response.send_message("فقط الأدمن صاحب الرسالة يستطيع تأكيدها أو رفضها.", ephemeral=True)
+            return
+        await interaction.response.defer()
+        accepted = await store.resolve_relay_request(
+            self.guild_id, self.channel_id, self.message_id, self.author_id,
+            "approved" if approved else "rejected",
         )
+        if not accepted:
+            await interaction.followup.send("تم اتخاذ قرار سابق لهذا الإعلان أو انتهت المهلة.", ephemeral=True)
+            return
+        self.disable()
+        self.stop()
+        if not approved:
+            result = "❌ تم رفض البث بالخاص. الرسالة تبقى في القناة فقط."
+        else:
+            try:
+                if await store.source_targets_all(self.guild_id, self.channel_id) is None:
+                    result = "⚠️ تم تغيير قناة المصدر؛ لم يتم الإرسال."
+                else:
+                    roster = await member_roster(interaction.guild)
+                    campaign = await store.enqueue(
+                        self.guild_id, f"channel:{self.message_id}", self.author_id,
+                        "إعلان من إدارة السيرفر", self.body, recipient_ids=roster,
+                        channel_id=self.channel_id, attachments=self.attachments, require_delivery=True,
+                    )
+                    if campaign is None:
+                        result = "⚠️ تغيرت إعدادات القناة؛ لم يتم الإرسال."
+                    else:
+                        counts = await store.campaign_counts(self.guild_id, campaign)
+                        result = f"✅ تم تأكيد الإعلان #{campaign} وإضافة {counts['total']} عضو مؤهل للطابور. تابع حالة التسليم في الداشبورد."
+            except ValueError as error:
+                result = f"⚠️ {error}"
+            except Exception:
+                logger.exception("Could not queue confirmed private announcement")
+                result = "⚠️ تعذر إنشاء حملة الإرسال. راجع السجل قبل المحاولة من جديد."
+        await interaction.edit_original_response(content=result, view=self, allowed_mentions=discord.AllowedMentions.none())
 
+    @discord.ui.button(label="تأكيد الإرسال", emoji="✅", style=discord.ButtonStyle.success)
+    async def approve(self, interaction, button):
+        await self.decide(interaction, True)
 
-def subscription_view(guild_id: int, *, invitation=False):
-    view = discord.ui.View(timeout=None)
-    if invitation:
-        view.add_item(BroadcastSubscription(guild_id, "join"))
-    view.add_item(BroadcastSubscription(guild_id, "leave"))
-    return view
+    @discord.ui.button(label="رفض", emoji="❌", style=discord.ButtonStyle.danger)
+    async def reject(self, interaction, button):
+        await self.decide(interaction, False)
+
+    async def on_timeout(self):
+        expired = await store.resolve_relay_request(
+            self.guild_id, self.channel_id, self.message_id, self.author_id, "expired",
+        )
+        if expired:
+            self.disable()
+            if self.prompt:
+                try:
+                    await self.prompt.edit(content="⌛ انتهت مهلة التأكيد. لم يتم الإرسال بالخاص.", view=self)
+                except discord.HTTPException:
+                    pass
 
 
 class DMBroadcast(commands.Cog):
@@ -86,19 +168,21 @@ class DMBroadcast(commands.Cog):
         attachments = tuple(attachment.url for attachment in message.attachments[:10])
         if not body and not attachments:
             return
-        all_members = await store.source_targets_all(guild.id, message.channel.id)
-        if all_members is None:
+        if await store.source_targets_all(guild.id, message.channel.id) is None:
             return
-
-        recipient_ids = None
-        if all_members:
-            members = guild.members if guild.chunked else [member async for member in guild.fetch_members(limit=None)]
-            recipient_ids = (member.id for member in members if not member.bot)
-        await store.enqueue(
-            guild.id, f"channel:{message.id}", message.author.id, "إعلان من إدارة السيرفر", body,
-            recipient_ids=recipient_ids,
-            channel_id=message.channel.id, attachments=attachments,
-        )
+        if not await store.register_relay_request(guild.id, message.channel.id, message.id, message.author.id):
+            return
+        view = RelayConfirmView(message)
+        try:
+            view.prompt = await message.reply(
+                "📨 هل تريد إرسال هذه الرسالة بالخاص إلى جميع أعضاء السيرفر المؤهلين؟\\n"
+                "اضغط تأكيد الإرسال أو رفض خلال 5 دقائق. لن تُرسل أي رسالة خاصة قبل التأكيد.",
+                view=view, mention_author=False, allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException:
+            view.stop()
+            await store.resolve_relay_request(guild.id, message.channel.id, message.id, message.author.id, "expired")
+            logger.warning("Unable to display private announcement confirmation", exc_info=True)
 
     @tasks.loop(seconds=1)
     async def worker(self):
@@ -161,7 +245,7 @@ class DMBroadcast(commands.Cog):
                 embed.add_field(name=label, value=f"<{url}>", inline=False)
         try:
             await member.send(
-                # Keep subscription controls on the server invitation panel, not on DMs.
+                # No subscription controls on newly delivered DMs.
                 content="\n".join(links) or None, embed=embed,
                 allowed_mentions=discord.AllowedMentions.none(), nonce=f"aigdm:{delivery['delivery_id']:x}",
             )
