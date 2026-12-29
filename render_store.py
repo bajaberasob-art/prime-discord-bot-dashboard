@@ -15,6 +15,8 @@ import asyncpg
 
 LOG = logging.getLogger("prime.snapshots")
 CHUNK = 256 * 1024
+WRITER_LOCK_WAIT_SECONDS = 120
+WRITER_LOCK_RETRY_SECONDS = 2
 MEDIA = ("data/level_card_uploads", "level_card_uploads")
 
 
@@ -47,9 +49,29 @@ async def connect():
                                  statement_cache_size=0)
 
 
-async def acquire(c):
-    if not await c.fetchval("SELECT pg_try_advisory_lock(801241095)"):
-        raise RuntimeError("Another PRIME writer is active. Stop it before deploying.")
+async def acquire(c, *, wait_seconds=0, retry_seconds=WRITER_LOCK_RETRY_SECONDS):
+    """Acquire the same session lock before touching any snapshot data.
+
+    A live bot may wait for a retiring writer; seed stays fail-fast. A timeout
+    never evicts the other PostgreSQL session or pretends the bot is ready.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + wait_seconds
+    waiting = False
+    while not await c.fetchval("SELECT pg_try_advisory_lock(801241095)"):
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise RuntimeError(
+                "Another PRIME writer is active. Stop the old instance before "
+                "deploying; the snapshot lock was NOT bypassed."
+            )
+        if not waiting:
+            LOG.warning("PRIME writer lock busy; waiting up to %s seconds for the old writer",
+                        wait_seconds)
+            waiting = True
+        await asyncio.sleep(min(retry_seconds, remaining))
+    if waiting:
+        LOG.info("PRIME writer lock acquired after waiting")
     await c.execute("""
         CREATE SCHEMA IF NOT EXISTS prime_private;
         REVOKE ALL ON SCHEMA prime_private FROM PUBLIC;
@@ -176,31 +198,51 @@ async def run_protected(main, bot):
     path = Path(DB_NAME)
     root = Path(__file__).resolve().parent
     c = await connect()
+    lost = asyncio.Event()
+
+    def on_termination(_connection):
+        lost.set()
+
     try:
-        await acquire(c)
+        c.add_termination_listener(on_termination)
+        await acquire(c, wait_seconds=WRITER_LOCK_WAIT_SECONDS)
         await prepare_database(c, path, root)
+        if c.is_closed() or lost.is_set():
+            raise RuntimeError("PRIME writer connection lost during startup")
         lock = asyncio.Lock()
 
         async def persist():
             async with lock:
+                if lost.is_set() or c.is_closed():
+                    raise RuntimeError("PRIME writer connection is closed; cannot save")
                 await save(c, path, root)
 
         bot.persist_guild_restore = persist
         task = asyncio.create_task(main())
+        connection_lost = asyncio.create_task(lost.wait())
         try:
             while not task.done():
-                await asyncio.wait({task}, timeout=60)
+                done, _ = await asyncio.wait({task, connection_lost}, timeout=60,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if connection_lost in done:
+                    raise RuntimeError("PRIME writer connection lost; stopping bot")
                 if not task.done():
                     await persist()
             await task
         finally:
+            connection_lost.cancel()
+            await asyncio.gather(connection_lost, return_exceptions=True)
             if not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-                if not bot.is_closed():
-                    await bot.close()
-            if not c.is_closed():
+            if not bot.is_closed():
+                await bot.close()
+            if not lost.is_set() and not c.is_closed():
+                # Keep the advisory lock until the bot is closed and the
+                # final snapshot transaction has completed.
                 await persist()
+            else:
+                LOG.error("PRIME writer connection lost; final snapshot unavailable")
     finally:
         await c.close()
 
