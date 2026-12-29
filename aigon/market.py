@@ -107,7 +107,7 @@ class Market:
         await store.bind(guild.id, slot, role.id)
         return role
 
-    async def checkout(self, guild, uid, oid, key, revision, cost, personal=None, *, payer=None):
+    async def checkout(self, guild, uid, oid, key, revision, cost, personal=None, *, payer=None, coupon=None):
         lock = self.locks[guild.id]
         if oid > 0 and lock.locked():
             raise ShopError("المتجر ينفذ عملية أخرى. جرّب بعد لحظات.")
@@ -138,7 +138,7 @@ class Market:
                 raise ShopError("هذه الرتبة مفعلة لديك بالفعل.")
             if key == "personal" and known and guild.get_role(known):
                 raise ShopError("لديك رتبة شخصية مسجّلة. راجع الإدارة لاستعادتها.")
-            await store.reserve(oid, guild.id, uid, key, revision, cost, {str(rid) for rid in held}, payer=payer)
+            await store.reserve(oid, guild.id, uid, key, revision, cost, {str(rid) for rid in held}, payer=payer, **({'coupon': coupon} if coupon else {}))
             if payer is not None and key.isdecimal():
                 return f"أُضيف اللون {key} إلى مقتنيات العضو. التكلفة {cost:,} AG."
             try:
