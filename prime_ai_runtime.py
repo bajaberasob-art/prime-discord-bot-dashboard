@@ -868,7 +868,10 @@ def _reply_context(referenced: Any, *, current_user_id: str, bot_user_id: str) -
     content = service.sanitize_discord_text(getattr(referenced, "content", ""), 1000)
     if not content:
         return None
-    return {"speaker": speaker, "content": content}
+    result = {"speaker": speaker, "content": content}
+    if speaker == "عضو آخر" and referenced_author is not None:
+        result["display_name"] = str(getattr(referenced_author, "display_name", None) or getattr(referenced_author, "name", ""))[:100]
+    return result
 
 
 async def build_context(
@@ -877,6 +880,7 @@ async def build_context(
     *,
     replied_message: Any = None,
     include_channel_history: bool = True,
+    allow_reply_lookup: bool = True,
 ) -> tuple[dict, list[dict]]:
     guild = message.guild
     channel = message.channel
@@ -949,8 +953,10 @@ async def build_context(
     context["channel_history"] = list(messages)
     if config.get("context", {}).get("include_reply_context", True):
         reference = getattr(message, "reference", None)
-        referenced = replied_message or (getattr(reference, "resolved", None) if reference else None)
-        if referenced is None and reference is not None:
+        referenced = replied_message
+        if referenced is None and allow_reply_lookup and reference is not None:
+            referenced = getattr(reference, "resolved", None)
+        if referenced is None and allow_reply_lookup and reference is not None:
             message_id = getattr(reference, "message_id", None)
             fetch_message = getattr(channel, "fetch_message", None)
             if message_id is not None and fetch_message is not None:
@@ -1066,6 +1072,8 @@ async def get_skill_data(
             ],
         }
     if tool == "fetch_channels":
+        category_only = arguments.get("category_only") is True
+        source_channels = guild.categories if category_only else getattr(guild, "channels", ())
         return [
             {
                 "id": str(c.id),
@@ -1073,9 +1081,9 @@ async def get_skill_data(
                 "type": str(getattr(c, "type", "text")),
                 "category": str(getattr(getattr(c, "category", None), "name", "") or ""),
             }
-            for c in list(getattr(guild, "channels", ()) or ())
+            for c in list(source_channels or ())
             if _can_view_channel(member, c)
-        ][:100]
+        ][:50 if category_only else 100]
     if tool == "fetch_channel":
         target = guild.get_channel(int(arguments["channel_id"]))
         if target is None:
@@ -2405,6 +2413,7 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
                 or confirmed_delete_days != ban_history_days([step], config)):
             raise AccessDenied("unconfirmed_history_removal")
         checked["step"]["arguments"]["delete_days"] = confirmed_delete_days
+    style_step = step if step.get("style_rename") else None
     step = checked["step"]
     tool = step["tool"]
     args = step["arguments"]
@@ -2469,7 +2478,13 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
         target = guild.get_channel(int(args["channel_id"]))
         if target is None:
             raise ValueError("channel_not_found")
-        expected_name = _clean_discord_name(args["name"])
+        if style_step is not None:
+            from prime_ai.bulk_rename import exact_name
+            if restore_expected is None or style_step.get("restore_expected") != restore_expected:
+                raise AccessDenied("changed_channel")
+            expected_name = exact_name(style_step, restore_expected)
+        else:
+            expected_name = _clean_discord_name(args["name"])
         if restore_name_from is not None:
             target = await guild.fetch_channel(target.id)
             if (target.guild.id != guild.id or target.name != restore_name_from or
@@ -2478,7 +2493,7 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
             guard_targets(guild, actor, guild.me, tool, {}, target, config["safety"])
         previous = getattr(target, "name", None)
         await rename_channel(target, expected_name, reason=f"AIGES AI action requested by {actor.id}")
-        if restore_name_from is None:
+        if restore_name_from is None or style_step is not None:
             from prime_ai import rename_history
             try:
                 await rename_history.record(guild.id, target.id, channel.id, actor.id, previous, expected_name)

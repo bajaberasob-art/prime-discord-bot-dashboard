@@ -1014,7 +1014,7 @@ const STATIC = [
   "./static/admin-center.js?v=prime-control-center-8",
   "./static/member-reputation.js?v=prime-reputation-3",
   "./static/leveling-card-assets.css?v=phase7",
-  "./static/p1-agent.js?v=p1-agent-v2-42",
+  "./static/p1-agent.js?v=p1-agent-v2-43",
   "./static/ai-magic-island.js?v=p1-agent-v2-18",
   "./static/arcade-workspace.css?v=eclipse-1",
   "./static/control-v3.css?v=control-v3-10",
@@ -5877,6 +5877,37 @@ async def api_get_prime_ai(req):
             "Failed to read AIGES AI settings for guild %s", guild.id
         )
         return json_error(503, "ai_storage_unavailable")
+
+
+@routes.get('/api/guild/{guild_id}/ai/member-memory')
+async def api_get_member_memory(req):
+    session, guild = await authorize(req)
+    from prime_ai import memory_dashboard
+    data = await memory_dashboard.snapshot(guild.id, int(session["id"]))
+    return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+
+@routes.post('/api/guild/{guild_id}/ai/member-memory')
+async def api_save_member_memory(req):
+    session, guild = await authorize(req, write=True)
+    from prime_ai import memory_dashboard
+    body = await read_json_body(req)
+    actor_id = int(session["id"])
+    try:
+        if body.get("action") == "save" and set(body) == {"action", "profile", "revision"}:
+            data = await memory_dashboard.save(guild.id, actor_id, body["profile"], body["revision"])
+        elif body.get("action") == "forget" and set(body) == {"action", "confirm"} and body["confirm"] is True:
+            await prime_ai_service.forget_user_data(guild.id, actor_id)
+            data = await memory_dashboard.snapshot(guild.id, actor_id)
+        else:
+            return json_error(400, "validation", message="طلب ذاكرة غير صالح.")
+    except memory_dashboard.StaleProfile as exc:
+        return json_error(409, "conflict", message=str(exc))
+    except PermissionError as exc:
+        return json_error(403, "disabled", message=str(exc))
+    except ValueError as exc:
+        return json_error(400, "validation", message=str(exc))
+    return web.json_response(data, headers={"Cache-Control": "no-store"})
 
 
 @routes.get('/api/guild/{guild_id}/ai/control')

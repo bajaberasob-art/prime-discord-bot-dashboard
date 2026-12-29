@@ -66,6 +66,69 @@ def compile_layout(items):
     return steps
 
 
+def compile_voice_draft(draft):
+    """Compile a user-specified room; existing role IDs never come from the model."""
+    from .voice_drafts import unpack, pack
+    draft = unpack(pack(draft))
+    if not draft or draft["access"] is None:
+        raise InvalidToolPlan("build_voice_access")
+    rows = []
+    if draft["category"]:
+        rows.append(["category", draft["category"], 0, 0])
+    rows.append(["voice", draft["name"], int(bool(rows)), 0])
+    steps = compile_layout(rows)
+    if draft["access"] != "default":
+        if not draft["roles"]:
+            raise InvalidToolPlan("build_voice_access")
+        steps[-1]["layout"]["voice_access"] = {
+            "mode": draft["access"], "role_ids": draft["roles"],
+        }
+    return steps
+
+
+async def _voice_roles(guild, step, config):
+    """Re-fetch authorized existing roles before review and again before creation."""
+    access = step["layout"].get("voice_access")
+    if access is None:
+        return []
+    if (step["layout"]["kind"] != "voice" or step["layout"].get("role")
+            or step["layout"].get("jail") or not isinstance(access, dict)
+            or set(access) != {"mode", "role_ids"}
+            or access["mode"] not in {"visible", "hidden"}
+            or not isinstance(access["role_ids"], list) or not 1 <= len(access["role_ids"]) <= 8
+            or not all(isinstance(x, str) and re.fullmatch(r"[0-9]{15,22}", x) for x in access["role_ids"])
+            or len(set(access["role_ids"])) != len(access["role_ids"])):
+        raise InvalidToolPlan("build_voice_access")
+    if not (guild.me.guild_permissions.manage_roles and guild.me.guild_permissions.view_channel
+            and guild.me.guild_permissions.connect):
+        raise AccessDenied("bot_missing_manage_roles")
+    by_id = {str(role.id): role for role in await guild.fetch_roles()}
+    protected = set(config.get("safety", {}).get("protected_role_ids", []))
+    roles = []
+    for identifier in access["role_ids"]:
+        role = by_id.get(identifier)
+        if (role is None or role.managed or role.is_default() or not role < guild.me.top_role
+                or identifier in protected):
+            raise AccessDenied("protected_role" if role else "role_not_found")
+        roles.append(role)
+    return roles
+
+
+def _voice_overwrites(guild, mode, roles):
+    return {
+        guild.default_role: discord.PermissionOverwrite(view_channel=mode == "visible", connect=False),
+        guild.me: discord.PermissionOverwrite(view_channel=True, connect=True),
+        **{role: discord.PermissionOverwrite(view_channel=True, connect=True) for role in roles},
+    }
+
+
+def _voice_verified(channel, expected):
+    actual = channel.overwrites
+    return set(actual) == set(expected) and all(
+        actual[target].pair() == overwrite.pair() for target, overwrite in expected.items()
+    )
+
+
 async def propose(generate, session, guild, actor, channel, prompt):
     raw = await generate(session, guild.id, actor.id, channel.id,
                          PROMPT + json.dumps(prompt, ensure_ascii=False),
@@ -119,6 +182,11 @@ def preview(steps):
         if spec.get("jail"):
             line += {"private": " · مخفي عن الجميع عدا الإدارة والبوت",
                      "read": " · السجناء يقرؤون فقط", "chat": " · السجناء يقرؤون ويكتبون"}[spec["jail"]]
+        elif spec.get("voice_access"):
+            access = spec["voice_access"]
+            line += (" · مرئي للجميع بدون اتصال" if access["mode"] == "visible" else " · مخفي وممنوع الاتصال للجميع")
+            line += " · يسمح بالدخول للرتب: " + "، ".join(f"<@&{rid}>" for rid in access["role_ids"])
+            line += " (الإدارة تملك استثناء Discord المعتاد)"
         elif spec["role"]:
             line += f" · خاص بالرتبة {spec['role']} والإدارة والبوت"
         elif spec["kind"] != "role":
@@ -129,8 +197,10 @@ def preview(steps):
     return "\n".join(lines)
 
 
-async def check_policy(guild, actor, channel, step):
+async def check_policy(guild, actor, channel, step, config=None):
     guard(guild, actor, step)
+    if step["layout"].get("voice_access"):
+        await _voice_roles(guild, step, config or {})
     if step["layout"].get("bind_jail"):
         import database
         await ensure_command_policy_binding(guild, actor, channel, "jail")
@@ -201,6 +271,9 @@ async def create(guild, actor, step, done, config):
             role: discord.PermissionOverwrite(view_channel=True),
             guild.me: discord.PermissionOverwrite(view_channel=True),
         }
+    if spec.get("voice_access"):
+        roles = await _voice_roles(guild, step, config)
+        kwargs["overwrites"] = _voice_overwrites(guild, spec["voice_access"]["mode"], roles)
     if kind == "role":
         obj = await guild.create_role(name=name, permissions=discord.Permissions.none(), reason=reason)
     else:
@@ -211,6 +284,7 @@ async def create(guild, actor, step, done, config):
             or (spec.get("jail") and not _private(obj, guild))
             or (kind == "role" and obj.permissions.value)
             or (spec["parent"] and obj.category_id != kwargs["category"].id)
+            or (spec.get("voice_access") and not _voice_verified(obj, kwargs["overwrites"]))
             or (spec["role"] and (obj.overwrites_for(guild.default_role).view_channel is not False
                                   or obj.overwrites_for(role).view_channel is not True))):
         raise RuntimeError("layout_result_unconfirmed")

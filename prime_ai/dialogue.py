@@ -13,6 +13,11 @@ from dataclasses import dataclass
 import prime_ai_intelligence as intelligence
 import prime_ai_persistence as persistence
 import prime_ai_service as service
+from prime_ai import fast_chat
+from prime_ai.member_preferences import (
+    preferred_name_request, valid_preferred_name, preference_request,
+    summarize_preferences, valid_interests,
+)
 
 LOGGER = logging.getLogger("AITools")
 
@@ -41,6 +46,74 @@ class ConversationPolicy:
         return cls(messages, max(0, min(days, 3650)),
                    personal and memory.get("retrieval_enabled", True),
                    personal and memory.get("creation_enabled", True))
+
+
+async def handle_preferred_name(guild, actor, channel, text, *, store, config):
+    """Local, truthful self-profile reads and writes; never use another member's ID."""
+    request = preferred_name_request(text)
+    extra = preference_request(text) if request is None else None
+    if (request is None and extra is None) or guild is None:
+        return None
+    action, name = request or extra
+    policy = ConversationPolicy.from_config(config)
+    if action == "get" and not policy.read_profile:
+        return "استرجاع التفضيلات الشخصية متوقف في هذا السيرفر."
+    if action != "get" and not policy.write_profile:
+        return "حفظ التفضيلات الشخصية متوقف في هذا السيرفر."
+    try:
+        epoch = store.user_epoch(guild.id, actor.id)
+        async with store.mutation_lock_for(guild.id, actor.id):
+            if store.user_epoch(guild.id, actor.id) != epoch:
+                return "تغيرت إعدادات ذاكرتك، أرسل طلبك مرة ثانية."
+            if extra is not None:
+                profile = await intelligence.load_user_profile(guild.id, actor.id)
+                previous = profile.get("preferences") or {}
+                if action == "get":
+                    return summarize_preferences(previous)
+                if action == "clear":
+                    changes = {"interests": [], "tone_preference": "", "response_length": "",
+                               "emoji_usage": -1, "language": "", "arabic_dialect": ""}
+                elif action in {"add_interest", "remove_interest"}:
+                    interests = valid_interests(previous.get("interests"))
+                    item = name["interest"]
+                    if action == "add_interest" and item not in interests:
+                        if len(interests) >= 10:
+                            return "عندك 10 اهتمامات محفوظة. احذف واحد قبل إضافة غيره."
+                        interests.append(item)
+                    elif action == "remove_interest":
+                        interests = [x for x in interests if x != item]
+                    changes = {"interests": interests}
+                else:
+                    changes = name
+                await intelligence.update_user_profile(
+                    guild.id, actor.id, channel_id=getattr(channel, "id", None),
+                    intent="CHAT", preferences=changes,
+                )
+                if action == "clear":
+                    return "مسحت تفضيلات الرد والاهتمامات من ملفك المصغر. اسمك والذكريات المعتمدة منفصلة."
+                if changes.get("preferred_name_public") is False:
+                    return "خليت اسمك المفضل خاص في ملفك."
+                if action == "add_interest":
+                    return f"حفظت اهتمامك بـ{item}."
+                if action == "remove_interest":
+                    return f"شلت {item} من اهتماماتك المحفوظة."
+                return "أبشر، حفظت تفضيلك لهذا السيرفر."
+            if action == "get":
+                profile = await intelligence.load_user_profile(guild.id, actor.id)
+                name = valid_preferred_name((profile.get("preferences") or {}).get("preferred_name"))
+                return f"الاسم اللي تبي أناديك فيه هو {name}." if name else "ما عندي اسم مفضل محفوظ لك. قل لي: نادني ثم اسمك."
+            await intelligence.update_user_profile(
+                guild.id, actor.id, channel_id=getattr(channel, "id", None),
+                intent="CHAT", preferences={"preferred_name": name, "preferred_name_public": action == "set_public"},
+            )
+            if action == "clear":
+                return "مسحت اسمك المفضل من ملف التفضيلات."
+            if action == "set_public":
+                return f"أبشر يا {name}، حفظت اسمك المفضل وسمحت للآخرين بالسؤال عنه في هذا السيرفر."
+            return f"أبشر يا {name}، حفظت اسمك المفضل لهذا السيرفر."
+    except Exception:
+        LOGGER.exception("[AI] Could not access the preferred name profile.")
+        return "ما قدرت أكمل طلب التفضيلات، جرّب مرة ثانية."
 
 
 async def _persist_turn(
@@ -77,7 +150,9 @@ async def _persist_turn(
             await intelligence.update_user_profile(
                 guild.id, actor.id, channel_id=channel_id, intent=intent,
                 topic=intelligence._extract_topic(user_text),
-                preferences=intelligence.extract_preference_signals(user_text),
+                # Ordinary one-turn instructions affect the reply, not the durable profile.
+                # Long-term preferences are handled explicitly before generation.
+                preferences={},
             )
         except Exception:
             LOGGER.exception("[AI] Could not persist PRIME user profile.")
@@ -89,7 +164,24 @@ async def generate_user_response(
     turn_key=None, user_message_id=None, reference_message_id=None,
     mentioned_user_ids=None, thread_id=None, media_parts: list[dict] | None = None,
 ) -> str:
+    if mode in {"CHAT", "ASSISTANT"} and not media_parts:
+        name_answer = await handle_preferred_name(
+            guild, actor, channel, question, store=store, config=config,
+        )
+        if name_answer is not None:
+            return name_answer
     channel_id = getattr(channel, "id", None)
+    # A group transcript is transient, not another member's personal memory.
+    # Do not load private conversations/profiles or save the generated summary.
+    if context and context.get("group_context"):
+        scoped = {**context, "user_profile": {}}
+        return await service.generate_response(
+            session, guild.id if guild is not None else None, actor.id,
+            channel_id, question, audit_action=audit_action,
+            conversation=[], context=scoped, include_memories=False,
+            role_ids=[role.id for role in getattr(actor, "roles", ())], mode=mode,
+            media_parts=media_parts,
+        )
     key = (guild.id, channel_id, actor.id) if guild is not None and channel_id is not None else None
     policy = ConversationPolicy.from_config(config)
     # Capture before any I/O, not after a profile/topic read that may race deletion.
@@ -150,7 +242,7 @@ async def generate_user_response(
                 )
                 conversation = [] if reference_message_id else store.get(key)[-policy.messages:]
         answer = await generate(conversation)
-        if intelligence.response_repeats_recent(answer, conversation):
+        if not fast_chat.kind(question) and intelligence.response_repeats_recent(answer, conversation):
             rewrite_request = (
                 f"{question}\n\n"
                 "[INTERNAL RESPONSE QUALITY RULE: rewrite this answer naturally. "

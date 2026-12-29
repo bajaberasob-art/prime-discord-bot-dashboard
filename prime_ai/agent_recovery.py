@@ -28,7 +28,7 @@ def recovery_steps(operation, undo):
     from .agent_services import Notice
     steps = operation["steps"]
     status = operation["status"]
-    if status not in ("SUCCESS", "FAILED") or len(steps) < 2 or operation["request"] == "p1_agent:build":
+    if status not in ("SUCCESS", "FAILED") or len(steps) < 2 or operation["request"] in {"p1_agent:build", "p1_agent:bulk_rename"}:
         raise Notice("يُستعاد فقط طلب مركب له نتيجة مسجلة. دفعات البناء لها مراجعة مستقلة.")
     if any(step["status"] == "FAILED" and step.get("retryable") is not True for step in steps):
         raise Notice("نتيجة إحدى الخطوات غير مؤكدة. افحص السيرفر قبل أي محاولة أخرى.")
