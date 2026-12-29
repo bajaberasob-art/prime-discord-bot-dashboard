@@ -30,7 +30,7 @@ from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
 from server_command_access import administrator
-from prime_ai import bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import group_context, bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -3216,6 +3216,41 @@ class AITools(commands.Cog):
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
                 return
+        if not pending_action and (target_key := group_context.name_query_target(prompt)):
+            target = None
+            origin = None
+            if target_key == "reply" and config.get("context", {}).get("include_reply_context", True):
+                origin = await group_context.reply_origin(message, referenced, bot_id)
+                target = getattr(origin, "author", None)
+            elif target_key != "reply":
+                target = next((m for m in message.mentions if str(m.id) == target_key), None)
+            if target is None or getattr(target, "bot", False):
+                answer = "من تقصد؟ منشن العضو أو رد على رسالته."
+            else:
+                # Use the exact self-declared text in the referenced public message,
+                # never another user's private profile unless they opted in.
+                name = group_context.declared_name(origin, bot_id)
+                if name:
+                    answer = f"في الرسالة اللي رديت عليها، طلب أناديه {name}."
+                else:
+                    name = ""
+                    if dialogue.ConversationPolicy.from_config(config).read_profile:
+                        try:
+                            profile = await prime_ai_intelligence.load_user_profile(message.guild.id, target.id)
+                            if target.id == message.author.id:
+                                from prime_ai.member_preferences import valid_preferred_name
+                                name = valid_preferred_name((profile.get("preferences") or {}).get("preferred_name"))
+                            else:
+                                name = group_context.public_name(profile)
+                        except Exception:
+                            LOGGER.exception("[P1] Public name lookup failed")
+                    if name:
+                        answer = f"الاسم المفضل اللي اختاره هو {name}."
+                    else:
+                        display_name = getattr(target, "display_name", None) or getattr(target, "name", "عضو")
+                        answer = f"اسم العرض في ديسكورد: {display_name}. ما عندي اسم مفضل متاح للمشاركة."
+            await message.reply(answer, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return
         bulk_scope = bulk_rename.pending_scope(pending_action)
         bulk_request = bulk_rename.parse(prompt) if not pending_action else None
         if bulk_scope or bulk_request:
@@ -3592,28 +3627,14 @@ class AITools(commands.Cog):
                 LOGGER.exception("[AI] Could not record the natural action conversation turn.")
             return
 
-        referenced_author = getattr(referenced, "author", None)
-        safe_reply_context = (
-            referenced
-            if referenced is not None
-            and (
-                int(getattr(referenced_author, "id", 0) or 0)
-                == int(message.author.id)
-                or (
-                    bool(getattr(referenced_author, "bot", False))
-                    and int(getattr(referenced_author, "id", 0) or 0) == bot_id
-                )
-            )
-            else None
-        )
-        if replied_to_bot and not conversation:
-            # A reply to a deleted, expired or foreign turn is not a memory source.
-            safe_reply_context = None
+        safe_reply_context = None
+        if config.get("context", {}).get("include_reply_context", True):
+            # Only the selected same-channel human message may cross speaker
+            # boundaries. Never load a different member's saved conversation.
+            safe_reply_context = await group_context.reply_origin(message, referenced, bot_id)
         context, _channel_history = await prime_ai_runtime.build_context(
-            message,
-            config,
-            replied_message=safe_reply_context,
-            include_channel_history=False,
+            message, config, replied_message=safe_reply_context,
+            include_channel_history=False, allow_reply_lookup=False,
         )
         context["talk_channel_auto_reply"] = not addressed
         context["intent"] = prime_ai_runtime.classify_intent(prompt)
