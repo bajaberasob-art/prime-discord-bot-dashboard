@@ -10,7 +10,7 @@ import discord
 import database
 import dm_broadcast as store
 import dm_broadcast_dashboard as dashboard
-from cogs.dm_broadcast import DMBroadcast, BroadcastSubscription
+from cogs.dm_broadcast import DMBroadcast, BroadcastSubscription, subscription_view
 
 
 class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
@@ -117,7 +117,7 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["embed"].description, "Public update")
         self.assertEqual(payload["allowed_mentions"].to_dict(), {"parse": []})
         self.assertEqual(payload["nonce"], f"aigdm:{delivery['delivery_id']:x}")
-        self.assertEqual(payload["view"].children[0].action, "leave")
+        self.assertNotIn("view", payload)
         self.assertIsNone(await store.claim_delivery())
         member.send.side_effect = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "closed")
         self.assertEqual(await cog.deliver(delivery), "blocked")
@@ -129,6 +129,9 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
             response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
             followup=SimpleNamespace(send=AsyncMock()),
         )
+        panel = subscription_view(guild_id, invitation=True)
+        self.assertEqual([item.action for item in panel.children], ["join", "leave"])
+        panel.stop()
         await BroadcastSubscription(guild_id, "join").callback(interaction)
         self.assertTrue(await store.can_receive(guild_id, member_id, requires_subscription=True))
         interaction.guild_id = None
