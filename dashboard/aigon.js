@@ -17,6 +17,9 @@
     const save = btn("حفظ الإعدادات", () => submit("save"), "ag-primary");
     const publish = btn("حفظ ونشر اللوحة", () => submit("publish"), "ag-primary");
     const channel = el("select", {}, option("", "اختر قناة النشر"), channels.map(c => option(c.id, "# " + c.name)));
+    const repairId = el("input", {type:"text", dir:"ltr", placeholder:"رابط اللوحة أو معرّف الرسالة"});
+    const repair = btn("إصلاح / اعتماد اللوحة", () => submit("repair"));
+    const check = btn("فحص اللوحة", checkPanel);
     const stage = box("stage"), badge = box("badge"), editor = box("editor"), board = box("board");
     const notice = (text, error=false) => {
       status.textContent = text;
@@ -301,7 +304,7 @@
     }
     const stop = btn("إيقاف اللوحة",()=>submit("stop"));
     function summary() {
-      badge.replaceChildren(data.message ? el("a", {href:"https://discord.com/channels/"+guild.id+"/"+data.channel+"/"+data.message, target:"_blank",rel:"noopener",text:"فتح اللوحة المنشورة ↗"}) : "غير منشورة");
+      badge.replaceChildren(data.message ? el("a", {href:"https://discord.com/channels/"+guild.id+"/"+data.channel+"/"+data.message, target:"_blank",rel:"noopener",text:"فتح اللوحة المعتمدة ↗"}) : "غير منشورة");
       stop.hidden = !data.message;
       channel.value = data.channel;
       save.disabled = !dirty;
@@ -309,20 +312,47 @@
     async function submit(action) {
       if (busy) return;
       if (action === "publish" && !channel.value) return notice("اختر قناة للنشر أولًا.",true);
-      if (action === "stop" && dirty) return notice("احفظ التعديلات أو تجاهلها أولًا.",true);
-      if (action !== "save" && !confirm(action === "stop" ? "إيقاف اللوحة مع حفظ المقتنيات؟" :
+      if (["stop","repair"].includes(action) && dirty) return notice("احفظ التعديلات أو تجاهلها أولًا.",true);
+      let repairChannel = channel.value, repairMessage = repairId.value.trim();
+      if (action === "repair" && repairMessage) {
+        const link = /^https:\/\/discord\.com\/channels\/(\d+)\/(\d+)\/(\d+)\/?$/.exec(repairMessage);
+        if (link) {
+          if (link[1] !== String(guild.id)) return notice("الرابط لسيرفر مختلف.",true);
+          repairChannel = link[2]; repairMessage = link[3];
+        }
+        if (!repairChannel || !/^\d{15,20}$/.test(repairMessage)) return notice("اختر قناة وأدخل رابطًا أو معرّف رسالة صحيحًا.",true);
+      }
+      if (action === "repair" && !repairMessage && !data.message) return notice("أدخل رابط لوحة AIGON الموجودة أو انشر لوحة جديدة.",true);
+      if (action !== "save" && !confirm(action === "stop" ? "إيقاف اللوحة مع حفظ المقتنيات؟" : action === "repair" ?
+        "اعتماد اللوحة المحددة وإعادة أزرارها دون تغيير الأسعار أو المقتنيات؟" :
         "نشر الصورة والأزرار في " + channel.selectedOptions[0].textContent + " وتعطيل اللوحة السابقة؟")) return;
       busy = true; stage.inert = true; notice("جارٍ الحفظ…");
       try {
-        const response = await writeApi(url,{action,revision:data.revision,items:data.items,channel:channel.value});
+        const response = await writeApi(url,{action,revision:data.revision,items:data.items,
+          channel:action === "repair" ? repairChannel : channel.value,
+          ...(action === "repair" && repairMessage ? {message:repairMessage} : {})});
         const result = await response.json();
         if (!response.ok) throw Error(result.message || "تعذّر حفظ اللوحة.");
         Object.assign(data,result);
         dirty = false; drafts.delete(guild.id);
         summary(); selectTab(mode);
-        notice(({save:"حُفظت الإعدادات",publish:"تم نشر اللوحة",stop:"أُوقفت اللوحة"})[action]);
+        if (action === "repair") repairId.value = "";
+        notice(result.warning || ({save:"حُفظت الإعدادات",publish:"تم نشر اللوحة وتفعيل أزرارها",repair:"تم اعتماد اللوحة وتفعيل أزرارها",stop:"أُوقفت اللوحة"})[action], !!result.warning || result.panel_ready === false);
       } catch (e) { notice(e.message || "خطأ في الاتصال",true); }
       finally { busy = false; stage.inert = false; }
+    }
+    async function checkPanel() {
+      if (busy) return;
+      busy = true;
+      check.disabled = true;
+      notice("جارٍ التحقق من اللوحة في Discord…");
+      try {
+        const response = await api(url + "/panel-status", {cache:"no-store"});
+        const result = await response.json();
+        if (!response.ok) throw Error(result.message || "تعذّر فحص اللوحة.");
+        notice(result.message, result.state !== "active");
+      } catch (e) { notice(e.message || "تعذّر فحص اللوحة.", true); }
+      finally { busy = false; check.disabled = false; }
     }
     async function load() {
       root.replaceChildren("جارٍ تحميل المتجر…");
@@ -341,7 +371,9 @@
           nav, box("body",board,editor),
           box("publish", el("a",{href:"static/aigon-colors.png",target:"_blank",rel:"noopener",text:"معاينة صورة الألوان ↗"}),
             label("قناة اللوحة",channel),publish,stop),
-          el("small",{text:"ترتيب الرتب في Discord يحدد اللون الظاهر. الحفظ يحدّث الشروط فورًا. النشر يرسل لوحة جديدة."}));
+          box("publish", check, label("استعادة لوحة موجودة (اختياري)", repairId), repair,
+            el("small",{text:"اترك الحقل فارغًا لإصلاح اللوحة المعتمدة، أو الصق رابط لوحة AIGON القديمة لاعتمادها بأمان."})),
+          el("small",{text:"ترتيب الرتب في Discord يحدد اللون الظاهر. الحفظ يحدّث الشروط فورًا. النشر يثبت معرّف اللوحة قبل ظهور الأزرار."}));
         root.replaceChildren(stage,box("footer",status,discard,save));
         summary(); selectTab("colors");
         notice(dirty ? "تعديلات غير محفوظة" : "الإعدادات جاهزة");
