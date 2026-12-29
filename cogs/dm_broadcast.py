@@ -33,15 +33,9 @@ class BroadcastSubscription(discord.ui.DynamicItem[discord.ui.Button],
 
     @mark_manual_response
     async def callback(self, interaction: discord.Interaction):
-        # Historical controls may still exist in old messages. No new subscriptions.
-        if self.action == "join":
-            await interaction.response.send_message("نظام الاشتراك القديم أُلغي؛ لا يلزم الاشتراك.", ephemeral=True)
-            return
-        if interaction.user.bot:
-            return
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        await store.set_subscription(self.guild_id, interaction.user.id, False)
-        await interaction.followup.send("تم احترام تفضيلك بعدم استقبال الإعلانات.", ephemeral=True)
+        # Retire both old controls. Clicking an old bot message removes its obsolete view.
+        await interaction.response.edit_message(view=None)
+        await interaction.followup.send("تم إلغاء نظام الاشتراك وأزراره القديمة.", ephemeral=True)
 
 
 async def member_roster(guild, selected=None):
@@ -213,9 +207,7 @@ class DMBroadcast(commands.Cog):
             return "skipped"
         except discord.HTTPException:
             return "failed"
-        if member.bot or not await store.can_receive(
-            guild.id, member_id, requires_subscription=bool(delivery["requires_subscription"]),
-        ):
+        if member.bot:
             return "skipped"
         try:
             appearance = json.loads(delivery.get("appearance") or "{}")
