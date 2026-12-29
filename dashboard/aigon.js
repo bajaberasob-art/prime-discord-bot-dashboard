@@ -164,6 +164,7 @@
         box("form",label("الندرة",rarity),label("الكمية · صفر = غير محدودة",number("stock",1000000))),
         box("form",label("سعر العرض",sale),label("انتهاء العرض · وقت جهازك",expiry)),
         box("form",label("كود الخصم",coupon),label("نسبة خصم الكوبون %",number("coupon_percent",100))),
+        box("form",label("عدد المنتجات المدفوعة المختلفة للولاء · صفر للتعطيل",number("loyalty_after",10000)),label("خصم الولاء %",number("loyalty_percent",100))),
         el("small",{text:"امسح تاريخ الانتهاء لإلغاء العرض. الكوبون يطبق على السعر الحالي بعد العرض. المخزون يحتسب عمليات الشراء غير المستردة."}));
       if (mode === "colors") {
         const bundle = el("input",{type:"text",maxlength:40,value:entry.bundle || "",placeholder:"مجموعة الذهب"});
