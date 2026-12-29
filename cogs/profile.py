@@ -96,6 +96,22 @@ class ProfileCardView(discord.ui.View):
         from member_insights import report
         await report(interaction,self.owner_id,self.guild_id,"profile",7)
 
+    @discord.ui.button(label="متجر الألوان والرتب",style=discord.ButtonStyle.secondary,emoji="🛍️")
+    @mark_manual_response
+    async def aigon_shop(self,interaction,button):
+        if interaction.user.id != self.owner_id or interaction.guild_id != self.guild_id:
+            return await send_interaction_message(interaction,"هذا الزر لصاحب البطاقة فقط.",ephemeral=True)
+        try:
+            from aigon import store
+            data=await store.shop(self.guild_id)
+            if not data["message"] or not data["channel"]:
+                return await send_interaction_message(interaction,"متجر الألوان والرتب غير منشور.",ephemeral=True)
+            url=f"https://discord.com/channels/{self.guild_id}/{data['channel']}/{data['message']}"
+            await send_interaction_message(interaction,f"[افتح متجر AIGON]({url})",ephemeral=True)
+        except Exception:
+            logger.exception("AIGON profile link failed")
+            await send_interaction_message(interaction,"تعذّر فتح متجر الألوان.",ephemeral=True)
+
     @discord.ui.button(
         label="تخصيص البروفايل",
         style=discord.ButtonStyle.primary,
