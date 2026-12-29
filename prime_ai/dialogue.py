@@ -170,6 +170,17 @@ async def generate_user_response(
         if name_answer is not None:
             return name_answer
     channel_id = getattr(channel, "id", None)
+    # A group transcript is transient, not another member's personal memory.
+    # Do not load private conversations/profiles or save the generated summary.
+    if context and context.get("group_context"):
+        scoped = {**context, "user_profile": {}}
+        return await service.generate_response(
+            session, guild.id if guild is not None else None, actor.id,
+            channel_id, question, audit_action=audit_action,
+            conversation=[], context=scoped, include_memories=False,
+            role_ids=[role.id for role in getattr(actor, "roles", ())], mode=mode,
+            media_parts=media_parts,
+        )
     key = (guild.id, channel_id, actor.id) if guild is not None and channel_id is not None else None
     policy = ConversationPolicy.from_config(config)
     # Capture before any I/O, not after a profile/topic read that may race deletion.
