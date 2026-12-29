@@ -1,5 +1,6 @@
 """Bounded local requests for AIGON shop, gifts and guild treasury."""
 import re
+import time
 
 from aigon import store, treasury
 from aigon.market import check_gradient, check_role, label
@@ -39,6 +40,8 @@ def parse(prompt):
     }.items():
         if lookup == phrase:
             return Request(kind)
+    if lookup in {"عروض ايغون","مقتنياتي ايغون","مفضلة ايغون","رصيدي ايغون"}:
+        return Request("aigon_catalog", ({"عروض ايغون":"deals","مقتنياتي ايغون":"owned","مفضلة ايغون":"favorite","رصيدي ايغون":"wallet"}[lookup],))
     if lookup in {"رتب ايغون", "اعرض رتب ايغون", "الوان ايغون الخاصة", "الوان ايغون الخاصه"}:
         return Request("aigon_catalog", ("roles" if "رتب" in lookup else "custom",))
     if match := re.fullmatch(r"(?:سعر|تفاصيل) " + ITEM + r" (?:في )?ايغون", lookup):
@@ -171,6 +174,14 @@ async def execute(service, it, actor, req, expected, config):
         items = [(key,rule) for key,rule in shop["items"].items() if rule["enabled"] and store.eligible(rule,roles)]
         if kind == "aigon_item":
             items = [(key,rule) for key,rule in items if key == args[0]]
+        elif args == ("wallet",):
+            summary = await store.member_summary(guild.id,actor.id)
+            return f"رصيدك في آيغون: {summary['balance']:,} AG"
+        elif args == ("deals",):
+            items = [(key,rule) for key,rule in items if rule.get("sale_until",0)>time.time()]
+        elif args in (("owned",),("favorite",)):
+            keys = await store.inventory(guild.id,actor.id) if args == ("owned",) else await store.preferences(guild.id,actor.id,"favorite")
+            items = [(key,rule) for key,rule in items if key in keys]
         elif args == ("roles",):
             items = [(key,rule) for key,rule in items if key.startswith("r") or key == "personal"]
         elif args == ("custom",):
@@ -181,7 +192,14 @@ async def execute(service, it, actor, req, expected, config):
             heading = f"أول 15 منتج من {len(items)}"
         else:
             heading = "منتجات آيغون" if items else "لا توجد منتجات متاحة لك هنا."
-        lines = [f"{clean(label(guild,key,rule))} · {terms(rule)}" for key,rule in items[:15]]
+        lines = []
+        for key,rule in items[:15]:
+            try:
+                cost = await store.quote(guild.id,actor.id,key,shop["revision"],roles)
+                detail = f"{cost:,} AG"
+            except store.ShopError as exc:
+                detail = str(exc)
+            lines.append(f"{clean(rule.get('name') or label(guild,key,rule))} · السعر الحالي: {detail}")
         lines.append(f"[لوحة آيغون](https://discord.com/channels/{guild.id}/{shop['channel']}/{shop['message']})")
         return "\n".join([heading, *lines])
     economy = service.cog.bot.get_cog("Economy")

@@ -75,6 +75,50 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
             await store.reserve(7,10,30,"1",2,40)
         self.assertEqual(await self.balance(),100)
 
+    async def test_promotions_stock_and_refund(self):
+        self.items["1"].update(stock=1,sale_price=20,sale_until=4102444800,
+                               coupon="PRIME",coupon_percent=50,rarity="rare")
+        await store.save(10,20,1,self.items)
+        self.assertEqual(await store.quote(10,30,"1",2),20)
+        self.assertEqual(await store.quote(10,30,"1",2,coupon="prime"),10)
+        with self.assertRaises(ShopError):
+            await store.quote(10,30,"1",2,coupon="wrong")
+        await store.reserve(7,10,30,"1",2,10,coupon="prime")
+        self.assertEqual(await self.balance(),90)
+        with self.assertRaises(ShopError):
+            await store.quote(10,31,"1",2)
+        await store.settle(7,False)
+        self.assertEqual(await self.balance(),100)
+        self.assertEqual(await store.quote(10,31,"1",2),20)
+        self.assertEqual(store.promotional_price(self.items["1"],40,now=4102444800),40)
+
+    async def test_bundle_is_atomic_and_owned_colors_are_free(self):
+        for key in ("1","2"):
+            self.items[key].update(price=40,bundle="Gold",bundle_percent=25)
+        await store.save(10,20,1,self.items)
+        quote=await store.bundle_quote(10,30,"Gold",2,())
+        self.assertEqual(sum(cost for _,cost in quote),60)
+        self.assertEqual(await store.buy_bundle(7,10,30,"Gold",2,(),quote),(2,60))
+        self.assertEqual(await self.balance(),40)
+        self.assertEqual(set(await store.inventory(10,30)),{"1","2"})
+        self.assertEqual(await store.quote(10,30,"1",2),0)
+        self.items["3"].update(price=50,loyalty_after=2,loyalty_percent=20)
+        await store.save(10,20,2,self.items)
+        self.assertEqual(await store.quote(10,30,"3",3),40)
+        with self.assertRaises(ShopError):
+            await store.buy_bundle(7,10,30,"Gold",2,(),quote)
+        self.assertEqual(await self.balance(),40)
+
+    async def test_preferences_and_analytics_are_scoped(self):
+        self.assertTrue(await store.toggle_preference(10,30,"1","favorite"))
+        self.assertEqual(await store.preferences(10,30,"favorite"),{"1"})
+        self.assertEqual(await store.preferences(11,30,"favorite"),set())
+        self.assertEqual(await store.preferences(10,31,"favorite"),set())
+        self.assertFalse(await store.toggle_preference(10,30,"1","favorite"))
+        self.assertEqual((await store.member_summary(10,30))["balance"],100)
+        self.assertEqual((await store.analytics(10))["audit"][0]["revision"],1)
+        self.assertEqual((await store.analytics(11))["audit"],[])
+
     async def test_bad_price_and_inactive(self):
         for value in (True, 1.5,-1,10**10):
             self.items["1"]["price"] = value
@@ -126,18 +170,29 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         from aiohttp import web
         from aiohttp.test_utils import TestClient, TestServer
         from aigon.api import register
-        from aigon.panel import active
+        from aigon.panel import active, PANEL_TITLE
         self.guild.owner_id = 20
+        self.guild.me.id = 999
         self.guild.get_member = lambda uid: NS(display_name="Buyer")
         channel = MagicMock(spec=discord.TextChannel, id=50, guild=self.guild)
         channel.permissions_for.return_value = discord.Permissions.all()
-        channel.send = AsyncMock(return_value=NS(id=70))
+        new_message = NS(id=70, author=NS(id=999), embeds=[NS(title=PANEL_TITLE)],
+                         attachments=[NS(filename="aigon-colors.png")], components=[])
+        async def activate(**kwargs):
+            # The first clickable view must be attached only after persistence.
+            current = await store.shop(10)
+            self.assertEqual((current["channel"], current["message"]), ("50", "70"))
+            new_message.components = [NS(children=kwargs["view"].children)]
+        new_message.edit = AsyncMock(side_effect=activate)
+        channel.send = AsyncMock(return_value=new_message)
+        channel.fetch_message = AsyncMock(return_value=new_message)
         channel.get_partial_message.return_value.edit = AsyncMock()
         self.guild.get_channel = lambda _:channel
         auth = AsyncMock(return_value=({"id":"21"},self.guild))
         routes = web.RouteTableDef()
         market = Market()
-        register(routes, auth, lambda req:req.json(), lambda:NS(market=market))
+        persist = AsyncMock()
+        register(routes, auth, lambda req:req.json(), lambda:NS(market=market, bot=NS(persist_guild_restore=persist)))
         app = web.Application()
         app.add_routes(routes)
         url = "/api/guild/10/economy/market"
@@ -167,16 +222,41 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post(url,json=body)).status,400)
             channel.send.assert_awaited_once()
             kwargs = channel.send.await_args.kwargs
-            self.assertTrue(kwargs["view"].is_persistent())
+            self.assertNotIn("view", kwargs)
+            self.assertTrue(new_message.edit.await_args.kwargs["view"].is_persistent())
+            persist.assert_awaited_once()
             self.assertEqual(kwargs["file"].filename,"aigon-colors.png")
             kwargs["file"].close()
             it = NS(guild_id=10,channel_id=50)
             await active(it,70)
-            with self.assertRaises(ShopError):
+            with self.assertRaisesRegex(ShopError, "discord.com/channels/10/50/70"):
                 await active(it,60)
-            self.assertEqual((await client.post(url,json=dict(action="stop",revision=2))).status,200)
+            fallback = NS(guild_id=10, channel_id=None, message=NS(channel=NS(id=50)))
+            await active(fallback,70)
+            with self.assertRaises(ShopError):
+                await active(NS(guild_id=10,channel_id=51),70)
+            self.assertEqual((await (await client.get(url+"/panel-status")).json())["state"],"active")
+            new_message.components = []
+            self.assertEqual((await (await client.get(url+"/panel-status")).json())["state"],"needs_repair")
+            new_message.author.id = 123
+            self.assertEqual((await client.post(url,json=dict(action="repair",revision=2))).status,400)
+            new_message.author.id = 999
+            repair = await client.post(url,json=dict(action="repair",revision=2))
+            self.assertEqual(repair.status,200)
+            self.assertTrue((await repair.json())["panel_ready"])
+            self.assertEqual((await store.shop(10))["message"], "70")
+            self.assertEqual((await client.post(url,json=dict(action="stop",revision=3))).status,200)
             with self.assertRaises(ShopError):
                 await active(it,70)
+            # Explicit owner adoption restores a valid original message even after identity loss.
+            new_message.edit.side_effect = discord.Forbidden(NS(status=403, reason="denied"), "denied")
+            adoption = await client.post(url,json=dict(action="repair",revision=4,channel="50",message="70"))
+            self.assertEqual(adoption.status, 200)
+            self.assertFalse((await adoption.json())["panel_ready"])
+            new_message.edit.side_effect = activate
+            fixed = await client.post(url,json=dict(action="repair",revision=5))
+            self.assertTrue((await fixed.json())["panel_ready"])
+            await active(it,70)
 
     async def test_admin_role_denied(self):
         role = MagicMock(managed=False, permissions=discord.Permissions.all())

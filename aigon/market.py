@@ -107,7 +107,7 @@ class Market:
         await store.bind(guild.id, slot, role.id)
         return role
 
-    async def checkout(self, guild, uid, oid, key, revision, cost, personal=None, *, payer=None):
+    async def checkout(self, guild, uid, oid, key, revision, cost, personal=None, *, payer=None, coupon=None):
         lock = self.locks[guild.id]
         if oid > 0 and lock.locked():
             raise ShopError("المتجر ينفذ عملية أخرى. جرّب بعد لحظات.")
@@ -138,7 +138,7 @@ class Market:
                 raise ShopError("هذه الرتبة مفعلة لديك بالفعل.")
             if key == "personal" and known and guild.get_role(known):
                 raise ShopError("لديك رتبة شخصية مسجّلة. راجع الإدارة لاستعادتها.")
-            await store.reserve(oid, guild.id, uid, key, revision, cost, {str(rid) for rid in held}, payer=payer)
+            await store.reserve(oid, guild.id, uid, key, revision, cost, {str(rid) for rid in held}, payer=payer, **({'coupon': coupon} if coupon else {}))
             if payer is not None and key.isdecimal():
                 return f"أُضيف اللون {key} إلى مقتنيات العضو. التكلفة {cost:,} AG."
             try:
@@ -170,7 +170,7 @@ class Market:
                 text += "\nقد يظهر لون رتبة أعلى. يمكن للإدارة تعديل ترتيب رتب الألوان."
             return text
 
-    async def edit_personal(self, guild, user_id, name, number):
+    async def edit_personal(self, guild, user_id, name, number, *, icon=None):
         """Only the owner's recorded cosmetic role can be edited here."""
         async with self.locks[guild.id]:
             rid = (await store.roles(guild.id)).get(f"p{user_id}")
@@ -193,6 +193,17 @@ class Market:
             style = {}
             if gradients_available(guild):
                 style["secondary_colour"] = discord.Colour(int(secondary[1:], 16)) if secondary else None
+            if icon is not None:
+                if "ROLE_ICONS" not in getattr(guild,"features",()):
+                    raise ShopError("أيقونات الرتب غير متاحة في هذا السيرفر.")
+                import unicodedata
+                icon = icon.strip()
+                if icon == '-':
+                    icon = ''
+                if icon and (len(icon)>16 or not any(unicodedata.category(c)=="So" for c in icon)
+                             or any(unicodedata.category(c) not in ("So","Sk","Mn","Cf") for c in icon)):
+                    raise ShopError("اختر إيموجي Unicode واحدًا، أو اتركه فارغًا لإزالة الأيقونة.")
+                style["display_icon"] = icon or None
             await role.edit(name=name, colour=discord.Colour(primary), reason=f"AIGON cosmetic edit by {user_id}", **style)
             return "تحدّث اسم رتبتك الشخصية ولونها."
 

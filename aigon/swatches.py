@@ -39,3 +39,23 @@ def preview(keys, items):
     image.save(output, "PNG")
     output.seek(0)
     return output
+
+
+def name_preview(name, key, rule):
+    """Non-mutating nickname preview; does not assign a role."""
+    width, height = 520, 118
+    image = Image.new("RGB",(width,height),"#191820")
+    font = ImageFont.truetype(str(FONT),30)
+    name = str(name).replace("\n"," ").replace("\r"," ")[:32]
+    mask = Image.new("L",(width,height))
+    ImageDraw.Draw(mask).text((width//2,height//2),name,font=font,fill=255,anchor="mm")
+    start=tuple(bytes.fromhex(color_code(key,rule)[1:]))
+    end=tuple(bytes.fromhex(rule.get("secondary_hex",color_code(key,rule))[1:]))
+    line=Image.new("RGB",(width,1))
+    for x in range(width):
+        line.putpixel((x,0),tuple(round(a+(b-a)*x/(width-1)) for a,b in zip(start,end)))
+    image.paste(line.resize((width,height)),(0,0),mask)
+    output=BytesIO()
+    image.save(output,"PNG")
+    output.seek(0)
+    return output
