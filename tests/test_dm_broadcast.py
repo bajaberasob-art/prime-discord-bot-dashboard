@@ -19,22 +19,33 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(database, "DB_NAME", str(Path(directory) / "broadcast.sqlite")))
         await store.ensure_schema()
 
-    async def test_campaign_targets_roster_without_subscription_and_deduplicates(self):
-        await store.set_subscription(10, 300, False)
+    async def seed_legacy_preference(self, guild_id, member_id, subscribed):
+        async with database.connect() as db:
+            await db.execute(
+                "INSERT INTO dm_broadcast_subscribers (guild_id, member_id, subscribed) VALUES (?, ?, ?)",
+                (guild_id, member_id, subscribed),
+            )
+            await db.commit()
+
+    async def test_campaign_targets_roster_including_former_opt_out_and_deduplicates(self):
+        await self.seed_legacy_preference(10, 300, False)
         first = await store.enqueue(10, "request", 900, "Announcement", "Hello", recipient_ids=[100, 300])
         self.assertEqual(first, await store.enqueue(10, "request", 900, "Announcement", "Hello", recipient_ids=[100, 300]))
         delivery = await store.claim_delivery()
         self.assertEqual((delivery["id"], delivery["member_id"]), (first, 100))
         self.assertFalse(delivery["requires_subscription"])
         await store.finish_delivery(first, 100, "sent")
+        old_opt_out = await store.claim_delivery()
+        self.assertEqual(old_opt_out["member_id"], 300)
+        await store.finish_delivery(first, 300, "sent")
         self.assertIsNone(await store.claim_delivery())
         snapshot = await store.dashboard(10)
         self.assertNotIn("subscribers", snapshot)
-        self.assertEqual(snapshot["campaigns"][0]["sent"], 1)
+        self.assertEqual(snapshot["campaigns"][0]["sent"], 2)
 
-    async def test_source_is_scoped_and_unsubscribe_discards_already_queued_messages(self):
+    async def test_source_is_scoped_and_departed_member_is_skipped(self):
         await store.set_source(10, 800)
-        await store.set_subscription(10, 300, False)
+        await self.seed_legacy_preference(10, 300, False)
         roster = [100, 200, 300]
         self.assertIsNone(await store.enqueue(10, "channel:1", 900, "Title", "Message",
                                               channel_id=801, recipient_ids=roster))
@@ -44,12 +55,14 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await store.resolve_relay_request(10, 800, 1, 900, "approved"))
         campaign = await store.enqueue(10, "channel:1", 900, "Title", "Message",
                                        channel_id=800, recipient_ids=roster)
-        await store.set_subscription(10, 100, False)
-        await store.set_subscription(10, 100, True)
+        await store.member_left(10, 100)
         delivery = await store.claim_delivery()
         self.assertEqual(delivery["member_id"], 200)
         self.assertFalse(delivery["requires_subscription"])
         await store.recover_interrupted()
+        remaining = await store.claim_delivery()
+        self.assertEqual(remaining["member_id"], 300)
+        await store.finish_delivery(campaign, 300, "sent")
         self.assertIsNone(await store.claim_delivery())
         report = (await store.dashboard(10))["campaigns"][0]
         self.assertEqual((report["id"], report["skipped"], report["uncertain"]), (campaign, 1, 1))
@@ -74,8 +87,6 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(delivery["requires_subscription"])
 
     async def test_cancel_is_guild_scoped_and_leaves_inflight_delivery_alone(self):
-        for member_id in (100, 200):
-            await store.set_subscription(10, member_id, True)
         campaign = await store.enqueue(10, "request", 900, "Title", "Message", recipient_ids=[100, 200])
         first = await store.claim_delivery()
         self.assertEqual(await store.cancel_pending(11, campaign), 0)
@@ -135,20 +146,20 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         member.send.side_effect = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "closed")
         self.assertEqual(await cog.deliver(delivery), "blocked")
 
-    async def test_legacy_join_is_retired_but_legacy_opt_out_still_works(self):
+    async def test_both_legacy_buttons_are_retired_and_removed_on_click(self):
         guild_id, member_id = 111111111111111111, 222222222222222222
-        interaction = SimpleNamespace(
-            guild_id=guild_id, user=SimpleNamespace(id=member_id, bot=False),
-            response=SimpleNamespace(defer=AsyncMock(), send_message=AsyncMock()),
-            followup=SimpleNamespace(send=AsyncMock()),
-        )
-        await BroadcastSubscription(guild_id, "join").callback(interaction)
-        self.assertFalse(await store.can_receive(guild_id, member_id, requires_subscription=True))
-        self.assertTrue(await store.can_receive(guild_id, member_id, requires_subscription=False))
-        interaction.guild_id = None
-        await BroadcastSubscription(guild_id, "leave").callback(interaction)
-        self.assertFalse(await store.can_receive(guild_id, member_id, requires_subscription=True))
-        self.assertFalse(await store.can_receive(guild_id, member_id, requires_subscription=False))
+        await self.seed_legacy_preference(guild_id, member_id, False)
+        for action in ("join", "leave"):
+            interaction = SimpleNamespace(
+                guild_id=None, user=SimpleNamespace(id=member_id, bot=False),
+                response=SimpleNamespace(edit_message=AsyncMock()),
+                followup=SimpleNamespace(send=AsyncMock()),
+            )
+            await BroadcastSubscription(guild_id, action).callback(interaction)
+            interaction.response.edit_message.assert_awaited_once_with(view=None)
+            interaction.followup.send.assert_awaited_once()
+        campaign = await store.enqueue(guild_id, "new", 900, "Title", "Body", recipient_ids=[member_id])
+        self.assertEqual((await store.campaign_counts(guild_id, campaign))["total"], 1)
 
     async def test_dashboard_checks_live_administrator_and_queues_without_sending(self):
         import web_server
@@ -176,7 +187,7 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
             campaign = (await store.dashboard(guild_id))["campaigns"][0]
             self.assertEqual((campaign["pending"], campaign["sent"]), (1, 0))
 
-    async def test_dashboard_test_delivery_is_self_only_and_preserves_preferences(self):
+    async def test_dashboard_test_delivery_is_self_only_even_with_legacy_opt_out(self):
         import json
         import web_server
 
@@ -189,7 +200,7 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         payload = {"request_id": "72345678-1234-4234-9234-123456789abc", "title": "Announcement",
                    "body": "**Bold**", "test_only": True,
                    "appearance": {"color": "blue", "image_url": "https://example.com/banner.png"}}
-        await store.set_subscription(guild_id, other, True)
+        await self.seed_legacy_preference(guild_id, user_id, False)
         with (patch.object(web_server, "authorize", AsyncMock(return_value=({"id": str(user_id)}, guild))),
               patch.object(web_server, "resolve_dashboard_member", AsyncMock(return_value=member)),
               patch.object(web_server, "bot_ref", SimpleNamespace(get_cog=lambda _: object())),
@@ -210,14 +221,17 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(embed.color.value, store.ANNOUNCEMENT_COLORS["blue"])
         self.assertEqual(embed.image.url, "https://example.com/banner.png")
         self.assertEqual(embed.footer.text, "AIGES | إعلان تجريبي")
-        self.assertFalse(await store.can_receive(guild_id, user_id, requires_subscription=True))
 
-    async def test_test_delivery_does_not_override_existing_opt_out(self):
-        await store.set_subscription(10, 100, False)
-        with self.assertRaises(ValueError):
-            await store.enqueue(10, "test", 100, "Title", "Body", dashboard_test=True, require_delivery=True)
-        self.assertEqual((await store.dashboard(10))["campaigns"], [])
-        self.assertFalse(await store.can_receive(10, 100, requires_subscription=False))
+    async def test_previously_skipped_campaigns_remain_skipped(self):
+        campaign = await store.enqueue(10, "old", 900, "Title", "Body", recipient_ids=[100])
+        await store.member_left(10, 100)
+        await self.seed_legacy_preference(10, 100, False)
+        await store.ensure_schema()
+        self.assertIsNone(await store.claim_delivery())
+        self.assertEqual((await store.dashboard(10))["campaigns"][0]["skipped"], 1)
+        fresh = await store.enqueue(10, "new", 900, "Title", "Body", recipient_ids=[100])
+        self.assertNotEqual(campaign, fresh)
+        self.assertEqual((await store.claim_delivery())["member_id"], 100)
 
     async def test_rejected_and_expired_relay_never_queue(self):
         guild = SimpleNamespace(id=10, owner_id=900)
