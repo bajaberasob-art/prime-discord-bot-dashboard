@@ -868,7 +868,10 @@ def _reply_context(referenced: Any, *, current_user_id: str, bot_user_id: str) -
     content = service.sanitize_discord_text(getattr(referenced, "content", ""), 1000)
     if not content:
         return None
-    return {"speaker": speaker, "content": content}
+    result = {"speaker": speaker, "content": content}
+    if speaker == "عضو آخر" and referenced_author is not None:
+        result["display_name"] = str(getattr(referenced_author, "display_name", None) or getattr(referenced_author, "name", ""))[:100]
+    return result
 
 
 async def build_context(
@@ -877,6 +880,7 @@ async def build_context(
     *,
     replied_message: Any = None,
     include_channel_history: bool = True,
+    allow_reply_lookup: bool = True,
 ) -> tuple[dict, list[dict]]:
     guild = message.guild
     channel = message.channel
@@ -949,8 +953,10 @@ async def build_context(
     context["channel_history"] = list(messages)
     if config.get("context", {}).get("include_reply_context", True):
         reference = getattr(message, "reference", None)
-        referenced = replied_message or (getattr(reference, "resolved", None) if reference else None)
-        if referenced is None and reference is not None:
+        referenced = replied_message
+        if referenced is None and allow_reply_lookup and reference is not None:
+            referenced = getattr(reference, "resolved", None)
+        if referenced is None and allow_reply_lookup and reference is not None:
             message_id = getattr(reference, "message_id", None)
             fetch_message = getattr(channel, "fetch_message", None)
             if message_id is not None and fetch_message is not None:
