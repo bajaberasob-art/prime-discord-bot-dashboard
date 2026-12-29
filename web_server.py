@@ -695,18 +695,23 @@ async def callback(request):
         not state or not browser_state or state not in STATES
         or not secrets.compare_digest(state, browser_state)
     ):
-        logger.info("Stale or invalid dashboard OAuth state; starting a fresh login.")
-        login_url = f"{DASHBOARD_BASE_PATH}login"
-        return web.Response(
+        logger.info("Stale or invalid dashboard OAuth state; manual retry required.")
+        login_url = escape(f"{DASHBOARD_BASE_PATH}login", quote=True)
+        response = web.Response(
             text=(
-                "<!doctype html><meta charset='utf-8'>"
-                f"<meta http-equiv='refresh' content='0;url={login_url}'>"
-                f"<p>انتهت جلسة تسجيل الدخول. <a href='{login_url}'>إعادة تسجيل الدخول</a></p>"
+                "<!doctype html><html lang='ar' dir='rtl'><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<title>انتهت جلسة تسجيل الدخول</title><body><main>"
+                "<h1>انتهت جلسة تسجيل الدخول</h1>"
+                f'<p><a href="{login_url}">إعادة تسجيل الدخول عبر Discord</a></p>'
+                "</main></body></html>"
             ),
             status=403,
             content_type="text/html",
-            headers={"Refresh": f"0; url={login_url}"},
         )
+        # Do not automatically start another OAuth flow or invalidate a valid
+        # state belonging to a different tab.
+        return response
     STATES.pop(state, None)
     if request.query.get("error") or not code:
         login_url = escape(f"{DASHBOARD_BASE_PATH}login", quote=True)
@@ -1004,99 +1009,34 @@ def pwa_svg() -> str:
 
 
 def service_worker_source() -> str:
-    return """const CACHE = "aiges-dashboard-shell-v101";
-const STATIC = [
-  "./",
-  "./static/app.css?v=prime-command-center-3",
-  "./static/p1-agent.css?v=p1-agent-v2-18",
-  "./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2",
-  "./static/subscriptions.css?v=subs-1",
-  "./static/announcement-space.css?v=announcements-5",
-  "./static/announcement-space.js?v=announcements-3",
-  "./static/dm-broadcast.js?v=4",
-  "./static/temp-voice.css?v=temp-voice-5",
-  "./static/temp-voice.js?v=aiges-6",
-  "./static/interactive-info-panel.css?v=iip-3",
-  "./static/interactive-info-panel.js?v=iip-4",
-  "./static/welcome-editor.css?v=welcome-editor-15",
-  "./static/welcome-editor.js?v=welcome-editor-15",
-  "./static/community-applications.css?v=community-apps-ux-5",
-  "./static/community-applications.js?v=community-apps-ux-5",
-  "./static/admin-center.css?v=prime-control-center-3",
-  "./static/admin-center.js?v=prime-control-center-8",
-  "./static/member-reputation.js?v=prime-reputation-3",
-  "./static/leveling-card-assets.css?v=phase7",
-  "./static/p1-agent.js?v=p1-agent-v2-43",
-  "./static/ai-magic-island.js?v=p1-agent-v2-18",
-  "./static/arcade-workspace.css?v=eclipse-1",
-  "./static/control-v3.css?v=control-v3-10",
-  "./static/community-os.js?v=1",
-  "./static/community-os.css?v=1",
-  "./static/royal.css?v=1",
-  "./static/royal-wings.webp",
-  "./static/royal-marble.webp",
-  "./static/plex-ar-400.woff2",
-  "./static/plex-ar-600.woff2",
-  "./static/plex-ar-700.woff2",
-  "./static/aigon.css?v=4",
-  "./static/aigon.js?v=7",
-  "./static/app.js?v=aiges-19",
-  "./manifest.json",
-  "./icon.svg",
-  "./icon-192.png",
-  "./icon-512.png"
-];
-const isAsset = (url) =>
-  url.pathname.includes("/static/") ||
-  url.pathname.endsWith("/manifest.json") ||
-  url.pathname.endsWith("/icon.svg") ||
-  url.pathname.includes("/icon-");
-const isAuthRoute = (url) =>
-  url.pathname.includes("/api/auth/") ||
-  url.pathname.endsWith("/login") ||
-  url.pathname.endsWith("/login/");
-
+    return """// Network-only dashboard worker. No private pages, API data or credentials in CacheStorage.
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(STATIC)));
-  self.skipWaiting();
+  event.waitUntil(self.skipWaiting());
 });
 self.addEventListener("activate", (event) => {
+  // Remove only old PRIME/AIGES shell caches, not other apps sharing this origin.
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))
+      Promise.all(keys.filter((key) => key.startsWith("aiges-dashboard-shell-"))
+        .map((key) => caches.delete(key)))
     ).then(() => self.clients.claim())
   );
 });
 self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET") return;
+  if (event.request.method !== "GET" || event.request.mode !== "navigate") return;
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
-  // Never replace OAuth/login navigations with the cached app shell. The
-  // document URL must stay on the real callback route so relative assets and
-  // the authentication redirect both resolve through the public mount.
-  if (event.request.mode === "navigate" && isAuthRoute(url)) return;
-  if (event.request.mode === "navigate") {
-    const shell = new URL("./", self.registration.scope);
-    event.respondWith(
-      fetch(event.request).then((response) => {
-        if (response.ok && url.pathname === shell.pathname) {
-          caches.open(CACHE).then((cache) => cache.put(shell.href, response.clone()));
-        }
-        return response;
-      }).catch(() => caches.match(shell.href))
-    );
-    return;
-  }
-  if (!isAsset(url)) return;
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const fresh = fetch(event.request).then((response) => {
-        if (response.ok) caches.open(CACHE).then((cache) => cache.put(event.request, response.clone()));
-        return response;
-      }).catch(() => cached);
-      return cached || fresh;
+  const scope = new URL(self.registration.scope);
+  if (url.origin !== scope.origin) return;
+  // Only the dashboard entry point is handled; leave authentication callbacks,
+  // logout, APIs, public pages and cross-origin requests to the browser.
+  if (url.pathname !== scope.pathname &&
+      url.pathname !== new URL("dashboard", scope).pathname) return;
+  event.respondWith(fetch(event.request, {cache: "no-store"}).catch(() =>
+    new Response("تعذر الاتصال باللوحة. تحقق من اتصال الإنترنت وحاول مجدداً.", {
+      status: 503,
+      headers: {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"}
     })
-  );
+  ));
 });"""
 
 
@@ -7025,6 +6965,15 @@ async def static_asset(req):
     if not asset.is_file():
         raise web.HTTPNotFound()
     return web.Response(text=asset.read_text("utf-8"), content_type=types[name], charset="utf-8")
+
+
+@routes.get('/privacy')
+async def privacy_notice(req):
+    """Public explanation of the dashboard's authentication and data handling."""
+    return web.Response(
+        text=(DASHBOARD_DIR / "privacy.html").read_text("utf-8"),
+        content_type="text/html", charset="utf-8",
+    )
 
 
 @routes.get('/dashboard/')

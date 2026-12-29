@@ -101,12 +101,10 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
     async def test_signature_assets_are_available_without_a_session(self):
         app = web.Application(middlewares=[dashboard.private_responses])
         app.add_routes(dashboard.routes)
-        worker = dashboard.service_worker_source()
         async with TestClient(TestServer(app)) as client:
             for name in ("royal.css?v=1", "royal-marble.webp", "royal-wings.webp",
                          "plex-ar-400.woff2", "plex-ar-600.woff2", "plex-ar-700.woff2"):
                 with self.subTest(name=name):
-                    self.assertIn(f'"./static/{name}"', worker)
                     response = await client.get(f"/static/{name}")
                     self.assertEqual(response.status, 200)
                     data = await response.read()
@@ -200,6 +198,9 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
                 f"oauth_state={cookie}",
             ))
             self.assertEqual(response.status, 403)
+            self.assertNotIn("Refresh", response.headers)
+            self.assertNotIn("http-equiv='refresh'", response.text)
+            self.assertIn("إعادة تسجيل الدخول عبر Discord", response.text)
         self.assertNotIn("old", dashboard.STATES)
 
     async def test_callback_filtering_session_escape_and_logout(self):

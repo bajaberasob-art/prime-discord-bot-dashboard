@@ -190,19 +190,23 @@
     installBanner = el(
       "aside",
       { class: "pwa-install-pill", id: "pwa-install-banner", role: "status" },
-      el("span", { text: "تثبيت التطبيق على هاتفك" }),
+      el("span", { text: "إضافة اختصار AIGES للشاشة الرئيسية (اختياري)" }),
       el("button", {
         class: "pwa-install-action",
         type: "button",
-        text: "تثبيت",
+        text: "إضافة",
         onClick: async () => {
           const prompt = deferredInstallPrompt;
           deferredInstallPrompt = null;
           installBanner?.remove();
           installBanner = null;
           if (!prompt) return;
-          await prompt.prompt();
-          await prompt.userChoice.catch(() => null);
+          try {
+            await prompt.prompt();
+            await prompt.userChoice;
+          } catch {
+            // Installation is optional; browser rejection must not affect the dashboard.
+          }
         },
       }),
       el("button", {
@@ -221,7 +225,7 @@
 
   function setupPwa() {
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {
+      navigator.serviceWorker.register("sw.js", { scope: "./", updateViaCache: "none" }).catch(() => {
         // The dashboard remains fully functional when a browser blocks SWs.
       });
     }

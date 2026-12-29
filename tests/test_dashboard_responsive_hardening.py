@@ -25,7 +25,7 @@ class DashboardResponsiveHardeningTests(unittest.TestCase):
         for extension in ("js", "css"):
             match = re.search(rf'"(static/community-applications\.{extension}\?v=community-apps-ux-[0-9]+)"', html)
             self.assertIsNotNone(match)
-            self.assertIn(f'"./{match.group(1)}"', worker)
+            self.assertNotIn(f'"./{match.group(1)}"', worker)
 
     def test_mobile_overrides_cover_narrow_layout_and_touch_tables(self):
         styles = (ROOT / "dashboard/visual-refresh.css").read_text("utf-8")
@@ -41,7 +41,7 @@ class DashboardResponsiveHardeningTests(unittest.TestCase):
         self.assertIn("animation-duration: .01ms !important", styles)
         self.assertIn("scroll-behavior: auto !important", styles)
 
-    def test_html_and_service_worker_use_same_versioned_stylesheet(self):
+    def test_html_uses_versioned_stylesheet_without_worker_cache(self):
         html = (ROOT / "dashboard/index.html").read_text("utf-8")
         worker = web_server.service_worker_source()
         match = re.search(
@@ -50,9 +50,10 @@ class DashboardResponsiveHardeningTests(unittest.TestCase):
         )
         self.assertIsNotNone(match)
         asset = f"./static/visual-refresh.css?v={match.group(1)}"
-        self.assertIn(f'"{asset}"', worker)
+        self.assertNotIn(f'"{asset}"', worker)
         self.assertEqual(match.group(1), "prime-card-anime-cinematic-1-motion2")
-        self.assertIn('const CACHE = "aiges-dashboard-shell-v101";', worker)
+        self.assertNotIn("caches.open(", worker)
+        self.assertIn('key.startsWith("aiges-dashboard-shell-")', worker)
 
     def test_level_card_preview_tools_and_cache_version_are_wired(self):
         html = (ROOT / "dashboard/index.html").read_text("utf-8")
@@ -66,8 +67,9 @@ class DashboardResponsiveHardeningTests(unittest.TestCase):
         self.assertIsNotNone(match)
         version = match.group(1)
         self.assertTrue(version)
-        self.assertIn(f'"./static/app.js?v={version}"', worker)
-        self.assertIn('const CACHE = "aiges-dashboard-shell-v101";', worker)
+        self.assertNotIn(f'"./static/app.js?v={version}"', worker)
+        self.assertNotIn("caches.open(", worker)
+        self.assertIn('key.startsWith("aiges-dashboard-shell-")', worker)
         self.assertIn('text: "تحديث المعاينة"', app)
         self.assertIn('text: "تنزيل البطاقة"', app)
         self.assertIn("previewBlob.type", app)
@@ -79,7 +81,8 @@ class DashboardResponsiveHardeningTests(unittest.TestCase):
         worker = web_server.service_worker_source()
         app = (ROOT / "dashboard/app.js").read_text("utf-8")
         styles = (ROOT / "dashboard/visual-refresh.css").read_text("utf-8")
-        self.assertIn('const CACHE = "aiges-dashboard-shell-v101";', worker)
+        self.assertNotIn("caches.open(", worker)
+        self.assertIn('key.startsWith("aiges-dashboard-shell-")', worker)
         self.assertIn('const LV_CARD_PRESET_FORMAT = "prime-level-card-presets";', app)
         self.assertIn("LV_CARD_PRESET_VERSION = 1", app)
         self.assertIn('text: "تصدير الإعداد الحالي"', app)
@@ -92,7 +95,7 @@ class DashboardResponsiveHardeningTests(unittest.TestCase):
         app_match = re.search(r'<script src="static/app\.js\?v=([^"]+)"', html)
         self.assertIsNotNone(app_match)
         app_version = app_match.group(1)
-        self.assertIn(f'"./static/app.js?v={app_version}"', worker)
+        self.assertNotIn(f'"./static/app.js?v={app_version}"', worker)
         self.assertIn(f'src="static/app.js?v={app_version}"', html)
         self.assertIn(".lv-preset-portability", styles)
         self.assertIn("@media (max-width: 480px)", styles)
@@ -159,11 +162,12 @@ class DashboardResponsiveHardeningTests(unittest.TestCase):
         self.assertIn("prime-card-anime-cinematic-1-motion2", html)
         app_match = re.search(r'<script src="static/app\.js\?v=([^"]+)"', html)
         self.assertIsNotNone(app_match)
-        self.assertIn(f'"./static/app.js?v={app_match.group(1)}"', worker)
-        self.assertIn("./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2", worker)
-        self.assertIn('const CACHE = "aiges-dashboard-shell-v101";', worker)
+        self.assertNotIn(f'"./static/app.js?v={app_match.group(1)}"', worker)
+        self.assertNotIn("./static/visual-refresh.css?v=prime-card-anime-cinematic-1-motion2", worker)
+        self.assertNotIn("caches.open(", worker)
+        self.assertIn('key.startsWith("aiges-dashboard-shell-")', worker)
 
-    def test_guild_recovery_script_is_cache_busted_in_html_and_worker(self):
+    def test_guild_recovery_script_is_versioned_without_worker_cache(self):
         html = (ROOT / "dashboard/index.html").read_text("utf-8")
         worker = web_server.service_worker_source()
         match = re.search(
@@ -173,4 +177,4 @@ class DashboardResponsiveHardeningTests(unittest.TestCase):
         self.assertIsNotNone(match)
         version = match.group(1)
         self.assertTrue(version)
-        self.assertIn(f'"./static/app.js?v={version}"', worker)
+        self.assertNotIn(f'"./static/app.js?v={version}"', worker)

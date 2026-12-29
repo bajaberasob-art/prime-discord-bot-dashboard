@@ -36,11 +36,11 @@ class ControlV3NavigationTests(unittest.TestCase):
         self.assertIn('.pc3-command-panel[hidden]', self.css)
         self.assertIn("commandRegistrationPanel()", self.app)
 
-    def test_stylesheet_is_versioned_and_in_service_worker(self):
+    def test_stylesheet_is_versioned_without_worker_caching(self):
         html = (ROOT / "dashboard/index.html").read_text("utf-8")
         asset = re.search(r'href="(static/control-v3\.css\?v=[^"]+)"', html)
         self.assertIsNotNone(asset)
-        self.assertIn('"./' + asset.group(1) + '"', web_server.service_worker_source())
+        self.assertNotIn('"./' + asset.group(1) + '"', web_server.service_worker_source())
         self.assertIn("@media (max-width: 720px)", self.css)
         self.assertIn("prefers-reduced-motion: reduce", self.css)
         self.assertIn(".pc3-shell", self.css)
