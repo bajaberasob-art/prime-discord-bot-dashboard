@@ -190,8 +190,17 @@ def prune_expired():
             SESSIONS.pop(sid, None)
 
 
+def running_on_render() -> bool:
+    """Use platform environment, never request headers, to identify Render."""
+    return (os.getenv("RENDER", "").strip().lower() == "true"
+            or bool(os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()))
+
+
 def local_login_enabled(req=None) -> bool:
     """Enable the persistent review session only in an explicit dev environment."""
+    # A misconfigured development flag must never enable bypass on Render.
+    if running_on_render():
+        return False
     if (os.getenv("DASHBOARD_LOCAL_LOGIN") or "").strip() != "1":
         return False
     if req is None:
@@ -613,6 +622,9 @@ async def private_responses(req, handler):
         response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=86400"
     else:
         response.headers["Cache-Control"] = "no-store"
+    if running_on_render():
+        # Public Render requests are HTTPS at the edge; no subdomain preload.
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -623,7 +635,7 @@ async def private_responses(req, handler):
         "font-src 'self' https://fonts.gstatic.com; "
         "img-src 'self' data: blob: https://cdn.discordapp.com https://media.discordapp.net; "
         "connect-src 'self' https://discord.com; frame-ancestors 'none'; "
-        "base-uri 'self'; form-action 'self' https://discord.com"
+        "base-uri 'self'; object-src 'none'; form-action 'self' https://discord.com"
     )
     return response
 
@@ -7023,7 +7035,13 @@ async def dashboard_trailing_slash(req):
 
 @lru_cache(maxsize=1)
 def _login_document():
-    return (DASHBOARD_DIR / "login.html").read_text("utf-8")
+    page = (DASHBOARD_DIR / "login.html").read_text("utf-8")
+    # Optional Search Console HTML-tag verification for this exact property.
+    # Accept only the token, never arbitrary HTML, and keep the same page for all visitors.
+    token = os.getenv("GOOGLE_SITE_VERIFICATION", "").strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{1,256}", token):
+        page = page.replace("</head>", f'<meta name="google-site-verification" content="{token}">\n</head>', 1)
+    return page
 
 
 def _login_counts(bot):
