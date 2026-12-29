@@ -212,10 +212,10 @@ class WelcomeStudioLayerTests(unittest.TestCase):
         )
         self.assertEqual(Image.open(output).size, (600, 1200))
 
-    def test_service_worker_cache_matches_welcome_editor_assets(self):
+    def test_welcome_editor_assets_versioned_without_worker_cache(self):
         server = (ROOT / "web_server.py").read_text(encoding="utf-8")
         index = (ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("aiges-dashboard-shell-v101", server)
+        self.assertIn('key.startsWith("aiges-dashboard-shell-")', server)
         import re
 
         index_assets = {
@@ -230,7 +230,7 @@ class WelcomeStudioLayerTests(unittest.TestCase):
         }
         self.assertTrue(all(index_assets.values()), "Welcome Editor assets must be versioned in index.html")
         for asset in index_assets.values():
-            self.assertIn(f"./static/{asset.group(1)}", server)
+            self.assertNotIn(f"./static/{asset.group(1)}", server)
 
 
     def test_arabic_welcome_uses_single_shaping_pass_and_bundled_font(self):
