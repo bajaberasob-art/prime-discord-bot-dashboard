@@ -81,7 +81,7 @@ def validate(items):
         if not custom and key not in {"personal", *map(str, range(1, 91))}:
             if not key.startswith("r") or key[1:].startswith("0") or not key[1:].isascii() or not key[1:].isdigit() or not 15 <= len(key[1:]) <= 20:
                 raise ShopError("معرّف رتبة غير صالح.")
-        if (not isinstance(rule, dict) or set(rule) - {"auto", "hex", "secondary_hex", "requires_role", "days", "name", "rarity", "stock", "sale_price", "sale_until", "coupon", "coupon_percent", "bundle", "bundle_percent"} != {"enabled", "price", "level", "track", "waive"}
+        if (not isinstance(rule, dict) or set(rule) - {"auto", "hex", "secondary_hex", "requires_role", "days", "name", "rarity", "stock", "sale_price", "sale_until", "coupon", "coupon_percent", "bundle", "bundle_percent", "loyalty_after", "loyalty_percent"} != {"enabled", "price", "level", "track", "waive"}
                 or type(rule.get("auto", False)) is not bool
                 or type(rule["enabled"]) is not bool or type(rule["waive"]) is not bool
                 or type(rule["price"]) is not int or not 0 <= rule["price"] <= 1_000_000_000
@@ -111,6 +111,10 @@ def validate(items):
                 or type(bundle_percent) is not int or not 0<=bundle_percent<=100
                 or (bundle and not key.isdecimal())):
             raise ShopError("الباقات للألوان فقط، والاسم حتى 40 حرفًا والخصم حتى 100%.")
+        loyalty_after, loyalty_percent = rule.get("loyalty_after",0), rule.get("loyalty_percent",0)
+        if (type(loyalty_after) is not int or not 0<=loyalty_after<=10000
+                or type(loyalty_percent) is not int or not 0<=loyalty_percent<=100):
+            raise ShopError("راجع عدد مشتريات الولاء ونسبة الخصم.")
         if custom != ("hex" in rule) or (custom and not (
                 isinstance(rule["hex"], str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", rule["hex"]))):
             raise ShopError("اللون الإضافي يحتاج رمز HEX ورقمًا من 91 إلى 999.")
@@ -222,7 +226,13 @@ async def _offer(db, gid, uid, key, revision, role_ids, coupon=None):
                          AND state IN ('reserved','sending','complete')""", (gid,key))
         if used[0] >= rule["stock"]:
             raise ShopError("نفدت الكمية المتاحة لهذا المنتج.")
-    return promotional_price(rule, price(rule, levels, bool(owned)), coupon), 0 if owned else days
+    cost = promotional_price(rule, price(rule, levels, bool(owned)), coupon)
+    if cost and rule.get("loyalty_after") and rule.get("loyalty_percent"):
+        bought = await one(db, """SELECT COUNT(DISTINCT product) FROM aigon_orders WHERE guild=?
+            AND COALESCE(payer,buyer)=? AND state='complete' AND cost>0""",(gid,uid))
+        if bought[0]>=rule["loyalty_after"]:
+            cost=cost*(100-rule["loyalty_percent"])//100
+    return cost, 0 if owned else days
 
 
 async def quote(gid, uid, key, revision, role_ids=(), *, coupon=None):
@@ -463,3 +473,13 @@ async def buy_bundle(oid,gid,uid,group,revision,role_ids,expected):
                 VALUES(?,?,?,?,?,'complete',0)""",(oid if index==0 else secrets.randbits(62),gid,uid,key,cost))
         await db.commit()
         return len(items),total
+
+
+async def stock_remaining(gid,key,rule):
+    if not rule.get("stock"):
+        return None
+    aggregate = "COUNT(*)" if rule.get("days") else "COUNT(DISTINCT buyer)"
+    async with database.connect(aiosqlite.Row) as db:
+        row=await one(db,f"""SELECT {aggregate} FROM aigon_orders WHERE guild=? AND product=?
+            AND state IN ('reserved','sending','complete')""",(gid,key))
+        return max(0,rule["stock"]-row[0])
