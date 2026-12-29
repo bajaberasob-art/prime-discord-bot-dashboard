@@ -115,6 +115,7 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await cog.deliver(delivery), "sent")
         payload = member.send.await_args.kwargs
         self.assertEqual(payload["embed"].description, "Public update")
+        self.assertEqual(payload["embed"].footer.text, "AIGES | إعلان رسمي من إدارة السيرفر")
         self.assertEqual(payload["allowed_mentions"].to_dict(), {"parse": []})
         self.assertEqual(payload["nonce"], f"aigdm:{delivery['delivery_id']:x}")
         self.assertNotIn("view", payload)
@@ -156,8 +157,54 @@ class DMBroadcastTests(unittest.IsolatedAsyncioTestCase):
                 await dashboard.api_send(request)
             auth.assert_awaited_with(request, write=True, management_tier="admin")
             actor.guild_permissions.administrator = True
+            empty = await dashboard.api_send(request)
+            self.assertEqual(empty.status, 400)
+            self.assertEqual((await store.dashboard(guild_id))["campaigns"], [])
             await store.set_subscription(guild_id, user_id, True)
             response = await dashboard.api_send(request)
             self.assertEqual(response.status, 202)
             campaign = (await store.dashboard(guild_id))["campaigns"][0]
             self.assertEqual((campaign["pending"], campaign["sent"]), (1, 0))
+
+    async def test_dashboard_test_delivery_is_self_only_and_preserves_preferences(self):
+        import json
+        import web_server
+
+        user_id, guild_id = 111111111111111111, 222222222222222222
+        other = 333333333333333333
+        member = SimpleNamespace(id=user_id, bot=False, send=AsyncMock(),
+                                 guild_permissions=discord.Permissions(administrator=True))
+        guild = SimpleNamespace(id=guild_id, owner_id=other, name="PRIME", icon=None,
+                                get_member=lambda _: member)
+        payload = {"request_id": "72345678-1234-4234-9234-123456789abc", "title": "Announcement",
+                   "body": "**Bold**", "test_only": True,
+                   "appearance": {"color": "blue", "image_url": "https://example.com/banner.png"}}
+        await store.set_subscription(guild_id, other, True)
+        with (patch.object(web_server, "authorize", AsyncMock(return_value=({"id": str(user_id)}, guild))),
+              patch.object(web_server, "resolve_dashboard_member", AsyncMock(return_value=member)),
+              patch.object(web_server, "bot_ref", SimpleNamespace(get_cog=lambda _: object())),
+              patch.object(web_server, "read_json_body", AsyncMock(return_value=payload))):
+            payload["recipient_ids"] = [str(other)]
+            self.assertEqual((await dashboard.api_send(object())).status, 400)
+            payload.pop("recipient_ids")
+            response = await dashboard.api_send(object())
+        self.assertEqual(response.status, 202)
+        self.assertEqual(json.loads(response.text)["total"], 1)
+        delivery = await store.claim_delivery()
+        self.assertEqual(delivery["member_id"], user_id)
+        self.assertFalse(delivery["requires_subscription"])
+        self.assertIsNone(await store.claim_delivery())
+        cog = DMBroadcast(SimpleNamespace(get_guild=lambda _: guild))
+        self.assertEqual(await cog.deliver(delivery), "sent")
+        embed = member.send.await_args.kwargs["embed"]
+        self.assertEqual(embed.color.value, store.ANNOUNCEMENT_COLORS["blue"])
+        self.assertEqual(embed.image.url, "https://example.com/banner.png")
+        self.assertEqual(embed.footer.text, "AIGES | إعلان تجريبي")
+        self.assertFalse(await store.can_receive(guild_id, user_id, requires_subscription=True))
+
+    async def test_test_delivery_does_not_override_existing_opt_out(self):
+        await store.set_subscription(10, 100, False)
+        with self.assertRaises(ValueError):
+            await store.enqueue(10, "test", 100, "Title", "Body", dashboard_test=True, require_delivery=True)
+        self.assertEqual((await store.dashboard(10))["campaigns"], [])
+        self.assertFalse(await store.can_receive(10, 100, requires_subscription=False))
