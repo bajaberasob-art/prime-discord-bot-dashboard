@@ -38,7 +38,10 @@ def sample_style(text):
 def styled(name, style):
     family, prefix = style
     chars = []
-    for char in unicodedata.normalize("NFKC", name):
+    for char in name:
+        # Normalize mathematical Latin letters only; Arabic and other scripts stay intact.
+        if re.fullmatch(r"MATHEMATICAL .+ (?:CAPITAL|SMALL) [A-Z]", unicodedata.name(char, "")):
+            char = unicodedata.normalize("NFKC", char)
         if "a" <= char <= "z" or "A" <= char <= "Z":
             case = "CAPITAL" if char.isupper() else "SMALL"
             try:
