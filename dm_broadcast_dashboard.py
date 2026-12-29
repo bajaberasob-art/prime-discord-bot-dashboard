@@ -114,7 +114,7 @@ async def api_invitation(req):
         channel = channel_for(guild, body.get("channel_id"), "view_channel", "send_messages")
         message = await channel.send(
             "**إعلانات السيرفر بالخاص**\nاضغط «اشترك في الإعلانات» إذا ودّك توصلك إعلانات الإدارة "
-            "برسالة خاصة. تقدر توقفها من هنا أو من أي إعلان يوصلك.",
+            "برسالة خاصة. تقدر توقفها من لوحة الاشتراك هنا.",
             view=subscription_view(guild.id, invitation=True),
             allowed_mentions=discord.AllowedMentions.none(),
         )
