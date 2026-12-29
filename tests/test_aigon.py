@@ -75,6 +75,47 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
             await store.reserve(7,10,30,"1",2,40)
         self.assertEqual(await self.balance(),100)
 
+    async def test_promotions_stock_and_refund(self):
+        self.items["1"].update(stock=1,sale_price=20,sale_until=4102444800,
+                               coupon="PRIME",coupon_percent=50,rarity="rare")
+        await store.save(10,20,1,self.items)
+        self.assertEqual(await store.quote(10,30,"1",2),20)
+        self.assertEqual(await store.quote(10,30,"1",2,coupon="prime"),10)
+        with self.assertRaises(ShopError):
+            await store.quote(10,30,"1",2,coupon="wrong")
+        await store.reserve(7,10,30,"1",2,10,coupon="prime")
+        self.assertEqual(await self.balance(),90)
+        with self.assertRaises(ShopError):
+            await store.quote(10,31,"1",2)
+        await store.settle(7,False)
+        self.assertEqual(await self.balance(),100)
+        self.assertEqual(await store.quote(10,31,"1",2),20)
+        self.assertEqual(store.promotional_price(self.items["1"],40,now=4102444800),40)
+
+    async def test_bundle_is_atomic_and_owned_colors_are_free(self):
+        for key in ("1","2"):
+            self.items[key].update(price=40,bundle="Gold",bundle_percent=25)
+        await store.save(10,20,1,self.items)
+        quote=await store.bundle_quote(10,30,"Gold",2,())
+        self.assertEqual(sum(cost for _,cost in quote),60)
+        self.assertEqual(await store.buy_bundle(7,10,30,"Gold",2,(),quote),(2,60))
+        self.assertEqual(await self.balance(),40)
+        self.assertEqual(set(await store.inventory(10,30)),{"1","2"})
+        self.assertEqual(await store.quote(10,30,"1",2),0)
+        with self.assertRaises(ShopError):
+            await store.buy_bundle(7,10,30,"Gold",2,(),quote)
+        self.assertEqual(await self.balance(),40)
+
+    async def test_preferences_and_analytics_are_scoped(self):
+        self.assertTrue(await store.toggle_preference(10,30,"1","favorite"))
+        self.assertEqual(await store.preferences(10,30,"favorite"),{"1"})
+        self.assertEqual(await store.preferences(11,30,"favorite"),set())
+        self.assertEqual(await store.preferences(10,31,"favorite"),set())
+        self.assertFalse(await store.toggle_preference(10,30,"1","favorite"))
+        self.assertEqual((await store.member_summary(10,30))["balance"],100)
+        self.assertEqual((await store.analytics(10))["audit"][0]["revision"],1)
+        self.assertEqual((await store.analytics(11))["audit"],[])
+
     async def test_bad_price_and_inactive(self):
         for value in (True, 1.5,-1,10**10):
             self.items["1"]["price"] = value
