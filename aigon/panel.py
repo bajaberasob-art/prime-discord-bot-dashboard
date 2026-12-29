@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import time
+import colorsys
 import discord
 
 from interaction_runtime import mark_manual_response
@@ -116,7 +117,23 @@ RARITY = {"common": "عادي", "rare": "نادر", "legendary": "أسطوري"}
 
 
 def product_title(guild, key, rule):
-    return rule.get("name") or label(guild, key, rule)
+    if rule.get("name"):
+        return rule["name"]
+    if key.isdecimal():
+        code=store.color_code(key,rule)
+        h,s,v=colorsys.rgb_to_hsv(*(int(code[i:i+2],16)/255 for i in (1,3,5)))
+        if v<.12: family="أسود"
+        elif s<.12: family="أبيض" if v>.85 else "رمادي"
+        elif h<.04 or h>.96: family="أحمر"
+        elif h<.12: family="برتقالي"
+        elif h<.19: family="أصفر"
+        elif h<.44: family="أخضر"
+        elif h<.53: family="فيروزي"
+        elif h<.72: family="أزرق"
+        elif h<.84: family="بنفسجي"
+        else: family="وردي"
+        return f"{key} · {family}" + (" متدرج" if rule.get("secondary_hex") else "")
+    return label(guild, key, rule)
 
 
 class Coupon(discord.ui.Modal):
@@ -207,7 +224,15 @@ async def preview_product(it, panel_id, key):
             desc += f"\nخصم ولاء {rule['loyalty_percent']}% بعد شراء {rule['loyalty_after']} منتجات مدفوعة مختلفة."
         card = discord.Embed(title=product_title(it.guild,key,rule),description=desc,colour=color)
         if key.isdecimal():
-            card.add_field(name="معاينة اسمك", value=discord.utils.escape_markdown(it.user.display_name), inline=False)
+            card.add_field(name="معاينة تقريبية لاسمك", value=discord.utils.escape_markdown(it.user.display_name), inline=False)
+            try:
+                from .swatches import name_preview
+                output=await asyncio.to_thread(name_preview,it.user.display_name,key,rule)
+                card.set_image(url="attachment://aigon-preview.png")
+                return await reply(it,"",embed=card,view=Product(it,panel_id,key),
+                                   file=discord.File(output,filename="aigon-preview.png"))
+            except (OSError,ValueError):
+                log.warning("AIGON name preview unavailable",exc_info=True)
         await reply(it,"",embed=card,view=Product(it,panel_id,key))
     except ShopError as exc:
         await reply(it,str(exc))
@@ -398,7 +423,7 @@ async def show_browse(it,panel_id,section="all",page=0,query="",*,edit=False):
             if section in ("favorite","wishlist") and key not in prefs: continue
             if section == "search":
                 haystack = f"{name} {key} {store.color_code(key,rule) if key.isdecimal() else ''}"
-                if query.casefold() not in haystack.casefold(): continue
+                if query.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹","01234567890123456789")).casefold() not in haystack.casefold(): continue
             products.append((key,rule,name))
         size=20
         last=max(0,(len(products)-1)//size)
