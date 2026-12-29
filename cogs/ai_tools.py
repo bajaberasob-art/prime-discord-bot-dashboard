@@ -3130,6 +3130,17 @@ class AITools(commands.Cog):
                 and prime_ai_runtime.classify_intent(prompt) == "UNKNOWN"
                 and not any(char.isalnum() for char in prompt)):
             return
+        if not pending_action:
+            name_answer = await dialogue.handle_preferred_name(
+                message.guild, message.author, message.channel, prompt,
+                store=prime_ai_runtime.CONVERSATION_STATE, config=config,
+            )
+            if name_answer is not None:
+                await message.reply(
+                    name_answer, mention_author=False,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                return
         if agent_actions.ban_history_request(prompt):
             local_ban = agent_actions.explicit_action(prompt, message.channel.id)
             if (pending_action or not natural_settings.get("enabled", True)
