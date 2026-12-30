@@ -1,9 +1,11 @@
 """Interactive, permission-aware help for the commands loaded by AIGES."""
 from __future__ import annotations
 
+import logging
 import math
 import os
 from functools import partial
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import discord
@@ -83,6 +85,31 @@ ROOT_SECTIONS = {
 }
 PAGE_SIZE = 6
 COLOR = 0xD4AF37
+EMOJI_DIR = Path(__file__).resolve().parents[1] / "assets" / "help_emojis"
+LOGGER = logging.getLogger(__name__)
+
+
+async def load_help_emojis(bot):
+    """Read application emojis once per ready event, outside the interaction deadline."""
+    try:
+        existing = await bot.fetch_application_emojis()
+    except (discord.DiscordException, OSError):
+        LOGGER.warning("Could not read application emojis. Using standard help icons.", exc_info=True)
+        return {}
+
+    icons = {e.name.removeprefix("prime_"): str(e) for e in existing if e.name.startswith("prime_")}
+    if os.getenv("PRIME_INSTALL_HELP_EMOJIS") == "1":
+        for path in sorted(EMOJI_DIR.glob("prime_*.png")):
+            key = path.stem.removeprefix("prime_")
+            if key in icons:
+                continue
+            try:
+                emoji = await bot.create_application_emoji(name=path.stem, image=path.read_bytes())
+            except (discord.DiscordException, OSError):
+                LOGGER.warning("Stopped installing help emojis at %s. Retry on restart.", path.name, exc_info=True)
+                break
+            icons[key] = str(emoji)
+    return icons
 
 
 def section_for(command):
@@ -154,13 +181,13 @@ def _safe_url(value):
     return None
 
 
-def link_buttons(english):
+def link_buttons(english, icons):
     dashboard = next((url for key in ("DASHBOARD_BASE_URL", "RENDER_EXTERNAL_URL")
                       if (url := _safe_url(os.getenv(key)))), None)
     return [
-        ("Dashboard" if english else "لوحة التحكم", "💎", dashboard or "https://prime-panel.discloud.app"),
-        ("Support" if english else "الدعم", "🤝", _safe_url(os.getenv("HELP_SUPPORT_URL"))),
-        ("Invite" if english else "دعوة برايم", "🔗", _safe_url(os.getenv("HELP_INVITE_URL"))),
+        ("Dashboard" if english else "لوحة التحكم", icons.get("dashboard", "💎"), dashboard or "https://prime-panel.discloud.app"),
+        ("Support" if english else "الدعم", icons.get("support", "🤝"), _safe_url(os.getenv("HELP_SUPPORT_URL"))),
+        ("Invite" if english else "دعوة برايم", icons.get("invite", "🔗"), _safe_url(os.getenv("HELP_INVITE_URL"))),
     ]
 
 
@@ -187,9 +214,10 @@ def command_pages(items):
 class HelpCenter(discord.ui.LayoutView):
     """Private, paginated help. Recheck command visibility on every interaction."""
 
-    def __init__(self, bot, guild, user, section="home"):
+    def __init__(self, bot, guild, user, section="home", *, icons=None):
         super().__init__(timeout=300)
         self.bot = bot
+        self.icons = icons or {}
         self.guild = guild
         self.owner_id = user.id
         self.user = user
@@ -202,7 +230,7 @@ class HelpCenter(discord.ui.LayoutView):
         emoji, label, description = SECTIONS[key]
         if self.english:
             label, description = EN_SECTIONS[key]
-        return emoji, label, description
+        return self.icons.get(key, emoji), label, description
 
     def menu(self, sections):
         options = []
@@ -215,7 +243,7 @@ class HelpCenter(discord.ui.LayoutView):
             ))
         if self.guild:
             options.append(discord.SelectOption(
-                label="Server info" if self.english else "عن السيرفر", value="about", emoji="🏰",
+                label="Server info" if self.english else "عن السيرفر", value="about", emoji=self.icons.get("about", "🏰"),
                 description="Members, channels and creation date" if self.english else "الأعضاء والقنوات وتاريخ إنشاء السيرفر",
                 default=self.section == "about",
             ))
@@ -231,6 +259,9 @@ class HelpCenter(discord.ui.LayoutView):
         name = discord.utils.escape_markdown(getattr(self.bot.user, "name", None) or "PRIME")
         commands = sum(map(len, sections.values()))
         servers = len(self.bot.guilds)
+        globe = self.icons.get("globe", "🌐")
+        signal = self.icons.get("latency", "📡")
+        crown = self.icons.get("crown", "👑")
         latency = getattr(self.bot, "latency", float("nan"))
         ping = f"{round(latency * 1000)}ms" if math.isfinite(latency) and latency >= 0 else "—"
         actions = {
@@ -253,16 +284,16 @@ class HelpCenter(discord.ui.LayoutView):
             categories = "category" if len(sections) == 1 else "categories"
             summary = f"You can use `{command_count(commands, True)}` across `{len(sections)} {categories}`."
             prompt = "Choose a category to see how to use each command." if commands else "No commands available here."
-            stats = f"🌐 `{servers}` {'server' if servers == 1 else 'servers'}  •  📡 `{ping}`"
+            stats = f"{globe} `{servers}` {'server' if servers == 1 else 'servers'}  •  {signal} `{ping}`"
             title = "Your guide to Prime"
         else:
             unit = "أوامر" if 3 <= commands % 100 <= 10 else "أمر"
             categories = "أقسام" if 3 <= len(sections) <= 10 else "قسم"
             summary = f"متاح لك `{commands}` {unit} ضمن `{len(sections)}` {categories}."
             prompt = "اختر قسم من القائمة عشان تشوف طريقة استخدام كل أمر." if commands else "ما فيه أوامر متاحة لك هنا حاليًا."
-            stats = f"🌐 السيرفرات `{servers}`  •  📡 الاستجابة `{ping}`"
+            stats = f"{globe} السيرفرات `{servers}`  •  {signal} الاستجابة `{ping}`"
             title = "دليلك لأوامر برايم"
-        return f"# {name} 👑\n**{title}**\n{features}{summary}\n\n**{prompt}**\n\n{stats}"
+        return f"# {name} {crown}\n**{title}**\n{features}{summary}\n\n**{prompt}**\n\n{stats}"
 
     def about_text(self):
         guild = self.guild
@@ -271,14 +302,14 @@ class HelpCenter(discord.ui.LayoutView):
         count = guild.member_count
         members = f"{count:,}" if count is not None else "—"
         created = discord.utils.format_dt(guild.created_at, style="D")
-        lines = [f"## 🏰 {discord.utils.escape_markdown(guild.name)}"]
+        lines = [f"## {self.icons.get('about', '🏰')} {discord.utils.escape_markdown(guild.name)}"]
         if guild.description:
             lines.append(discord.utils.escape_markdown(guild.description)[:600])
         lines.extend([
-            f"👥 {'Members' if self.english else 'الأعضاء'} `{members}`",
-            f"💬 {'Text channels' if self.english else 'القنوات النصية'} `{len(guild.text_channels)}`",
-            f"🎙️ {'Voice channels' if self.english else 'القنوات الصوتية'} `{len(guild.voice_channels)}`",
-            f"📅 {'Created' if self.english else 'تاريخ الإنشاء'} {created}",
+            f"{self.icons.get('profile', '👥')} {'Members' if self.english else 'الأعضاء'} `{members}`",
+            f"{self.icons.get('community', '💬')} {'Text channels' if self.english else 'القنوات النصية'} `{len(guild.text_channels)}`",
+            f"{self.icons.get('voice', '🎙️')} {'Voice channels' if self.english else 'القنوات الصوتية'} `{len(guild.voice_channels)}`",
+            f"{self.icons.get('calendar', '📅')} {'Created' if self.english else 'تاريخ الإنشاء'} {created}",
         ])
         return "\n".join(lines)
 
@@ -315,21 +346,21 @@ class HelpCenter(discord.ui.LayoutView):
 
         if self.section == "home":
             hint = ("Manage your server settings from the dashboard." if self.english
-                    else "🖥️ تقدر تضبط إعدادات سيرفرك من لوحة التحكم.")
-            card.add_item(discord.ui.TextDisplay(f"-# {hint}"))
+                    else "تقدر تضبط إعدادات سيرفرك من لوحة التحكم.")
+            card.add_item(discord.ui.TextDisplay(f"-# {self.icons.get('dashboard', '🖥️')} {hint}"))
             card.add_item(discord.ui.Separator())
-            buttons = [self.button("العربية" if self.english else "English", "🌐", "language")]
+            buttons = [self.button("العربية" if self.english else "English", self.icons.get("globe", "🌐"), "language")]
             buttons.extend(discord.ui.Button(label=label, emoji=emoji, url=url)
-                           for label, emoji, url in link_buttons(self.english) if url)
+                           for label, emoji, url in link_buttons(self.english, self.icons) if url)
             for start in range(0, len(buttons), 2):
                 card.add_item(discord.ui.ActionRow(*buttons[start:start + 2]))
         else:
             nav = discord.ui.ActionRow()
             if pages > 1:
-                nav.add_item(self.button("Back" if self.english else "السابق", "◀️", "prev", disabled=self.page == 0))
-            nav.add_item(self.button("Home" if self.english else "الرئيسية", "🏠", "home", style=discord.ButtonStyle.primary))
+                nav.add_item(self.button("Back" if self.english else "السابق", self.icons.get("prev", "◀️"), "prev", disabled=self.page == 0))
+            nav.add_item(self.button("Home" if self.english else "الرئيسية", self.icons.get("home", "🏠"), "home", style=discord.ButtonStyle.primary))
             if pages > 1:
-                nav.add_item(self.button("Next" if self.english else "التالي", "▶️", "next", disabled=self.page == pages - 1))
+                nav.add_item(self.button("Next" if self.english else "التالي", self.icons.get("next", "▶️"), "next", disabled=self.page == pages - 1))
             card.add_item(nav)
 
         self.clear_items()

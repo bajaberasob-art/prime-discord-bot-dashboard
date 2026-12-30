@@ -170,7 +170,7 @@ def test_slash_help_sends_only_private_layout():
     from interaction_runtime import command_manages_response
 
     async def run():
-        cog = SimpleNamespace(bot=bot([command("ping")]))
+        cog = SimpleNamespace(bot=bot([command("ping")]), help_icons={})
         itx = SimpleNamespace(guild=guild(), user=member(), response=AsyncMock())
         assert command_manages_response(Utilities.help_command)
         await Utilities.help_command.callback(cog, itx, "server")
@@ -187,3 +187,57 @@ def test_legacy_category_and_arabic_labels():
     assert resolve_section("الألعاب والترفيه") == "games"
     assert resolve_section("نبذة") == "about"
     assert resolve_section("invalid") is None
+
+
+def test_gold_help_emojis_are_discord_ready():
+    from PIL import Image
+    from cogs.help_center import EMOJI_DIR, SECTIONS
+
+    expected = set(SECTIONS) | {
+        "crown", "about", "calendar", "dashboard", "support", "invite",
+        "globe", "latency", "prev", "home", "next",
+    }
+    files = list(EMOJI_DIR.glob("prime_*.png"))
+    assert {path.stem.removeprefix("prime_") for path in files} == expected
+    for path in files:
+        assert path.stat().st_size < 256 * 1024
+        with Image.open(path) as image:
+            assert image.size == (128, 128) and image.mode == "RGBA"
+            assert image.getbbox() and not set(image.getbbox()).intersection({0, 128})
+
+
+def test_application_emojis_opt_in_and_no_duplicates(monkeypatch):
+    from cogs.help_center import load_help_emojis
+
+    async def run():
+        existing = discord.PartialEmoji(name="prime_server", id=123456789012345678)
+        client = bot([command("ping")])
+        client.fetch_application_emojis = AsyncMock(return_value=[existing])
+        client.create_application_emoji = AsyncMock()
+        monkeypatch.delenv("PRIME_INSTALL_HELP_EMOJIS", raising=False)
+        icons = await load_help_emojis(client)
+        client.create_application_emoji.assert_not_awaited()
+        view = HelpCenter(client, guild(), member(), icons=icons)
+        assert select(view).options[0].emoji.id == existing.id
+        assert select(view).options[-1].emoji.name == "🏰"
+        assert "👑" in body(view)
+        view.stop()
+
+        monkeypatch.setenv("PRIME_INSTALL_HELP_EMOJIS", "1")
+        client.create_application_emoji.side_effect = lambda name, image: discord.PartialEmoji(
+            name=name, id=234567890123456789
+        )
+        installed = await load_help_emojis(client)
+        assert len(installed) == 27 and client.create_application_emoji.await_count == 26
+        assert installed["server"] == str(existing)
+        view = HelpCenter(client, guild(), member(), icons=installed)
+        assert installed["crown"] in body(view)
+        assert buttons(view)["لوحة التحكم"].emoji.name == "prime_dashboard"
+        assert select(view).options[-1].emoji.name == "prime_about"
+        view.stop()
+
+        client.fetch_application_emojis.side_effect = discord.DiscordException("offline")
+        assert await load_help_emojis(client) == {}
+        assert client.create_application_emoji.await_count == 26
+
+    asyncio.run(run())
