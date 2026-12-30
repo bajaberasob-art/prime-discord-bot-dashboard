@@ -16,6 +16,7 @@ from channel_actions import (
     check_summon,
     normalize_discord_name as _clean_discord_name,
     rename_channel,
+    literal_channel_name,
     set_channel_topic,
     summon,
 )
@@ -636,7 +637,8 @@ def detect_skill_request(text: str) -> dict | None:
 
 
 def _normalize_intent_text(text: Any) -> str:
-    value = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    from prime_ai.category_preview import plain_text
+    value = unicodedata.normalize("NFKC", plain_text(text or "")).casefold()
     value = _ARABIC_MARKS.sub("", value).translate(_ARABIC_FOLD).replace("ـ", "")
     return re.sub(r"\s+", " ", value).strip()
 
@@ -2235,6 +2237,8 @@ async def validate_action_policy(
     target_channel = None
     if "channel_id" in args:
         target_channel = guild.get_channel(int(args["channel_id"]))
+        if target_channel is None and step.get("style_rename"):
+            target_channel = await guild.fetch_channel(int(args["channel_id"]))
         if target_channel is None or getattr(getattr(target_channel, "guild", guild), "id", guild.id) != guild.id:
             raise InvalidToolPlan("channel_not_found")
         targets["channel"] = target_channel
@@ -2475,16 +2479,14 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
     if tool == "rename_channel":
         if restore_expected is not None:
             restore_name_from = restore_expected
-        target = guild.get_channel(int(args["channel_id"]))
-        if target is None:
-            raise ValueError("channel_not_found")
+        target = checked["targets"]["channel"]
         if style_step is not None:
             from prime_ai.bulk_rename import exact_name
             if restore_expected is None or style_step.get("restore_expected") != restore_expected:
                 raise AccessDenied("changed_channel")
             expected_name = exact_name(style_step, restore_expected)
         else:
-            expected_name = _clean_discord_name(args["name"])
+            expected_name = literal_channel_name(args["name"], text_channel=isinstance(target, (discord.TextChannel, discord.ForumChannel)))
         if restore_name_from is not None:
             target = await guild.fetch_channel(target.id)
             if (target.guild.id != guild.id or target.name != restore_name_from or
