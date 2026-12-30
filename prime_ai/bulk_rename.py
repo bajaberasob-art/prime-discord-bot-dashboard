@@ -40,6 +40,9 @@ def parse(text):
     if ("?" in text or "؟" in text
             or re.match(r"^لا\s+(?:تغير|تعدل|تزخرف|تعيد)\b", normalized)):
         return None
+    if plain := re.fullmatch(r"(?:رجع|ارجع|استعد) (?:كل|جميع) (?:اسماء )?(القنوات والاقسام|الاقسام والقنوات|القنوات|الرومات|الاقسام) (?:للخط العادي|للخط الطبيعي|بدون زخرفة|بدون زخرفه)", normalized):
+        scope = "all" if "وال" in plain[1] else "channels" if plain[1] in {"القنوات", "الرومات"} else "categories"
+        return scope, ("PLAIN", "")
     match = REQUEST.fullmatch(normalized)
     if not match:
         return None
@@ -190,6 +193,7 @@ def preview(steps):
 # Full review is separately bounded; the old page format stays readable for
 # already-issued confirmation messages. Each actual write is rate limited.
 MAX_REVIEW = 100
+FULL_READY = "الخطة جاهزة. راجع الملف واضغط تأكيد جميع الأسماء مرة واحدة. لم يبدأ التنفيذ."
 
 def full_plan(steps, skipped, *, partial_snapshot=False, reasons=None):
     if not 1 <= len(steps) <= MAX_REVIEW:
