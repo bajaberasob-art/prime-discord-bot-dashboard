@@ -15,7 +15,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .errors import AIProviderUnavailable
-from . import cloudflare, provider_health as health, xkiro
+from . import cloudflare, experiential, provider_health as health, xkiro
 
 PROVIDER_NAME = "Groq"
 PROVIDER_MODEL = "qwen/qwen3.8-27b"
@@ -680,6 +680,7 @@ async def request_with_gemini_openrouter_fallback(
     logger, allow_fallback: bool = False, primary_provider=None,
     allow_gemini_fallback: bool = False, allow_groq: bool = True,
     allow_cloudflare: bool = False, xkiro_model=None, chat_order=None, guild_id=None, only_provider=None,
+    allow_explabs: bool = False,
 ) -> tuple[str, int | None, str, str]:
     """Select among eligible providers within a shared deadline.
 
@@ -705,13 +706,15 @@ async def request_with_gemini_openrouter_fallback(
     loop = asyncio.get_running_loop()
     xkiro_enabled = (isinstance(xkiro_model, str) and xkiro_model in xkiro.MODELS and xkiro.configured()
                      and not binary_media and not payload.get("response_format"))
+    explabs_enabled = (allow_explabs and experiential.configured() and not binary_media
+                       and not payload.get("response_format") and not payload.get("tools"))
     if (allow_groq and groq_media_supported and os.getenv("GROQ_API_KEY", "").strip()
             and (primary_provider is None or type(primary_provider) is GroqProvider)
             and loop.time() < GroqProvider.retry_at.get(loop, 0)):
         allow_groq = False
         if not ((allow_fallback and os.getenv("OPENROUTER_API_KEY", "").strip() and not binary_media)
                 or (allow_cloudflare and cloudflare.configured() and not binary_media)
-                or xkiro_enabled
+                or xkiro_enabled or explabs_enabled
                 or (allow_gemini_fallback and os.getenv("GEMINI_API_KEY", "").strip())):
             raise AIProviderUnavailable("groq_status_429", status_code=429)
     if allow_groq and os.getenv("GROQ_API_KEY", "").strip() and groq_media_supported:
@@ -730,6 +733,8 @@ async def request_with_gemini_openrouter_fallback(
         attempts.append(("Cloudflare Workers AI", cloudflare.model_name(), cloudflare.CloudflareProvider()))
     if xkiro_enabled:
         attempts.append(("xKiro", xkiro_model, xkiro.XKiroProvider()))
+    if explabs_enabled:
+        attempts.append(("Experiential Labs", experiential.model_name(), experiential.ExperientialProvider()))
     if allow_gemini_fallback and os.getenv("GEMINI_API_KEY", "").strip():
         gemini_model = (
             os.getenv("PRIME_GEMINI_FALLBACK_MODEL", "").strip()
@@ -779,7 +784,7 @@ async def request_with_gemini_openrouter_fallback(
             outcome, tokens, cancelled = None, None, False
             try:
                 async with asyncio.timeout(provider_budget):
-                    if name in {"OpenRouter Free", "Cloudflare Workers AI", "xKiro"}:
+                    if name in {"OpenRouter Free", "Cloudflare Workers AI", "xKiro", "Experiential Labs"}:
                         answer, tokens = await adapter.complete(
                             session, provider_payload,
                             timeout_seconds=max(3, int(provider_budget)),
