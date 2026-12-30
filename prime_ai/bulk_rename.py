@@ -7,12 +7,12 @@ import discord
 from . import category_preview
 
 PREFIX = "p1:bulk-style:"
-_VERB = r"(?:اعد تسمية|اعيد تسمية|اعادة تسمية|غير(?: اسماء)?|تغير(?: اسماء)?|عدل(?: اسماء)?|تعدل(?: اسماء)?|زخرف|تزخرف)"
-_STYLE_WORDS = r"(?:بهذا الخط|لهذا الخط|بنفس الخط|بهاذ[ا]? الخط|بهذا النمط|بالخط الجديد|بهالخط|لهالخط|للخط هذا)"
+_VERB = r"(?:اعد تسمية|اعيد تسمية|اعادة تسمية|غير(?: اسماء| خط)?|تغير(?: اسماء| خط)?|عدل(?: اسماء| خط)?|تعدل(?: اسماء| خط)?|زخرف|تزخرف|بدل(?: خط)?)"
+_STYLE_WORDS = r"(?:بهذا الخط|لهذا الخط|بنفس الخط|بهاذ[ا]? الخط|بهذا النمط|بالخط الجديد|بهالخط|لهالخط|للخط هذا|لهذي الزخرف[هة]|بهذي الزخرف[هة]|بنفس الزخرف[هة])(?:\s*[:：])?"
 _REQUEST_START = r"(?:(?:ابي|ابغى|ابغي|بدي|اريد|ودي)\s+)?"
 REQUEST = re.compile(
     rf"^(?:لا\s+)?{_REQUEST_START}{_VERB}\s+"
-    r"(?:كل|جميع)\s+(?:اسماء\s+)?(?P<scope>القنوات والاقسام|الاقسام والقنوات|القنوات|الرومات|الاقسام|"
+    r"(?:كل|جميع|كافة)\s+(?:اسماء\s+)?(?P<scope>القنوات والاقسام|الاقسام والقنوات|القنوات|الرومات|الاقسام|"
     r"الكات[ي]?[قجغ]ور(?:يات|ات|جي)?|الكات[ي]?[قجغ]وري(?:ات|جي)?|الكاتورجي)\s+"
     rf"{_STYLE_WORDS}(?:\s+(?P<sample>.+))?$"
 )
@@ -29,17 +29,20 @@ FOLLOWUP = re.compile(
 def followup(text):
     if "?" in text or "؟" in text:
         return None
-    normalized = " ".join(str(text).translate(str.maketrans("أإآى", "اااي")).split())
+    normalized = " ".join(re.sub(r"[\u064b-\u0652]", "", str(text).translate(str.maketrans("أإآى", "اااي"))).replace("ـ", "").split())
     if match := FOLLOWUP.fullmatch(normalized):
         return "categories", category_preview.sample_style(match["sample"] or "")
     return None
 
 
 def parse(text):
-    normalized = " ".join(str(text).translate(str.maketrans("أإآى", "اااي")).split())
+    normalized = " ".join(re.sub(r"[\u064b-\u0652]", "", str(text).translate(str.maketrans("أإآى", "اااي"))).replace("ـ", "").split())
     if ("?" in text or "؟" in text
             or re.match(r"^لا\s+(?:تغير|تعدل|تزخرف|تعيد)\b", normalized)):
         return None
+    if plain := re.fullmatch(r"(?:رجع|ارجع|استعد) (?:كل|جميع) (?:اسماء )?(القنوات والاقسام|الاقسام والقنوات|القنوات|الرومات|الاقسام) (?:للخط العادي|للخط الطبيعي|بدون زخرفة|بدون زخرفه)", normalized):
+        scope = "all" if "وال" in plain[1] else "channels" if plain[1] in {"القنوات", "الرومات"} else "categories"
+        return scope, ("PLAIN", "")
     match = REQUEST.fullmatch(normalized)
     if not match:
         return None
@@ -82,18 +85,32 @@ async def fetch_targets(guild, scope):
     seen = set()
     supported = (discord.CategoryChannel, discord.TextChannel, discord.VoiceChannel,
                  discord.StageChannel, discord.ForumChannel)
-    for cached in tuple(guild.channels):
-        if not isinstance(cached, supported):
+    # The library may reject the whole list when Discord adds a new type.
+    # Recover IDs from the raw list where that library capability exists;
+    # every supported target must still pass a fresh Discord read.
+    ids = [cached.id for cached in tuple(guild.channels)
+           if isinstance(cached, supported) and _in_scope(cached, scope)]
+    raw_list = getattr(getattr(getattr(guild, '_state', None), 'http', None), 'get_all_guild_channels', None)
+    if callable(raw_list):
+        rows = await raw_list(guild.id)
+        for row in rows:
+            kind = row.get('type')
+            if (scope == 'categories' and kind != 4) or (scope == 'channels' and kind == 4):
+                continue
+            if kind not in {0, 2, 4, 5, 13, 15, 16}:
+                skipped += 1
+                continue
+            ids.append(int(row['id']))
+    for identifier in ids:
+        if identifier in seen:
             continue
-        if not _in_scope(cached, scope) or cached.id in seen:
-            continue
-        seen.add(cached.id)
+        seen.add(identifier)
         try:
-            fresh = await guild.fetch_channel(cached.id)
+            fresh = await guild.fetch_channel(identifier)
         except (discord.NotFound, discord.Forbidden, discord.InvalidData):
             skipped += 1
             continue
-        if (fresh.id != cached.id or getattr(getattr(fresh, "guild", None), "id", None) != guild.id
+        if (fresh.id != identifier or getattr(getattr(fresh, "guild", None), "id", None) != guild.id
                 or not isinstance(fresh, supported) or not _in_scope(fresh, scope)):
             skipped += 1
             continue
@@ -114,7 +131,7 @@ def style_name(old, style, text_channel=False):
     new = category_preview.styled(old, (family, prefix))
     if text_channel:
         new = new.replace(" ", "-")
-    if not new.strip() or len(new) > 100 or not all(c.isprintable() for c in new):
+    if not new.strip() or len(new) > 100 or not all(c.isprintable() or c in "\u200c\u200d" for c in new):
         raise ValueError("invalid_styled_name")
     return new
 
@@ -172,3 +189,74 @@ def preview(steps):
     for step in steps:
         lines.append(f"<#{step['arguments']['channel_id']}>: {step['restore_expected']} ← {step['arguments']['name']}")
     return "\n".join(lines)
+
+# Full review is separately bounded; the old page format stays readable for
+# already-issued confirmation messages. Each actual write is rate limited.
+MAX_REVIEW = 100
+FULL_READY = "الخطة جاهزة. راجع الملف واضغط تأكيد جميع الأسماء مرة واحدة. لم يبدأ التنفيذ."
+
+def full_plan(steps, skipped, *, partial_snapshot=False, reasons=None):
+    if not 1 <= len(steps) <= MAX_REVIEW:
+        raise ValueError("invalid_bulk_count")
+    result = [dict(step, confirmation_required=True) for step in steps]
+    result[0]["rename_state"] = {"remaining": [], "completed": 0, "skipped": skipped,
+        "partial_snapshot": partial_snapshot, "full_review": True, "reasons": list(reasons or [])}
+    return result
+
+def is_full(steps):
+    return bool(steps and steps[0].get("rename_state", {}).get("full_review") is True)
+
+def valid_full(steps):
+    if not is_full(steps) or not 1 <= len(steps) <= MAX_REVIEW:
+        return False
+    ids = set()
+    try:
+        for step in steps:
+            if step.get("confirmation_required") is not True:
+                return False
+            exact_name(step, step["restore_expected"])
+            cid = step["arguments"]["channel_id"]
+            if cid in ids:
+                return False
+            ids.add(cid)
+    except (ValueError, KeyError, TypeError):
+        return False
+    return True
+
+def report(steps):
+    state = steps[0]["rename_state"]
+    lines = [f"إعادة تسمية {len(steps)} عنصرًا · تأكيد واحد لجميع الأسماء المدرجة",
+             "لا حذف ولا إنشاء ولا تعديل لصلاحيات القنوات.",
+             "التنفيذ يتدرج تلقائيًا حسب حدود السيرفر."]
+    if state.get("partial_snapshot"):
+        lines.append(PARTIAL_NOTICE)
+    lines.extend(f"{i}. {step['restore_expected']} → {step['arguments']['name']} (ID {step['arguments']['channel_id']})"
+                 for i, step in enumerate(steps, 1))
+    if state.get("skipped"):
+        lines.append(f"مستثنى: {state['skipped']}")
+        lines.extend(state.get("reasons", []))
+    return "\n".join(lines)
+
+def diagnostic_request(text):
+    value = " ".join(str(text).translate(str.maketrans("أإآى", "اااي")).split()).strip("؟?")
+    return bool(re.fullmatch(r"(?:ليش|لماذا|ليه|وش سبب) (?:بعض |كل )?(?:القنوات|الرومات|الاقسام|الاسماء) (?:ما تغيرت|لم تتغير|ما تغيرت كلها|ما تغير اسمها|ما تعدلت)", value))
+
+def diagnostic(operation):
+    if not operation or not operation.get("steps"):
+        return "ما عندي نتيجة محفوظة لعملية إعادة تسمية تخصك. ما أقدر أحدد السبب من غير سجل."
+    steps = operation["steps"]
+    state = steps[0].get("rename_state", {})
+    count = sum(step.get("status") == "SUCCESS" for step in steps)
+    failed = sum(step.get("status") == "FAILED" for step in steps)
+    remaining = len(state.get("remaining", [])) + len(steps) - count - failed
+    lines = [f"من سجل آخر عملية: {operation['status']}، نجح {count}، تعثر {failed}، متبقٍ {remaining}، مستثنى {state.get('skipped', 0)}."]
+    if operation["status"] == "PENDING":
+        lines.append("لم يبدأ التنفيذ؛ راجع الخطة واضغط التأكيد.")
+    if state.get("partial_snapshot"):
+        lines.append(PARTIAL_NOTICE)
+    if state.get("skipped") and not state.get("reasons"):
+        lines.append("الإصدار السابق لم يحفظ سبب كل استثناء؛ لا أستطيع نسبه إلى الخط أو الصلاحية تحديدًا.")
+    errors = sorted({str(step.get("error"))[:90] for step in steps if step.get("error")})
+    if errors:
+        lines.append("الأخطاء المسجلة: " + "، ".join(errors))
+    return "\n".join(lines)[:1800]

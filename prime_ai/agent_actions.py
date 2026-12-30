@@ -6,9 +6,9 @@ from .agent_security import explicit_moderation
 LOCAL_ONLY = frozenset({"summon_member", "summon_everyone"})
 _CHANNEL = r"<#([0-9]{15,22})>"
 _RENAME = re.compile(
-    rf"(?:غيّر|غير|غيّر اسم|غير اسم|تغيير اسم|بدل اسم|اعد تسمية|أعد تسمية|rename)"
-    rf" +(?:(?:هذه )?(?:القناة|الروم|channel)(?: +{_CHANNEL})?|<#([0-9]{{15,22}})>) +(?:إلى|الى|لـ|to) +"
-    r'(?:"([\w -]{1,90})"|«([\w -]{1,90})»|([\w-]{1,90}))', re.IGNORECASE,
+    rf"(?:غيّر|غير|عدل|عدّل|بدل|غيّر اسم|غير اسم|عدل اسم|عدّل اسم|تغيير اسم|بدل اسم|اعد تسمية|أعد تسمية|rename)"
+    rf" +(?:(?:هذه )?(?:القنا[هة]|الروم|القسم|الكاتيجوري|channel|category)(?: +{_CHANNEL})?|<#([0-9]{{15,22}})>) +(?:إلى|الى|لـ|to) +"
+    r'(?:"([^"\r\n]{1,100})"|«([^»\r\n]{1,100})»|([^\s<>"«»]{1,100}))', re.IGNORECASE,
 )
 _MODE = re.compile(rf"(افتح|اقفل|أقفل|قفل|unlock|lock) +(?:القناة|الروم|channel)(?: +{_CHANNEL})?", re.IGNORECASE)
 _TOPIC = re.compile(
@@ -25,7 +25,7 @@ def ban_history_request(prompt):
 
 
 def explicit_action(prompt, channel_id):
-    text = prompt.strip()
+    text = re.sub(r"^(?:ابي|أبي|ابغى|أبغى|ودي|اريد|أريد|بدي|لو سمحت) +", "", prompt.strip(), count=1)
     if hit := re.fullmatch(r"(.+?) بسبب «([^«»@<>\r\n]{1,200})»", text):
         if " بسبب " in hit[1]:
             return None
@@ -42,6 +42,9 @@ def explicit_action(prompt, channel_id):
         return {"tool": "delete_channel", "arguments": {"channel_id": hit[1]}}
     if hit := re.fullmatch(r"(?:فك الحظر عن|فك الباند عن|الغ حظر|unban) +([0-9]{15,22})", text):
         return {"tool": "unban_member", "arguments": {"user_id": hit[1]}}
+    if hit := re.fullmatch(r'(?:ارسل|أرسل|انشر) +(?:في +)?(هنا|<#[0-9]{15,22}>) +(?:"([^"\r\n]{1,1500})"|«([^»\r\n]{1,1500})»)', text):
+        target = str(channel_id) if hit[1] == "هنا" else hit[1][2:-1]
+        return {"tool": "send_message", "arguments": {"channel_id": target, "content": hit[2] or hit[3]}}
     if step := directory_action(text):
         return step
     if step := explicit_moderation(text):
@@ -50,6 +53,10 @@ def explicit_action(prompt, channel_id):
         channel_mention, standalone_mention, quoted, arabic_quoted, word = match.groups()
         target = channel_mention or standalone_mention
         name = quoted or arabic_quoted or word
+        if not target and re.search(r"القسم|الكاتيجوري|category", text.split(" إلى ")[0].split(" الى ")[0], re.I):
+            return None
+        if not name.strip() or any(ord(c) < 32 for c in name):
+            return None
         return {"tool": "rename_channel", "arguments": {"channel_id": target or str(channel_id), "name": name}}
     if match := _MODE.fullmatch(text):
         verb, target = match.groups()
@@ -71,7 +78,7 @@ def explicit_action(prompt, channel_id):
 
 _MEMBER = r"<@!?([0-9]{15,22})>"
 _ROLE = r"<@&([0-9]{15,22})>"
-_NAME = r'(?:«([\w -]{1,90})»|"([\w -]{1,90})"|([\w-]{1,90}))'
+_NAME = r'(?:«([^»\r\n]{1,90})»|"([^"\r\n]{1,90})"|([^\s<>"«»]{1,90}))'
 _TIMEOUT = re.compile(
     rf"(?:(?:عط|اعط|أعط|عطي) +{_MEMBER} +تايم [اأ]وت|(?:تايم [اأ]وت|timeout) +{_MEMBER})(?: +(.+))?",
     re.I,
@@ -95,6 +102,7 @@ def timeout_turn(prompt, pending):
         uid, duration = match[1] or match[2], match[3]
     if not duration:
         return uid, None
+    duration = re.sub(r"^(?:لمدة|لمده) +", "", duration.strip())
     if duration in {"ساعتين", "ساعة", "ساعه", "دقيقة", "دقيقه", "دقيقتين"}:
         return uid, {"ساعتين": 120, "ساعة": 60, "ساعه": 60, "دقيقتين": 2}.get(duration, 1)
     hit = _DURATION.fullmatch(duration)
@@ -110,6 +118,12 @@ def timeout_turn(prompt, pending):
 
 
 def directory_action(text):
+    if hit := re.fullmatch(rf"(?:احذف|امسح) (?:رتب[هة]|رول) +{_ROLE}", text):
+        return {"tool": "delete_role", "arguments": {"role_id": hit[1]}}
+    if hit := re.fullmatch(rf"(?:غير|غيّر|عدل|عدّل|بدل) اسم (?:رتب[هة]|رول) +{_ROLE} +(?:الى|إلى) +{_NAME}", text):
+        return {"tool": "edit_role", "arguments": {"role_id": hit[1], "name": hit[2] or hit[3] or hit[4]}}
+    if hit := re.fullmatch(rf"(?:غير|غيّر|عدل|عدّل|بدل) لون (?:رتب[هة]|رول) +{_ROLE} +(?:الى|إلى) +(#?[0-9a-fA-F]{{6}})", text):
+        return {"tool": "edit_role", "arguments": {"role_id": hit[1], "color": "#" + hit[2].lstrip("#")}}
     if hit := re.fullmatch(rf"(?:عط|اعط|أعط|امنح|عطي) +{_MEMBER} +(?:رتب[هة] +)?{_ROLE}", text):
         return {"tool": "assign_role", "arguments": {"user_id": hit[1], "role_id": hit[2]}}
     if hit := re.fullmatch(rf"(?:شيل|اسحب|ازل|أزل) +(?:رتب[هة] +)?{_ROLE} +من +{_MEMBER}", text):
@@ -178,3 +192,28 @@ def clarification(prompt, pending, channel_id):
     if kind == "revoke" and not re.fullmatch(_ROLE, text):
         return key, question, None
     return key, question, candidate if explicit_action(candidate, channel_id) else None
+
+def named_rename(prompt, guild):
+    """Resolve an explicitly named channel locally, never choose between duplicates."""
+    from .category_preview import name_key
+    hit = re.fullmatch(r'(?:غير|غيّر|عدل|عدّل|بدل) (?:اسم )?(قناة|قناه|روم|قسم|كاتيجوري) (.+?) (?:إلى|الى) (.+)', prompt.strip())
+    if not hit or "<#" in hit[2] or "؟" in prompt or "?" in prompt:
+        return None
+    kind, query, new = hit.groups()
+    query = query.strip('«»"')
+    new = new.strip()
+    if new.startswith(('«','"')) and new.endswith(('»','"')):
+        new = new[1:-1]
+    if (not new or len(new) > 100 or any(c in new for c in '«»"\r\n')
+            or re.search(r" (?:ثم|وبعدها|واحذف|وغير|واقفل|وافتح|وانشئ) ", new)):
+        return None
+    key = name_key(query)
+    if not key:
+        return None
+    is_category = kind in {"قسم", "كاتيجوري"}
+    candidates = [item for item in getattr(guild, "channels", ())
+                  if (getattr(getattr(item, "type", None), "value", None) == 4) == is_category
+                  and name_key(getattr(item, "name", "")) == key]
+    if len(candidates) != 1:
+        return "", len(candidates)
+    return f"غير اسم <#{candidates[0].id}> إلى «{new}»", 1

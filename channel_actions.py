@@ -1,5 +1,6 @@
 """Discord channel operations shared by slash commands and P1."""
 import re
+import unicodedata
 
 import discord
 
@@ -20,10 +21,19 @@ class SummonError(PermissionError):
 
 
 def normalize_discord_name(value: str) -> str:
-    clean = re.sub(r"[^a-zA-Z0-9_\-\u0600-\u06FF ]", "", str(value)).strip().lower().replace(" ", "-")
-    if not clean or len(clean) > 90:
+    clean = literal_channel_name(value, text_channel=True)
+    if len(clean) > 90:
         raise ValueError("invalid_discord_name")
-    return clean
+    return clean.lower() if clean.isascii() else clean
+
+
+def literal_channel_name(value: str, *, text_channel=False) -> str:
+    name = str(value).strip()
+    if text_channel:
+        name = re.sub(r'\s+', '-', name)
+    if not name or len(name) > 100 or any(unicodedata.category(ch) in {'Cc', 'Cs'} or (unicodedata.category(ch) == 'Cf' and ch not in '\u200c\u200d') for ch in name):
+        raise ValueError('invalid_discord_name')
+    return name
 
 
 async def rename_channel(target, name, *, reason):

@@ -16,6 +16,7 @@ from channel_actions import (
     check_summon,
     normalize_discord_name as _clean_discord_name,
     rename_channel,
+    literal_channel_name,
     set_channel_topic,
     summon,
 )
@@ -636,7 +637,8 @@ def detect_skill_request(text: str) -> dict | None:
 
 
 def _normalize_intent_text(text: Any) -> str:
-    value = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    from prime_ai.category_preview import plain_text
+    value = unicodedata.normalize("NFKC", plain_text(text or "")).casefold()
     value = _ARABIC_MARKS.sub("", value).translate(_ARABIC_FOLD).replace("ـ", "")
     return re.sub(r"\s+", " ", value).strip()
 
@@ -2017,6 +2019,14 @@ def _sandbox_reason_text(reason: str) -> str:
         "role_permission_escalation": "الرتبة تتضمن صلاحيات تتجاوز صلاحيات منفّذ الطلب أو البوت.",
         "action_engine_disabled": "محرك الإجراءات متوقف في إعدادات الخادم.",
         "action_disabled": "هذا الإجراء غير مفعّل في إعدادات الخادم.",
+        "command_disabled": "الأمر المقابل في إعدادات أوامر الداشبورد متوقف.",
+        "command_role_restricted": "سياسة الأمر المقابل لا تسمح لرتبتك.",
+        "command_channel_restricted": "سياسة الأمر المقابل لا تسمح بهذه القناة.",
+        "linked_command_handler_unavailable": "معالج الأمر غير محمّل في البوت؛ راجع تشغيل الوحدة المرتبطة.",
+        "dry_run_enabled": "وضع المعاينة مفعّل. لن يتم تنفيذ أي تغيير.",
+        "changed_channel": "تغيّر اسم القناة بعد المراجعة؛ أُوقف التعديل عليها لحماية التغييرات الجديدة.",
+        "operation_expired": "انتهت صلاحية خطة التنفيذ.",
+        "server_owner_protected": "مالك السيرفر محمي من الإجراء.",
         "administrator_required": "لا تسمح سياسة AIGES AI الحالية بهذا الإجراء.",
         "administrator_verification_failed": "تعذر التحقق من عضويتك الحالية؛ أُلغي التنفيذ.",
         "requester_verification_failed": "تعذر التحقق من عضويتك الحالية؛ أُلغي التنفيذ.",
@@ -2049,6 +2059,8 @@ def _sandbox_reason_text(reason: str) -> str:
         return SUMMON_ERRORS[reason]
     if reason in fixed_reasons:
         return fixed_reasons[reason]
+    if reason.startswith("action_rate_limited:"):
+        return "حدّ التنفيذ المؤقت نشط؛ انتظر " + reason.split(":", 1)[1] + " ثانية."
     if reason.startswith("requester_missing_"):
         permission = reason.removeprefix("requester_missing_")
         return f"صلاحية حسابك ({permission}) غير متاحة لتنفيذ هذا الإجراء."
@@ -2235,6 +2247,8 @@ async def validate_action_policy(
     target_channel = None
     if "channel_id" in args:
         target_channel = guild.get_channel(int(args["channel_id"]))
+        if target_channel is None and step.get("style_rename"):
+            target_channel = await guild.fetch_channel(int(args["channel_id"]))
         if target_channel is None or getattr(getattr(target_channel, "guild", guild), "id", guild.id) != guild.id:
             raise InvalidToolPlan("channel_not_found")
         targets["channel"] = target_channel
@@ -2475,16 +2489,14 @@ async def execute_tool(bot: Any, guild: Any, actor: Any, channel: Any, step: dic
     if tool == "rename_channel":
         if restore_expected is not None:
             restore_name_from = restore_expected
-        target = guild.get_channel(int(args["channel_id"]))
-        if target is None:
-            raise ValueError("channel_not_found")
+        target = checked["targets"]["channel"]
         if style_step is not None:
             from prime_ai.bulk_rename import exact_name
             if restore_expected is None or style_step.get("restore_expected") != restore_expected:
                 raise AccessDenied("changed_channel")
             expected_name = exact_name(style_step, restore_expected)
         else:
-            expected_name = _clean_discord_name(args["name"])
+            expected_name = literal_channel_name(args["name"], text_channel=isinstance(target, (discord.TextChannel, discord.ForumChannel)))
         if restore_name_from is not None:
             target = await guild.fetch_channel(target.id)
             if (target.guild.id != guild.id or target.name != restore_name_from or
