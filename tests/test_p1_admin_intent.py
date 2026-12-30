@@ -97,8 +97,10 @@ def test_compound_local_plan_all_or_none():
     result = intake.resolve("سكر قناة Welcome ثم غير وصف قناة Welcome إلى «أهلًا ثم مرحبًا»", msg)
     assert [step["tool"] for step in result.steps] == ["set_channel_mode", "set_channel_topic"]
     assert result.steps[1]["arguments"]["topic"] == "أهلًا ثم مرحبًا"
-    assert intake.resolve("سكر قناة Welcome ثم اطرد ليون", msg) is None
-    assert intake.resolve("سكر قناة Welcome ثم اقفل قناة مفقودة", msg) is None
+    denied = intake.resolve("سكر قناة Welcome ثم اطرد ليون", msg)
+    assert denied.question and not denied.steps
+    ambiguous = intake.resolve("سكر قناة Welcome ثم اقفل قناة مفقودة", msg)
+    assert ambiguous.question and not ambiguous.steps
     result = intake.resolve("سكر قناة Welcome وغير وصف قناة Welcome إلى «النص»", msg)
     assert len(result.steps) == 2
 
@@ -136,3 +138,17 @@ def test_extra_unicode_styles_and_plain_restore():
     assert category_preview.plain_text("🅐🅑🅒") == "ABC"
     assert category_preview.styled("𝕎𝕖𝕝𝕔𝕠𝕞𝕖", ("PLAIN", "")) == "Welcome"
     assert bulk_rename.parse("رجع كل الأقسام للخط العادي") == ("categories", ("PLAIN", ""))
+
+def test_current_channel_multiline_name_and_reply_target_frozen_before_duration():
+    msg, member = fixture()
+    actual = action("غير اسم القناة إلى نقاش الأعضاء", msg)
+    assert actual["arguments"] == {"channel_id": str(CID), "name": "نقاش الأعضاء"}
+    msg.reference = Obj(message_id=MID)
+    ref = Obj(id=MID, guild=msg.guild, channel=msg.channel, author=member)
+    prompt = "عط هذا الشخص تايم اوت"
+    result = intake.resolve(prompt, msg, ref, BOT)
+    assert result.missing == ("duration", "")
+    state = intake.pending_context(prompt, result)
+    revised, _ = intake.continue_pending(state, "عشر دقايق")
+    msg.reference = None
+    assert action(revised, msg, pending=True)["arguments"] == {"user_id": str(UID), "minutes": 10}
