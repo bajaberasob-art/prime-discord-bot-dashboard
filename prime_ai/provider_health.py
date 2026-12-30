@@ -15,9 +15,10 @@ import aiohttp
 from .concurrency import DEFAULT_ACTIVE_REQUESTS
 
 LABELS = {"groq": "Groq", "openrouter": "OpenRouter Free", "cloudflare": "Cloudflare Workers AI",
-          "gemini": "Google Gemini", "xkiro": "xKiro"}
+          "gemini": "Google Gemini", "xkiro": "xKiro", "explabs": "Experiential Labs"}
 KEYS = {label: key for key, label in LABELS.items()}
-DEFAULT_ORDER = tuple(LABELS)
+# Experiential is environment-opt-in, and ranks after guild-configured routes.
+DEFAULT_ORDER = tuple(key for key in LABELS if key != "explabs")
 _header_sink = ContextVar("provider_headers", default=None)
 _loops = WeakKeyDictionary()
 
@@ -58,7 +59,8 @@ def circuit(name, model):
     table = routes()[0]
     key = (name, model)
     if key not in table:
-        table[key] = Circuit(rpm_limit=300 if name == LABELS["cloudflare"] else None)
+        table[key] = Circuit(rpm_limit=300 if name == LABELS["cloudflare"] else
+                                   10 if name == LABELS["explabs"] else None)
     return table[key]
 
 

@@ -415,6 +415,19 @@
               false, !ready || !!check.busy || !!quota?.cooldown_seconds));
           if (check.ok || check.error) box.append(el("p", "p1-help", check.error || `اتصل بنجاح خلال ${check.latency_ms} مللي ثانية`));
         });
+        const explabs = state.agent.experiential || {};
+        const explabsStats = engine.routes?.explabs || {};
+        const explabsCheck = results["probe-explabs"] || {};
+        box.append(el("h3", "", "Experiential Labs"),
+          el("p", "p1-help", (explabs.model || "نموذج غير معتمد") + " · " +
+            (explabs.ready ? "مهيّأ كمزوّد احتياطي نصي" : "غير مفعّل في الاستضافة")),
+          el("p", "p1-help", "مجاني فقط عند توفر معرّف :free؛ حد 10 طلبات بالدقيقة. يُفعّل من Render بعد إشعار الأعضاء بسياسة البيانات."),
+          el("p", "p1-help", `نجح ${explabsStats.successful || 0} · فشل ${explabsStats.failed || 0} · توكنات ${explabsStats.metered_requests ? explabsStats.tokens : "—"} · آخر دقيقة ${explabsStats.observed_rpm || 0}`),
+          actionButton(explabsCheck.busy ? "جارٍ الاختبار…" : "اختبار Experiential Labs",
+            () => run("probe-explabs", "provider-test", {provider:"explabs"}, data => {state.providerEngine=data.providers;}),
+            false, !explabs.ready || !!explabsCheck.busy));
+        if (explabsCheck.ok || explabsCheck.error) box.append(el("p", "p1-help",
+          explabsCheck.error || `اتصل بنجاح خلال ${explabsCheck.latency_ms} مللي ثانية`));
         box.append(el("p", "p1-help", "إحصاءات المزود منذ تشغيل البوت. حد Cloudflare اليومي المقدّر محفوظ ويُعاد ضبطه عند منتصف الليل UTC."));
         return box;
       }

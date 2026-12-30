@@ -18,7 +18,7 @@ import prime_ai_runtime as runtime
 import prime_ai_service as ai
 from . import agent_audit as audit, agent_builder as builder, agent_commands as commands
 from . import agent_schedule as schedule, agent_services as services, agent_tools as tools
-from . import cloudflare, command_catalog, providers, local_plans, xkiro
+from . import cloudflare, command_catalog, experiential, providers, local_plans, xkiro
 from .errors import AccessDenied
 
 
@@ -44,6 +44,8 @@ def metadata(bot, config, skills):
             "xkiro": config["provider"]["xkiro_model"],
         },
         "xkiro_models": xkiro.MODELS,
+        "experiential": {"ready": experiential.configured(),
+                         "model": experiential.model_name() if experiential.model_name() in experiential.MODELS else None},
         "media": {"count": media.MAX_ATTACHMENTS, "each": media.MAX_ATTACHMENT_BYTES,
                   "total": media.MAX_TOTAL_BYTES},
         "reports": services.REPORTS,

@@ -98,6 +98,7 @@ async def test_text_provider(session, guild_id, actor_id, key, *, xkiro_model=No
                           "max_tokens": 32, "temperature": 0},
                 timeout_seconds=7, retry_count=0, logger=LOGGER, guild_id=guild_id,
                 only_provider=key, allow_cloudflare=key == "cloudflare",
+                allow_explabs=key == "explabs",
                 xkiro_model=xkiro_model if key == "xkiro" else None,
                 allow_groq=key == "groq", allow_fallback=key == "openrouter",
                 allow_gemini_fallback=(key == "gemini" and
@@ -1932,6 +1933,7 @@ async def generate_response(
                     primary_provider=GROQ_PROVIDER,
                     allow_groq=config.get("agent", {}).get("groq", True),
                     allow_cloudflare=casual and config.get("agent", {}).get("cloudflare", False),
+                    allow_explabs=casual and not extracted_attachment_text and not agent_routing,
                     xkiro_model=(provider.get("xkiro_model") if casual and
                                  config.get("agent", {}).get("xkiro", False) else None),
                     chat_order=provider.get("chat_order") if casual else None,
