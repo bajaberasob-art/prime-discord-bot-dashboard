@@ -43,8 +43,13 @@ def _letter(char):
     match = re.fullmatch(r"MATHEMATICAL (.+) (CAPITAL|SMALL) ([A-Z])", name)
     if match:
         return match[1], match[3] if match[2] == "CAPITAL" else match[3].lower()
-    if re.fullmatch(r"(?:FULLWIDTH|CIRCLED) LATIN (?:CAPITAL|SMALL) LETTER [A-Z]", name):
-        return name.split()[0], unicodedata.normalize("NFKC", char)
+    match = re.fullmatch(r"(FULLWIDTH|CIRCLED|NEGATIVE CIRCLED|SQUARED|NEGATIVE SQUARED|PARENTHESIZED) LATIN (CAPITAL|SMALL) LETTER ([A-Z])", name)
+    if match:
+        return match[1], match[3] if match[2] == "CAPITAL" else match[3].lower()
+    # These alphabets only provide a subset of ordinary Latin letters.
+    match = re.fullmatch(r"MODIFIER LETTER (CAPITAL|SMALL) ([A-Z])", name)
+    if match:
+        return "SUPERSCRIPT", match[2] if match[1] == "CAPITAL" else match[2].lower()
     return None
 
 def plain_text(value):
@@ -71,6 +76,8 @@ def sample_style(text):
     line = str(text).splitlines()[0].strip() if text else ""
     if not line or len(line) > 100:
         return None
+    if line.casefold() in {"plain", "normal", "عادي", "طبيعي", "بدون زخرفة", "بدون زخرفه"}:
+        return "PLAIN", ""
     if line[0:1] in ('"', '«') and line[-1:] in ('"', '»'):
         line = line[1:-1]
     hits = [(i, decoded[0]) for i, ch in enumerate(line) if (decoded := _letter(ch))]
@@ -89,14 +96,23 @@ def styled(name, style):
         if char.isascii() and char.isalpha():
             case = "CAPITAL" if char.isupper() else "SMALL"
             legacy = next((key for key, value in _LEGACY.items() if value == (family, char)), None)
-            if family == "SMALL CAPS":
+            if family == "PLAIN":
+                pass
+            elif family == "SMALL CAPS":
                 char = _SMALL.get(char.lower(), char)
             elif legacy:
                 char = legacy
             else:
-                pattern = (f"{family} LATIN {case} LETTER {char.upper()}"
-                           if family in {"FULLWIDTH", "CIRCLED"} else
-                           f"MATHEMATICAL {family} {case} {char.upper()}")
+                if family == "SUPERSCRIPT":
+                    pattern = f"MODIFIER LETTER {case} {char.upper()}"
+                elif family in {"NEGATIVE CIRCLED", "SQUARED", "NEGATIVE SQUARED"}:
+                    pattern = f"{family} LATIN CAPITAL LETTER {char.upper()}"
+                elif family == "PARENTHESIZED":
+                    pattern = f"{family} LATIN SMALL LETTER {char.upper()}"
+                elif family in {"FULLWIDTH", "CIRCLED"}:
+                    pattern = f"{family} LATIN {case} LETTER {char.upper()}"
+                else:
+                    pattern = f"MATHEMATICAL {family} {case} {char.upper()}"
                 try:
                     char = unicodedata.lookup(pattern)
                 except KeyError:
