@@ -37,6 +37,7 @@ class Intake:
     steps: tuple[dict, ...] = ()
     question: str = ""
     missing: tuple[str, str] | None = None
+    pending_prompt: str = ""
 
 
 _FOLD = str.maketrans("أإآى", "اااي")
@@ -169,6 +170,11 @@ def _single_impl(prompt, guild, cid, reply_id=None, *, allow_existing=False, fai
     def finish(canonical):
         return _canonical(canonical, cid)
 
+    # A direct current-channel instruction may use an unquoted multiword name.
+    if hit := re.fullmatch(r"(?:غير|غيّر|عدل|عدّل|بدل) +(?:اسم +)?(?:القناة|القناه|الروم|هنا) +(?:الي|الى|لـ|to) +(?P<value>.+)", syntax):
+        value = _literal(extract(hit, "value"), 100)
+        return Intake(question="حدد الاسم الجديد كاملًا.") if not value else finish(f"غير اسم <#{cid}> إلى «{value}»")
+
     # Rename, close/open, topic, and delete are targeted by ID or exact name.
     if hit := re.fullmatch(r"(?:غير|غيّر|عدل|عدّل|بدل|اعد تسمية) +(?:اسم +)?(?P<kind>قناة|قناه|الروم|روم|القناة|القناه|قسم|القسم|كاتيجوري|كاتقوري|category|channel) +(?P<target>.+?) +(?:الي|الى|لـ|to) +(?P<value>.+)", syntax, re.I):
         is_category = hit["kind"] in {"قسم", "القسم", "كاتيجوري", "كاتقوري", "category"}
@@ -283,13 +289,20 @@ def _single_impl(prompt, guild, cid, reply_id=None, *, allow_existing=False, fai
             if not valid:
                 if re.search(r"[0-9٠-٩]", payload) and not _MENTION["member"].fullmatch(payload.strip()):
                     return Intake(question="المدة غير واضحة أو خارج الحد المسموح. اكتب الطلب كاملًا مع مدة صحيحة.")
-                return Intake(question="كم مدة التايم أوت؟ اكتب عشر دقايق أو ساعة.", missing=("duration", ""))
+                member, error = resolve("member", payload)
+                if error:
+                    return Intake(question=error)
+                return Intake(question="كم مدة التايم أوت؟ اكتب عشر دقايق أو ساعة.", missing=("duration", ""),
+                              pending_prompt=f"تايم اوت <@{member}>{reason_suffix}")
             query, duration = valid[0]
         minutes = _minutes(duration)
-        if not minutes:
-            return Intake(question="حدد مدة التايم أوت، مثل عشر دقايق أو ساعة.", missing=("duration", "") if not duration else None)
         member, error = resolve("member", query)
-        return Intake(question=error) if error else finish(f"timeout <@{member}> {minutes} min{reason_suffix}")
+        if error:
+            return Intake(question=error)
+        if not minutes:
+            return Intake(question="حدد مدة التايم أوت، مثل عشر دقايق أو ساعة.", missing=("duration", "") if not duration else None,
+                          pending_prompt=f"تايم اوت <@{member}>{reason_suffix}" if not duration else "")
+        return finish(f"timeout <@{member}> {minutes} min{reason_suffix}")
 
     if hit := re.fullmatch(r"(?:ارسل|انشر) +في +(?:قناة|قناه|روم) +(?P<target>.+?) +(?P<value>«[^»]+»|\"[^\"]+\")", syntax):
         target, error = resolve("channel", extract(hit, "target"), False)
@@ -348,13 +361,21 @@ def resolve(prompt: str, message: Any, referenced=None, bot_id=0, *, pending=Fal
         if len(parts) > 5:
             return None
         values = [_single(part, guild, cid, ref, allow_existing=True) for part in parts]
-        if not all(value and value.steps and not value.question
-                   and value.steps[0]["tool"] in _LOCAL_MULTI for value in values):
+        if not all(values):
+            return None
+        if any(value.steps and value.steps[0]["tool"] not in _LOCAL_MULTI for value in values):
+            return Intake(question="افصل العقوبات والحذف والإجراءات الحساسة عن بقية الطلب. لم تبدأ أي خطوة.")
+        if missing := next((value for value in values if value.question), None):
+            field = missing.missing
+            if field and (field[0] == "duration" or prompt.count(field[1]) != 1):
+                field = None
+            return Intake(question="لم يبدأ أي إجراء في الخطة. " + missing.question, missing=field)
+        if not all(value.steps for value in values):
             return None
         steps = tuple(value.steps[0] for value in values)
         # Existing plan verifier retains policy, unique targets, and configuration.
         return Intake(steps=steps)
-    return _single(prompt, guild, cid, ref, allow_existing=bool(pending))
+    return _single(prompt, guild, cid, ref, allow_existing=bool(pending or referenced is not None))
 
 
 _STATUS = re.compile(r"^(?:وش صار علي|ايش صار علي|ايش حصل في|وش نتيجة|اعرض نتيجة|اعرض حالة|حالة|نتيجة|وين وصل) (?:اخر امر|اخر طلب|اخر عملية|الامر|الطلب|العملية|التنفيذ|الخطة|خطتي)$")
@@ -393,6 +414,7 @@ def pending_context(prompt, intake):
     if not intake or not intake.missing:
         return None
     kind, query = intake.missing
+    prompt = intake.pending_prompt or prompt
     if kind == "duration" or (query and prompt.count(query) == 1):
         packed = PENDING + json.dumps({"prompt": prompt, "kind": kind, "query": query}, ensure_ascii=False)
         return packed if len(packed) <= 1500 else None
