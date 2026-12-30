@@ -30,7 +30,7 @@ from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
 from server_command_access import administrator
-from prime_ai import fast_chat, group_context, bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import admin_intent, fast_chat, group_context, bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -241,8 +241,14 @@ class PrimeAIActionView(discord.ui.View):
                     f"راجع الدفعة التالية بعد {wait} ثانية مراعاةً لحدود السيرفر.", ephemeral=True)
             if bulk_rename.is_full(op["steps"]):
                 steps = op["steps"]
-                embed = discord.Embed(title="إعادة تسمية · تأكيد واحد", color=0xD4AF37,
-                    description=f"سيتم تعديل {len(steps)} اسمًا فقط. راجع الملف لجميع الأسماء قبل وبعد وأسباب الاستثناء. التنفيذ تلقائي وبالتدرج دون تأكيد إضافي.")
+                state = steps[0]["rename_state"]
+                examples = "\n".join(
+                    f"• {discord.utils.escape_markdown(step['restore_expected'])} → {discord.utils.escape_markdown(step['arguments']['name'])}"
+                    for step in steps[:3]
+                )
+                embed = discord.Embed(title="✦ PRIME · إعادة تنسيق الأسماء", color=0xD4AF37,
+                    description=f"**{len(steps)} اسمًا جاهزًا · {state['skipped']} مستثنى**\n\n{examples}\n\nالملف يحتوي على جميع الأسماء وأسباب الاستثناء. تأكيد واحد ينفذ الخطة بالتدرج دون حذف أو تعديل الصلاحيات.")
+                embed.set_footer(text="لا تنفيذ قبل اعتماد الخطة · الأسماء المتغيرة بعد المراجعة لن تُستبدل")
                 view = AgentApproval(self.cog, op, interaction.message)
                 view.approve.label = "تأكيد جميع الأسماء"
                 return await interaction.response.send_message(
@@ -1539,6 +1545,7 @@ class AITools(commands.Cog):
         receipt=None,
         direct_message_id=None,
         require_review=False,
+        preflight_linked=False,
     ) -> str:
         """Only explicit, locally parsed moderation can use owner-delegated execution."""
         direct = agent_actions.explicit_action(question, channel.id) if direct_message_id else None
@@ -1662,9 +1669,12 @@ class AITools(commands.Cog):
             try:
                 if building:
                     await agent_builder.check_policy(guild, actor, channel, step, config)
-                await prime_ai_runtime.validate_action_policy(
+                checked = await prime_ai_runtime.validate_action_policy(
                     self.bot, guild, actor, channel, step, config
                 )
+                if preflight_linked and not building:
+                    from prime_ai.linked_commands import preflight_linked_action
+                    await preflight_linked_action(self.bot, guild, actor, channel, step, checked)
             except (prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan) as error:
                 await prime_ai_control.clear_pending_action_context(
                     guild.id, channel.id, actor.id
@@ -1841,8 +1851,8 @@ class AITools(commands.Cog):
         self._register_persistent_view(
             f"operation:{operation['operation_id']}", view, int(approval_message.id)
         )
-        if bulk_rename.is_full(operation["steps"]):
-            return "الخطة جاهزة. راجع الملف واضغط تأكيد جميع الأسماء مرة واحدة. لم يبدأ التنفيذ."
+        if bulk_rename.is_full(operation.get("steps", [])):
+            return bulk_rename.FULL_READY
         if notice:
             return "استخدم زر المراجعة في الشات لتأكيد الدفعة المحددة فقط."
         return "هذا الإجراء يحتاج تأكيداً. استخدم زر التأكيد في الشات؛ لم يتغير شيء بعد."
@@ -2062,6 +2072,8 @@ class AITools(commands.Cog):
                     step["status"] = "FAILED"
                     step["retryable"] = not dispatched
                     step["error"] = type(error).__name__
+                    if isinstance(error, (prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan)):
+                        step["error_detail"] = str(error)[:120]
                 if (full_rename and external_result is None and (
                         isinstance(error, (discord.NotFound, discord.Forbidden))
                         or isinstance(error, (prime_ai_runtime.AccessDenied, prime_ai_runtime.InvalidToolPlan))
@@ -3154,6 +3166,80 @@ class AITools(commands.Cog):
         finally:
             self._chat_bursts.pop(key, None)
 
+    async def _local_admin_turn(self, message, prompt, pending, config, referenced, bot_id):
+        """Fast-path only fully grounded administrative commands and one-field continuations."""
+        key = (message.guild.id, message.channel.id, message.author.id)
+        if (getattr(message, "edited_at", None) or getattr(message, "webhook_id", None)
+                or getattr(message, "attachments", None)):
+            return False
+        if admin_intent.status_request(prompt):
+            rows = await prime_ai_control.list_operations(message.guild.id, 50)
+            operation = next((row for row in rows if str(row.get("request", "")).startswith("p1_agent:")
+                              and str(row.get("user_id")) == str(message.author.id)), None)
+            await message.reply(admin_intent.status(operation, prime_ai_runtime._sandbox_reason_text), mention_author=False,
+                                allowed_mentions=discord.AllowedMentions.none())
+            return True
+        # A complete new explicit action supersedes an old clarification; the
+        # new plan must still be reviewed and never inherits instant approval.
+        candidate = prompt
+        intake = admin_intent.resolve(candidate, message, referenced, bot_id, pending=bool(pending))
+        if pending and pending.startswith(admin_intent.PENDING) and intake is None:
+            continuation = admin_intent.continue_pending(pending, prompt)
+            if continuation is not None:
+                candidate, note = continuation
+                if candidate is None:
+                    await message.reply(note, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                    return True
+                if not candidate:
+                    await prime_ai_control.clear_pending_action_context(*key)
+                    await message.reply(note, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                    return True
+                intake = admin_intent.resolve(candidate, message, referenced, bot_id, pending=True)
+                if intake is None:
+                    await prime_ai_control.clear_pending_action_context(*key)
+                    await message.reply("تعذر إكمال الإجراء من المعلومات المرسلة. اكتب طلبًا جديدًا.", mention_author=False)
+                    return True
+        if intake is None:
+            return False
+        if intake.question:
+            context = admin_intent.pending_context(candidate, intake)
+            if context:
+                await prime_ai_control.save_pending_action_context(*key, context, expires_in=180)
+            elif pending and pending.startswith(admin_intent.PENDING):
+                await prime_ai_control.clear_pending_action_context(*key)
+            await message.reply(intake.question + (" أعد الطلب كاملًا مع التوضيح." if intake.missing and not context else ""), mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return True
+        # Preserve the old strict ban-history review semantics. The current
+        # request must be independently authored; no inferred/replied target.
+        if any(step.get("delete_days") for step in intake.steps):
+            if pending or not agent_actions.standalone(message, prompt, bot_id):
+                return False
+        if pending:
+            await prime_ai_control.clear_pending_action_context(*key)
+        async with agent_progress.StaffProgress(message) as progress:
+            try:
+                common = dict(source="p1_agent", require_review=True, preflight_linked=True,
+                              receipt=progress if progress.message else None)
+                if intake.canonical:
+                    result = await self._run_action_request(
+                        message.guild, message.author, message.channel, intake.canonical, config,
+                        forced_tool=intake.steps[0]["tool"], normalized_request=intake.canonical,
+                        direct_message_id=message.id, **common)
+                else:
+                    result = await self._run_action_request(
+                        message.guild, message.author, message.channel, candidate, config,
+                        agent_plan=tuple(step["tool"] for step in intake.steps),
+                        local_steps=list(intake.steps), **common)
+            except Exception:
+                LOGGER.exception("[P1] Local administrative intake failed")
+                result = "تعذر اعتماد الإجراء المحلي. راجع الحالة قبل إعادة الطلب."
+            if not progress.finished:
+                if progress.message:
+                    await progress.finish("نتيجة الطلب الإداري", result)
+                else:
+                    await message.reply(result, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+        return True
+
     async def _handle_agent_message(self, message, *, explicit=False):
         if (
             message.guild is None
@@ -3319,6 +3405,10 @@ class AITools(commands.Cog):
             message.guild, message.author, message.channel, config, mode
         )
         if wait:
+            if administrator(message.guild, message.author) and (addressed or agent_brain.administrative_text(prompt)):
+                await message.reply(f"وصلت لحد الطلبات المؤقت. جرّب بعد {max(1, int(wait) + 1)} ثانية. لم يبدأ التنفيذ.", mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            return
+        if administrator(message.guild, message.author) and await self._local_admin_turn(message, prompt, pending_action, config, referenced, bot_id):
             return
         if (not pending_action and natural_settings.get("unknown_command_behavior") == "ignore"
                 and prime_ai_runtime.classify_intent(prompt) == "UNKNOWN"
@@ -3386,7 +3476,7 @@ class AITools(commands.Cog):
             return
         bulk_scope = bulk_rename.pending_scope(pending_action)
         explicit_bulk = bulk_rename.parse(prompt)
-        if explicit_bulk and (bulk_scope or pending_action == category_preview.PENDING):
+        if explicit_bulk and (bulk_scope or pending_action == category_preview.PENDING or (pending_action and explicit_bulk[1])):
             await prime_ai_control.clear_pending_action_context(message.guild.id, message.channel.id, message.author.id)
             pending_action = None
             bulk_scope = None
@@ -3440,8 +3530,9 @@ class AITools(commands.Cog):
             except Exception:
                 LOGGER.exception("[P1] Bulk rename preview failed")
                 answer = "حدث خطأ داخلي أثناء تجهيز معاينة إعادة التسمية. لم يبدأ أي تنفيذ؛ راجع سجل البوت لتحديد السبب."
-            for chunk in _split_discord_answer(answer):
-                await message.reply(chunk, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+            if answer != bulk_rename.FULL_READY:
+                for chunk in _split_discord_answer(answer):
+                    await message.reply(chunk, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
             return
         if re.fullmatch(r"لا\s*تحذف\s*(?:الروم|القناة|القناه|القسم)\s*احذف\s*الاسم[. ]*", prompt):
             await message.reply("فهمت، تغيير الاسم فقط بدون حذف الروم. حدد الروم والاسم الجديد أو اطلب إعادة تسمية الكل بالخط الجديد.", mention_author=False)
@@ -3754,6 +3845,7 @@ class AITools(commands.Cog):
                     forced_tool=forced_tool,
                     agent_plan=agent_plan,
                     normalized_request=normalized_action_request, receipt=receipt,
+                    preflight_linked=True,
                     **({"local_steps": local_steps} if local_steps else {}),
                     **({"direct_message_id": turn_message_id} if direct else {}),
                     **({"require_review": True} if require_review else {}),
