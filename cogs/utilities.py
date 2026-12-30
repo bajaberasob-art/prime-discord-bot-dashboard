@@ -41,7 +41,7 @@ from database import (
 )
 from interaction_runtime import (
     InteractionProxy, command_manages_response, command_opens_modal,
-    defer_if_needed, send_interaction_message,
+    defer_if_needed, mark_manual_response, send_interaction_message,
 )
 from management_access import member_has_management_tier
 
@@ -533,6 +533,8 @@ class Utilities(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.temp_voice = {}
+        self.help_icons = {}
+        self._help_icon_lock = asyncio.Lock()
         self.auto_responders: dict[int, list[dict[str, Any]]] = {}
         self.shortcuts: dict[int, list[dict[str, Any]]] = {}
         self.command_controls: dict[int, dict[str, dict[str, Any]]] = {}
@@ -1078,6 +1080,14 @@ class Utilities(commands.Cog):
             )
         except (discord.Forbidden, discord.HTTPException, discord.NotFound):
             LOGGER.error("[COMMAND_POLICY] تعذر إرسال رسالة الرفض", exc_info=True)
+
+    @commands.Cog.listener("on_ready")
+    async def refresh_help_icons(self):
+        from cogs.help_center import load_help_emojis
+
+        if not self._help_icon_lock.locked():
+            async with self._help_icon_lock:
+                self.help_icons = await load_help_emojis(self.bot)
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -2512,6 +2522,7 @@ class Utilities(commands.Cog):
         description="عرض دليل أوامر AIGES حسب الأقسام",
     )
     @app_commands.describe(category="القسم المطلوب، اتركه فارغاً لعرض الأقسام")
+    @mark_manual_response
     async def help_command(
         self,
         itx: discord.Interaction,
@@ -2530,8 +2541,8 @@ class Utilities(commands.Cog):
                 "لا توجد أوامر متاحة لك في هذا القسم حالياً. استخدم /help لاستكشاف الأقسام.",
                 ephemeral=True,
             )
-        view = HelpCenter(self.bot, itx.guild, itx.user, selected)
-        await itx.response.send_message(embed=view.render(), view=view, ephemeral=True)
+        view = HelpCenter(self.bot, itx.guild, itx.user, selected, icons=self.help_icons)
+        await itx.response.send_message(view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(
         name="status",
