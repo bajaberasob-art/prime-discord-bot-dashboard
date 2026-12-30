@@ -156,6 +156,12 @@ async def shop(gid):
         return await _shop(db, gid)
 
 
+async def published_guilds():
+    async with database.connect() as db:
+        rows = await db.execute_fetchall("SELECT guild FROM aigon_shops WHERE channel > 0 AND message > 0")
+    return [row[0] for row in rows]
+
+
 async def save(gid, editor, revision, items, *, panel=None):
     validate(items)
     async with database.connect(aiosqlite.Row) as db:

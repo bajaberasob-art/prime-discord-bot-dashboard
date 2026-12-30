@@ -392,7 +392,8 @@
       if (action === "repair" && !repairMessage && !data.message) return notice("أدخل رابط لوحة AIGON الموجودة أو انشر لوحة جديدة.",true);
       if (action !== "save" && !confirm(action === "stop" ? "إيقاف اللوحة مع حفظ المقتنيات؟" : action === "repair" ?
         "اعتماد اللوحة المحددة وإعادة أزرارها دون تغيير الأسعار أو المقتنيات؟" :
-        "نشر الصورة والأزرار في " + channel.selectedOptions[0].textContent + " وتعطيل اللوحة السابقة؟")) return;
+        data.message && data.channel === channel.value ? "تحديث لوحة المتجر في القناة نفسها؟" :
+        "نشر لوحة المتجر في " + channel.selectedOptions[0].textContent + "؟")) return;
       busy = true; stage.inert = true; notice("جارٍ الحفظ…");
       try {
         const response = await writeApi(url,{action,revision:data.revision,items:data.items,
@@ -404,7 +405,8 @@
         dirty = false; drafts.delete(guild.id);
         summary(); selectTab(mode);
         if (action === "repair") repairId.value = "";
-        notice(result.warning || ({save:"حُفظت الإعدادات",publish:"تم نشر اللوحة وتفعيل أزرارها",repair:"تم اعتماد اللوحة وتفعيل أزرارها",stop:"أُوقفت اللوحة"})[action], !!result.warning || result.panel_ready === false);
+        const published = result.reused ? "تم تحديث اللوحة الحالية على نفس الرابط" : "تم نشر اللوحة وتفعيل أزرارها";
+        notice(result.warning || ({save:"حُفظت الإعدادات",publish:published,repair:"تم اعتماد اللوحة وتفعيل أزرارها",stop:"أُوقفت اللوحة"})[action], !!result.warning || result.panel_ready === false);
       } catch (e) { notice(e.message || "خطأ في الاتصال",true); }
       finally { busy = false; stage.inert = false; }
     }
@@ -443,7 +445,8 @@
           el("small",{text:"ترتيب الرتب في Discord يحدد اللون الظاهر. الحفظ يحدّث الشروط فورًا. النشر يثبت معرّف اللوحة قبل ظهور الأزرار."}));
         root.replaceChildren(stage,box("footer",status,discard,save));
         summary(); selectTab("colors");
-        notice(dirty ? "تعديلات غير محفوظة" : "الإعدادات جاهزة");
+        notice(dirty ? "تعديلات غير محفوظة" : data.revision ? "الإعدادات جاهزة" :
+          "إذا كان المتجر موجودًا سابقًا، استعد بياناته قبل تفعيل اللوحة. للمتجر الجديد، راجع الأسعار قبل النشر.", !dirty && !data.revision);
       } catch { root.replaceChildren("تعذّر تحميل المتجر.",btn("حاول مجددًا",load)); }
     }
     const observer = new IntersectionObserver(entries=>{

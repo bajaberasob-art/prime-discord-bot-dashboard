@@ -48,6 +48,9 @@ def register(routes, authorize, read_body, economy):
     async def panel_status(request):
         guild = await scope(request, False)
         data = await store.shop(guild.id)
+        if not data["revision"]:
+            return web.json_response({"state": "not_configured", "message":
+                "قاعدة البيانات الحالية لا تحتوي إعدادات لهذا المتجر. إذا كان المتجر موجودًا من قبل، استعد بياناته أولًا. للمتجر الجديد، راجع الأسعار واحفظ الكتالوج."})
         if not data["message"] or not data["channel"]:
             return web.json_response({"state": "unpublished", "message": "لا توجد لوحة معتمدة."})
         try:
@@ -129,10 +132,21 @@ def register(routes, authorize, read_body, economy):
                     check_channel(guild, channel)
                     if not any(rule["enabled"] for rule in items.values()):
                         raise ShopError("فعّل منتجًا واحدًا على الأقل قبل النشر.")
-                    message = await publish(channel)
-                    created = True
+                    if old["message"] and old["channel"] == str(channel.id):
+                        try:
+                            existing = await channel.fetch_message(int(old["message"]))
+                        except discord.NotFound:
+                            existing = None
+                        if (existing is not None and str(existing.id) == old["message"]
+                                and is_shop_panel(existing, guild.me.id)):
+                            message = existing
+                    if message is None:
+                        message = await publish(channel)
+                        created = True
                     panel = channel.id, message.id
                 elif repair:
+                    if not old["revision"]:
+                        raise ShopError("استعد إعدادات المتجر أولًا. للمتجر الجديد، راجع الأسعار واحفظ الكتالوج قبل اعتماد لوحة قديمة.")
                     if not any(rule["enabled"] for rule in items.values()):
                         raise ShopError("فعّل منتجًا واحدًا على الأقل قبل اعتماد اللوحة.")
                     channel = text_channel(guild, body.get("channel") if body.get("message") else old["channel"])
@@ -190,7 +204,8 @@ def register(routes, authorize, read_body, economy):
                             await previous.get_partial_message(int(old["message"])).edit(view=None)
                         except discord.HTTPException:
                             pass  # old message ID already fails the server-side check
-                return web.json_response(dict(current, panel_ready=ready, warning=warning.strip()))
+                return web.json_response(dict(current, panel_ready=ready, reused=bool(message and not created),
+                                              warning=warning.strip()))
         except ShopError as exc:
             return web.json_response({"error": "market", "message": str(exc)}, status=400)
         except discord.HTTPException:

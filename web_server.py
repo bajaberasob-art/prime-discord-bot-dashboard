@@ -6732,11 +6732,12 @@ async def _read_guild_backup_upload(req) -> bytes:
 
 @routes.get('/api/guild/{guild_id}/backup')
 async def api_download_guild_backup(req):
-    _, guild = await authorize(req)
+    session, guild = await authorize(req)
     try:
         body, summary = await asyncio.to_thread(
             guild_backup.create_guild_backup,
             int(guild.id),
+            include_aigon=int(session["id"]) == guild.owner_id,
         )
     except guild_backup.GuildBackupError as error:
         return json_error(error.status, str(error))
@@ -6766,11 +6767,13 @@ async def api_restore_guild_backup(req):
     session, guild = await authorize(req, write=True)
     try:
         payload = await _read_guild_backup_upload(req)
-        summary = await asyncio.to_thread(
-            guild_backup.restore_guild_backup,
-            int(guild.id),
-            payload,
-        )
+        owner = int(session["id"]) == guild.owner_id
+        market = getattr(_economy_cog(), "market", None)
+        if market is None:
+            summary = await asyncio.to_thread(guild_backup.restore_guild_backup, guild.id, payload, include_aigon=owner)
+        else:
+            async with market.locks[guild.id]:
+                summary = await asyncio.to_thread(guild_backup.restore_guild_backup, guild.id, payload, include_aigon=owner)
     except guild_backup.GuildBackupError as error:
         return json_error(error.status, str(error))
     except web.HTTPException as error:

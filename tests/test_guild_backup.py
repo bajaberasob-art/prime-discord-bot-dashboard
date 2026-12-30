@@ -130,6 +130,35 @@ async def _call(handler, req):
 
 
 class GuildBackupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_aigon_owner_backup_restores_saved_panel_catalog_and_orders(self):
+        from aigon import store
+
+        await store.initialize()
+        catalog = store.defaults()
+        catalog["1"]["price"] = 95
+        await store.save(GUILD_ID, 51, 0, catalog, panel=(11, 101))
+        await store.save(OTHER_GUILD_ID, 52, 0, store.defaults(), panel=(22, 202))
+        await store.reserve(8001, GUILD_ID, 51, "1", 1, 95)
+        await store.sending(8001, 123, 1)
+        await store.settle(8001, True)
+
+        full, _ = guild_backup.create_guild_backup(GUILD_ID)
+        legacy, _ = guild_backup.create_guild_backup(GUILD_ID, include_aigon=False)
+        self.assertIn("aigon_shops", json.loads(full)["tables"])
+        self.assertNotIn("aigon_orders", json.loads(legacy)["tables"])
+        with self.assertRaises(guild_backup.GuildBackupError) as denied:
+            guild_backup.restore_guild_backup(GUILD_ID, full, include_aigon=False)
+        self.assertEqual(denied.exception.status, 403)
+
+        await store.save(GUILD_ID, 51, 1, catalog, panel=(None, None))
+        guild_backup.restore_guild_backup(GUILD_ID, legacy)
+        self.assertEqual((await store.shop(GUILD_ID))["message"], "")
+        guild_backup.restore_guild_backup(GUILD_ID, full)
+        shop = await store.shop(GUILD_ID)
+        self.assertEqual((shop["message"], shop["items"]["1"]["price"]), ("101", 95))
+        self.assertIn("1", await store.inventory(GUILD_ID, 51))
+        self.assertEqual((await store.shop(OTHER_GUILD_ID))["message"], "202")
+
     async def asyncSetUp(self):
         self.previous_db = database.DB_NAME
         database.DB_NAME = "/tmp/test_guild_backup.db"

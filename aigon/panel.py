@@ -34,7 +34,7 @@ async def active(it, message):
             link = f"https://discord.com/channels/{guild_id}/{data['channel']}/{data['message']}"
             raise ShopError(f"هذه ليست لوحة المتجر المعتمدة حاليًا. [افتح اللوحة الحالية]({link}).")
         if not data["revision"]:
-            raise ShopError("لم تُحمّل إعدادات المتجر في هذه النسخة من البوت. لا تعِد الشراء؛ اطلب من الإدارة فحص اتصال النسخة الدائمة.")
+            raise ShopError("المتجر ينتظر استعادة بياناته. لم يُخصم من رصيدك شيء بسبب هذه الضغطة. اطلب من مالك السيرفر مراجعة لوحة المتجر في الداشبورد.")
         raise ShopError("المتجر متوقف أو لم تُعتمد لوحته بعد. اطلب من المالك فحص اللوحة وإصلاحها من الداشبورد.")
     return data
 
@@ -609,8 +609,8 @@ PANEL_IDS = {"aigon:browse", "aigon:pick", "aigon:roles", "aigon:personal", "aig
 def panel_card():
     card = discord.Embed(
         title=PANEL_TITLE, colour=GOLD,
-        description="**لونك، هويتك.** افتح المتجر الخاص لعرض رصيدك ومقتنياتك وعروضك، أو اختر رقمًا من الألوان.\\n"
-                    "يعرض المتجر السعر وشروط المستوى قبل تأكيد الشراء.",
+        description="افتح المتجر لعرض رصيدك ومقتنياتك، أو اختر رقم لون من الصورة. "
+                    "يظهر لك السعر والمستوى المطلوب قبل التأكيد.",
     )
     card.add_field(name="🎨 الألوان", value="بدّل بين الألوان التي اقتنيتها دون شراء مكرر، أو استكشف الألوان الإضافية المتاحة لك.", inline=False)
     card.add_field(name="💎 الرتب", value="اشترِ رتبة تجميلية أو جدّدها، وأنشئ رتبتك الشخصية إذا كانت الميزة مفعلة.", inline=False)
@@ -643,3 +643,36 @@ async def publish(channel):
 
 async def activate_panel(message):
     await message.edit(view=Panel())
+
+
+async def repair_published_panels(bot, market):
+    """Retry incomplete activations using only message IDs in the shop database."""
+    for guild_id in await store.published_guilds():
+        guild = bot.get_guild(guild_id)
+        if guild is None or guild.me is None:
+            continue
+        lock = market.locks[guild_id]
+        if lock.locked():
+            continue
+        async with lock:
+            data = await store.shop(guild_id)
+            if not data["channel"] or not data["message"]:
+                continue
+            channel = guild.get_channel(int(data["channel"]))
+            if not isinstance(channel, discord.TextChannel):
+                continue
+            try:
+                message = await channel.fetch_message(int(data["message"]))
+                if (str(message.id) != data["message"] or not is_shop_panel(message, guild.me.id)
+                        or panel_buttons_ready(message)):
+                    continue
+                persist = getattr(bot, "persist_guild_restore", None)
+                if persist is not None:
+                    await persist()
+                await activate_panel(message)
+                log.info("AIGON restored panel buttons guild=%s message=%s", guild_id, message.id)
+            except (discord.NotFound, discord.Forbidden):
+                # The owner can move or republish the panel from the dashboard.
+                continue
+            except Exception:
+                log.warning("AIGON automatic panel repair deferred guild=%s", guild_id, exc_info=True)

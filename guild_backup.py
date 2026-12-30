@@ -26,6 +26,11 @@ _CHILD_TABLES = {
     "scrim_registrations": ("scrim_configs", "scrim_id", "id"),
     "tournament_entries": ("tournaments", "tournament_id", "id"),
 }
+_AIGON_TABLES = {
+    "aigon_shops", "aigon_roles", "aigon_orders", "aigon_leases", "aigon_preferences",
+    "aigon_audit", "aigon_treasuries", "aigon_treasury_moves", "aigon_missions",
+    "aigon_mission_claims",
+}
 
 
 class GuildBackupError(ValueError):
@@ -47,7 +52,7 @@ def _table_columns(conn: sqlite3.Connection, table: str) -> list[str]:
     ]
 
 
-def _scope_tables(conn: sqlite3.Connection) -> dict[str, dict[str, str | None]]:
+def _scope_tables(conn: sqlite3.Connection, *, include_aigon: bool = True) -> dict[str, dict[str, str | None]]:
     names = {
         row[0]
         for row in conn.execute(
@@ -59,11 +64,15 @@ def _scope_tables(conn: sqlite3.Connection) -> dict[str, dict[str, str | None]]:
     columns_by_table = {name: set(_table_columns(conn, name)) for name in names}
 
     for name, columns in columns_by_table.items():
-        if "guild_id" in columns:
+        scope_key = "guild_id" if "guild_id" in columns else None
+        if include_aigon and name in _AIGON_TABLES and "guild" in columns:
+            scope_key = "guild"
+        if scope_key:
             scoped[name] = {
                 "parent": None,
                 "parent_key": None,
                 "child_key": None,
+                "scope_key": scope_key,
             }
 
     for child, (parent, child_key, parent_key) in _CHILD_TABLES.items():
@@ -125,12 +134,12 @@ def _open_database() -> sqlite3.Connection:
     return conn
 
 
-def create_guild_backup(guild_id: int) -> tuple[bytes, dict[str, int | str]]:
+def create_guild_backup(guild_id: int, *, include_aigon: bool = True) -> tuple[bytes, dict[str, int | str]]:
     """Return a consistent JSON snapshot containing only one guild's bot data."""
     conn = _open_database()
     try:
         conn.execute("BEGIN")
-        scoped = _scope_tables(conn)
+        scoped = _scope_tables(conn, include_aigon=include_aigon)
         tables: dict[str, dict[str, Any]] = {}
         total_rows = 0
 
@@ -139,7 +148,7 @@ def create_guild_backup(guild_id: int) -> tuple[bytes, dict[str, int | str]]:
             relation = scoped[table]
             if relation["parent"] is None:
                 rows = conn.execute(
-                    f"SELECT * FROM {_quote(table)} WHERE guild_id = ?",
+                    f"SELECT * FROM {_quote(table)} WHERE {_quote(str(relation['scope_key']))} = ?",
                     (guild_id,),
                 ).fetchall()
             else:
@@ -272,15 +281,20 @@ def _parse_backup(raw: bytes | str, guild_id: int) -> dict[str, Any]:
     return backup
 
 
-def restore_guild_backup(guild_id: int, raw: bytes | str) -> dict[str, int | str]:
+def restore_guild_backup(guild_id: int, raw: bytes | str, *, include_aigon: bool = True) -> dict[str, int | str]:
     """Atomically replace only the selected guild's persisted bot rows."""
     backup = _parse_backup(raw, guild_id)
     conn = _open_database()
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("BEGIN IMMEDIATE")
-        scoped = _scope_tables(conn)
         source_tables = backup["tables"]
+        has_aigon = bool(source_tables.keys() & _AIGON_TABLES)
+        if has_aigon and not include_aigon:
+            raise GuildBackupError("استعادة بيانات متجر AIGON متاحة لمالك السيرفر فقط.", 403)
+        # Older exports never contained AIGON. Preserve its current rows when
+        # importing them. An export that includes AIGON must include every table.
+        scoped = _scope_tables(conn, include_aigon=has_aigon)
 
         if set(source_tables) != set(scoped):
             raise GuildBackupError(
@@ -312,7 +326,7 @@ def restore_guild_backup(guild_id: int, raw: bytes | str) -> dict[str, int | str
                 values = tuple(_decode_value(value) for value in row)
                 relation = scoped[table]
                 if relation["parent"] is None:
-                    guild_value = values[columns.index("guild_id")]
+                    guild_value = values[columns.index(str(relation["scope_key"]))]
                     if isinstance(guild_value, bool) or str(guild_value) != str(guild_id):
                         raise GuildBackupError(
                             "تحتوي النسخة على بيانات لسيرفر آخر؛ لم يتم تغيير أي بيانات.",
@@ -360,7 +374,7 @@ def restore_guild_backup(guild_id: int, raw: bytes | str) -> dict[str, int | str
         for table in reversed(ordered):
             if scoped[table]["parent"] is None:
                 conn.execute(
-                    f"DELETE FROM {_quote(table)} WHERE guild_id = ?",
+                    f"DELETE FROM {_quote(table)} WHERE {_quote(str(scoped[table]['scope_key']))} = ?",
                     (guild_id,),
                 )
 
