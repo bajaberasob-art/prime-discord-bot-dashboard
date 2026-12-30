@@ -191,7 +191,7 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         from aiohttp import web
         from aiohttp.test_utils import TestClient, TestServer
         from aigon.api import register
-        from aigon.panel import active, PANEL_TITLE
+        from aigon.panel import active, PANEL_TITLE, repair_published_panels
         self.guild.owner_id = 20
         self.guild.me.id = 999
         self.guild.get_member = lambda uid: NS(display_name="Buyer")
@@ -206,7 +206,11 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
             new_message.components = [NS(children=kwargs["view"].children)]
         new_message.edit = AsyncMock(side_effect=activate)
         channel.send = AsyncMock(return_value=new_message)
-        channel.fetch_message = AsyncMock(return_value=new_message)
+        async def fetch_message(message_id):
+            if message_id == new_message.id:
+                return new_message
+            raise discord.NotFound(NS(status=404, reason="missing"), "missing")
+        channel.fetch_message = AsyncMock(side_effect=fetch_message)
         channel.get_partial_message.return_value.edit = AsyncMock()
         self.guild.get_channel = lambda _:channel
         auth = AsyncMock(return_value=({"id":"21"},self.guild))
@@ -284,6 +288,34 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(failed.status,200)
             self.assertFalse((await failed.json())["panel_ready"])
             new_message.edit.assert_not_awaited()
+
+            # A restart can leave the catalog saved but its Discord buttons absent.
+            new_message.components = []
+            recovered_bot = NS(get_guild=lambda gid: self.guild if gid == 10 else None,
+                               persist_guild_restore=persist)
+            await repair_published_panels(recovered_bot, Market())
+            new_message.edit.assert_not_awaited()
+            persist.side_effect = None
+            await repair_published_panels(recovered_bot, Market())
+            new_message.edit.assert_awaited_once()
+            self.assertEqual((await (await client.get(url + "/panel-status")).json())["state"], "active")
+            unchanged = await client.post(url, json=dict(body, revision=7))
+            self.assertEqual(unchanged.status, 200)
+            self.assertTrue((await unchanged.json())["reused"])
+            channel.send.assert_awaited_once()
+            self.assertEqual((await store.shop(10))["message"], "70")
+
+            # With a fresh DB a real old panel must never activate with default prices.
+            async with database.connect() as db:
+                await db.execute("DELETE FROM aigon_shops WHERE guild=10")
+                await db.commit()
+            response = await client.get(url + "/panel-status")
+            self.assertEqual((await response.json())["state"], "not_configured")
+            response = await client.post(url, json=dict(action="repair", revision=0, channel="50", message="70"))
+            self.assertEqual(response.status, 400)
+            self.assertIn("استعد إعدادات المتجر", (await response.json())["message"])
+            await repair_published_panels(recovered_bot, Market())
+            self.assertEqual((await store.shop(10))["message"], "")
 
     async def test_admin_role_denied(self):
         role = MagicMock(managed=False, permissions=discord.Permissions.all())

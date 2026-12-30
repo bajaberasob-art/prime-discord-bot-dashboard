@@ -11,7 +11,7 @@ logger = logging.getLogger("EconomyCog")
 
 from aigon import store
 from aigon.market import Market
-from aigon.panel import Panel
+from aigon.panel import Panel, repair_published_panels
 
 from database import (
     add_economy_audit,
@@ -77,6 +77,7 @@ class Economy(commands.Cog):
         await store.initialize()
         self.bot.add_view(self.panel)
         self.recover_orders.start()
+        self.recover_panels.start()
         for giveaway in await get_open_giveaways():
             self.bot.add_view(
                 LiveGiveaway(giveaway["prize"], giveaway["id"]),
@@ -86,6 +87,7 @@ class Economy(commands.Cog):
     def cog_unload(self):
         self.panel.stop()
         self.recover_orders.cancel()
+        self.recover_panels.cancel()
         self.giveaway_task.cancel()
         self.leaderboard_task.cancel()
 
@@ -114,6 +116,17 @@ class Economy(commands.Cog):
 
     @recover_orders.before_loop
     async def wait_for_market(self):
+        await self.bot.wait_until_ready()
+
+    @tasks.loop(minutes=5)
+    async def recover_panels(self):
+        try:
+            await repair_published_panels(self.bot, self.market)
+        except Exception:
+            logger.exception("AIGON panel recovery deferred")
+
+    @recover_panels.before_loop
+    async def wait_for_panels(self):
         await self.bot.wait_until_ready()
 
     async def _is_economy_support(self, member: discord.Member) -> bool:
