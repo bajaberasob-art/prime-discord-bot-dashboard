@@ -2019,6 +2019,14 @@ def _sandbox_reason_text(reason: str) -> str:
         "role_permission_escalation": "الرتبة تتضمن صلاحيات تتجاوز صلاحيات منفّذ الطلب أو البوت.",
         "action_engine_disabled": "محرك الإجراءات متوقف في إعدادات الخادم.",
         "action_disabled": "هذا الإجراء غير مفعّل في إعدادات الخادم.",
+        "command_disabled": "الأمر المقابل في إعدادات أوامر الداشبورد متوقف.",
+        "command_role_restricted": "سياسة الأمر المقابل لا تسمح لرتبتك.",
+        "command_channel_restricted": "سياسة الأمر المقابل لا تسمح بهذه القناة.",
+        "linked_command_handler_unavailable": "معالج الأمر غير محمّل في البوت؛ راجع تشغيل الوحدة المرتبطة.",
+        "dry_run_enabled": "وضع المعاينة مفعّل. لن يتم تنفيذ أي تغيير.",
+        "changed_channel": "تغيّر اسم القناة بعد المراجعة؛ أُوقف التعديل عليها لحماية التغييرات الجديدة.",
+        "operation_expired": "انتهت صلاحية خطة التنفيذ.",
+        "server_owner_protected": "مالك السيرفر محمي من الإجراء.",
         "administrator_required": "لا تسمح سياسة AIGES AI الحالية بهذا الإجراء.",
         "administrator_verification_failed": "تعذر التحقق من عضويتك الحالية؛ أُلغي التنفيذ.",
         "requester_verification_failed": "تعذر التحقق من عضويتك الحالية؛ أُلغي التنفيذ.",
@@ -2051,6 +2059,8 @@ def _sandbox_reason_text(reason: str) -> str:
         return SUMMON_ERRORS[reason]
     if reason in fixed_reasons:
         return fixed_reasons[reason]
+    if reason.startswith("action_rate_limited:"):
+        return "حدّ التنفيذ المؤقت نشط؛ انتظر " + reason.split(":", 1)[1] + " ثانية."
     if reason.startswith("requester_missing_"):
         permission = reason.removeprefix("requester_missing_")
         return f"صلاحية حسابك ({permission}) غير متاحة لتنفيذ هذا الإجراء."
