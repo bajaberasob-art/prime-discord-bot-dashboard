@@ -3408,7 +3408,9 @@ class AITools(commands.Cog):
             if administrator(message.guild, message.author) and (addressed or agent_brain.administrative_text(prompt)):
                 await message.reply(f"وصلت لحد الطلبات المؤقت. جرّب بعد {max(1, int(wait) + 1)} ثانية. لم يبدأ التنفيذ.", mention_author=False, allowed_mentions=discord.AllowedMentions.none())
             return
-        if administrator(message.guild, message.author) and await self._local_admin_turn(message, prompt, pending_action, config, referenced, bot_id):
+        local_read = not pending_action and (agent_services.local_read(prompt) or agent_services.profile_target(prompt))
+        if (not local_read and administrator(message.guild, message.author)
+                and await AITools._local_admin_turn(self, message, prompt, pending_action, config, referenced, bot_id)):
             return
         if (not pending_action and natural_settings.get("unknown_command_behavior") == "ignore"
                 and prime_ai_runtime.classify_intent(prompt) == "UNKNOWN"
