@@ -108,10 +108,10 @@ async def ensure_read_skill_command_policy(
     await ensure_command_policy_binding(guild, actor, channel, command_name)
 
 
-async def execute_linked_command(
+async def preflight_linked_action(
     bot: Any, guild: Any, actor: Any, channel: Any, step: dict, checked: dict,
-) -> str | None:
-    """Reuse linked handlers where available and preserve matching Slash policies."""
+):
+    """Verify a linked policy and callable handler without performing a write."""
     tool = step["tool"]
     args = step["arguments"]
     linked = _LINKED_COMMANDS.get(tool)
@@ -139,8 +139,24 @@ async def execute_linked_command(
     command_name, cog_name = linked
     get_cog = getattr(bot, "get_cog", None)
     cog = get_cog(cog_name) if callable(get_cog) else None
-    if cog is None:
+    method = {"timeout_member": "execute_timeout_command", "kick_member": "execute_kick_command",
+              "ban_member": "execute_ban_command", "unban_member": "_unban_target",
+              "set_channel_mode": "execute_channel_mode_command"}.get(tool)
+    if cog is None or not callable(getattr(cog, method or "", None)):
         raise AccessDenied("linked_command_handler_unavailable")
+    return cog
+
+
+
+async def execute_linked_command(
+    bot: Any, guild: Any, actor: Any, channel: Any, step: dict, checked: dict,
+) -> str | None:
+    """Reuse linked handlers where available and preserve matching Slash policies."""
+    tool = step["tool"]
+    args = step["arguments"]
+    cog = await preflight_linked_action(bot, guild, actor, channel, step, checked)
+    if cog is None:
+        return None
     reason = str(args.get("reason") or "AIGES AI action requested")[:512]
     if tool == "timeout_member":
         target = checked["targets"]["member"]
