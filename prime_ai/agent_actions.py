@@ -42,6 +42,9 @@ def explicit_action(prompt, channel_id):
         return {"tool": "delete_channel", "arguments": {"channel_id": hit[1]}}
     if hit := re.fullmatch(r"(?:فك الحظر عن|فك الباند عن|الغ حظر|unban) +([0-9]{15,22})", text):
         return {"tool": "unban_member", "arguments": {"user_id": hit[1]}}
+    if hit := re.fullmatch(r'(?:ارسل|أرسل|انشر) +(?:في +)?(هنا|<#[0-9]{15,22}>) +(?:"([^"\r\n]{1,1500})"|«([^»\r\n]{1,1500})»)', text):
+        target = str(channel_id) if hit[1] == "هنا" else hit[1][2:-1]
+        return {"tool": "send_message", "arguments": {"channel_id": target, "content": hit[2] or hit[3]}}
     if step := directory_action(text):
         return step
     if step := explicit_moderation(text):
@@ -99,6 +102,7 @@ def timeout_turn(prompt, pending):
         uid, duration = match[1] or match[2], match[3]
     if not duration:
         return uid, None
+    duration = re.sub(r"^(?:لمدة|لمده) +", "", duration.strip())
     if duration in {"ساعتين", "ساعة", "ساعه", "دقيقة", "دقيقه", "دقيقتين"}:
         return uid, {"ساعتين": 120, "ساعة": 60, "ساعه": 60, "دقيقتين": 2}.get(duration, 1)
     hit = _DURATION.fullmatch(duration)
@@ -114,6 +118,12 @@ def timeout_turn(prompt, pending):
 
 
 def directory_action(text):
+    if hit := re.fullmatch(rf"(?:احذف|امسح) (?:رتب[هة]|رول) +{_ROLE}", text):
+        return {"tool": "delete_role", "arguments": {"role_id": hit[1]}}
+    if hit := re.fullmatch(rf"(?:غير|غيّر|عدل|عدّل|بدل) اسم (?:رتب[هة]|رول) +{_ROLE} +(?:الى|إلى) +{_NAME}", text):
+        return {"tool": "edit_role", "arguments": {"role_id": hit[1], "name": hit[2] or hit[3] or hit[4]}}
+    if hit := re.fullmatch(rf"(?:غير|غيّر|عدل|عدّل|بدل) لون (?:رتب[هة]|رول) +{_ROLE} +(?:الى|إلى) +(#?[0-9a-fA-F]{{6}})", text):
+        return {"tool": "edit_role", "arguments": {"role_id": hit[1], "color": "#" + hit[2].lstrip("#")}}
     if hit := re.fullmatch(rf"(?:عط|اعط|أعط|امنح|عطي) +{_MEMBER} +(?:رتب[هة] +)?{_ROLE}", text):
         return {"tool": "assign_role", "arguments": {"user_id": hit[1], "role_id": hit[2]}}
     if hit := re.fullmatch(rf"(?:شيل|اسحب|ازل|أزل) +(?:رتب[هة] +)?{_ROLE} +من +{_MEMBER}", text):
