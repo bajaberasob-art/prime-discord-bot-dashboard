@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+from functools import partial
 from urllib.parse import urlsplit
 
 import discord
@@ -13,22 +14,41 @@ from server_command_access import can_use
 
 # The order is deliberate: member features first, management features last.
 SECTIONS = {
-    "server": ("🏠", "السيرفر والمعلومات", "معلومات السيرفر والأعضاء وحالة البوت"),
-    "tools": ("🧰", "الأدوات", "أدوات يومية ومعلومات مفيدة"),
-    "ai": ("🧠", "الذكاء الاصطناعي", "المساعد الذكي وأدوات الذاكرة والذكاء"),
-    "games": ("🎮", "الألعاب والترفيه", "الألعاب الفردية والجماعية والتحديات"),
-    "tournament": ("🏆", "البطولات والمنافسات", "المباريات والفرق وترتيب البطولات"),
-    "profile": ("🏅", "البروفايل والمستويات", "الملف الشخصي والرتب والنشاط"),
-    "economy": ("💰", "الاقتصاد", "المحفظة والنقاط والتحويلات"),
-    "giveaway": ("🎁", "السحوبات والفعاليات", "الجوائز والفعاليات المجتمعية"),
-    "tickets": ("🎫", "التذاكر والدعم", "التذاكر والاقتراحات وبلاغات الأعضاء"),
-    "applications": ("📋", "مركز الخدمات والتقديمات", "الطلبات والخدمات ومتابعتها"),
-    "community": ("💬", "المجتمع والتفاعل", "الاستطلاعات والتذكيرات والاستقبال"),
-    "voice": ("🎙️", "الرومات والصوت", "القنوات الصوتية المؤقتة والإذاعة"),
-    "subscription": ("💎", "الاشتراكات", "إدارة الاشتراكات ومتابعتها"),
-    "mod": ("⚔️", "الإدارة والإشراف", "العقوبات والرتب وإدارة المحادثات"),
-    "security": ("🛡️", "الحماية والأمان", "التحقق والأمان والسجن والسجلات الأمنية"),
-    "other": ("📦", "أوامر إضافية", "الأوامر الأخرى المسجلة في البوت"),
+    "server": ("🏠", "السيرفر والمعلومات", "تعرّف على الأعضاء والرتب وحالة البوت"),
+    "tools": ("🧰", "الأدوات", "اختصر مهامك اليومية بأدوات سريعة"),
+    "ai": ("🧠", "الذكاء الاصطناعي", "اسأل المساعد وتحكّم بذاكرته"),
+    "games": ("🎮", "الألعاب والترفيه", "العب لحالك أو تحدّ أصحابك"),
+    "tournament": ("🏆", "البطولات والمنافسات", "نظّم المباريات وتابع ترتيب الفرق"),
+    "profile": ("🏅", "البروفايل والمستويات", "شوف بروفايلك وترتيبك وتقدّمك"),
+    "economy": ("💰", "الاقتصاد", "تابع رصيدك وحوّل النقاط"),
+    "giveaway": ("🎁", "السحوبات والفعاليات", "نظّم فعاليات ووزّع جوائز"),
+    "tickets": ("🎫", "التذاكر والدعم", "افتح تذكرة أو أرسل اقتراح أو بلاغ"),
+    "applications": ("📋", "مركز الخدمات والتقديمات", "قدّم طلبك وتابع حالته"),
+    "community": ("💬", "المجتمع والتفاعل", "سوّ تصويت أو حدّد تذكير"),
+    "voice": ("🎙️", "الرومات والصوت", "تحكّم بالرومات المؤقتة والإذاعة"),
+    "subscription": ("💎", "الاشتراكات", "تابع اشتراكاتك وعدّل إعداداتها"),
+    "mod": ("⚔️", "الإدارة والإشراف", "أدِر الرتب والمحادثات والعقوبات"),
+    "security": ("🛡️", "الحماية والأمان", "اضبط التحقّق وراجع سجلات الأمان"),
+    "other": ("📦", "أوامر إضافية", "اكتشف باقي أدوات برايم"),
+}
+
+EN_SECTIONS = {
+    "server": ("Server & members", "Look up members, roles and server details"),
+    "tools": ("Tools", "Find everyday utilities"),
+    "ai": ("AI assistant", "Ask for help and manage memories"),
+    "games": ("Games", "Play solo or challenge friends"),
+    "tournament": ("Tournaments", "Organize teams, matches and standings"),
+    "profile": ("Profile & levels", "Check your rank and progress"),
+    "economy": ("Economy", "Check your wallet and transfer points"),
+    "giveaway": ("Giveaways & events", "Explore events and prizes"),
+    "tickets": ("Tickets & support", "Open tickets, suggest ideas and report issues"),
+    "applications": ("Services & applications", "Submit and track requests"),
+    "community": ("Community", "Set reminders and run polls"),
+    "voice": ("Voice channels", "Manage temporary rooms and radio"),
+    "subscription": ("Subscriptions", "View and manage subscriptions"),
+    "mod": ("Moderation", "Manage roles, messages and sanctions"),
+    "security": ("Security", "Review verification and security logs"),
+    "other": ("More commands", "Explore other available features"),
 }
 
 NAMED_SECTIONS = {
@@ -123,10 +143,6 @@ def command_usage(command):
     return " ".join([f"/{command.qualified_name}", *arguments])
 
 
-def _asset_url(asset):
-    return str(asset.url) if asset else None
-
-
 def _safe_url(value):
     value = (value or "").strip()
     try:
@@ -138,20 +154,39 @@ def _safe_url(value):
     return None
 
 
-def link_buttons():
+def link_buttons(english):
     dashboard = next((url for key in ("DASHBOARD_BASE_URL", "RENDER_EXTERNAL_URL")
                       if (url := _safe_url(os.getenv(key)))), None)
-    if dashboard is None:
-        dashboard = "https://prime-panel.discloud.app"
     return [
-        ("لوحة التحكم", "🖥️", dashboard),
-        ("الدعم", "🤝", _safe_url(os.getenv("HELP_SUPPORT_URL"))),
-        ("دعوة البوت", "🔗", _safe_url(os.getenv("HELP_INVITE_URL"))),
+        ("Dashboard" if english else "لوحة التحكم", "💎", dashboard or "https://prime-panel.discloud.app"),
+        ("Support" if english else "الدعم", "🤝", _safe_url(os.getenv("HELP_SUPPORT_URL"))),
+        ("Invite" if english else "دعوة برايم", "🔗", _safe_url(os.getenv("HELP_INVITE_URL"))),
     ]
 
 
-class HelpCenter(discord.ui.View):
-    """Private, paginated help; re-evaluate visibility on every navigation."""
+def command_count(count, english):
+    if english:
+        return f"{count} command" if count == 1 else f"{count} commands"
+    return f"{count} أوامر" if 3 <= count % 100 <= 10 else f"{count} أمر"
+
+
+def command_pages(items):
+    """Keep even long slash command signatures inside Discord's 4000-character view limit."""
+    pages = [[]]
+    size = 0
+    for command in items:
+        entry = f"`{command_usage(command)}`\n{command.description or '—'}"
+        if len(pages[-1]) == PAGE_SIZE or size + len(entry) > 3500:
+            pages.append([])
+            size = 0
+        pages[-1].append(entry)
+        size += len(entry) + 2
+    return pages
+
+
+class HelpCenter(discord.ui.LayoutView):
+    """Private, paginated help. Recheck command visibility on every interaction."""
+
     def __init__(self, bot, guild, user, section="home"):
         super().__init__(timeout=300)
         self.bot = bot
@@ -160,82 +195,145 @@ class HelpCenter(discord.ui.View):
         self.user = user
         self.section = section
         self.page = 0
-        for label, emoji, url in link_buttons():
-            if url:
-                self.add_item(discord.ui.Button(label=label, emoji=emoji, url=url, row=2))
+        self.english = False
+        self.render()
 
-    def refresh(self):
+    def section_info(self, key):
+        emoji, label, description = SECTIONS[key]
+        if self.english:
+            label, description = EN_SECTIONS[key]
+        return emoji, label, description
+
+    def menu(self, sections):
+        options = []
+        for key, items in sections.items():
+            emoji, label, description = self.section_info(key)
+            count = command_count(len(items), self.english)
+            options.append(discord.SelectOption(
+                label=label, emoji=emoji, value=key, description=f"{count} • {description}"[:100],
+                default=self.section == key,
+            ))
+        if self.guild:
+            options.append(discord.SelectOption(
+                label="Server info" if self.english else "عن السيرفر", value="about", emoji="🏰",
+                description="Members, channels and creation date" if self.english else "الأعضاء والقنوات وتاريخ إنشاء السيرفر",
+                default=self.section == "about",
+            ))
+        if options:
+            select = discord.ui.Select(
+                placeholder="📂 Explore Prime" if self.english else "📂 وش تبي تستكشف في برايم؟",
+                options=options,
+            )
+            select.callback = self.select_section
+            return discord.ui.ActionRow(select)
+
+    def home_text(self, sections):
+        name = discord.utils.escape_markdown(getattr(self.bot.user, "name", None) or "PRIME")
+        commands = sum(map(len, sections.values()))
+        servers = len(self.bot.guilds)
+        latency = getattr(self.bot, "latency", float("nan"))
+        ping = f"{round(latency * 1000)}ms" if math.isfinite(latency) and latency >= 0 else "—"
+        actions = {
+            "games": ("تحدّ أصحابك", "challenge friends"),
+            "profile": ("شوف ترتيبك", "check your rank"),
+            "ai": ("اسأل المساعد الذكي", "ask the AI assistant"),
+            "security": ("راجع أمان سيرفرك", "check server security"),
+            "mod": ("نظّم المحادثات", "moderate chats"),
+            "economy": ("تابع رصيدك", "check your balance"),
+        }
+        highlights = [pair[1] if self.english else pair[0] for key, pair in actions.items() if key in sections][:3]
+        features = ""
+        if len(highlights) >= 2:
+            if self.english:
+                features = ", ".join(highlights[:-1]) + " or " + highlights[-1] + ".\n\n"
+                features = features[0].upper() + features[1:]
+            else:
+                features = "، ".join(highlights[:-1]) + " أو " + highlights[-1] + ".\n\n"
+        if self.english:
+            categories = "category" if len(sections) == 1 else "categories"
+            summary = f"You can use `{command_count(commands, True)}` across `{len(sections)} {categories}`."
+            prompt = "Choose a category to see how to use each command." if commands else "No commands available here."
+            stats = f"🌐 `{servers}` {'server' if servers == 1 else 'servers'}  •  📡 `{ping}`"
+            title = "Your guide to Prime"
+        else:
+            unit = "أوامر" if 3 <= commands % 100 <= 10 else "أمر"
+            categories = "أقسام" if 3 <= len(sections) <= 10 else "قسم"
+            summary = f"متاح لك `{commands}` {unit} ضمن `{len(sections)}` {categories}."
+            prompt = "اختر قسم من القائمة عشان تشوف طريقة استخدام كل أمر." if commands else "ما فيه أوامر متاحة لك هنا حاليًا."
+            stats = f"🌐 السيرفرات `{servers}`  •  📡 الاستجابة `{ping}`"
+            title = "دليلك لأوامر برايم"
+        return f"# {name} 👑\n**{title}**\n{features}{summary}\n\n**{prompt}**\n\n{stats}"
+
+    def about_text(self):
+        guild = self.guild
+        if guild is None:
+            return "Open /help in a server to see its details." if self.english else "افتح /help داخل السيرفر لعرض بياناته."
+        count = guild.member_count
+        members = f"{count:,}" if count is not None else "—"
+        created = discord.utils.format_dt(guild.created_at, style="D")
+        lines = [f"## 🏰 {discord.utils.escape_markdown(guild.name)}"]
+        if guild.description:
+            lines.append(discord.utils.escape_markdown(guild.description)[:600])
+        lines.extend([
+            f"👥 {'Members' if self.english else 'الأعضاء'} `{members}`",
+            f"💬 {'Text channels' if self.english else 'القنوات النصية'} `{len(guild.text_channels)}`",
+            f"🎙️ {'Voice channels' if self.english else 'القنوات الصوتية'} `{len(guild.voice_channels)}`",
+            f"📅 {'Created' if self.english else 'تاريخ الإنشاء'} {created}",
+        ])
+        return "\n".join(lines)
+
+    def button(self, label, emoji, action, *, disabled=False, style=discord.ButtonStyle.secondary):
+        button = discord.ui.Button(label=label, emoji=emoji, style=style, disabled=disabled)
+        button.callback = partial(self.navigate, action)
+        return button
+
+    def render(self):
         sections = visible_sections(self.bot, self.guild, self.user)
         if self.section not in sections and self.section not in ("home", "about"):
             self.section = "home"
             self.page = 0
-        options = [discord.SelectOption(label="الصفحة الرئيسية", value="home", emoji="🏠",
-                                       default=self.section == "home"),
-                   discord.SelectOption(label="عن السيرفر", value="about", emoji="ℹ️",
-                                       default=self.section == "about")]
-        for key, items in sections.items():
-            emoji, label, description = SECTIONS[key]
-            options.append(discord.SelectOption(label=label, emoji=emoji, value=key,
-                                                description=f"{len(items)} أمر • {description}"[:100],
-                                                default=self.section == key))
-        self.category_select.options = options
-        items = sections.get(self.section, [])
-        total_pages = max(1, math.ceil(len(items) / PAGE_SIZE))
-        self.page = min(max(0, self.page), total_pages - 1)
-        self.previous.disabled = self.page == 0
-        self.next_page.disabled = self.page >= total_pages - 1
-        self.home.disabled = self.section == "home"
-        return sections, total_pages
 
-    def render(self):
-        sections, total_pages = self.refresh()
-        guild = self.guild
-        member_count = getattr(guild, "member_count", None)
-        latency = getattr(self.bot, "latency", float("nan"))
-        latency_label = f"{round(latency * 1000)} ms" if math.isfinite(latency) and latency >= 0 else "غير متاح"
-        bot_avatar = _asset_url(getattr(self.bot.user, "display_avatar", None))
-        icon = _asset_url(getattr(guild, "icon", None))
+        card = discord.ui.Container(accent_color=COLOR)
+        pages = 1
         if self.section == "home":
-            embed = discord.Embed(
-                title="AIGES | مركز المساعدة",
-                description="مرحبًا بك! هنا دليلك لاكتشاف أوامر البوت وأنظمته.\n"
-                            "اختر القسم من القائمة لعرض الأوامر المتاحة لك وطريقة استخدامها.",
-                color=COLOR,
-            )
-            embed.add_field(name="الأوامر المتاحة لك", value=f"**{sum(map(len, sections.values()))}**")
-            embed.add_field(name="الأقسام", value=f"**{len(sections)}**")
-            embed.add_field(name="الاستجابة", value=f"**{latency_label}**")
-            embed.add_field(name="السيرفرات", value=f"**{len(self.bot.guilds)}**")
-            if guild is not None:
-                embed.add_field(name="السيرفر الحالي", value=discord.utils.escape_markdown(guild.name), inline=True)
-                embed.add_field(name="الأعضاء", value=f"**{member_count:,}**" if member_count is not None else "غير متاح")
-            if bot_avatar:
-                embed.set_thumbnail(url=bot_avatar)
-            embed.set_footer(text="تظهر الأوامر بحسب صلاحياتك العامة؛ وقد تتطلب شروطًا إضافية عند التنفيذ.")
+            text = self.home_text(sections)
         elif self.section == "about":
-            embed = discord.Embed(title="ℹ️ عن السيرفر", color=COLOR)
-            if guild is None:
-                embed.description = "استخدم الدليل داخل السيرفر للاطلاع على بياناته."
-            else:
-                embed.title = f"ℹ️ {guild.name}"[:256]
-                embed.description = (getattr(guild, "description", None) or
-                                     "هذا هو السيرفر الذي تتصفح دليل أوامر AIGES من خلاله.")[:4096]
-                embed.add_field(name="الأعضاء", value=f"{member_count:,}" if member_count is not None else "غير متاح")
-                embed.add_field(name="القنوات النصية", value=str(len(guild.text_channels)))
-                embed.add_field(name="القنوات الصوتية", value=str(len(guild.voice_channels)))
-                embed.add_field(name="تاريخ الإنشاء", value=discord.utils.format_dt(guild.created_at, style="D"))
-                if icon:
-                    embed.set_thumbnail(url=icon)
-            embed.set_footer(text="AIGES • بيانات السيرفر من Discord")
+            text = self.about_text()
         else:
-            emoji, label, description = SECTIONS[self.section]
+            emoji, label, description = self.section_info(self.section)
             items = sections[self.section]
-            embed = discord.Embed(title=f"{emoji} {label}", description=description, color=COLOR)
-            for command in items[self.page * PAGE_SIZE:(self.page + 1) * PAGE_SIZE]:
-                text = f"{command.description or 'لا يوجد وصف'}\n`{command_usage(command)[:780]}`"
-                embed.add_field(name=f"/{command.qualified_name}"[:256], value=text[:1024], inline=False)
-            embed.set_footer(text=f"صفحة {self.page + 1} من {total_pages} • {len(items)} أمر")
-        return embed
+            entries = command_pages(items)
+            pages = len(entries)
+            self.page = min(max(0, self.page), pages - 1)
+            counter = (f"Page {self.page + 1} of {pages}" if self.english else f"صفحة {self.page + 1} من {pages}")
+            counter += f" • {command_count(len(items), self.english)}"
+            text = f"## {emoji} {label}\n{description}\n\n" + "\n\n".join(entries[self.page]) + f"\n\n-# {counter}"
+        card.add_item(discord.ui.TextDisplay(text))
+        if menu := self.menu(sections):
+            card.add_item(discord.ui.Separator())
+            card.add_item(menu)
+
+        if self.section == "home":
+            hint = ("Manage your server settings from the dashboard." if self.english
+                    else "🖥️ تقدر تضبط إعدادات سيرفرك من لوحة التحكم.")
+            card.add_item(discord.ui.TextDisplay(f"-# {hint}"))
+            card.add_item(discord.ui.Separator())
+            buttons = [self.button("العربية" if self.english else "English", "🌐", "language")]
+            buttons.extend(discord.ui.Button(label=label, emoji=emoji, url=url)
+                           for label, emoji, url in link_buttons(self.english) if url)
+            for start in range(0, len(buttons), 2):
+                card.add_item(discord.ui.ActionRow(*buttons[start:start + 2]))
+        else:
+            nav = discord.ui.ActionRow()
+            if pages > 1:
+                nav.add_item(self.button("Back" if self.english else "السابق", "◀️", "prev", disabled=self.page == 0))
+            nav.add_item(self.button("Home" if self.english else "الرئيسية", "🏠", "home", style=discord.ButtonStyle.primary))
+            if pages > 1:
+                nav.add_item(self.button("Next" if self.english else "التالي", "▶️", "next", disabled=self.page == pages - 1))
+            card.add_item(nav)
+
+        self.clear_items()
+        self.add_item(card)
 
     async def interaction_check(self, interaction):
         if interaction.user.id != self.owner_id:
@@ -246,26 +344,20 @@ class HelpCenter(discord.ui.View):
         return True
 
     async def update(self, interaction):
-        await interaction.response.edit_message(embed=self.render(), view=self)
+        self.render()
+        await interaction.response.edit_message(view=self, allowed_mentions=discord.AllowedMentions.none())
 
-    @discord.ui.select(placeholder="استكشف أقسام AIGES", options=[discord.SelectOption(label="الرئيسية", value="home")], row=0)
-    async def category_select(self, interaction, select):
-        self.section = select.values[0]
+    async def select_section(self, interaction):
+        self.section = interaction.data["values"][0]
         self.page = 0
         await self.update(interaction)
 
-    @discord.ui.button(label="السابق", emoji="◀️", style=discord.ButtonStyle.secondary, row=1)
-    async def previous(self, interaction, button):
-        self.page -= 1
-        await self.update(interaction)
-
-    @discord.ui.button(label="الرئيسية", emoji="🏠", style=discord.ButtonStyle.primary, row=1)
-    async def home(self, interaction, button):
-        self.section = "home"
-        self.page = 0
-        await self.update(interaction)
-
-    @discord.ui.button(label="التالي", emoji="▶️", style=discord.ButtonStyle.secondary, row=1)
-    async def next_page(self, interaction, button):
-        self.page += 1
+    async def navigate(self, action, interaction):
+        if action == "language":
+            self.english = not self.english
+        elif action == "home":
+            self.section = "home"
+            self.page = 0
+        else:
+            self.page += 1 if action == "next" else -1
         await self.update(interaction)

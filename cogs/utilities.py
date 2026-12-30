@@ -41,7 +41,7 @@ from database import (
 )
 from interaction_runtime import (
     InteractionProxy, command_manages_response, command_opens_modal,
-    defer_if_needed, send_interaction_message,
+    defer_if_needed, mark_manual_response, send_interaction_message,
 )
 from management_access import member_has_management_tier
 
@@ -2512,6 +2512,7 @@ class Utilities(commands.Cog):
         description="عرض دليل أوامر AIGES حسب الأقسام",
     )
     @app_commands.describe(category="القسم المطلوب، اتركه فارغاً لعرض الأقسام")
+    @mark_manual_response
     async def help_command(
         self,
         itx: discord.Interaction,
@@ -2531,7 +2532,7 @@ class Utilities(commands.Cog):
                 ephemeral=True,
             )
         view = HelpCenter(self.bot, itx.guild, itx.user, selected)
-        await itx.response.send_message(embed=view.render(), view=view, ephemeral=True)
+        await itx.response.send_message(view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(
         name="status",
