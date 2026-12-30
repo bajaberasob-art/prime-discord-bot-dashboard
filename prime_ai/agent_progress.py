@@ -19,7 +19,12 @@ def card(title, body, started, color=0x9284FA, *, initial=False):
 def outcome(steps, registry, started):
     complete = bool(steps) and all(step.get("status") == "SUCCESS" for step in steps)
     title = "✅ تم التنفيذ" if complete else "⚠️ لم يكتمل التنفيذ"
-    details = progress(steps, registry) if steps else "تعذّر التحقق من النتائج."
+    if steps and steps[0].get("rename_state", {}).get("full_review"):
+        count = sum(step.get("status") == "SUCCESS" for step in steps)
+        failed = sum(step.get("status") == "FAILED" for step in steps)
+        details = f"تم تعديل {count} من {len(steps)} اسمًا. تعثّر: {failed} · لم يُنفّذ: {len(steps)-count-failed}."
+    else:
+        details = progress(steps, registry) if steps else "تعذّر التحقق من النتائج."
     return card(title, "**نتائج الخطوات**\n" + details, started, 0x39C99B if complete else 0xEEAD54)
 
 
