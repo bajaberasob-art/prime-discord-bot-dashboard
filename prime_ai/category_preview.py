@@ -18,38 +18,89 @@ def request(text):
         return "list"
     return None
 
+# Unicode letterlike symbols which belong to the mathematical alphabets but
+# predate the mathematical block. Small caps have no compatibility mapping.
+_LEGACY = {
+    "ℬ": ("SCRIPT", "B"), "ℰ": ("SCRIPT", "E"), "ℱ": ("SCRIPT", "F"),
+    "ℋ": ("SCRIPT", "H"), "ℐ": ("SCRIPT", "I"), "ℒ": ("SCRIPT", "L"),
+    "ℳ": ("SCRIPT", "M"), "ℛ": ("SCRIPT", "R"), "ℯ": ("SCRIPT", "e"),
+    "ℊ": ("SCRIPT", "g"), "ℴ": ("SCRIPT", "o"), "ℎ": ("ITALIC", "h"),
+    "ℭ": ("FRAKTUR", "C"), "ℌ": ("FRAKTUR", "H"), "ℑ": ("FRAKTUR", "I"),
+    "ℜ": ("FRAKTUR", "R"), "ℨ": ("FRAKTUR", "Z"),
+    "ℂ": ("DOUBLE-STRUCK", "C"), "ℍ": ("DOUBLE-STRUCK", "H"),
+    "ℕ": ("DOUBLE-STRUCK", "N"), "ℙ": ("DOUBLE-STRUCK", "P"),
+    "ℚ": ("DOUBLE-STRUCK", "Q"), "ℝ": ("DOUBLE-STRUCK", "R"), "ℤ": ("DOUBLE-STRUCK", "Z"),
+}
+_SMALL = dict(zip("abcdefghijklmnopqrstuvwyz", "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘꞯʀꜱᴛᴜᴠᴡʏᴢ"))
+_SMALL_REVERSE = {v: k for k, v in _SMALL.items()}
+
+def _letter(char):
+    if char in _LEGACY:
+        return _LEGACY[char]
+    if char in _SMALL_REVERSE:
+        return "SMALL CAPS", _SMALL_REVERSE[char]
+    name = unicodedata.name(char, "")
+    match = re.fullmatch(r"MATHEMATICAL (.+) (CAPITAL|SMALL) ([A-Z])", name)
+    if match:
+        return match[1], match[3] if match[2] == "CAPITAL" else match[3].lower()
+    if re.fullmatch(r"(?:FULLWIDTH|CIRCLED) LATIN (?:CAPITAL|SMALL) LETTER [A-Z]", name):
+        return name.split()[0], unicodedata.normalize("NFKC", char)
+    return None
+
+def plain_text(value):
+    """Decode decorative Latin and Unicode compatibility letters; never
+    transliterate genuine Greek, Cyrillic, Arabic or other writing systems."""
+    chars = []
+    for char in str(value):
+        decoded = _letter(char)
+        if decoded:
+            chars.append(decoded[1])
+        elif unicodedata.category(char).startswith(("L", "N")):
+            normalized = unicodedata.normalize("NFKC", char)
+            chars.append(normalized if all(c.isalnum() or unicodedata.category(c).startswith("M") for c in normalized) else char)
+        else:
+            chars.append(char)
+    return "".join(chars)
+
+def name_key(value):
+    text = plain_text(value).casefold()
+    return " ".join("".join(ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " " for ch in text).split())
+
+
 def sample_style(text):
     line = str(text).splitlines()[0].strip() if text else ""
     if not line or len(line) > 100:
         return None
-    styles = []
-    first = None
-    for i, char in enumerate(line):
-        match = re.fullmatch(r"MATHEMATICAL (.+) (?:CAPITAL|SMALL) [A-Z]", unicodedata.name(char, ""))
-        if match:
-            styles.append(match[1])
-            if first is None:
-                first = i
-    if not styles or len(set(styles)) != 1:
+    if line[0:1] in ('"', '«') and line[-1:] in ('"', '»'):
+        line = line[1:-1]
+    hits = [(i, decoded[0]) for i, ch in enumerate(line) if (decoded := _letter(ch))]
+    if not hits or len({family for _, family in hits}) != 1:
         return None
+    first, family = hits[0]
     prefix = line[:first]
     if len(prefix) > 8 or any(ch.isalnum() or ch in "<>@\x60" for ch in prefix):
         prefix = ""
-    return styles[0], prefix
+    return family, prefix
 
 def styled(name, style):
     family, prefix = style
     chars = []
-    for char in name:
-        # Normalize mathematical Latin letters only; Arabic and other scripts stay intact.
-        if re.fullmatch(r"MATHEMATICAL .+ (?:CAPITAL|SMALL) [A-Z]", unicodedata.name(char, "")):
-            char = unicodedata.normalize("NFKC", char)
-        if "a" <= char <= "z" or "A" <= char <= "Z":
+    for char in plain_text(name):
+        if char.isascii() and char.isalpha():
             case = "CAPITAL" if char.isupper() else "SMALL"
-            try:
-                char = unicodedata.lookup(f"MATHEMATICAL {family} {case} {char.upper()}")
-            except KeyError:
-                pass
+            legacy = next((key for key, value in _LEGACY.items() if value == (family, char)), None)
+            if family == "SMALL CAPS":
+                char = _SMALL.get(char.lower(), char)
+            elif legacy:
+                char = legacy
+            else:
+                pattern = (f"{family} LATIN {case} LETTER {char.upper()}"
+                           if family in {"FULLWIDTH", "CIRCLED"} else
+                           f"MATHEMATICAL {family} {case} {char.upper()}")
+                try:
+                    char = unicodedata.lookup(pattern)
+                except KeyError:
+                    pass
         chars.append(char)
     return prefix + "".join(chars)
 
