@@ -53,7 +53,7 @@ CARD_SIZES = {"compact": 30, "comfortable": 34, "large": 40}
 def render_card(body, name="A1", color="#6366F1", *, theme="midnight", size="comfortable", footer=""):
     """Bounded local PNG; fall back to text if Arabic shaping/font is missing."""
     from PIL import Image, ImageDraw, ImageFont
-    from game_engine import _font, draw_arabic_text
+    from card_text import _font, draw_arabic_text
     from image_text import text_width
     if theme not in CARD_THEMES or size not in CARD_SIZES or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
         raise ValueError("invalid_card_style")

@@ -4,6 +4,7 @@ import math
 import logging
 import asyncio
 import re
+import os
 from collections import OrderedDict
 from pathlib import PurePosixPath
 from types import SimpleNamespace
@@ -599,7 +600,7 @@ class AITools(commands.Cog):
         self._retention_task: asyncio.Task | None = None
         self._registered_view_keys: set[str] = set()
         self._restore_lock = asyncio.Lock()
-        self._policy_store = RuntimePolicyCache(self._load_runtime_policies)
+        self._policy_store = RuntimePolicyCache(self._load_runtime_policies, ttl_seconds=5.0 if os.getenv("PRIME_LOW_MEMORY") == "1" else 2.0)
         self._runtime_policy_cache = self._policy_store.entries
         self._runtime_policy_locks = self._policy_store.locks
         self._background_tasks = TaskSupervisor(LOGGER)

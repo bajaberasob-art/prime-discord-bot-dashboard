@@ -14,8 +14,6 @@ from playwright.async_api import async_playwright
 import database
 import web_server as ws
 from cogs.ai_tools import AITools
-from prime_games.engine import ensure_game_schema
-from prime_games.lobbies import ensure_lobby_schema
 from tests import dashboard_harness as harness
 from tests.test_settings_api import TicketCommunityStub
 
@@ -187,8 +185,6 @@ async def run():
     with tempfile.TemporaryDirectory() as folder:
         database.DB_NAME = str(Path(folder) / "bot.db")
         await database.init_db()
-        await ensure_game_schema()
-        await ensure_lobby_schema()
         await bot.cog.custom.store.init()
         await bot.cog.scheduler.store.init()
         app = web.Application(middlewares=[ws.private_responses], client_max_size=ws.MAX_BODY)

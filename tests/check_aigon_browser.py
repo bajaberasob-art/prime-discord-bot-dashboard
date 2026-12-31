@@ -26,10 +26,6 @@ async def run():
     with tempfile.TemporaryDirectory() as tmp:
         database.DB_NAME = str(Path(tmp)/"market.db")
         await database.init_db()
-        from prime_games.engine import ensure_game_schema
-        from prime_games.lobbies import ensure_lobby_schema
-        await ensure_game_schema()
-        await ensure_lobby_schema()
         await store.initialize()
         guild_id = harness.FakeGuild.id
         await store.save(guild_id, 100000000000000010, 0, store.defaults(), panel=(1, 2))

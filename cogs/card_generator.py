@@ -6,7 +6,12 @@ in settings: total_messages, total_voice_seconds, current_streak.
 """
 import asyncio
 import io
+import hashlib
+import json
+import time
+from collections import OrderedDict
 import math
+import os
 import random
 import weakref
 from pathlib import Path
@@ -763,7 +768,7 @@ async def _card_assets(user, settings):
 
 def _animation_gate():
     loop = asyncio.get_running_loop()
-    return _gates.setdefault(loop, asyncio.Semaphore(3))
+    return _gates.setdefault(loop, asyncio.Semaphore(1 if os.getenv("PRIME_LOW_MEMORY") == "1" else 3))
 
 
 def _animated_background_info(background):
@@ -917,6 +922,23 @@ async def generate_xo_game_card(
         )
 
 
+# Small cache of identical static renders only. All visible values, style and
+# asset bytes participate in the key; changed XP or artwork must render anew.
+_rank_render_cache = OrderedDict()
+
+
+def _rank_cache_key(user, name, handle, values, settings, avatar, background):
+    try:
+        style = json.dumps(settings, sort_keys=True, ensure_ascii=False)
+        if len(style) > 32768:
+            return None
+        asset_keys = tuple(hashlib.blake2b(item or b"", digest_size=16).digest()
+                           for item in (avatar, background))
+        return (getattr(user, "id", None), name, handle, values, style, asset_keys)
+    except (TypeError, ValueError):
+        return None
+
+
 async def generate_rank_card(
     user: discord.Member, text_level, text_xp, next_level_xp,
     rank_pos, total_members, settings,
@@ -931,10 +953,26 @@ async def generate_rank_card(
     handle = "@" + str(getattr(user, "name", "member"))
     async with _animation_gate():
         avatar, background = await _card_assets(user, settings)
-        return await asyncio.to_thread(
-            _render, name, handle, number(text_level), number(text_xp),
-            number(next_level_xp, xp_required(number(text_level))),
-            number(rank_pos), number(total_members), settings, avatar, background)
+        values = (number(text_level), number(text_xp),
+                  number(next_level_xp, xp_required(number(text_level))),
+                  number(rank_pos), number(total_members))
+        key = (_rank_cache_key(user, name, handle, values, settings, avatar, background)
+               if os.getenv("PRIME_LOW_MEMORY") == "1" else None)
+        if key is not None:
+            cached = _rank_render_cache.get(key)
+            if cached and cached[0] > time.monotonic():
+                _rank_render_cache.move_to_end(key)
+                return io.BytesIO(cached[1])
+            _rank_render_cache.pop(key, None)
+        image = await asyncio.to_thread(
+            _render, name, handle, *values, settings, avatar, background)
+        if key is not None:
+            raw = image.getvalue()
+            if len(raw) <= 1024 * 1024:
+                _rank_render_cache[key] = (time.monotonic() + 20, raw)
+                while len(_rank_render_cache) > 3:
+                    _rank_render_cache.popitem(last=False)
+        return image
 
 
 STREAK_CARD_THEMES = {

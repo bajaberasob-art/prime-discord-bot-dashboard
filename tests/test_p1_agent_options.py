@@ -17,14 +17,6 @@ class OptionContracts(unittest.IsolatedAsyncioTestCase):
                 cases = direct_values if path in local_slash.ALL_ROUTES else service_values
                 self.assertGreaterEqual(len(list(cases(path, (first, second)))), 2)
 
-    def test_party_names_and_difficulty(self):
-        from prime_games.party_data import GAMES
-        for key, name in GAMES.items():
-            for label in (key, *name.split(" · ")):
-                with self.subTest(label=label):
-                    req = services.parse(f"شغل {label} ضد الكمبيوتر مستوى متوسط عدد ٢")
-                    self.assertEqual(req.kind, "slash:game party_ai")
-                    self.assertEqual(dict(req.args), {"game_key": key, "level": "medium", "count": 2})
 
     def test_no_partial_options(self):
         for text in ("شغل math ضد الكمبيوتر عدد ٨", "شغل لعبة_وهمية ضد الكمبيوتر",
@@ -62,15 +54,6 @@ class OptionContracts(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args["starts_at"], "2032-01-02T15:30:00+03:00")
         self.assertEqual(args["capacity"], 10)
 
-    async def test_disabled_selected_game_does_not_fall_back_to_default(self):
-        with patch.object(local_slash, "registered"), patch.object(local_slash, "ensure_command_policy_binding"), \
-                patch("prime_games.game_catalog.game_entry", new=AsyncMock(return_value={"enabled": False})) as entry:
-            for path, family, key in (("game party_ai", "party", "math"), ("game ranked", "room", "dice"),
-                                      ("game tournament_match", "room", "memory")):
-                with self.assertRaises(AccessDenied):
-                    await local_slash.authorize(None, NS(id=4, owner_id=3), None, NS(id=1, guild_permissions=NS(administrator=True)), {}, path,
-                                                args=(("game_key", key),))
-                entry.assert_awaited_with(4, family, key)
 
     async def test_mass_roles_and_event_reviews_require_owner(self):
         actor, guild = NS(id=1), NS(owner_id=2)

@@ -41,7 +41,7 @@ def bot(global_commands, local_commands=()):
 
 
 def test_loaded_leaf_paths_and_permissions():
-    group = app_commands.Group(name="game", description="Games")
+    group = app_commands.Group(name="tools", description="Tools")
     game_list = command("list")
     group.add_command(game_list)
     memory = app_commands.Group(name="memory", description="Memory")
@@ -49,12 +49,12 @@ def test_loaded_leaf_paths_and_permissions():
     memory.add_command(private_list)
     client = bot([group, game_list, memory, private_list, command("help"), command("unknown")])
     public = visible_sections(client, guild(), member())
-    assert [item.qualified_name for item in public["games"]] == ["game list"]
+    assert [item.qualified_name for item in public["tools"]] == ["tools list"]
     assert "ai" not in public
     assert [item.qualified_name for item in public["other"]] == ["unknown"]
     admin = visible_sections(client, guild(), member(True))
     assert [item.qualified_name for item in admin["ai"]] == ["memory list"]
-    assert command_usage(game_list) == "/game list <target> [count]"
+    assert command_usage(game_list) == "/tools list <target> [count]"
 
 
 def test_guild_registration_overrides_global_root():
@@ -184,7 +184,7 @@ def test_slash_help_sends_only_private_layout():
 
 def test_legacy_category_and_arabic_labels():
     assert resolve_section(" MOD ") == "mod"
-    assert resolve_section("الألعاب والترفيه") == "games"
+    assert resolve_section("الألعاب والترفيه") is None
     assert resolve_section("نبذة") == "about"
     assert resolve_section("invalid") is None
 
@@ -228,7 +228,7 @@ def test_application_emojis_opt_in_and_no_duplicates(monkeypatch):
             name=name, id=234567890123456789
         )
         installed = await load_help_emojis(client)
-        assert len(installed) == 27 and client.create_application_emoji.await_count == 26
+        assert len(installed) == 25 and client.create_application_emoji.await_count == 24
         assert installed["server"] == str(existing)
         view = HelpCenter(client, guild(), member(), icons=installed)
         assert installed["crown"] in body(view)
@@ -238,6 +238,6 @@ def test_application_emojis_opt_in_and_no_duplicates(monkeypatch):
 
         client.fetch_application_emojis.side_effect = discord.DiscordException("offline")
         assert await load_help_emojis(client) == {}
-        assert client.create_application_emoji.await_count == 26
+        assert client.create_application_emoji.await_count == 24
 
     asyncio.run(run())

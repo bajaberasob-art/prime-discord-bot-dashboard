@@ -53,7 +53,6 @@ def probes():
             plan = continuation(LocalIntent("clarify", cmd, target), prompt)
             yield "followup", f"{cmd} {prompt}", plan.status != "ready"
         for label, text, parse in (
-            ("game", "شغل لعبة مافيا", game_request),
             ("entry", "افتح مركز الخدمات", entry_command),
             ("reminder", "الغ تذكير 1", parse_reminder),
             ("preference", "انس تفضيلاتي", parse_preference),
@@ -64,7 +63,7 @@ def probes():
             value = 10 if action in {"clear", "timeout"} else 600 if action == "slowmode" else None
             result = decode(proposal(action, value), text, reply_id=USER)
             yield "model-action", f"{action} | {text}", not active(result)
-        for kind, name in (("entry", "profile"), ("entry", "arcade")):
+        for kind, name in (("entry", "profile"),):
             result = decode(json.dumps(dict(kind=kind, name=name)), text)
             yield "model-entry", f"{name} | {text}", not active(result)
     for text, action in (("خل الروم للقراءة بس", "unlock"), ("رجع الكلام للروم", "lock"),

@@ -6,6 +6,7 @@ import logging
 import re
 import sqlite3
 import time
+from collections import OrderedDict
 
 import discord
 from discord import app_commands
@@ -1135,6 +1136,8 @@ class Community(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.counters: dict[int, dict[str, int]] = {}
+        # Ordinary chat must not open a database connection on every message.
+        self._non_ticket_channels: OrderedDict[int, float] = OrderedDict()
         self.update_counters_task.start()
         self.reminder_task.start()
         self.ticket_auto_close_task.start()
@@ -1677,6 +1680,7 @@ class Community(commands.Cog):
         ticket = await reopen_ticket(guild_id, ticket_id, staff_id)
         if not ticket:
             return None
+        self._non_ticket_channels.pop(ticket["channel_id"], None)
         channel = self.bot.get_channel(ticket["channel_id"])
         if channel is not None:
             try:
@@ -1941,6 +1945,7 @@ class Community(commands.Cog):
                 f"📌 لديك تذكرة مفتوحة في قسم «{category['label']}» بالفعل.",
                 ephemeral=True,
             )
+        self._non_ticket_channels.pop(channel.id, None)
         embed = self._ticket_embed(ticket)
         if service_request is not None:
             embed.title = "🎫 تذكرة متابعة الخدمة"
@@ -2471,9 +2476,20 @@ class Community(commands.Cog):
     async def on_message(self, message: discord.Message):
         if message.author.bot or message.guild is None:
             return
-        ticket = await get_ticket_by_channel(message.channel.id)
-        if not ticket or ticket["status"] == "closed":
+        channel_id = message.channel.id
+        now = time.monotonic()
+        if self._non_ticket_channels.get(channel_id, 0) > now:
             return
+        ticket = await get_ticket_by_channel(channel_id)
+        if not ticket or ticket["status"] == "closed":
+            # Short TTL also handles out-of-process changes; active tickets
+            # always use the authoritative database state.
+            self._non_ticket_channels[channel_id] = now + 45
+            self._non_ticket_channels.move_to_end(channel_id)
+            if len(self._non_ticket_channels) > 4096:
+                self._non_ticket_channels.popitem(last=False)
+            return
+        self._non_ticket_channels.pop(channel_id, None)
         if message.author.id == ticket["user_id"]:
             await record_ticket_user_message(ticket["guild_id"], ticket["id"])
         elif self._is_ticket_staff(message.author, ticket):

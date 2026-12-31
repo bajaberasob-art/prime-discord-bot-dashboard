@@ -13,11 +13,24 @@ logger = logging.getLogger("CommandRegistration")
 # disabled. Keep new feature commands here so they are not silently omitted
 # from production registrations.
 PRIME_SELECTIVE_COMMANDS = (
-    "game", "arcade", "tournament", "mafia", "musical_chairs", "roulette_royale",
-    "uno_visual", "buckshot", "bank_heist", "blind_vaults", "connect4_power",
-    "tools", "channels", "apply", "services", "manage", "sanctions", "event_create", "events", "event_cancel",
+    "tools", "channels", "clean", "apply", "services", "manage", "sanctions", "event_create", "events", "event_cancel",
     "event_reward", "report_member", "reports_pending", "report_view",
 )
+
+RETIRED_GAME_COMMANDS = frozenset({
+    "game", "arcade", "rob", "tournament", "mafia", "musical_chairs", "roulette_royale",
+    "uno_visual", "buckshot", "bank_heist", "blind_vaults", "connect4_power",
+    "scrim_open", "scrim_close", "scrim_split", "scrim_teams", "map_randomizer",
+    "tournament_open", "tournament_close", "match_record", "standings", "bracket", "result",
+})
+
+
+async def remove_retired_game_commands(bot, guild=None):
+    for command in await bot.tree.fetch_commands(guild=guild):
+        if command.name in RETIRED_GAME_COMMANDS and command.to_dict().get("type", 1) == 1:
+            if bot.tree.get_command(command.name) is None:
+                await command.delete()
+
 
 _SIGNATURE_FIELDS = (
     "name",
@@ -29,8 +42,31 @@ _SIGNATURE_FIELDS = (
 )
 
 
+def _option_signature(value):
+    if isinstance(value, list):
+        return [_option_signature(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    defaults = {"required": False, "autocomplete": False, "options": [],
+                "choices": [], "channel_types": [], "name_localizations": None,
+                "description_localizations": None}
+    result = {}
+    for key, item in value.items():
+        if key in defaults and (item == defaults[key] or item is None
+                                 or (key.endswith("_localizations") and item == {})):
+            continue
+        result[key] = _option_signature(item)
+    return result
+
+
 def _signature(payload: dict[str, Any]) -> tuple[Any, ...]:
-    return tuple(payload.get(name) for name in _SIGNATURE_FIELDS)
+    permission = payload.get("default_member_permissions")
+    return (
+        payload.get("name"), payload.get("description"), payload.get("type", 1),
+        _option_signature(payload.get("options") or []),
+        None if permission is None else str(permission),
+        payload.get("dm_permission") is not False,
+    )
 
 
 async def publish_command_groups(

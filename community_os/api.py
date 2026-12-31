@@ -5,8 +5,8 @@ import time
 from aiohttp import web
 from .automation import DEFAULT, validate, publish, match
 from .store import transaction, require, clean, number
-from .insights import metrics, world, experiment, inspect_member
-from .member import profile, standings
+from .insights import metrics, experiment, inspect_member
+from .member import profile
 
 
 def destinations(guild, cfg, actor):
@@ -50,7 +50,7 @@ def register(routes, authorize, read_json_body, json_error):
                 if field in hidden:
                     p[field] = "—"
             if "stats" in hidden:
-                p.update(days="—", xp="—", games="—", wins="—", tier=0)
+                p.update(days="—", xp="—", tier=0)
         title = p["title"] if p["title"] in p["titles"] else p["titles"][-1]
         color = (
             "#82e6c7" if p["tier"] < 10 else "#ffca83" if p["tier"] < 30 else "#bea4ff"
@@ -64,7 +64,7 @@ def register(routes, authorize, read_json_body, json_error):
         <main><b>AIGES ID　 /　 {p['season']}</b><h1>{html.escape(title)}</h1>
         <small>{uid}</small><p>{html.escape(p['bio'])}</p>الفريق • {html.escape(p['clan'] or '—')}<br>
         المستوى {p['level']} · أيام النشاط {p['days']} · الخبرة {p['xp']}<br>
-        {p['games']} مباريات · {p['wins']} انتصارات<p>PASS {p['tier']} / 50</p>
+        <p>PASS {p['tier']} / 50</p>
         <progress value="{p['tier']}" max="50"></progress></main></html>"""
         return web.Response(
             text=page,
@@ -94,8 +94,6 @@ def register(routes, authorize, read_json_body, json_error):
                 shifts=await s.items("shift"),
                 history=await s.items("history", 12),
                 experiment=await experiment(s),
-                team=await standings(s),
-                world=await world(s) if cfg["world"] else [],
                 delivery=await s.items("delivery", 15),
                 transfers=await s.items("transfer", 12),
             )

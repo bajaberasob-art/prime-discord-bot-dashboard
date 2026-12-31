@@ -91,8 +91,8 @@ ROUTES = {
     "chat unlockall": Spec("ChatJailCog", ("افتح كل القنوات", "فك قفل جميع الرومات"), (), "owner", ""),
     "clear": Spec("Moderation", ("امسح رسائل", "احذف رسائل"), ('amount:limit',), "admin", ""),
     "deafen": Spec("SanctionsVoiceCog", ("امنع سماع الصوت عن", "اكتم السمع عن"), ('member',), "write", ""),
-    "game party_ai": Spec("Games", ("شغل اعلام ضد الكمبيوتر", "جولة اعلام مع البوت"), ('game_key=flag',), "write", "games"),
-    "game tournament_match": Spec("Games", ("انشر مباراة البطولة", "شغل مباراة البطولة"), ('match_id',), "write", "games"),
+    
+    
     "give_level": Spec("RankCommands", ("اضف مستويات", "ارفع مستوى العضو"), ('member', 'levels'), "admin", ""),
     "give_points": Spec("Economy", ("اعط نقاط", "زود نقاط"), ('member', 'amount'), "admin", "economy"),
     "giveaway": Spec("Economy", ("سوي قيف اوي", "اعمل سحب بالدقائق"), ('minutes', 'prize'), "write", "economy"),
@@ -101,7 +101,7 @@ ROUTES = {
     "jail solo_jail": Spec("ChatJailCog", ("اسجن انفرادي", "سجن فردي"), ('member',), "admin", ""),
     "jail unjail": Spec("ChatJailCog", ("فك سجن", "حرر من السجن"), ('member',), "admin", ""),
     "lockdown": Spec("Moderation", ("وضع قفل الشات", "اضبط قفل المحادثة"), ('lock',), "write", ""),
-    "match_record": Spec("Tournaments", ("سجل نتيجة مواجهة", "وثق نتيجة مباراة"), ('winner_team', 'loser_team', 'score', 'match_ref'), "write", "games"),
+    
     "memory delete": Spec("AITools", ("احذف ذكرى", "امسح ذاكرة رقم"), ('memory_id',), "admin", ""),
     "memory edit": Spec("AITools", ("عدل ذكرى", "غير ذاكرة رقم"), ('memory_id', 'content'), "write", ""),
     "memory save": Spec("AITools", ("احفظ في ذاكرة السيرفر", "سجل ذكرى للسيرفر"), ('content', 'scope=SERVER'), "write", ""),
@@ -110,7 +110,7 @@ ROUTES = {
     "poll": Spec("Community", ("انشئ تصويت", "سو استطلاع"), ('question', 'opt_a', 'opt_b'), "write", ""),
     "radio": Spec("Utilities", ("شغل الراديو", "ابدا البث الصوتي"), (), "write", ""),
     "report_member": Spec("CommunityReports", ("بلغ عن عضو", "ارفع بلاغ على"), ('member', 'reason'), "write", ""),
-    "rob": Spec("Economy", ("محاولة سرقة", "العب سرقة ضد"), ('target',), "write", "economy"),
+    
     "sanctions clearbans": Spec("SanctionsVoiceCog", ("امسح قائمة الحظر", "صفّر الباندات"), (), "owner", ""),
     "sanctions disconnectall": Spec("SanctionsVoiceCog", ("افصل الجميع صوتيا", "طلع الكل من الصوتيات"), (), "owner", ""),
     "sanctions massban": Spec("SanctionsVoiceCog", ("حظر جماعي", "بند المجموعة"), ('members',), "admin", ""),
@@ -126,9 +126,9 @@ ROUTES = {
     "sanctions vunban": Spec("SanctionsVoiceCog", ("فك الحظر الصوتي", "الغ المنع الصوتي"), ('member',), "write", ""),
     "sanctions vunlock": Spec("SanctionsVoiceCog", ("افتح الروم الصوتي", "فك قفل الصوتي الحالي"), (), "write", ""),
     "say": Spec("Utilities", ("قل في الشات", "ارسل هنا"), ('text',), "write", ""),
-    "scrim_open": Spec("Gaming", ("افتح سكريم", "انشئ مواجهة ودية"), ('title', 'game_type'), "write", "games"),
-    "scrim_split": Spec("Tournaments", ("قسم الروم الصوتي", "قسم لاعبين الروم"), ('target_voice',), "write", "games"),
-    "scrim_teams": Spec("Tournaments", ("شكل فرق السكريم", "قسم فرق المواجهة"), ('size',), "read", "games"),
+    
+    
+    
     "services application_form_create": Spec("Applications", ("انشئ نموذج تقديم", "سوي استمارة تقديم"), ('name', 'description', 'review_channel'), "write", "applications"),
     "services application_panel": Spec("Applications", ("انشر لوحة الخدمات", "نزل لوحة التقديمات"), ('channel',), "write", "applications"),
     "services application_reply": Spec("Applications", ("رد على طلبي", "ارسل رد للتقديم"), ('application_id', 'message'), "write", "applications"),
@@ -163,8 +163,8 @@ ROUTES = {
     "tools remind": Spec("ToolsChannelsCog", ("ذكرني بعد", "حط تذكير بعد"), ('delay', 'text'), "write", ""),
     "tools snipe": Spec("ToolsChannelsCog", ("اخر رسالة محذوفة", "ورني اخر محذوف"), (), "read", ""),
     "tools steal_emoji": Spec("ToolsChannelsCog", ("انسخ ايموجي", "اضف رمز تعبيري"), ('emoji',), "write", ""),
-    "tournament result": Spec("Tournaments", ("سجل نتيجة البطولة", "اعتمد نتيجة البطولة"), ('tournament_id', 'round_number', 'match_number', 'winner', 'score'), "write", "games"),
-    "tournament_open": Spec("Tournaments", ("افتح بطولة", "انشئ بطولة"), ('title',), "write", "games"),
+    
+    
     "transcript": Spec("AITools", ("صدر سجل المحادثة", "حمل سجل الشات"), ("limit:transcript_limit",), "read", ""),
     "undeafen": Spec("SanctionsVoiceCog", ("فك منع السماع", "رجع السمع للعضو"), ('member',), "write", ""),
     "unmute": Spec("SanctionsVoiceCog", ("فك الميوت الكتابي", "الغ الكتم الكتابي"), ('member',), "write", ""),
@@ -380,24 +380,8 @@ def aliases(normalize):
     return index
 
 
-@lru_cache(maxsize=2)
-def party_aliases(normalize):
-    from prime_games.party_data import GAMES
-    return {normalize(name): key for key, label in GAMES.items() for name in (key, *label.split(" · "))}
 
 
-def party_arguments(tokens, normalize):
-    # Only the registered game names are valid. Parse suffixes separately so
-    # a quoted literal or unmatched trailing text cannot change the game.
-    names = party_aliases(normalize)
-    for end in range(2, len(tokens) - 1):
-        if normalize(" ".join(tokens[end:end + 2])) == "ضد الكمبيوتر":
-            key = names.get(normalize(" ".join(tokens[1:end])))
-            if key:
-                route = replace(ROUTES["game party_ai"], fields=("game_key=" + key,))
-                return named_options("game party_ai", route, tokens[end + 2:], normalize)
-            break
-    raise ValueError("game_key")
 
 
 def parse(prompt, normalize, index, *, explain=False):
@@ -413,8 +397,6 @@ def parse(prompt, normalize, index, *, explain=False):
         tokens = tokens[2:]
     phrase = normalize(" ".join(tokens))
     try:
-        if phrase.startswith("شغل ") and " ضد الكمبيوتر" in phrase and not phrase.startswith("شغل اعلام "):
-            return "game party_ai", party_arguments(tokens, normalize)
         if normalize(" ".join(tokens[:3])) in {"حدد لقب العضو", "اضبط لقب العضو"}:
             if len(tokens) != 5 or len(nick := _value("new_nick", tokens[4])) > 32:
                 raise ValueError("new_nick")
@@ -481,9 +463,6 @@ def preview(path, args, channel_id):
         title += " · " + {"all": "الجميع", "bots": "البوتات", "role": "حاملو رتبة المصدر"}[dict(args)["scope"]]
     if path == "admin setnick" and "new_nick" in dict(args):
         title = "تغيير لقب العضو"
-    if path == "game party_ai":
-        from prime_games.party_data import GAMES
-        title = GAMES[dict(args)["game_key"]] + " ضد الكمبيوتر"
     if path == "announce" and dict(args).get("mention"):
         title += " · تنبيه للجميع"
     lines = [f"**{title}** · `/{path}` · <#{channel_id}>"]

@@ -13,7 +13,7 @@ const source=fs.readFileSync(path.join(root,"app.js"),"utf8");
 const labelBlock=source.split("const viewLabels = {")[1].split("\n  };")[0];
 const labels=Object.fromEntries([...labelBlock.matchAll(/^    (\w+): \{ label: "([^"]+)"/gm)].map(m=>[m[1],m[2]]));
 const expectedViews = [
-  "overview", "studio", "controlCenter", "reputation", "tickets", "gaming", "subscriptions",
+  "overview", "studio", "controlCenter", "reputation", "tickets", "subscriptions",
   "clan", "broadcast", "dmBroadcast", "announcements", "interactiveInfo", "tempVoice",
   "commands", "onboarding", "security", "moderation", "analytics", "leveling", "economy",
   "community", "applications", "ai", "appearance", "settings", "backup", "system",

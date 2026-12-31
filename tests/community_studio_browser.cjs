@@ -19,10 +19,10 @@ const root=path.join(__dirname,"../dashboard/static");
   });
   const click=name=>page.getByRole("button",{name,exact:true}).click({timeout:2400});
   await page.locator("select").first().selectOption("100");
-  await click("الأتمتة");await click("بطولة الخميس");await click("اختبار المسودة");
+  await click("الأتمتة");await click("إذاعة الجمعة");await click("اختبار المسودة");
   await click("حفظ مسودة");
   const draft=await page.evaluate(()=>calls.at(-1));
-  assert.equal(draft.op,"draft");assert.equal(draft.config.rules[0].action,"tournament");assert.equal(draft.config.channel,"100");
+  assert.equal(draft.op,"draft");assert.equal(draft.config.rules[0].action,"digest");assert.equal(draft.config.channel,"100");
   for(const width of [320,390,768,1440]){
    await page.setViewportSize({width,height:800});
    for(const tab of ["البداية","الأتمتة","A1 والأوامر","الموسم والسوق","الفريق والقضايا","مختبر النشاط","المراجعة"]){
@@ -36,3 +36,4 @@ const root=path.join(__dirname,"../dashboard/static");
   console.log("PASS studio mobile, tablet, desktop, simulation, draft and publication");
  } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
+

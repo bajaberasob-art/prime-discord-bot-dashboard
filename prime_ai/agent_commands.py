@@ -499,7 +499,6 @@ class Commands:
         await self.store.change(guild.id, item, review.expected, mode == "حذف")
 
     async def dispatch(self, message, claim):
-        from prime_games.game_catalog import resolve_guild_shortcut
         name = key(message.content)
         if not name or getattr(message, "webhook_id", None) or message.author.bot:
             return False
@@ -507,7 +506,7 @@ class Commands:
         item = await self.store.get(guild.id, name=name)
         if not item or not item["enabled"]:
             return False
-        if not claim(message) or await resolve_guild_shortcut(guild.id, message.content):
+        if not claim(message):
             return True
         if not can_use(item, message.author, channel):
             return True

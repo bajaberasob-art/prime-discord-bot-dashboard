@@ -10,6 +10,9 @@ import discord
 from command_response_service import CommandOutcome, response_presentation, set_command_outcome
 from discord import app_commands
 from discord.ext import commands
+from interaction_runtime import mark_manual_response
+from command_policy_service import ensure_command_policy, CommandPolicyDenied
+from server_command_access import administrator
 
 from database import (
     SETTINGS_DEFAULTS,
@@ -49,11 +52,75 @@ MENTION_TIMEOUT_MINUTES = 5
 INFRACTION_LIMIT = 100
 
 
+async def clean_messages(channel, before_id: int, amount: int | None = None) -> int:
+    """Delete a bounded page at a time, including messages older than 14 days.
+
+    discord.py purge switches to individual deletes for older messages. The
+    cursor is fixed before invocation so new chat is never swept into the job.
+    """
+    total = 0
+    cursor = discord.Object(id=before_id)
+    while amount is None or total < amount:
+        limit = 100 if amount is None else min(100, amount - total)
+        deleted = await channel.purge(limit=limit, before=cursor)
+        total += len(deleted)
+        if not deleted:
+            break
+        next_id = min(message.id for message in deleted)
+        if next_id >= cursor.id:
+            raise RuntimeError("Clean cursor failed to advance")
+        cursor = discord.Object(id=next_id)
+        if len(deleted) < limit:
+            break
+        await asyncio.sleep(0)
+    return total
+
+
+class CleanAllConfirmation(discord.ui.View):
+    def __init__(self, cog, interaction):
+        super().__init__(timeout=60)
+        self.cog = cog
+        self.requester_id = interaction.user.id
+        self.channel_id = interaction.channel_id
+        self.guild_id = interaction.guild_id
+        self.before_id = interaction.id
+        self.claimed = False
+
+    async def interaction_check(self, interaction):
+        if (interaction.user.id != self.requester_id or
+                interaction.channel_id != self.channel_id or interaction.guild_id != self.guild_id):
+            await interaction.response.send_message("هذا التأكيد خاص بصاحب الطلب.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="حذف كل الرسائل", style=discord.ButtonStyle.danger)
+    @mark_manual_response
+    async def confirm(self, interaction, button):
+        if self.claimed:
+            return await interaction.response.send_message("تم التعامل مع الطلب.", ephemeral=True)
+        self.claimed = True
+        self.stop()
+        await interaction.response.edit_message(content="جاري حذف جميع الرسائل السابقة…", view=None)
+        await self.cog._run_clean(interaction, self.before_id, None)
+
+    @discord.ui.button(label="إلغاء", style=discord.ButtonStyle.secondary)
+    @mark_manual_response
+    async def cancel(self, interaction, button):
+        if self.claimed:
+            return await interaction.response.send_message("تم التعامل مع الطلب.", ephemeral=True)
+        self.claimed = True
+        self.stop()
+        await interaction.response.edit_message(content="تم إلغاء الحذف.", view=None)
+
+
 class Moderation(commands.Cog):
     """Dynamic Auto-Mod engine and the bot's manual moderation commands."""
 
+    clean = app_commands.Group(name="clean", description="حذف رسائل القناة الحالية")
+
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+        self._active_clean_channels: set[int] = set()
         self.spam: defaultdict[tuple[int, int], list[float]] = defaultdict(list)
         self.target_mentions: defaultdict[tuple[int, int, int], list[float]] = defaultdict(list)
         self._word_patterns: dict[tuple[str, ...], Optional[re.Pattern]] = {}
@@ -733,6 +800,68 @@ class Moderation(commands.Cog):
         set_command_outcome(itx, CommandOutcome.SUCCESS)
         await itx.response.send_message(
             f"✅ تم ضبط التمهل إلى `{seconds}` ثانية.",
+        )
+
+    async def _check_clean(self, itx, mode):
+        if itx.guild is None or not isinstance(itx.channel, (discord.TextChannel, discord.Thread)):
+            raise PermissionError("هذا الأمر مخصص للقنوات النصية داخل السيرفر.")
+        if not administrator(itx.guild, itx.user):
+            raise PermissionError("هذا الأمر مخصص للإدارة.")
+        for member in (itx.user, itx.guild.me):
+            permissions = itx.channel.permissions_for(member)
+            if not all(getattr(permissions, p, False) for p in
+                       ("view_channel", "read_message_history", "manage_messages")):
+                raise PermissionError("تأكد من صلاحية إدارة الرسائل وقراءة سجل القناة.")
+        await ensure_command_policy(itx.guild.id, "clean", itx.user, itx.channel_id)
+        await ensure_command_policy(itx.guild.id, f"clean {mode}", itx.user, itx.channel_id)
+
+    async def _run_clean(self, itx, before_id, amount):
+        mode = "all" if amount is None else "amount"
+        channel_id = itx.channel_id
+        try:
+            await self._check_clean(itx, mode)
+        except (PermissionError, CommandPolicyDenied) as exc:
+            return await itx.followup.send(f"❌ {exc}", ephemeral=True)
+        if channel_id in self._active_clean_channels:
+            return await itx.followup.send("هناك عملية تنظيف جارية في هذه القناة.", ephemeral=True)
+        self._active_clean_channels.add(channel_id)
+        try:
+            total = await clean_messages(itx.channel, before_id, amount)
+        except (discord.HTTPException, RuntimeError):
+            logger.exception("Clean failed: guild=%s channel=%s actor=%s", itx.guild_id, channel_id, itx.user.id)
+            message = "⚠️ توقف الحذف قبل اكتماله؛ قد تكون بعض الرسائل حُذفت."
+        else:
+            logger.info("Clean complete: guild=%s channel=%s actor=%s mode=%s deleted=%s",
+                        itx.guild_id, channel_id, itx.user.id, mode, total)
+            message = f"🧹 تم حذف **{total}** رسالة من القناة."
+        finally:
+            self._active_clean_channels.discard(channel_id)
+        try:
+            await itx.followup.send(message, ephemeral=True)
+        except discord.HTTPException:
+            logger.warning("Clean receipt could not be delivered; see completion log.")
+
+    @clean.command(name="amount", description="حذف عدد محدد من الرسائل")
+    @app_commands.describe(count="عدد الرسائل (من 1 إلى 1000)")
+    @app_commands.checks.has_permissions(manage_messages=True)
+    @mark_manual_response
+    async def clean_amount(self, itx: discord.Interaction, count: app_commands.Range[int, 1, 1000]):
+        await itx.response.defer(ephemeral=True, thinking=True)
+        await self._run_clean(itx, itx.id, count)
+
+    @clean.command(name="all", description="حذف كل الرسائل السابقة بدون حذف القناة")
+    @app_commands.checks.has_permissions(manage_messages=True)
+    @mark_manual_response
+    async def clean_all(self, itx: discord.Interaction):
+        await itx.response.defer(ephemeral=True, thinking=True)
+        try:
+            await self._check_clean(itx, "all")
+        except (PermissionError, CommandPolicyDenied) as exc:
+            return await itx.followup.send(f"❌ {exc}", ephemeral=True)
+        await itx.followup.send(
+            "⚠️ سيتم حذف جميع الرسائل الموجودة عند طلب الأمر، بما فيها القديمة والمثبتة. "
+            "القناة وصلاحياتها ستبقى كما هي. لا يمكن التراجع عن الحذف.",
+            view=CleanAllConfirmation(self, itx), ephemeral=True,
         )
 
     @app_commands.command(name="clear", description="حذف الرسائل")

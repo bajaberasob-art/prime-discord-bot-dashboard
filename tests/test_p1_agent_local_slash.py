@@ -41,7 +41,6 @@ class LocalSlash(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(slash, "registered", return_value=self.command))
         self.policies = {}
         self.enterContext(patch("command_policy_service.get_command_policies", AsyncMock(return_value=self.policies)))
-        self.game = self.enterContext(patch("prime_games.game_catalog.game_entry", AsyncMock(return_value={"enabled": True})))
         self.cfg = {"safety": {"enabled": True, "dry_run": False}, "agent": {}}
         self.fresh = AsyncMock(return_value=(NS(author=self.actor), self.cfg))
         self.service = services.Services(NS(bot=self.bot, media=NS(fresh=self.fresh)), None)
@@ -74,11 +73,11 @@ class LocalSlash(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(examples), set(slash.ROUTES))
         for path, prompt in examples.items():
             self.assertEqual(services.parse(prompt).kind, "slash:" + path)
-        self.assertEqual(services.parse("شغل جوله مافيا").kind, "slash:mafia")
+        self.assertIsNone(services.parse("شغل جوله مافيا"))
 
     def test_literals_and_non_commands(self):
         for text, value in [("اودع ٥٠", 50), ("عد تنازلي ١٠ دقايق", "10m"), ("فك ترميز Base64 «SGVsbG8=»", "SGVsbG8="),
-                            ("سجل الاشتراك Ab-123", "Ab-123"), ("قرعة الخرائط Alpha،Beta", "Alpha,Beta")]:
+                            ("سجل الاشتراك Ab-123", "Ab-123")]:
             self.assertEqual(services.parse(text).args[0][1], value)
         for text in ("لا تودع 50", "وش اشتغل", "اودع 50؟", "اسحب من البنك -1", "اودع 0", "اودع 100 واشتغل",
                      "اكس او ضد @everyone", "شغل نرد ضد " + MENTION + " " + MENTION,
@@ -118,9 +117,6 @@ class LocalSlash(unittest.IsolatedAsyncioTestCase):
                     {"safety": {"p1_paused": True}}, {"safety": {"protected_channel_ids": ["3"]}}):
             with patch.dict(self.cfg, cfg), self.assertRaises((AccessDenied, services.Notice)):
                 await self.service.execute(self.it, req, ())
-        self.game.return_value = {"enabled": False}
-        with self.assertRaises(AccessDenied):
-            await self.service.execute(self.it, services.parse("جولة مافيا"), ())
         self.command._check_can_run.return_value = False
         with self.assertRaises(AccessDenied):
             await self.service.execute(self.it, req, ())

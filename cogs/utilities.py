@@ -2045,12 +2045,9 @@ class Utilities(commands.Cog):
         return conflicts
 
     async def p1_command_conflict(self, guild_id: int, name: str) -> bool:
-        from prime_games.game_catalog import resolve_guild_shortcut
 
         trigger = _normalize_route_text(name)
         if not trigger or self._text_command_for_trigger(trigger) or self.bot.get_command(name[1:]):
-            return True
-        if await resolve_guild_shortcut(guild_id, name):
             return True
         await self._load_command_controls(guild_id, refresh=True)
         if _match_leading_key(trigger, self.command_aliases.get(guild_id, {})):

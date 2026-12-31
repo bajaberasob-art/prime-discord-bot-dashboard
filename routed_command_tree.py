@@ -48,10 +48,6 @@ SLASH_COMMAND_GROUPS = {
             "member_stats", "reset_nicks",
         },
     },
-    "Tournaments": {
-        "tournament": {"bracket"},
-        "manage": {"result"},
-    },
     "ToolsChannelsCog": {
         "tools": {
             "avatar", "banner", "userinfo", "serverinfo", "roleinfo", "ping",
@@ -78,7 +74,6 @@ SLASH_GROUP_DESCRIPTIONS = {
     "admin": "الإدارة المتقدمة",
     "tools": "معلومات وأدوات الأعضاء",
     "channels": "إدارة القنوات والإحصائيات",
-    "tournament": "إدارة جولات البطولات",
     "manage": "إدارة التقديمات وأدوات الإشراف",
 }
 
@@ -88,7 +83,6 @@ MOVED_SLASH_PATHS = {
        for name in SLASH_COMMAND_GROUPS["Applications"]["manage"]},
     **{f"tools {name}": f"manage {name}"
        for name in SLASH_COMMAND_GROUPS["ToolsChannelsCog"]["manage"]},
-    "tournament result": "manage result",
     "channels channel_list": "tools channel_list",
     "channels timestamp": "tools timestamp",
 }

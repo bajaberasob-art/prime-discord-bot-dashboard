@@ -319,7 +319,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
     "agent": {
         "groq": True, "openrouter": True, "gemini": True, "cloudflare": False, "xkiro": False,
         "images": True, "files": True, "audio": True,
-        "games": True, "tickets": True, "applications": True, "store": True,
+        "tickets": True, "applications": True, "store": True,
         "events": True, "economy": True,
     },
     "talk_channel": {

@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import database
 from cogs.security import restore_lockdown_overwrite
 from cogs.economy import LiveGiveaway
-from cogs.tournaments import TournamentEntryView
 
 
 class PersistentFeatureTests(unittest.IsolatedAsyncioTestCase):
@@ -33,28 +32,6 @@ class PersistentFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await database.complete_giveaway(giveaway_id))
         self.assertEqual(await database.get_open_giveaways(), [])
 
-    async def test_tournament_registration_is_durable_and_atomic(self):
-        tournament_id = await database.create_tournament(700, 300, "بطولة", 2, 99)
-        await database.set_tournament_message(tournament_id, 801)
-        self.assertEqual(
-            await database.add_tournament_entry(tournament_id, 11),
-            (True, 1, 2),
-        )
-        self.assertEqual(
-            await database.add_tournament_entry(tournament_id, 22),
-            (True, 2, 2),
-        )
-        self.assertEqual(
-            await database.add_tournament_entry(tournament_id, 33),
-            (False, 2, 2),
-        )
-        self.assertEqual(
-            await database.get_tournament_entries(tournament_id),
-            [11, 22],
-        )
-        started = await database.start_tournament(tournament_id)
-        self.assertEqual(started["entries"], [11, 22])
-        self.assertIsNone(await database.start_tournament(tournament_id))
 
     async def test_security_controls_persist_and_keep_original_overwrites(self):
         incident = await database.record_security_incident(
@@ -181,16 +158,10 @@ class PersistentFeatureTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_interactive_views_have_restart_safe_unique_ids(self):
         giveaway = LiveGiveaway("جائزة", 41)
-        tournament = TournamentEntryView(42, "بطولة", 8)
         self.assertEqual(
             [item.custom_id for item in giveaway.children],
             ["giveaway:enter:41"],
         )
-        self.assertEqual(
-            [item.custom_id for item in tournament.children],
-            ["tournament:join:42", "tournament:start:42"],
-        )
-
     async def test_concurrent_user_creation_and_wallet_updates_are_atomic(self):
         users = await asyncio.gather(
             *(database.get_or_create_user(77, 700) for _ in range(12))
@@ -203,6 +174,31 @@ class PersistentFeatureTests(unittest.IsolatedAsyncioTestCase):
         user = await database.get_or_create_user(77, 700)
         self.assertEqual(user["balance"], 400)
         self.assertEqual(len(results), 20)
+
+    async def test_bank_concurrent_moves_preserve_total_and_audit(self):
+        user_id, guild_id = 301, 700
+        await database.get_or_create_user(user_id, guild_id)
+        results = await asyncio.gather(*(
+            database.move_balance(user_id, guild_id, 20, "balance", "bank")
+            for _ in range(10)
+        ))
+        self.assertEqual(sum(results), 5)
+        account = await database.get_or_create_user(user_id, guild_id)
+        self.assertEqual((account["balance"], account["bank"]), (0, 100))
+        results = await asyncio.gather(*(
+            database.move_balance(user_id, guild_id, 20, "bank", "balance")
+            for _ in range(10)
+        ))
+        self.assertEqual(sum(results), 5)
+        account = await database.get_or_create_user(user_id, guild_id)
+        self.assertEqual((account["balance"], account["bank"]), (100, 0))
+        async with database.connect() as db:
+            async with db.execute(
+                "SELECT COUNT(*), SUM(wallet_delta) FROM economy_audit_logs "
+                "WHERE guild_id=? AND user_id=? AND action IN ('deposit','withdraw')",
+                (guild_id, user_id)
+            ) as cursor:
+                self.assertEqual(tuple(await cursor.fetchone()), (10, 0))
 
     async def test_daily_reward_is_single_use_and_creates_new_account(self):
         claimed = await asyncio.gather(

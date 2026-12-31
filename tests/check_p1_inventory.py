@@ -62,14 +62,12 @@ async def run(csv_path=None):
     import database
     import main
     from prime_ai import agent_tools, command_catalog
-    from prime_games.engine import ensure_game_schema
 
     with tempfile.TemporaryDirectory() as tmp, patch.object(database, "DB_NAME", str(Path(tmp) / "bot.db")), \
             patch.object(aiohttp.ClientSession, "_request", side_effect=AssertionError("unexpected network I/O")):
         await database.init_db()
         await main.ensure_profile_store_schema()
         await main.ensure_community_application_schema()
-        await ensure_game_schema()
         await main.prime_ai_intelligence.ensure_schema()
         async with main.bot as bot:
             bot.session = aiohttp.ClientSession()
@@ -82,7 +80,7 @@ async def run(csv_path=None):
             for name in ("admin", "channels", "chat", "jail", "manage", "sanctions"):
                 group = bot.tree.get_command(name)
                 assert group.default_permissions.administrator, name
-            for name in ("wallet", "daily", "apply", "tools", "services", "tournament"):
+            for name in ("wallet", "daily", "apply", "tools", "services"):
                 member = bot.tree.get_command(name)
                 assert not getattr(member.default_permissions, "administrator", False), name
 
@@ -95,12 +93,16 @@ async def run(csv_path=None):
                     parts = row.replace("&#124;", "|").split("`")
                     examples[parts[1][1:]] = (parts[3], parts[5])
             registered = {cmd.qualified_name: cmd for cmd in bot.tree.walk_commands() if not hasattr(cmd, "commands")}
-            assert registered.keys() == examples.keys(), registered.keys() ^ examples.keys()
+            # These destructive commands are Discord-only, with independent
+            # coverage in test_clean_command.py, not exposed to P1 natural text.
+            discord_only = {"clean amount", "clean all"}
+            assert discord_only <= registered.keys()
+            assert registered.keys() - discord_only == examples.keys(), (registered.keys() - discord_only) ^ examples.keys()
 
             from prime_ai import slash_edits, slash_phrases
             from routed_command_tree import LEGACY_SLASH_PATHS
             options = optional = choices = 0
-            for current_path in sorted(registered):
+            for current_path in sorted(registered.keys() - discord_only):
                 path = LEGACY_SLASH_PATHS.get(current_path, current_path)
                 direct = path in local_slash.ALL_ROUTES
                 command = local_slash.registered(bot, path) if direct else registered[current_path]

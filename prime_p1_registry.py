@@ -7,7 +7,7 @@ _CHANNEL = {"lock": "قفل الشات", "unlock": "افتح الشات", "clear
 _ROLE = {"give_role", "take_role"}
 _READ = {
     "my_level": "مستواي", "my_roles": "رتبي", "my_tickets": "تذاكري",
-    "my_wallet": "رصيدي", "my_application": "حالة طلبي", "games": "الالعاب المتاحة",
+    "my_wallet": "رصيدي", "my_application": "حالة طلبي", 
     "rules": "القوانين", "events": "الفعاليات", "applications": "التقديم",
     "support": "الدعم", "store": "وين المتجر", "members": "عدد الاعضاء",
     "server": "اسم السيرفر", "permissions": "وش صلاحياتك", "help": "وش تقدر تسوي",
@@ -15,7 +15,7 @@ _READ = {
     "lock_help": "كيف اقفل الشات", "channels": "قنوات السيرفر", "voice": "القنوات الصوتية", "access_graph": "خريطة صلاحياتي",
 }
 _ACTIONS = frozenset(_MEMBER) | frozenset(_CHANNEL) | _ROLE
-_ENTRY = {"arcade": "افتح قائمة الالعاب", "profile": "اعرض بروفايلي",
+_ENTRY = { "profile": "اعرض بروفايلي",
           "rank": "اعرض بطاقة مستواي", "apply": "افتح مركز الخدمات",
           "shop": "افتح متجر الالعاب", "party": "افتح العاب الروم",
           "practice": "افتح التدريب", "history": "سجل مبارياتي",

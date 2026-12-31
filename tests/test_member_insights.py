@@ -7,7 +7,6 @@ import community_applications_store as apps
 from community_os.store import install, transaction
 from community_os.choices import settle, rewards, browse, manage
 from community_os.automation import DEFAULT
-from prime_games.engine import ensure_game_schema
 from member_insights import activity, statement, assets_view, PersonalView, reset_hint
 from request_navigation import RequestActions, RequestPicker
 
@@ -114,7 +113,6 @@ class MemberTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_claim(self):
-        await ensure_game_schema()
         async with db.connect() as con:
             await con.execute(
                 "INSERT INTO level_xp_daily VALUES (1,2,date('now'),30,12)"

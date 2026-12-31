@@ -96,6 +96,24 @@ class CommandRegistrationTests(unittest.IsolatedAsyncioTestCase):
         )
         return bot
 
+    async def test_discord_serialization_defaults_do_not_trigger_upsert(self):
+        local = payload("wallet", "wallet", options=[{"name": "member", "type": 6, "description": "member", "required": False}])
+        remote = payload("wallet", "wallet", options=[{"name": "member", "type": 6, "description": "member", "choices": [], "name_localizations": {}}])
+        bot = self.make_bot({"wallet": local}, [remote])
+        self.assertTrue(await publish_command_groups(bot, ("wallet",)))
+        self.assertEqual(bot.http.global_upserts, [])
+        remote["options"][0]["required"] = True
+        self.assertTrue(await publish_command_groups(bot, ("wallet",)))
+        self.assertEqual(len(bot.http.global_upserts), 1)
+
+    async def test_retired_games_removed_but_other_commands_preserved(self):
+        from command_registration import remove_retired_game_commands
+        bot = self.make_bot({"wallet": payload("wallet", "wallet")}, [
+            payload("game", "retired"), payload("mafia", "retired"), payload("wallet", "wallet")
+        ])
+        await remove_retired_game_commands(bot)
+        self.assertEqual([cmd.name for cmd in bot.tree.remote if cmd.deleted], ["game", "mafia"])
+
     async def test_registration_report_is_read_only(self):
         bot = self.make_bot(
             {"game": payload("game", "new"), "rank": payload("rank", "rank")},

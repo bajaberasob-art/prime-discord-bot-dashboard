@@ -23,8 +23,6 @@ _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # intentionally excluded from a per-server backup.
 _CHILD_TABLES = {
     "giveaway_entries": ("giveaways", "giveaway_id", "id"),
-    "scrim_registrations": ("scrim_configs", "scrim_id", "id"),
-    "tournament_entries": ("tournaments", "tournament_id", "id"),
 }
 _AIGON_TABLES = {
     "aigon_shops", "aigon_roles", "aigon_orders", "aigon_leases", "aigon_preferences",
@@ -60,6 +58,8 @@ def _scope_tables(conn: sqlite3.Connection, *, include_aigon: bool = True) -> di
             "WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
         ).fetchall()
     }
+    # Retired game tables may remain on upgraded installations; leave them untouched.
+    names = {name for name in names if not name.startswith(("prime_game_", "prime_arcade_", "prime_match_", "tournament", "scrim_"))}
     scoped: dict[str, dict[str, str | None]] = {}
     columns_by_table = {name: set(_table_columns(conn, name)) for name in names}
 

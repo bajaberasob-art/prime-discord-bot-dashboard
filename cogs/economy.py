@@ -2,6 +2,7 @@ import datetime
 import asyncio
 import logging
 import random
+import os
 
 import discord
 from discord import app_commands
@@ -34,7 +35,6 @@ from database import (
     set_giveaway_message,
     transfer_balance,
     move_balance,
-    update_balance,
 )
 
 
@@ -68,8 +68,8 @@ class Economy(commands.Cog):
         self.bot = bot
         self.market = Market(persist=getattr(bot, 'persist_guild_restore', None))
         self.panel = Panel()
-        self.cooldowns = {}
         self._leaderboard_locks: dict[int, asyncio.Lock] = {}
+        self._leaderboard_pending: dict[int, asyncio.Task] = {}
         self.giveaway_task.start()
         self.leaderboard_task.start()
 
@@ -90,6 +90,9 @@ class Economy(commands.Cog):
         self.recover_panels.cancel()
         self.giveaway_task.cancel()
         self.leaderboard_task.cancel()
+        for task in self._leaderboard_pending.values():
+            task.cancel()
+        self._leaderboard_pending.clear()
 
     @commands.Cog.listener()
     async def on_lona_text_level_up(self, event):
@@ -154,7 +157,7 @@ class Economy(commands.Cog):
         ]
         embed = discord.Embed(
             title="🏆 لوحة المتصدرين الحية",
-            description="تتحدث تلقائياً كل خمس دقائق ومع كل تغيير في الاقتصاد.",
+            description="تتحدث تلقائياً كل خمس دقائق وبعد تجميع تغييرات الاقتصاد.",
             color=0x00E5FF,
         )
         embed.add_field(
@@ -204,10 +207,19 @@ class Economy(commands.Cog):
                 logger.warning("Unable to refresh leaderboard for guild %s", guild_id, exc_info=True)
 
     async def _leaderboard_changed(self, guild_id: int) -> None:
-        try:
-            await self.refresh_leaderboard(guild_id)
-        except (discord.Forbidden, discord.HTTPException):
-            logger.debug("Leaderboard refresh failed for guild %s", guild_id, exc_info=True)
+        # A burst of transactions must not cause a burst of Discord edits or
+        # repeated ranking queries. Receipts and balance commits remain immediate.
+        if guild_id in self._leaderboard_pending:
+            return
+        async def refresh_later():
+            try:
+                await asyncio.sleep(30 if os.getenv("PRIME_LOW_MEMORY") == "1" else 5)
+                await self.refresh_leaderboard(guild_id)
+            except Exception:
+                logger.warning("Leaderboard refresh deferred for guild %s", guild_id, exc_info=True)
+            finally:
+                self._leaderboard_pending.pop(guild_id, None)
+        self._leaderboard_pending[guild_id] = asyncio.create_task(refresh_later())
 
     async def _admin_check(self, interaction: discord.Interaction) -> bool:
         if await self._is_economy_support(interaction.user):
@@ -261,14 +273,6 @@ class Economy(commands.Cog):
     @giveaway_task.before_loop
     async def before_giveaway_task(self):
         await self.bot.wait_until_ready()
-
-    def check_cd(self, key: str, sec: int) -> int:
-        now = int(discord.utils.utcnow().timestamp())
-        left = sec - (now - self.cooldowns.get(key, 0))
-        if left > 0:
-            return left
-        self.cooldowns[key] = now
-        return 0
 
     @app_commands.command(name="wallet", description="عرض المحفظة والرصيد")
     async def profile(
@@ -616,61 +620,6 @@ class Economy(commands.Cog):
             f"💵 تم سحب **{amount:,}** آيغون كاش إلى محفظتك."
         )
         await self._leaderboard_changed(itx.guild.id)
-
-    @app_commands.command(
-        name="rob",
-        description="محاولة سرقة كاش عضو آخر (مخاطرة عالية)",
-    )
-    async def rob(self, itx: discord.Interaction, target: discord.Member):
-        if target.id == itx.user.id or target.bot:
-            return await itx.response.send_message(
-                "❌ لا يمكنك استهداف هذا الحساب.",
-                ephemeral=True,
-            )
-        left = self.check_cd(f"rob_{itx.user.id}", 600)
-        if left:
-            return await itx.response.send_message(
-                f"🚨 الشرطة تلاحقك! انتظر `{left // 60}د {left % 60}ث`.",
-                ephemeral=True,
-            )
-
-        target_user = await get_or_create_user(target.id, itx.guild.id)
-        if target_user["balance"] < 100:
-            return await itx.response.send_message(
-                f"⚠️ {target.mention} لا يملك ما يكفي من الكاش للسرقة!",
-                ephemeral=True,
-            )
-
-        if random.random() < 0.45:
-            stolen = int(target_user["balance"] * random.uniform(0.2, 0.5))
-            if not await transfer_balance(
-                itx.guild.id,
-                target.id,
-                itx.user.id,
-                stolen,
-            ):
-                return await itx.response.send_message(
-                    "⚠️ تغيّر رصيد الهدف قبل إتمام العملية؛ حاول مجدداً.",
-                    ephemeral=True,
-                )
-            await itx.response.send_message(
-                f"🥷 نجحت بالسطو على {target.mention} وسرقت "
-                f"**{stolen:,}** آيغون!"
-            )
-            await self._leaderboard_changed(itx.guild.id)
-        else:
-            robber = await get_or_create_user(itx.user.id, itx.guild.id)
-            penalty = min(200, robber["balance"])
-            await update_balance(
-                itx.user.id,
-                itx.guild.id,
-                -penalty,
-                "balance",
-            )
-            await itx.response.send_message(
-                f"🚔 كشفتك الشرطة! تم تغريمك **{penalty:,}** آيغون كاش وتعويضها."
-            )
-            await self._leaderboard_changed(itx.guild.id)
 
     @app_commands.command(
         name="giveaway",

@@ -19,14 +19,12 @@
   const actions = {
     post: "رسالة",
     points: "نقاط للعضو",
-    digest: "نشرة الألعاب",
+    digest: "نشرة النشاط",
     advice: "توصية للإدارة",
-    tournament: "بطولة وتسجيل",
   };
   const labels = {
     enabled: "تفعيل المجتمع وأمر .إيجوس",
     dual: "اعتماد تعديلات الاستوديو والأوامر الجماعية بمسؤول ثانٍ",
-    world: "المشاركة في كأس السيرفرات وإظهار رقم السيرفر",
     channel: "قناة النشر",
     staff: "قناة إدارة خاصة",
     greeting: "تحية A1",
@@ -36,8 +34,6 @@
     reward: "نقاط لكل درجة عند الاستلام (0–10)",
     project: "اسم المشروع",
     goal: "هدف التمويل",
-    question: "الألغاز (افصل المراحل بعلامة |)",
-    answer: "الإجابات بنفس الترتيب والفاصل",
     rules: "قواعد الأتمتة",
     responses: "الردود",
     aliases: "مرادفات A1",
@@ -225,7 +221,7 @@
           "تشغيل المجتمع",
           "بعد النشر اكتب .إيجوس في السيرفر. تظهر النتائج لصاحب الطلب داخل القناة. الموافقة الثنائية تشمل massban وmasskick وmassmute وroleall وremoveroleall وmassrole عند تشغيل المجتمع.",
         );
-        options(base, ["enabled", "dual", "world"]);
+        options(base, ["enabled", "dual"]);
         if (window.Notification && navigator.serviceWorker)
           base.append(
             button(
@@ -254,7 +250,7 @@
           );
         const search = card(
           "انتقال سريع",
-          "ابحث عن الأقسام أو اضغط بحث في السيرفر للألعاب والأوامر المهيأة والأعضاء والتذاكر والسجل المالي والمنتجات. تفتح النتائج القسم المعني. احفظ المسودة قبل المغادرة.",
+          "ابحث عن الأقسام أو اضغط بحث في السيرفر للأوامر المهيأة والأعضاء والتذاكر والسجل المالي والمنتجات. تفتح النتائج القسم المعني. احفظ المسودة قبل المغادرة.",
         );
         const q = field(search, { q: "" }, "q", "بحث"),
           out = el("div", "os-row os-wide");
@@ -287,7 +283,6 @@
                         : [
                               "enabled",
                               "dual",
-                              "world",
                               "staff",
                               "channel",
                             ].includes(k)
@@ -302,7 +297,6 @@
           "رتّب البطاقات بالسحب أو بزر التقديم. يُحفظ الترتيب في هذا المتصفح.",
         );
         const widgets = {
-          team: "ترتيب الفرق\n" + data.team,
           total: "أرصدة المحافظ والبنوك\n" + data.stats.total,
           staff:
             "دوام نشط\n" +
@@ -364,7 +358,6 @@
             "أهلاً {member}، افتح الدليل وابدأ باختيار اهتمامك.",
           ],
           ["مكافأة مستوى", "text", "points", "ترقية", 5],
-          ["بطولة الخميس", "weekly", "tournament", "بطولة الخميس"],
           ["إذاعة الجمعة", "weekly", "digest", "هذا أسبوعنا"],
           ["توصية يومية", "daily", "advice", "ملخص المجتمع"],
           ["تنبيه تذاكر", "sla", "post", "تذاكر متأخرة • {value}"],
@@ -407,7 +400,7 @@
             field(b, r, "threshold", "الحد الأدنى");
           if (["join", "text", "voice"].includes(r.event))
             field(b, r, "role", "الرتبة المطلوبة", roles());
-          if (["points", "tournament"].includes(r.action))
+          if (["points"].includes(r.action))
             field(
               b,
               r,
@@ -480,7 +473,7 @@
         field(b, cfg, "aliases", null, null, "area");
         const replies = card(
           "أوامر محلية",
-          "يكتب العضو A1 ثم اسم الأمر. أمثلة مدمجة • وش فاتني، جهز نموذج إدارة، افتح بطولة الجمعة.",
+          "يكتب العضو A1 ثم اسم الأمر. أمثلة مدمجة • وش فاتني، جهز نموذج إدارة.",
         );
         replies.append(
           button("إضافة رد", () => {
@@ -542,7 +535,7 @@
             "الموسم والتحديات",
             "درجة لكل يوم نشاط ولكل مباراة مصنّفة ولكل فوز، حتى 50. تضاف الأوسمة عند الاستلام.",
           ),
-          ["reward", "question", "answer"],
+          ["reward"],
         );
         options(
           card(
@@ -580,11 +573,6 @@
         Object.values(data.transfers).forEach(([id, a, b, op]) =>
           line(sales, op + " #" + id + " · " + a + " ← " + b),
         );
-        const cup = card(
-          "كأس الشهر بين السيرفرات",
-          "انتصارات اللعب العالمي بين السيرفرات المشاركة",
-        );
-        data.world.forEach((r) => line(cup, r.server + " • " + r.wins));
       }
       if (tab === 4) {
         const staff = card(

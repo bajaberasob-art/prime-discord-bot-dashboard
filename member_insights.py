@@ -192,36 +192,6 @@ async def report(i, owner, guild, command, period):
     await i.followup.send(embed=card, ephemeral=True, allowed_mentions=SAFE)
 
 
-class HistoryView(discord.ui.View):
-    def __init__(self, owner, guild, rows):
-        super().__init__(timeout=300)
-        from prime_games.registry import registry
-
-        choices = discord.ui.Select(
-            placeholder="اختر مباراة لاستعراض حركاتها",
-            options=[
-                discord.SelectOption(
-                    label=f"{registry.get(r['game_key']).name} • #{r['id']}"[:100],
-                    description=f"{r['updated_at']} UTC",
-                    value=str(r["id"]),
-                )
-                for r in rows
-            ],
-        )
-
-        async def show(i):
-            if not await permitted(i, owner, guild, "game", "history", "replay"):
-                return await deny(i)
-            from community_os.replay import open_replay
-
-            await i.response.defer(ephemeral=True, thinking=True)
-            try:
-                await open_replay(i, choices.values[0])
-            except ValueError as error:
-                await i.followup.send(str(error), ephemeral=True)
-
-        choices.callback = mark_manual_response(show)
-        self.add_item(choices)
 
 
 def assets_view(asset):

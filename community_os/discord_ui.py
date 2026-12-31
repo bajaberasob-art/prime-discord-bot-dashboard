@@ -8,23 +8,22 @@ import discord
 from .automation import DEFAULT
 from .store import transaction, require, number, clean
 from .member import member
-from .insights import bulletin, shift, world
+from .insights import bulletin, shift
 from command_policy_service import ensure_command_policy, CommandPolicyDenied
 
 log = logging.getLogger(__name__)
 NONE = discord.AllowedMentions.none()
 HELP = """اكتب العملية في النافذة، مع القيم مفصولة بمسافة.
-**البداية** · رحلتي / اهتمام شطرنج / نبذة أحب المنافسة / هويتي / لقب المستكشف / انسني
+**البداية** · رحلتي / اهتمام البرمجة / نبذة أحب المنافسة / هويتي / لقب المستكشف / انسني
 **الخصوصية** · نشر أوافق / إخفاء / خصوصية نبذة فريق مستوى إحصاءات لقب (اكتب فقط ما تريد حجبه)
 النشر يعرض رقمك ونبذتك ولقبك وفريقك ومستواك وإحصاءات الشهر للعامة.
-**اللعب** · رفيق xo / نتيجة / منافس / إعادة رقم / شجع رقم لاعب / توقع رقم لاعب / جمهور رقم
-**الفرق** · كلان اسم / انضم اسم / غادر / الحرب / العالم / فريقي / نائب معرف / شعار رمز / خزينة مبلغ (مساهمة نهائية)
-**الموسم** · ملخص / استلام مستوى / لغز / لغز إجابة / النشرة
+**الفرق** · كلان اسم / انضم اسم / غادر / فريقي / نائب معرف / شعار رمز / خزينة مبلغ (مساهمة نهائية)
+**الموسم** · ملخص / استلام مستوى / النشرة
 **المتجر** · مقتنياتي / السوق / بيع رقم سعر / شراء رقم سعر / هدية رقم معرف
 ضع سعر البيع صفر لإلغاء العرض. الإصدار والمساهمة تخصمان من محفظتك.
 **الخدمات** · طلباتي / مواعيدي / حضور / انصراف / إجازة أيام
 **المقابلات** · عرض رقم_طلب موعد1 موعد2 / حجز رقم_طلب رقم_الخيار / تقييم رقم_طلب درجة_من_5 ملاحظة
-**الإدارة** · مقابلة رقم_طلب 2026-12-30T21:00 / نموذج اسم / بطولة اسم"""
+**الإدارة** · مقابلة رقم_طلب 2026-12-30T21:00 / نموذج اسم"""
 
 
 async def config(gid):
@@ -48,10 +47,6 @@ async def service(i, op, arg, cfg):
     import community_applications_store as apps
 
     gid, uid = i.guild.id, i.user.id
-    if op == "جدولة":
-        from .plans import schedule
-
-        return await schedule(i, cfg, arg)
     if op in ("طلباتي", "مواعيدي"):
         rows = await apps.list_community_applications(gid, "all", 10, user_id=uid)
         lines = []
@@ -83,7 +78,7 @@ async def service(i, op, arg, cfg):
         from .interviews import interview
 
         return await interview(i, op, arg)
-    if op in ("نموذج", "بطولة"):
+    if op in ("نموذج",):
         require(
             i.user.guild_permissions.administrator and not cfg["dual"],
             "استخدم لوحة الإدارة عند تفعيل الموافقة الثنائية",
@@ -91,7 +86,7 @@ async def service(i, op, arg, cfg):
         title = clean(arg, 60)
         require(len(title) >= 3)
         channel = i.guild.get_channel(
-            int(cfg["staff" if op == "نموذج" else "channel"] or 0)
+            int(cfg["staff"] or 0)
         )
         require(
             channel and channel.permissions_for(i.user).view_channel,
@@ -120,9 +115,6 @@ async def service(i, op, arg, cfg):
             return (
                 f"جهزت مسودة #{row['id']} بخمسة أسئلة. راجعها وفعّلها من مركز الخدمات."
             )
-        await ensure_command_policy(gid, "tournament_open", i.user, channel.id)
-        await tournament(channel, title, 16, uid)
-        return f"فُتح التسجيل في {channel.mention}"
     async with transaction(gid, True) as s:
         cfg = await s.get("config", 0, DEFAULT)
         require(cfg["enabled"])
@@ -132,25 +124,10 @@ async def service(i, op, arg, cfg):
             return await journey(s, i.guild, i.user)
         if op == "النشرة":
             return await bulletin(s)
-        if op == "العالم":
-            require(cfg["world"], "السيرفر غير مشارك")
-            return (
-                "\n".join(f"{r['server']} · {r['wins']}" for r in await world(s))
-                or "لم تبدأ المنافسة"
-            )
         if op == "هدية":
             _, _, target = arg.partition(" ")
             recipient = i.guild.get_member(number(target, 2**63 - 1))
             require(recipient and not recipient.bot, "اختر عضواً من السيرفر")
-        if op in ("شجع", "توقع", "جمهور"):
-            game = await s.rows(
-                "SELECT channel_id FROM prime_game_sessions WHERE guild_id=? AND id=?",
-                gid,
-                number(arg.partition(" ")[0]),
-            )
-            require(
-                game and game[0]["channel_id"] == i.channel_id, "استخدم قناة المباراة"
-            )
         if op == "إصدار":
             require(arg == str(cfg["price"]), "تأكد من سعر الإصدار")
         result = await member(s, uid, op, arg, cfg)
@@ -164,34 +141,6 @@ async def service(i, op, arg, cfg):
         return result
 
 
-async def tournament(channel, title, capacity, actor, prize=0):
-    import database
-    from cogs.tournaments import TournamentEntryView
-
-    tid = await database.create_tournament(
-        channel.guild.id, channel.id, title, capacity, actor
-    )
-    try:
-        if prize:
-            async with transaction(channel.guild.id, True) as store:
-                await store.put("prize", tid, prize)
-        msg = await channel.send(
-            embed=discord.Embed(
-                title=title,
-                description=f"المقاعد المتاحة • {capacity}"
-                + (f"\nالجائزة • {prize} نقطة" if prize else ""),
-                color=0x71DCC4,
-            ),
-            view=TournamentEntryView(tid, title, capacity),
-            allowed_mentions=NONE,
-        )
-    except Exception:
-        await database.cancel_tournament(tid)
-        if prize:
-            async with transaction(channel.guild.id, True) as store:
-                await store.drop("prize", tid)
-        raise
-    await database.set_tournament_message(tid, msg.id)
 
 
 async def visual(i, op, text):
@@ -219,7 +168,7 @@ async def visual(i, op, text):
 
 class Request(discord.ui.Modal, title="AIGES • مركز المجتمع"):
     command = discord.ui.TextInput(
-        label="العملية والتفاصيل", max_length=160, placeholder="مثال • اهتمام شطرنج"
+        label="العملية والتفاصيل", max_length=160, placeholder="مثال • اهتمام البرمجة"
     )
 
     def __init__(self, initial=""):
@@ -232,10 +181,6 @@ class Request(discord.ui.Modal, title="AIGES • مركز المجتمع"):
         try:
             cfg = await check(i)
             op, _, arg = self.command.value.strip().partition(" ")
-            if op == "إعادة":
-                from .replay import open_replay
-
-                return await open_replay(i, arg.strip())
             text = await service(i, op, arg.strip(), cfg)
             media = await visual(i, op, text)
         except (ValueError, CommandPolicyDenied) as exc:
@@ -268,20 +213,18 @@ class Panel(discord.ui.View):
                 ("اختر اهتمامك", "اهتمام "),
                 ("هويتي وموسمي", "هويتي"),
                 ("ملخص الشهر", "ملخص"),
-                ("البحث عن لاعب", "رفيق xo"),
                 ("فريقي", "فريقي"),
                 ("سوق المقتنيات", "السوق"),
                 ("إدارة مقتنياتي وإهداؤها", "مقتنياتي"),
                 ("متابعة الطلبات", "طلباتي"),
                 ("المواعيد", "مواعيدي"),
-                ("اللغز السري", "لغز"),
                 ("نشرة إيجوس", "النشرة"),
             ]
         ],
     )
     async def quick(self, i, select):
         value = select.values[0]
-        if value.startswith(("رفيق", "اهتمام")):
+        if value.startswith(("اهتمام",)):
             return await i.response.send_modal(Request(value))
         await i.response.defer(ephemeral=True, thinking=True)
         try:

@@ -19,8 +19,6 @@ SECTIONS = {
     "server": ("🏠", "السيرفر والمعلومات", "تعرّف على الأعضاء والرتب وحالة البوت"),
     "tools": ("🧰", "الأدوات", "اختصر مهامك اليومية بأدوات سريعة"),
     "ai": ("🧠", "الذكاء الاصطناعي", "اسأل المساعد وتحكّم بذاكرته"),
-    "games": ("🎮", "الألعاب والترفيه", "العب لحالك أو تحدّ أصحابك"),
-    "tournament": ("🏆", "البطولات والمنافسات", "نظّم المباريات وتابع ترتيب الفرق"),
     "profile": ("🏅", "البروفايل والمستويات", "شوف بروفايلك وترتيبك وتقدّمك"),
     "economy": ("💰", "الاقتصاد", "تابع رصيدك وحوّل النقاط"),
     "giveaway": ("🎁", "السحوبات والفعاليات", "نظّم فعاليات ووزّع جوائز"),
@@ -38,8 +36,6 @@ EN_SECTIONS = {
     "server": ("Server & members", "Look up members, roles and server details"),
     "tools": ("Tools", "Find everyday utilities"),
     "ai": ("AI assistant", "Ask for help and manage memories"),
-    "games": ("Games", "Play solo or challenge friends"),
-    "tournament": ("Tournaments", "Organize teams, matches and standings"),
     "profile": ("Profile & levels", "Check your rank and progress"),
     "economy": ("Economy", "Check your wallet and transfer points"),
     "giveaway": ("Giveaways & events", "Explore events and prizes"),
@@ -67,10 +63,10 @@ NAMED_SECTIONS = {
 }
 MODULE_SECTIONS = {
     "ai_tools": "ai", "economy": "economy", "profile": "profile", "rank_commands": "profile",
-    "levels": "profile", "games": "games", "buckshot": "games", "bank_heist": "games",
-    "blind_vaults": "games", "connect4_power": "games", "mafia": "games",
-    "musical_chairs": "games", "uno_visual": "games", "roulette_royale": "games",
-    "gaming": "tournament", "tournaments": "tournament", "community_events": "giveaway",
+    "levels": "profile", 
+    
+    
+    "community_events": "giveaway",
     "community_reports": "tickets", "applications": "applications", "engagement": "community",
     "community": "community", "temp_voice": "voice", "subscription_commands": "subscription",
     "moderation": "mod", "sanctions_voice": "mod", "chat_jail": "mod",
@@ -78,8 +74,8 @@ MODULE_SECTIONS = {
     "utilities": "tools",
 }
 ROOT_SECTIONS = {
-    "game": "games", "arcade": "games", "memory": "ai", "subscription": "subscription",
-    "tournament": "tournament", "services": "applications", "jail": "security",
+    "clean": "mod", "tools": "tools", "memory": "ai", "subscription": "subscription",
+    "services": "applications", "jail": "security",
     "security": "security", "sanctions": "mod", "admin": "mod", "chat": "mod",
     "channels": "mod",
 }
@@ -265,7 +261,6 @@ class HelpCenter(discord.ui.LayoutView):
         latency = getattr(self.bot, "latency", float("nan"))
         ping = f"{round(latency * 1000)}ms" if math.isfinite(latency) and latency >= 0 else "—"
         actions = {
-            "games": ("تحدّ أصحابك", "challenge friends"),
             "profile": ("شوف ترتيبك", "check your rank"),
             "ai": ("اسأل المساعد الذكي", "ask the AI assistant"),
             "security": ("راجع أمان سيرفرك", "check server security"),
