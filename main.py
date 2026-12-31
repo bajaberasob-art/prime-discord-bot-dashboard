@@ -337,9 +337,6 @@ class EnterpriseBot(commands.Bot):
                 logger.error("⚠️ فشل مزامنة أوامر Slash: %s", error)
         else:
             logger.info("⏭️ تم تخطي مزامنة أوامر Slash؛ فعّل SYNC_COMMANDS=true عند الحاجة.")
-            from cogs.rank_commands import publish_rank_commands
-            from cogs.profile import publish_profile_command
-            from cogs.subscription_commands import publish_subscription_commands
             from command_registration import (
                 PRIME_SELECTIVE_COMMANDS,
                 remove_retired_game_commands,
@@ -352,15 +349,12 @@ class EnterpriseBot(commands.Bot):
                     await remove_retired_game_commands(self, guild=self.sync_guild)
             except discord.HTTPException:
                 logger.exception("Could not remove retired game commands")
-            await publish_rank_commands(self, guild=self.sync_guild)
-            await publish_profile_command(self, guild=self.sync_guild)
-            await publish_subscription_commands(self, guild=self.sync_guild)
             # Broad sync stays disabled by default. Explicitly upsert every
             # supported feature command while preserving unrelated remote
             # commands already registered in Discord.
             published = await publish_command_groups(
                 self,
-                PRIME_SELECTIVE_COMMANDS,
+                (*PRIME_SELECTIVE_COMMANDS, "rank", "top", "give_level", "take_level", "profile", "subscription"),
                 guild=self.sync_guild,
                 refresh_existing=True,
             )

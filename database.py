@@ -214,12 +214,16 @@ def ensure_db_directory(path: str | None = None) -> str:
 
 async def _configure(db: aiosqlite.Connection) -> None:
     """تطبيق إعدادات الأداء والسلامة على كل اتصال."""
-    await db.execute("PRAGMA foreign_keys = ON;")
-    await db.execute("PRAGMA journal_mode = WAL;")
-    await db.execute("PRAGMA synchronous = NORMAL;")
-    await db.execute("PRAGMA cache_size = -2048;" if LOW_MEMORY else "PRAGMA cache_size = -32000;")
-    await db.execute("PRAGMA temp_store = FILE;" if LOW_MEMORY else "PRAGMA temp_store = MEMORY;")
-    await db.execute(f"PRAGMA busy_timeout = {int(DB_TIMEOUT * 1000)};")
+    # One worker dispatch rather than six per connection. No transaction
+    # exists at connection setup, so executescript cannot commit user writes.
+    await db.executescript(
+        "PRAGMA foreign_keys = ON;"
+        "PRAGMA journal_mode = WAL;"
+        "PRAGMA synchronous = NORMAL;"
+        f"PRAGMA cache_size = {-2048 if LOW_MEMORY else -32000};"
+        f"PRAGMA temp_store = {'FILE' if LOW_MEMORY else 'MEMORY'};"
+        f"PRAGMA busy_timeout = {int(DB_TIMEOUT * 1000)};"
+    )
 
 
 class _Connection:
@@ -2130,6 +2134,10 @@ async def init_db() -> None:
                 "ON self_role_panels(guild_id);"
             )
             await _migrate_legacy_level_schema(db)
+            await db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_users_guild_wealth "
+                "ON users(guild_id, (balance + bank) DESC, user_id ASC)"
+            )
             await db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_economy_audit_guild "
                 "ON economy_audit_logs(guild_id, created_at DESC);"
@@ -6365,19 +6373,20 @@ async def get_or_create_user(user_id: int, guild_id: int) -> Dict[str, Any]:
     """جلب بيانات العضو أو إنشاؤه بأمان عند الطلبات المتزامنة."""
     async with connect() as db:
         db.row_factory = aiosqlite.Row
-        await db.execute(
-            "INSERT OR IGNORE INTO users (user_id, guild_id) VALUES (?, ?)",
-            (int(user_id), int(guild_id)),
-        )
-        await db.commit()
-        async with db.execute(
-            "SELECT * FROM users WHERE user_id = ? AND guild_id = ?",
-            (int(user_id), int(guild_id)),
-        ) as cursor:
+        key = (int(user_id), int(guild_id))
+        query = "SELECT * FROM users WHERE user_id = ? AND guild_id = ?"
+        async with db.execute(query, key) as cursor:
             row = await cursor.fetchone()
-            if row is None:
-                raise RuntimeError("user row disappeared after atomic creation")
+        if row is not None:
             return dict(row)
+        # Only first access needs a write; concurrent creation remains safe.
+        await db.execute("INSERT OR IGNORE INTO users (user_id, guild_id) VALUES (?, ?)", key)
+        await db.commit()
+        async with db.execute(query, key) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            raise RuntimeError("user row disappeared after atomic creation")
+        return dict(row)
 
 
 async def claim_daily_reward(
@@ -6660,21 +6669,15 @@ async def move_balance(
             )
             cursor = await db.execute(
                 f"""
-                UPDATE users SET {from_account} = {from_account} - ?
+                UPDATE users SET {from_account} = {from_account} - ?,
+                                 {to_account} = {to_account} + ?
                 WHERE user_id = ? AND guild_id = ? AND {from_account} >= ?
                 """,
-                (amount, int(user_id), int(guild_id), amount),
+                (amount, amount, int(user_id), int(guild_id), amount),
             )
             if cursor.rowcount != 1:
                 await db.rollback()
                 return False
-            await db.execute(
-                f"""
-                UPDATE users SET {to_account} = {to_account} + ?
-                WHERE user_id = ? AND guild_id = ?
-                """,
-                (amount, int(user_id), int(guild_id)),
-            )
             await db.execute("""INSERT INTO economy_audit_logs
                 (guild_id,user_id,actor_id,action,wallet_delta)
                 VALUES(?,?,?,?,?)""",(guild_id,user_id,user_id,

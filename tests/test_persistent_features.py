@@ -175,6 +175,31 @@ class PersistentFeatureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(user["balance"], 400)
         self.assertEqual(len(results), 20)
 
+    async def test_bank_concurrent_moves_preserve_total_and_audit(self):
+        user_id, guild_id = 301, 700
+        await database.get_or_create_user(user_id, guild_id)
+        results = await asyncio.gather(*(
+            database.move_balance(user_id, guild_id, 20, "balance", "bank")
+            for _ in range(10)
+        ))
+        self.assertEqual(sum(results), 5)
+        account = await database.get_or_create_user(user_id, guild_id)
+        self.assertEqual((account["balance"], account["bank"]), (0, 100))
+        results = await asyncio.gather(*(
+            database.move_balance(user_id, guild_id, 20, "bank", "balance")
+            for _ in range(10)
+        ))
+        self.assertEqual(sum(results), 5)
+        account = await database.get_or_create_user(user_id, guild_id)
+        self.assertEqual((account["balance"], account["bank"]), (100, 0))
+        async with database.connect() as db:
+            async with db.execute(
+                "SELECT COUNT(*), SUM(wallet_delta) FROM economy_audit_logs "
+                "WHERE guild_id=? AND user_id=? AND action IN ('deposit','withdraw')",
+                (guild_id, user_id)
+            ) as cursor:
+                self.assertEqual(tuple(await cursor.fetchone()), (10, 0))
+
     async def test_daily_reward_is_single_use_and_creates_new_account(self):
         claimed = await asyncio.gather(
             *(

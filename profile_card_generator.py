@@ -1354,7 +1354,7 @@ async def generate_profile_card(user: Any, profile: dict, configuration: dict) -
     badge_bytes = await asyncio.gather(*[_read_store_asset(item) for item in badges[:5]]) if badges else []
 
     loop = asyncio.get_running_loop()
-    semaphore = _RENDER_GATES.setdefault(loop, asyncio.Semaphore(3))
+    semaphore = _RENDER_GATES.setdefault(loop, asyncio.Semaphore(1 if os.getenv("PRIME_LOW_MEMORY") == "1" else 3))
     async with semaphore:
         return await asyncio.to_thread(
             render_profile_card,

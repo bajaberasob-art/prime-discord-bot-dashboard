@@ -2,6 +2,7 @@ import datetime
 import asyncio
 import logging
 import random
+import os
 
 import discord
 from discord import app_commands
@@ -70,6 +71,7 @@ class Economy(commands.Cog):
         self.panel = Panel()
         self.cooldowns = {}
         self._leaderboard_locks: dict[int, asyncio.Lock] = {}
+        self._leaderboard_pending: dict[int, asyncio.Task] = {}
         self.giveaway_task.start()
         self.leaderboard_task.start()
 
@@ -90,6 +92,9 @@ class Economy(commands.Cog):
         self.recover_panels.cancel()
         self.giveaway_task.cancel()
         self.leaderboard_task.cancel()
+        for task in self._leaderboard_pending.values():
+            task.cancel()
+        self._leaderboard_pending.clear()
 
     @commands.Cog.listener()
     async def on_lona_text_level_up(self, event):
@@ -154,7 +159,7 @@ class Economy(commands.Cog):
         ]
         embed = discord.Embed(
             title="🏆 لوحة المتصدرين الحية",
-            description="تتحدث تلقائياً كل خمس دقائق ومع كل تغيير في الاقتصاد.",
+            description="تتحدث تلقائياً كل خمس دقائق وبعد تجميع تغييرات الاقتصاد.",
             color=0x00E5FF,
         )
         embed.add_field(
@@ -204,10 +209,19 @@ class Economy(commands.Cog):
                 logger.warning("Unable to refresh leaderboard for guild %s", guild_id, exc_info=True)
 
     async def _leaderboard_changed(self, guild_id: int) -> None:
-        try:
-            await self.refresh_leaderboard(guild_id)
-        except (discord.Forbidden, discord.HTTPException):
-            logger.debug("Leaderboard refresh failed for guild %s", guild_id, exc_info=True)
+        # A burst of transactions must not cause a burst of Discord edits or
+        # repeated ranking queries. Receipts and balance commits remain immediate.
+        if guild_id in self._leaderboard_pending:
+            return
+        async def refresh_later():
+            try:
+                await asyncio.sleep(30 if os.getenv("PRIME_LOW_MEMORY") == "1" else 5)
+                await self.refresh_leaderboard(guild_id)
+            except Exception:
+                logger.warning("Leaderboard refresh deferred for guild %s", guild_id, exc_info=True)
+            finally:
+                self._leaderboard_pending.pop(guild_id, None)
+        self._leaderboard_pending[guild_id] = asyncio.create_task(refresh_later())
 
     async def _admin_check(self, interaction: discord.Interaction) -> bool:
         if await self._is_economy_support(interaction.user):

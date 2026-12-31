@@ -7,6 +7,7 @@ in settings: total_messages, total_voice_seconds, current_streak.
 import asyncio
 import io
 import math
+import os
 import random
 import weakref
 from pathlib import Path
@@ -763,7 +764,7 @@ async def _card_assets(user, settings):
 
 def _animation_gate():
     loop = asyncio.get_running_loop()
-    return _gates.setdefault(loop, asyncio.Semaphore(3))
+    return _gates.setdefault(loop, asyncio.Semaphore(1 if os.getenv("PRIME_LOW_MEMORY") == "1" else 3))
 
 
 def _animated_background_info(background):

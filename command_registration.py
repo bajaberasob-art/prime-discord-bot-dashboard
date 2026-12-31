@@ -42,8 +42,31 @@ _SIGNATURE_FIELDS = (
 )
 
 
+def _option_signature(value):
+    if isinstance(value, list):
+        return [_option_signature(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    defaults = {"required": False, "autocomplete": False, "options": [],
+                "choices": [], "channel_types": [], "name_localizations": None,
+                "description_localizations": None}
+    result = {}
+    for key, item in value.items():
+        if key in defaults and (item == defaults[key] or item is None
+                                 or (key.endswith("_localizations") and item == {})):
+            continue
+        result[key] = _option_signature(item)
+    return result
+
+
 def _signature(payload: dict[str, Any]) -> tuple[Any, ...]:
-    return tuple(payload.get(name) for name in _SIGNATURE_FIELDS)
+    permission = payload.get("default_member_permissions")
+    return (
+        payload.get("name"), payload.get("description"), payload.get("type", 1),
+        _option_signature(payload.get("options") or []),
+        None if permission is None else str(permission),
+        payload.get("dm_permission") is not False,
+    )
 
 
 async def publish_command_groups(

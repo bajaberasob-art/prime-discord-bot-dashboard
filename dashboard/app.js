@@ -12183,7 +12183,13 @@
   }
   function startIncidentRefresh(id) {
     stopIncidentRefresh();
-    state.incidentTimer = setInterval(() => refreshIncidents(id, true), 15000);
+    let pending = false;
+    state.incidentTimer = setInterval(async () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      try { await refreshIncidents(id, true); }
+      finally { pending = false; }
+    }, 30000);
   }
   async function fetchGuildMeta(id) {
     const meta = await optionalJson(`api/guild/${id}/meta`, {
@@ -12939,7 +12945,7 @@
         el("p", { text: "أعد تحميل الصفحة أو تحقق من الرابط." })));
     });
   } else {
-    setInterval(health, 15000);
+    setInterval(health, 30000);
     setupPwa();
     start();
   }
