@@ -7,6 +7,7 @@ import math
 import os
 import re
 import time
+import weakref
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -187,7 +188,22 @@ LOG_ROUTING_ALIASES = {
 }
 LOG_ROUTING_ALL_KEYS = tuple(dict.fromkeys((*LOG_ROUTING_KEYS, *LEGACY_LOG_ROUTING_KEYS)))
 _guild_locks: Dict[int, asyncio.Lock] = {}
+# The last semaphore remains available for diagnostics, but each event
+# loop owns its own gate. Weak values avoid keeping retired loops alive.
 _db_semaphore: Optional[asyncio.Semaphore] = None
+_db_semaphores = weakref.WeakKeyDictionary()
+
+
+def _get_db_semaphore() -> asyncio.Semaphore:
+    global _db_semaphore
+    loop = asyncio.get_running_loop()
+    reference = _db_semaphores.get(loop)
+    semaphore = reference() if reference is not None else None
+    if semaphore is None:
+        semaphore = asyncio.Semaphore(4 if LOW_MEMORY else 8)
+        _db_semaphores[loop] = weakref.ref(semaphore)
+    _db_semaphore = semaphore
+    return semaphore
 _UNSET = object()
 
 
@@ -233,13 +249,12 @@ class _Connection:
         self._row_factory = row_factory
         self._db: Optional[aiosqlite.Connection] = None
         self._entered_at: float | None = None
+        self._semaphore: Optional[asyncio.Semaphore] = None
 
     async def __aenter__(self) -> aiosqlite.Connection:
-        global _db_semaphore
-        if _db_semaphore is None:
-            _db_semaphore = asyncio.Semaphore(4 if LOW_MEMORY else 8)
+        self._semaphore = _get_db_semaphore()
         semaphore_started = time.perf_counter()
-        await _db_semaphore.acquire()
+        await self._semaphore.acquire()
         runtime_diagnostics.record_timing(
             "db.semaphore_wait", (time.perf_counter() - semaphore_started) * 1000.0
         )
@@ -275,7 +290,7 @@ class _Connection:
                 )
             finally:
                 runtime_diagnostics.adjust_gauge("db.active_connections", -1)
-                _db_semaphore.release()
+                self._semaphore.release()
             raise
 
     async def __aexit__(self, *exc) -> None:
@@ -287,7 +302,7 @@ class _Connection:
             await self._db.close()
         finally:
             runtime_diagnostics.adjust_gauge("db.active_connections", -1)
-            _db_semaphore.release()
+            self._semaphore.release()
 
 
 def connect(row_factory=None) -> _Connection:
