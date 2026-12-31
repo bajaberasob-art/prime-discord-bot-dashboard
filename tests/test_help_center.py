@@ -228,7 +228,7 @@ def test_application_emojis_opt_in_and_no_duplicates(monkeypatch):
             name=name, id=234567890123456789
         )
         installed = await load_help_emojis(client)
-        assert len(installed) == 27 and client.create_application_emoji.await_count == 26
+        assert len(installed) == 25 and client.create_application_emoji.await_count == 24
         assert installed["server"] == str(existing)
         view = HelpCenter(client, guild(), member(), icons=installed)
         assert installed["crown"] in body(view)
@@ -238,6 +238,6 @@ def test_application_emojis_opt_in_and_no_duplicates(monkeypatch):
 
         client.fetch_application_emojis.side_effect = discord.DiscordException("offline")
         assert await load_help_emojis(client) == {}
-        assert client.create_application_emoji.await_count == 26
+        assert client.create_application_emoji.await_count == 24
 
     asyncio.run(run())

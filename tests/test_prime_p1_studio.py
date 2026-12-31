@@ -21,7 +21,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         available = available_capabilities(discovered)
         self.assertIn("clear", available["actions"])
         self.assertNotIn("ban", available["actions"])
-        self.assertIn("game_geo", available["entries"])
+        self.assertNotIn("game_geo", available["entries"])
         self.assertNotIn("exec", available["actions"])
         self.assertIn("Actions: clear.", system_for(available))
 
@@ -64,11 +64,10 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
             result = await interpret("امسح عشرين رسالة", config)
             self.assertEqual(result.plan.status, "clarify")
 
-    def test_game_name_must_be_in_original_message(self):
+    def test_retired_game_proposals_are_rejected(self):
         raw = json.dumps({"kind":"game","name":"مافيا"})
-        self.assertEqual(decode(raw, "ودي العب مافيا مع الشباب").game_name, "مافيا")
-        self.assertEqual(decode(raw, "ودي العب").plan.status, "clarify")
-        self.assertEqual(decode(raw, "لا تشغل مافيا").plan.status, "clarify")
+        for message in ("ودي العب مافيا مع الشباب", "ودي العب", "لا تشغل مافيا"):
+            self.assertIsNone(decode(raw, message))
 
     async def test_queue_waits_without_parallel_inference(self):
         started, release = asyncio.Event(), asyncio.Event()

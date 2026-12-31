@@ -28,12 +28,7 @@ class LocalOptions(unittest.IsolatedAsyncioTestCase):
 
     def test_fields(self):
         examples = [
-            ("افتح بطولة «الربيع» السعة ٤٨", {"max_players": 48}),
-            ("افتح سكريم «ليلة» «لعبة» المقاعد ٣٢ الفريق ٤", {"team_size": 4, "max_slots": 32}),
-            ("جولة اعلام مع البوت عدد ٣ مستوى صعب", {"level": "hard", "count": 3}),
             ("ارسم صورة «بحر» ابعاد 16:9 عدد ٢", {"count": 2, "aspect_ratio": "16:9"}),
-            (f"تحدي تنافسي ضد <@{ID}> لعبة نرد", {"game_key": "dice"}),
-            (f"xo ضد <@{ID}> نمط كبير", {"mode": "grand"}),
             ("دليل الاوامر «الإدارة»", {"category": "الإدارة"}),
             (f"احفظ في ذاكرة السيرفر «نص» نوع قرار اهمية ٤ ايام ٣٠ قناة <#{ID}>",
              {"scope": "CHANNEL", "memory_type": "DECISION", "importance": 4, "expires_in_days": 30}),
@@ -42,6 +37,11 @@ class LocalOptions(unittest.IsolatedAsyncioTestCase):
         for text, values in examples:
             with self.subTest(text=text):
                 self.assertLessEqual(values.items(), dict(parse(text).args).items())
+
+    def test_removed_game_phrases_are_not_executable(self):
+        for phrase in ("افتح بطولة «الربيع» السعة ٤٨", "افتح سكريم «ليلة» «لعبة» المقاعد ٣٢ الفريق ٤",
+                       "جولة اعلام مع البوت عدد ٣ مستوى صعب", f"xo ضد <@{ID}> نمط كبير"):
+            self.assertIsNone(parse(phrase))
 
     def test_malformed(self):
         for text in ("افتح بطولة «اسم» السعة ١٠١", "افتح بطولة «اسم» السعة ٥ السعة ٦",

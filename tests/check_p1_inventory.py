@@ -93,12 +93,16 @@ async def run(csv_path=None):
                     parts = row.replace("&#124;", "|").split("`")
                     examples[parts[1][1:]] = (parts[3], parts[5])
             registered = {cmd.qualified_name: cmd for cmd in bot.tree.walk_commands() if not hasattr(cmd, "commands")}
-            assert registered.keys() == examples.keys(), registered.keys() ^ examples.keys()
+            # These destructive commands are Discord-only, with independent
+            # coverage in test_clean_command.py, not exposed to P1 natural text.
+            discord_only = {"clean amount", "clean all"}
+            assert discord_only <= registered.keys()
+            assert registered.keys() - discord_only == examples.keys(), (registered.keys() - discord_only) ^ examples.keys()
 
             from prime_ai import slash_edits, slash_phrases
             from routed_command_tree import LEGACY_SLASH_PATHS
             options = optional = choices = 0
-            for current_path in sorted(registered):
+            for current_path in sorted(registered.keys() - discord_only):
                 path = LEGACY_SLASH_PATHS.get(current_path, current_path)
                 direct = path in local_slash.ALL_ROUTES
                 command = local_slash.registered(bot, path) if direct else registered[current_path]

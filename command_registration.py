@@ -18,7 +18,7 @@ PRIME_SELECTIVE_COMMANDS = (
 )
 
 RETIRED_GAME_COMMANDS = frozenset({
-    "game", "arcade", "tournament", "mafia", "musical_chairs", "roulette_royale",
+    "game", "arcade", "rob", "tournament", "mafia", "musical_chairs", "roulette_royale",
     "uno_visual", "buckshot", "bank_heist", "blind_vaults", "connect4_power",
     "scrim_open", "scrim_close", "scrim_split", "scrim_teams", "map_randomizer",
     "tournament_open", "tournament_close", "match_record", "standings", "bracket", "result",

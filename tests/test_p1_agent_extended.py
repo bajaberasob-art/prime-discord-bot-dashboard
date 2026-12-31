@@ -36,11 +36,11 @@ EXISTING = {
     "channels rename_voice": "rename_channel", "channels set_topic": "set_channel_topic",
     "channels summon": "summon_member", "chat lock": "set_channel_mode", "chat unlock": "set_channel_mode",
     "event_cancel": "cancel_event", "event_create": "event", "event_reward": "award", "events": "upcoming",
-    "game history": "matches", "game list": "games", "game season": "season", "kick": "kick_member",
+    "kick": "kick_member",
     "leaderboard": "wealth", "profile": "products", "services application_form_toggle": "form_toggle",
     "services application_forms": "forms", "services application_view": "review_application",
-    "services applications_pending": "applications", "standings": "standings", "timeout": "timeout_member",
-    "tools roles": "roles", "tools userinfo": "member_profile", "tournament bracket": "bracket",
+    "services applications_pending": "applications", "timeout": "timeout_member",
+    "tools roles": "roles", "tools userinfo": "member_profile",
     "unban": "unban_member", "wallet": "wallet", "warnings": "member_profile",
 }
 
@@ -48,7 +48,7 @@ EXISTING = {
 class Extended(unittest.IsolatedAsyncioTestCase):
     def test_every_documented_route(self):
         rows = list(examples())
-        self.assertEqual(len(rows), 246)
+        self.assertEqual(len(rows), len(set(local_slash.ALL_ROUTES) | set(EXISTING)))
         self.assertEqual({p for p, _, _ in rows}, set(local_slash.ALL_ROUTES) | set(EXISTING))
         for path, first, second in rows:
             with self.subTest(path=path):

@@ -167,7 +167,7 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         cfg = control.normalize_control_settings({})
         cfg["talk_channel"].update(enabled=True, channel_id=self.cid, agent_routing=True)
         cfg["safety"].update(p1_paused=True, protected_role_ids=[str(ROLES[2].id)])
-        cfg["agent"].update(audio=False, games=False, gemini=False)
+        cfg["agent"].update(audio=False, gemini=False)
         status, data = await self.save(cfg, security=True)
         self.assertEqual(status, 200, data)
         self.assertEqual((await self.save(cfg, security=True))[0], 409)
@@ -178,7 +178,7 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         saved = data["control"]["config"]
         self.assertTrue(saved["safety"]["p1_paused"])
         self.assertFalse(saved["agent"]["audio"])
-        self.assertFalse(saved["agent"]["games"])
+        self.assertNotIn("games", saved["agent"])
         self.assertFalse(saved["agent"]["gemini"])
         other = await control.get_control_settings(self.guild.id + 1)
         self.assertFalse(other["config"]["safety"]["p1_paused"])
@@ -188,9 +188,9 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         cfg["talk_channel"].update(enabled=True, channel_id="123456789012345678", agent_routing=True)
         await control.save_control_settings(self.guild.id, self.uid, cfg, 0)
         cfg["safety"]["p1_paused"] = True
-        cfg["agent"]["games"] = False
+        cfg["agent"]["audio"] = not cfg["agent"]["audio"]
         self.assertEqual((await self.save(cfg, 1, security=True))[0], 400)
-        cfg["agent"]["games"] = True
+        cfg["agent"]["audio"] = not cfg["agent"]["audio"]
         self.assertEqual((await self.save(cfg, 1, security=True))[0], 200)
         cfg["safety"]["p1_paused"] = False
         self.assertEqual((await self.save(cfg, 2, security=True))[0], 400)

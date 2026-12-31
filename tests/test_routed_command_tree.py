@@ -45,7 +45,6 @@ class RoutedCommandTreeRollbackTests(unittest.TestCase):
         commands_by_cog = {
             "Applications": ("service_search", "application_view"),
             "ToolsChannelsCog": ("ping", "channel_list", "snipe", "steal_emoji"),
-            "Tournaments": ("bracket", "result"),
         }
         for cog, names in commands_by_cog.items():
             self.client._active_cog_name = cog
@@ -61,7 +60,7 @@ class RoutedCommandTreeRollbackTests(unittest.TestCase):
             self.assertTrue(can_use(group.get_command(name), guild, member))
         group = self.tree.get_command("manage")
         self.assertTrue(group.default_permissions.administrator)
-        for name in ("snipe", "steal_emoji", "result", "application_view"):
+        for name in ("snipe", "steal_emoji", "application_view"):
             self.assertFalse(can_use(group.get_command(name), guild, member))
         self.assertEqual(MOVED_SLASH_PATHS["services application_view"], "manage application_view")
 

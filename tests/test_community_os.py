@@ -246,21 +246,16 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
         await self.act(3, "خصوصية", "نبذة")
         async with transaction(1) as s:
             self.assertEqual(await s.get("hidden", 3), ["bio"])
-            self.assertTrue(await s.items("cup"))
+            self.assertTrue(await s.items("supply"))
+            self.assertFalse(await s.items("cup"))
 
-    async def test_staged_mission_and_search(self):
+    async def test_retired_mission_and_live_search(self):
         from community_os.insights import search, journey
 
-        self.cfg = validate(
-            {**self.cfg, "question": "لون السماء|لون الثلج", "answer": "أزرق|أبيض"}
-        )
-        self.assertIn("السماء", await self.act(2, "لغز"))
-        self.assertIn("الثلج", await self.act(2, "لغز", "أزرق"))
         with self.assertRaises(ValueError):
-            await self.act(2, "لغز", "خطأ")
-        self.assertIn("حلّال", await self.act(2, "لغز", "أبيض"))
-        guild = NS(id=1, members=[])
+            await self.act(2, "لغز")
+        guild = NS(id=1, members=[NS(id=2, display_name="PRIME Member")])
         actor = NS(id=2, guild_permissions=NS(administrator=True))
         async with transaction(1, True) as s:
             self.assertIn("اهتمام", await journey(s, guild, actor))
-            self.assertTrue(await search(s, guild, actor, "xo"))
+            self.assertTrue(await search(s, guild, actor, "PRIME"))

@@ -179,7 +179,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
 
 class KnowledgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_private_cross_guild_deleted_sources_are_not_ranked(self):
-        source = {"source_id": 1, "title": "العاب", "enabled": True,
+        source = {"source_id": 1, "title": "رتب", "enabled": True,
                   "source_url": f"https://discord.com/channels/{G}/{C}/{M}"}
         cross = dict(source, source_id=2,
                      source_url=f"https://discord.com/channels/{G+1}/{C}/{M}")
@@ -189,21 +189,21 @@ class KnowledgeTests(unittest.IsolatedAsyncioTestCase):
                    return_value=[cross, source]), \
              patch("prime_p1_router._live_message", new_callable=AsyncMock, return_value=None) as live, \
              patch("prime_p1_router.prime_ai_knowledge.rank_sources", return_value=[]) as rank:
-            result = await knowledge_answer(guild, actor, "وش الألعاب؟")
+            result = await knowledge_answer(guild, actor, "وش رتب الأعضاء؟")
             self.assertIn("ما عندي", result)
             live.assert_awaited_once()
             self.assertEqual(rank.call_args.args[1], [])
 
     async def test_live_content_not_stale_copy(self):
-        source = {"source_id": 1, "title": "العاب", "enabled": True, "excerpt": "STALE",
+        source = {"source_id": 1, "title": "رتب", "enabled": True, "excerpt": "STALE",
                   "source_url": f"https://discord.com/channels/{G}/{C}/{M}"}
-        msg = NS(id=M, channel=NS(id=C), content="العاب السيرفر الجديدة",
+        msg = NS(id=M, channel=NS(id=C), content="رتب السيرفر الجديدة",
                  jump_url=source["source_url"])
         guild = NS(id=G, fetch_member=AsyncMock(return_value=NS(id=int(A))))
         with patch("prime_p1_router.prime_ai_knowledge.list_sources", new_callable=AsyncMock,
                    return_value=[source]), \
              patch("prime_p1_router._live_message", new_callable=AsyncMock, return_value=msg):
-            result = await knowledge_answer(guild, NS(id=int(A)), "وش الألعاب؟")
+            result = await knowledge_answer(guild, NS(id=int(A)), "وش رتب الأعضاء؟")
             self.assertIn("الجديدة", result)
             self.assertNotIn("STALE", result)
 
