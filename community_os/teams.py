@@ -51,32 +51,3 @@ async def team_action(s, uid, op, arg):
     )
 
 
-async def award_week(s, now=None):
-    now = now or datetime.now(timezone.utc)
-    end = (now - timedelta(days=now.weekday())).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
-    start = end - timedelta(days=7)
-    key = start.date().isoformat()
-    if await s.get("cup", key):
-        return
-    rows = await s.rows(
-        """SELECT json_extract(t.payload,'$') team,count(*) wins
-        FROM prime_game_sessions g JOIN prime_community_state t
-        ON t.guild_id=g.guild_id AND t.kind='team' AND t.ref=cast(g.winner_id AS TEXT)
-        JOIN prime_arcade_ranked_matches r ON r.guild_id=g.guild_id AND r.session_id=g.id
-        WHERE g.guild_id=? AND r.rated_at IS NOT NULL AND unixepoch(g.updated_at)>=?
-        AND unixepoch(g.updated_at)<? AND t.stamp/1000000000<=unixepoch(g.updated_at)
-        GROUP BY team ORDER BY wins DESC,team""",
-        s.guild,
-        int(start.timestamp()),
-        int(end.timestamp()),
-    )
-    winners = []
-    for row in rows:
-        if row["wins"] != rows[0]["wins"]:
-            break
-        winners.append(row["team"])
-        for member in await roster(s, row["team"]):
-            await s.put("champion", member["ref"], key)
-    await s.put("cup", key, dict(winners=winners))

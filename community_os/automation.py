@@ -7,7 +7,6 @@ from .store import clean, number, require, transaction
 DEFAULT = dict(
     enabled=False,
     dual=False,
-    world=False,
     channel="",
     staff="",
     greeting="حيّاك",
@@ -17,8 +16,6 @@ DEFAULT = dict(
     reward=0,
     project="",
     goal=10000,
-    question="",
-    answer="",
     rules=[],
     aliases="",
     responses=[],
@@ -26,13 +23,13 @@ DEFAULT = dict(
 )
 ADEN = timezone(timedelta(hours=3))
 EVENTS = ("join", "text", "voice", "weekly", "daily", "raid", "sla", "project")
-ACTIONS = ("post", "points", "digest", "tournament", "advice")
+ACTIONS = ("post", "points", "digest", "advice")
 
 
 def validate(raw):
     require(isinstance(raw, dict))
     cfg = {**DEFAULT, **{k: v for k, v in raw.items() if k in DEFAULT}}
-    for k in ("enabled", "dual", "world"):
+    for k in ("enabled", "dual"):
         require(type(cfg[k]) is bool)
     for k, cap in (
         ("price", 100000),
@@ -45,18 +42,9 @@ def validate(raw):
     for k in ("channel", "staff"):
         if cfg[k] != "":
             cfg[k] = str(number(cfg[k], 2**63 - 1))
-    for k in ("greeting", "edition", "project", "question", "answer"):
+    for k in ("greeting", "edition", "project"):
         if cfg[k] != "":
-            cfg[k] = clean(cfg[k], 180 if k == "question" else 60)
-    require(bool(cfg["question"]) == bool(cfg["answer"]), "أدخل اللغز والإجابة معاً")
-    require(
-        len(cfg["question"].split("|")) == len(cfg["answer"].split("|")) <= 6,
-        "طابق عدد الألغاز مع الإجابات حتى ست مراحل",
-    )
-    if cfg["question"]:
-        require(
-            all(x.strip() for k in ("answer", "question") for x in cfg[k].split("|"))
-        )
+            cfg[k] = clean(cfg[k], 60)
     from prime_p1_local import validate_local_aliases
 
     validate_local_aliases(cfg["aliases"])
@@ -73,11 +61,11 @@ def validate(raw):
     for r in cfg["rules"]:
         require(isinstance(r, dict))
         event, action = r.get("event"), r.get("action")
+        if action == "tournament":
+            continue
         require(event in EVENTS and action in ACTIONS)
         if action == "points":
             require(event in ("text", "voice"), "النقاط متاحة للترقية فقط")
-        if action == "tournament":
-            require(event in ("weekly", "daily"), "البطولات للمواعيد فقط")
         if event in ("raid", "sla") or action == "advice":
             require(cfg["staff"], "اختر قناة خاصة للإدارة")
         elif action != "points":
@@ -93,7 +81,7 @@ def validate(raw):
                 role=role,
                 threshold=number(r.get("threshold", 1), 10000),
                 amount=number(
-                    r.get("amount", 10), 100, 2 if action == "tournament" else 1
+                    r.get("amount", 10), 100, 1
                 ),
                 hour=number(r.get("hour", 21), 23, 0),
                 day=number(r.get("day", 3), 6, 0),
@@ -107,6 +95,8 @@ def validate(raw):
 def match(cfg, event, value=1, roles=(), now=None):
     now = now or datetime.now(ADEN)
     for index, r in enumerate(cfg["rules"]):
+        if r["action"] not in ACTIONS:
+            continue
         if r["event"] != event or (r["role"] and r["role"] not in roles):
             continue
         if event in ("weekly", "daily") and (

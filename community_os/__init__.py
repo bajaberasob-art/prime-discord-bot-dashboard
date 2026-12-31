@@ -9,7 +9,7 @@ from discord.ext import commands, tasks
 from .store import install, transaction
 from .automation import ADEN, DEFAULT, match, reserve
 from .insights import bulletin
-from .discord_ui import NONE, Panel, config, tournament
+from .discord_ui import NONE, Panel, config
 from command_policy_service import ensure_command_policy, CommandPolicyDenied
 from database import get_analytics_summary
 
@@ -53,30 +53,9 @@ class CommunityOS(commands.Cog):
                     "command_role_restricted": "رتبتك غير مشمولة",
                     "command_channel_restricted": "الأمر مخصص لقنوات أخرى",
                 }.get(str(e), "الوصول مقيد")
-        elif prompt.startswith(("جهز نموذج ", "افتح بطولة ")):
-            if message.author.guild_permissions.administrator:
-                initial = prompt.split(" ", 1)[1][:100]
-                text = (
-                    "سأجهز مسودة بخمسة أسئلة للمراجعة"
-                    if initial.startswith("نموذج")
-                    else "سأفتح بطولة من 16 مقعداً وأنشر التسجيل في القناة المحددة"
-                ) + " بعد إرسال النموذج."
-                if initial.startswith("بطولة") and any(
-                    word in prompt
-                    for word in ("الساعة", "جائزة", "جائزه", "بكرة", "غدا")
-                ):
-                    from .plans import parse_plan
-
-                    try:
-                        initial = parse_plan(prompt)
-                    except ValueError:
-                        initial = None
-                    if initial and cfg["channel"] and not cfg["dual"]:
-                        _, epoch, prize, title = initial.split(" ", 3)
-                        text = f"تأكيد جدولة {title} • <t:{epoch}:F> • 16 مقعداً في <#{cfg['channel']}> • {prize} نقطة للفائز. افتح الخدمة وأرسل للتأكيد."
-                    else:
-                        initial = ""
-                        text = "راجع قناة النشر والموافقة الثنائية واكتب مثلاً «افتح بطولة إكس أو بكرة الساعة 21 وخلي الجائزة 500 نقطة»."
+        elif prompt.startswith("جهز نموذج ") and message.author.guild_permissions.administrator:
+            initial = prompt.split(" ", 1)[1][:100]
+            text = "سأجهز مسودة بخمسة أسئلة للمراجعة بعد إرسال النموذج."
         if text:
             import prime_ai_runtime, prime_ai_control, prime_ai_service
 
@@ -161,9 +140,7 @@ class CommunityOS(commands.Cog):
                     .replace("{member}", user.mention if user else "")
                     .replace("{value}", str(value))
                 )
-                if action == "tournament":
-                    await tournament(channel, text[:70], r["amount"], g.me.id)
-                elif action != "points":
+                if action != "points":
                     if action == "digest":
                         async with transaction(g.id) as s:
                             text += "\n" + await bulletin(s)
@@ -172,9 +149,9 @@ class CommunityOS(commands.Cog):
                         trend = summary["activity_trend_pct"]
                         text += f"\nالتغير الأسبوعي {trend}% · العودة {summary['retention_pct']}%\n"
                         text += (
-                            "جرّب بطولة وقارن النشاط بعد أسبوع"
+                            "راجع أسباب تراجع النشاط"
                             if trend < 0
-                            else "جرّب تحدي فرق للأعضاء الجدد"
+                            else "رحّب بالأعضاء الجدد"
                         )
                     await channel.send(
                         embed=discord.Embed(
@@ -264,11 +241,6 @@ class CommunityOS(commands.Cog):
                     await s.drop("room", cid)
         if not cfg["enabled"]:
             return
-        from .plans import due, pay_prizes
-
-        await due(g)
-        from .teams import award_week
-
         now = datetime.now(ADEN)
         async with transaction(g.id, True) as s:
             day = now.date().isoformat()
@@ -278,8 +250,6 @@ class CommunityOS(commands.Cog):
                     g.id,
                 )
                 await s.put("supply", day, row[0]["total"])
-            await award_week(s)
-            await pay_prizes(s)
             await s.db.execute(
                 """DELETE FROM prime_community_state WHERE guild_id=? AND kind='booking'
                 AND cast(payload AS INTEGER)<?""",

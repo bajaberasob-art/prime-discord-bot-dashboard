@@ -1,28 +1,14 @@
 import time
 from .store import require, clean, number
-from .member import standings
 from command_policy_service import ensure_command_policy, CommandPolicyDenied
-
-
-async def world(s):
-    return await s.rows("""WITH eligible AS (SELECT guild_id FROM prime_community_state
-        WHERE kind='config' AND json_extract(payload,'$.enabled')=1 AND json_extract(payload,'$.world')=1)
-        SELECT cast(CASE WHEN winner_id=player_one THEN guild_one ELSE guild_two END AS TEXT) server,
-        count(*) wins FROM prime_arcade_world_matches WHERE status='finished'
-        AND guild_one IN eligible AND guild_two IN eligible AND guild_one!=guild_two
-        AND winner_id IS NOT NULL AND updated_at>=datetime('now','start of month')
-        GROUP BY server ORDER BY wins DESC,server LIMIT 10""")
 
 
 async def bulletin(s):
     rows = await s.rows(
-        """SELECT game_key,count(*) n FROM prime_game_sessions
-        WHERE guild_id=? AND status='finished' AND updated_at>=datetime('now','-7 days')
-        GROUP BY game_key ORDER BY n DESC LIMIT 4""",
-        s.guild,
+        """SELECT count(DISTINCT user_id) AS members, coalesce(sum(text_xp+voice_xp),0) AS xp
+        FROM level_xp_daily WHERE guild_id=? AND day_utc>=date('now','-7 days')""", s.guild
     )
-    games = " • ".join(f"{r['game_key']} × {r['n']}" for r in rows) or "ابدأ أول مواجهة"
-    return f"ألعاب الأسبوع\n{games}\n\nترتيب الفرق\n" + await standings(s)
+    return f"نشاط الأسبوع\n{rows[0]['members']} عضو نشط · {rows[0]['xp']} XP"
 
 
 async def metrics(s):
@@ -143,7 +129,6 @@ async def shift(s, uid, op, arg):
 
 
 async def search(s, guild, actor, raw):
-    from prime_games.game_catalog import catalog_in
 
     term = clean(raw, 60).casefold()
     require(len(term) >= 2, "اكتب حرفين على الأقل")
@@ -153,8 +138,6 @@ async def search(s, guild, actor, raw):
         if term in label.casefold():
             results.append(dict(view=view, label=label))
 
-    for game in await catalog_in(s.db, guild.id):
-        record("gaming", game["name"] + " • " + game["key"])
     for row in await s.rows(
         "SELECT command_name FROM command_policies WHERE guild_id=?", guild.id
     ):
@@ -207,16 +190,9 @@ async def journey(s, guild, user):
                 guide.append(
                     f"[{panel['title']}](https://discord.com/channels/{guild.id}/{ch.id}/{panel['message_id']})"
                 )
-    played = await s.rows(
-        """SELECT 1 FROM prime_game_sessions g,json_each(g.players_json) p
-          WHERE g.guild_id=? AND g.status='finished' AND g.message_id>0 AND p.value=? LIMIT 1""",
-        guild.id,
-        user.id,
-    )
     steps = [
         ("اختر اهتماماتك بكتابة اهتمام ثم ما تحبه", p["interest"]),
         ("خصّص هويتك بكتابة نبذة ثم وصفك", p["bio"]),
-        ("أكمل مباراة عبر /game", played),
     ]
     if all(x[1] for x in steps) and not await s.get("welcome", user.id):
         await s.put("welcome", user.id, True)

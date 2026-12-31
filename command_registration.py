@@ -13,11 +13,24 @@ logger = logging.getLogger("CommandRegistration")
 # disabled. Keep new feature commands here so they are not silently omitted
 # from production registrations.
 PRIME_SELECTIVE_COMMANDS = (
-    "game", "arcade", "tournament", "mafia", "musical_chairs", "roulette_royale",
-    "uno_visual", "buckshot", "bank_heist", "blind_vaults", "connect4_power",
     "tools", "channels", "apply", "services", "manage", "sanctions", "event_create", "events", "event_cancel",
     "event_reward", "report_member", "reports_pending", "report_view",
 )
+
+RETIRED_GAME_COMMANDS = frozenset({
+    "game", "arcade", "tournament", "mafia", "musical_chairs", "roulette_royale",
+    "uno_visual", "buckshot", "bank_heist", "blind_vaults", "connect4_power",
+    "scrim_open", "scrim_close", "scrim_split", "scrim_teams", "map_randomizer",
+    "tournament_open", "tournament_close", "match_record", "standings", "bracket", "result",
+})
+
+
+async def remove_retired_game_commands(bot, guild=None):
+    for command in await bot.tree.fetch_commands(guild=guild):
+        if command.name in RETIRED_GAME_COMMANDS and command.to_dict().get("type", 1) == 1:
+            if bot.tree.get_command(command.name) is None:
+                await command.delete()
+
 
 _SIGNATURE_FIELDS = (
     "name",

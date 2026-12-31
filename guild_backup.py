@@ -23,8 +23,6 @@ _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # intentionally excluded from a per-server backup.
 _CHILD_TABLES = {
     "giveaway_entries": ("giveaways", "giveaway_id", "id"),
-    "scrim_registrations": ("scrim_configs", "scrim_id", "id"),
-    "tournament_entries": ("tournaments", "tournament_id", "id"),
 }
 _AIGON_TABLES = {
     "aigon_shops", "aigon_roles", "aigon_orders", "aigon_leases", "aigon_preferences",

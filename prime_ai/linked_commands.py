@@ -16,7 +16,6 @@ GROUPED_COMMANDS = {
     "member_stats": "admin member_stats",
 
     "dossier": "admin dossier",
-    "bracket": "tournament bracket",
     "create_channel": "channels create_channel",
     "rename_channel": "channels rename_channel",
     "set_topic": "channels set_topic",

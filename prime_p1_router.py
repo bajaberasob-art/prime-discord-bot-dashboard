@@ -40,13 +40,12 @@ _TOPICS = {
     "tickets": ("تكت", "تذكرة", "تذاكر", "الدعم"),
     "applications": ("اقدم", "التقديم", "تقديم", "طلبات الانضمام"),
     "events": ("فعالية", "فعاليات", "الفعاليات", "مسابقة", "مسابقات"),
-    "games": ("العاب", "الالعاب", "لعبة"),
     "ranks": ("رتب", "رتبة", "الرتب", "صلاحيات"),
     "levels": ("لفل", "مستوى", "المستويات"),
     "store": ("متجر", "المتجر"),
 }
 _TOPIC_SEARCH = {"rules": "قوانين", "tickets": "تذاكر", "applications": "تقديم", "events": "فعاليات",
-                 "games": "العاب", "ranks": "رتب", "levels": "مستويات", "store": "متجر"}
+                 "ranks": "رتب", "levels": "مستويات", "store": "متجر"}
 
 
 def topic_for(prompt: str) -> str | None:
@@ -624,7 +623,7 @@ class P1Router:
         preference = parse_preference(prompt) if explicit_p1 else None
         if preference:
             plan = LocalIntent("preference")
-        elif entry or game_name:
+        elif entry:
             plan = LocalIntent("entry")
         elif service_intent(prompt) and addressed and not repeat:
             plan = LocalIntent("unmatched")
@@ -763,7 +762,7 @@ class P1Router:
             from prime_p1_preferences import handle
             await handle(self, message, preference, local_settings or {})
             return True
-        if entry or game_name:
+        if entry:
             self.sessions.pop(key)
             try:
                 # These entry points have no arguments and keep the original
@@ -781,18 +780,6 @@ class P1Router:
                         or not prime_ai_runtime.access_allowed(config, actor, channel)[0]
                         or (settings["allowed_channel_ids"] and str(channel.id) not in settings["allowed_channel_ids"])):
                     raise PermissionError("entry_denied")
-                if game_name:
-                    from prime_p1_services import game_shortcut
-                    shortcut = await game_shortcut(message.guild.id, game_name)
-                    games = self.bot.get_cog("Games")
-                    if not shortcut or games is None:
-                        await self.reply(message, "اللعبة غير متاحة أو اسمها غير فريد؛ افتح قائمة الألعاب للاختيار.")
-                        return True
-                    fresh = FreshMessage(message, actor, channel)
-                    fresh.content = shortcut
-                    if not await games.handle_shortcut(fresh):
-                        await self.reply(message, "تعذر فتح اللعبة؛ استخدم منصة الألعاب.")
-                    return True
                 await utilities._load_command_controls(message.guild.id)
                 command = utilities._registered_command(entry)
                 if command is None or not hasattr(command, "_check_can_run"):
@@ -928,7 +915,7 @@ class P1Router:
             if answer:
                 # Static help has no member records or source excerpts. Answer it
                 # directly in the channel rather than requiring a reveal button.
-                if not generated_text and service_intent(prompt) in {"help", "timeout_help", "clear_help", "lock_help", "store", "arcade"}:
+                if not generated_text and service_intent(prompt) in {"help", "timeout_help", "clear_help", "lock_help", "store"}:
                     await self.reply(message, answer)
                     return True
                 # Only model-only chat may be public. Verified server knowledge,

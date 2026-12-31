@@ -87,23 +87,6 @@ ROUTES = {
     "work": Route("Economy", "اشتغل|ابدا العمل", "economy", write=True),
     "deposit": Route("Economy", "اودع|ايداع|اودع في البنك", "economy", "amount", True),
     "withdraw": Route("Economy", "اسحب من البنك|سحب من البنك", "economy", "amount", True),
-    "map_randomizer": Route("Tournaments", "قرعة الخرائط|اختار خريطة", "games", "maps_list"),
-    "arcade": game("قائمة الاركيد|الاركيد|اركيد", public=False),
-    "game party": game("العاب الروم|قائمة العاب الروم", public=False),
-    "game shop": game("متجر الالعاب|سوق الالعاب", public=False),
-    "game world": game("مواجهة عالمية|مواجهه عالميه", public=False),
-    "game practice": game("تدريب ضد الكمبيوتر|وضع التدريب", public=False),
-    "game smart": game("الغرفة الذكية|غرفة ذكية"),
-    "game watch": game("شاهد المباراة|مشاهدة مباراة", "session_id", public=False),
-    "game resume": game("استئناف المباراة|كمل المباراة", "session_id"),
-    "game replay": game("اعد المباراة|اعادة المباراة", "session_id"),
-    "game geo": game("جولة تخمين الدول|جوله تخمين الدول"),
-    "game crystal": game("جولة كريستال|جوله كريستال"),
-    "game party_stop": game("اوقف العاب الروم|وقف العاب الروم"),
-    "game claim_mission": Route("Games", "استلم مكافاة المهمة|استلم جائزة المهمة", "games", "mission", True),
-    **{path: Route(cog, "جولة " + "|جولة ".join(names.split("|")), "games", "", True, True)
-       for path, (cog, names) in LIVE.items()},
-    **{"game " + name: game(labels, "opponent") for name, labels in DUELS.items()},
 }
 
 ALL_ROUTES = {**ROUTES, **slash_phrases.ROUTES}
@@ -165,16 +148,6 @@ def parse(prompt, normalize):
                 return path, ()
             if not arg or not rest:
                 continue
-            if path in {"game xo", "game ranked"}:
-                if hit := re.fullmatch(_PATTERNS["opponent"] + r" (?:نمط|لعبة) ([\w ]+)", rest):
-                    key = "mode" if path == "game xo" else "game_key"
-                    mode = {"كلاسيك": "classic", "تكتيكي": "tactical", "كبير": "grand",
-                            "السيرفر": "server"}.get(hit[2], hit[2])
-                    if key == "game_key":
-                        mode = next((game for game, labels in DUELS.items()
-                                     if hit[2] in labels.split("|")), hit[2])
-                    if mode in ({"classic", "tactical", "grand", "server"} if key == "mode" else DUELS.keys() - {"ranked"}):
-                        return path, (("opponent", hit[1]), (key, mode))
             pattern = _PATTERNS.get(arg, r"(?:رقم )?#?([1-9][0-9]{0,8})")
             if arg == "delay":
                 hit = re.fullmatch(r"([1-9][0-9]{0,3}) (ثانية|ثواني|ثوان|دقيقة|دقائق|دقايق|ساعة|ساعات|يوم|ايام)", rest)
@@ -229,29 +202,6 @@ async def authorize(bot, guild, channel, actor, config, path, *, args=()):
         slash_targets.authorize(guild, channel, actor, path, config)
     for key in dict.fromkeys((path.split()[-1], path)):
         await ensure_command_policy_binding(guild, actor, channel, key)
-    if route.service == "games":
-        from prime_games.game_catalog import game_entry
-        key = path.split()[-1]
-        if key == "party_ai":
-            from prime_games.party_data import GAMES
-            key = dict(args).get("game_key", "flag")
-            if key not in GAMES:
-                raise AccessDenied("invalid_game")
-            family = "party"
-        else:
-            if key in {"ranked", "tournament_match"}:
-                key = dict(args).get("game_key", "xo")
-                if key not in DUELS or key == "ranked":
-                    raise AccessDenied("invalid_game")
-            family = ("live" if path in LIVE else "room" if key in DUELS or key == "crystal"
-                      else "party" if key == "geo" else None)
-        if family:
-            if not (await game_entry(guild.id, family, key))["enabled"]:
-                raise AccessDenied("game_disabled")
-            for name in {"room": ("arcade", "game list"), "party": ("game party",)}.get(family, ()):
-                await ensure_command_policy_binding(guild, actor, channel, name)
-
-
 async def invoke(bot, it, actor, path, args, *, config=None, form=None, edit=False, attachment=None, reward_snapshot=None):
     """Run a reviewed callback once, after the requester's private button ACK."""
     command = registered(bot, path)
@@ -276,14 +226,6 @@ async def invoke(bot, it, actor, path, args, *, config=None, form=None, edit=Fal
                 raise AccessDenied("role_missing")
             values["role"] = role
 
-    if path in {"game ranked", "game tournament_match"} and "game_key" in values:
-        from prime_games.game_catalog import game_entry
-        game_key = values["game_key"]
-        if game_key not in DUELS or game_key == "ranked" or not (
-                await game_entry(it.guild.id, "room", game_key))["enabled"]:
-            raise AccessDenied("game_disabled")
-        await ensure_command_policy_binding(it.guild, actor, it.channel, "game " + game_key)
-        await ensure_command_policy_binding(it.guild, actor, it.channel, game_key)
     if attachment is not None:
         from .slash_edits import ATTACHMENTS
         values[ATTACHMENTS[path]] = attachment

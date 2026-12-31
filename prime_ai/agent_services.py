@@ -28,14 +28,14 @@ SERVICE_LINKS = {
     **{"admin " + key: title for key, title in ADMIN_READS.items()},
     "warnings": "عدد التحذيرات للمشرف المخوّل",
     "admin dossier": "ملخص العقوبات دون الملاحظات الخاصة",
-    "tournament bracket": "شجرة مواجهات بطولة حسب رقمها",
+    
     "leaderboard": "متصدرو الاقتصاد",
-    "standings": "ترتيب فرق البطولات",
+    
     "wallet": "عرض رصيد صاحب الطلب",
     "profile": "بطاقة العضو ومنتجات المتجر",
-    "game list": "الألعاب المفعلة",
-    "game season": "ترتيب الموسم",
-    "game history": "آخر مباريات صاحب الطلب",
+    
+    
+    
     "events": "الفعاليات القادمة",
     "event_create": "فعالية حضور أو فعالية مرتبطة بمنتج",
     "event_reward": "مكافأة الحضور أو جائزة منتج لفائز مسجل",
@@ -46,11 +46,11 @@ SERVICE_LINKS = {
     "services application_form_toggle": "تفعيل أو إيقاف بعد التأكيد",
 }
 
-REPORTS = {"wealth": "متصدرو الاقتصاد", "standings": "ترتيب فرق البطولات",
+REPORTS = {"wealth": "متصدرو الاقتصاد", 
            "wallet": "محفظتك في السيرفر", "upcoming": "الفعاليات القادمة",
            "tickets": "التذاكر غير المستلمة", "applications": "التقديمات المعلقة",
-           "sales": "أكثر منتجات متجر البروفايل مبيعًا", "games": "الألعاب المفعلة",
-           "matches": "آخر مبارياتك المكتملة", "season": "ترتيب الموسم التنافسي",
+           "sales": "أكثر منتجات متجر البروفايل مبيعًا", 
+            
            "forms": "نماذج التقديم وحالتها", "products": "منتجات متجر البروفايل"}
 LOCAL_READS = {
     **{key: ("fetch_server_data", title) for key, title in ADMIN_READS.items()},
@@ -61,7 +61,7 @@ LOCAL_READS = {
 }
 SLASH = {"slash:" + path: path for path in local_slash.ALL_ROUTES} | slash_edits.WRITES
 READS = {*agent_recovery.READS, *agent_aigon.READS, "product_info", "member_wallet", "profile_card", "ticket_digest", *(kind for kind, path in SLASH.items() if kind not in slash_edits.WRITES and not local_slash.ALL_ROUTES[path].write),
-         *LOCAL_READS, *REPORTS, "review_application", "bracket"}
+         *LOCAL_READS, *REPORTS, "review_application"}
 
 
 class Notice(Exception):
@@ -148,17 +148,8 @@ def parse(prompt):
     text = re.sub(r"^(?:ممكن |لو سمحت )?(?:طلع|اعرض|وريني|ورني|هات|جيب|عطني|اعطيني|وش|ايش|ابي|ابغى|ابغي|show)(?: لي)? ", "", text)
     if text in {"نماذج التقديم", "نماذج التقديمات", "قائمه النماذج", "قائمة النماذج", "استمارات التقديم"}:
         return Request("forms")
-    if text in {"مبارياتي", "نتايج مبارياتي", "نتائج مبارياتي", "سجل مبارياتي", "اخر مبارياتي", "game history"}:
-        return Request("matches")
-    if re.fullmatch(r"(?:ترتيب|صدارة|صداره|نقاط) (?:فرق )?البطول(?:ات|ة|ه)|tournament standings", text):
-        return Request("standings")
     if re.fullmatch(r"(?:ترتيب|متصدرو|متصدرين) الاقتصاد|(?:مين |من )?اغني (?:اعضاء |ناس في )?السيرفر|economy leaderboard", text):
         return Request("wealth")
-    bracket = re.fullmatch(r"(?:شجر[هة] (?:مواجهات )?البطول[هة]|مواجهات البطول[هة]|tournament bracket) (?:رقم )?#?([1-9][0-9]{0,17})", text)
-    if bracket:
-        return Request("bracket", (int(bracket[1]),))
-    if text in {"ترتيب الموسم", "صداره الموسم", "صدارة الموسم", "ترتيب الالعاب", "game season"}:
-        return Request("season")
     if text in {"رصيدي", "كم رصيدي", "كم معي", "محفظتي", "فلوسي", "wallet", "my balance"}:
         return Request("wallet")
     if text in {"الفعاليات", "الفعاليات القادمة", "الفعاليات القادمه", "جدول الفعاليات", "events"}:
@@ -171,14 +162,6 @@ def parse(prompt):
         return Request("sales")
     if text in ("منتجات المتجر", "قائمة منتجات المتجر", "منتجات متجر البروفايل", "في المتجر", "store items"):
         return Request("products")
-    if text in ("الالعاب", "العاب", "قائمة الالعاب", "الالعاب المتاحة", "الالعاب المفعلة", "الالعاب المتاحه", "الالعاب اللي نقدر نلعبها", "games"):
-        return Request("games")
-    match = re.fullmatch(r"(?:شغل|افتح|ابدا|start|play)(?: لي)? (?:لعبة |لعبه )?(.{1,64}?)(?: (?:ل ?)?(\d{1,3})(?: (?:اشخاص|لاعبين|لاعب|players))?)?", text)
-    if match:
-        name, count = match.groups()
-        if "ضد الكمبيوتر" in name or re.match(r"(?:بطولة|سكريم)(?: |$)", name):
-            return None
-        return Request("game", (name, int(count) if count else None))
     match = re.fullmatch(r"(?:سوي|سو|انشئ|جهز)(?: لي)? فعالي[هة] (.+)", text)
     if match and ("|" in text or "جائز" in text or "متجر" in text):
         parts = prompt.split("|")
@@ -327,7 +310,7 @@ class Services:
         if kind not in LOCAL_READS and not config.get("agent", {}).get(service, True):
             raise Notice("هذا الربط متوقف في إعدادات A1.")
         actor = turn.author
-        if (kind not in READS and kind not in SLASH and kind != "game" and kind not in agent_aigon.MEMBER_WRITES
+        if (kind not in READS and kind not in SLASH and kind not in agent_aigon.MEMBER_WRITES
                 and not administrator(guild, actor)):
             raise AccessDenied("administrator_required")
         perms = channel.permissions_for(actor)
@@ -387,9 +370,6 @@ class Services:
                 member = guild.get_member(int(entry["user_id"]))
                 name = clean(member.display_name) if member else f"عضو {entry['user_id']}"
                 rows.append(f"{index}. {name} · {int(entry['total']):,} عملة")
-        elif kind == "standings":
-            rows = [f"{index}. {clean(r['team_name'])} · {r['points']} نقطة · {r['wins']} فوز · {r['losses']} خسارة"
-                    for index, r in enumerate(await self.db.get_tournament_scores(guild.id, 10), 1)]
         elif kind == "wallet":
             user = await self.db.get_or_create_user(actor.id, guild.id)
             rows = [f"الكاش · {user['balance']:,}", f"البنك · {user['bank']:,}",
@@ -398,27 +378,6 @@ class Services:
             from community_applications_store import get_application_forms
             rows = [f"#{r['id']} · {clean(r['name'])} · {'مفعّل' if r['enabled'] else 'متوقف'} · {len(r['questions'])} أسئلة"
                     for r in (await get_application_forms(guild.id))[:20]]
-        elif kind == "matches":
-            from prime_games.ranked import history
-            from prime_games.registry import registry
-
-            rows = []
-            for match in await history(guild.id, actor.id):
-                try:
-                    game = registry.get(match["game_key"]).name
-                except ValueError:
-                    game = match["game_key"]
-                outcome = ("فوز" if match["winner_id"] == actor.id else
-                           "تعادل" if match["result"] == "draw" else "خسارة")
-                rows.append(f"#{match['id']} · {clean(game)} · {outcome}")
-        elif kind == "season":
-            from prime_games.ranked import season, standings
-
-            period = season()
-            rows = [f"{i}. <@{r['user_id']}> · {r['rating']} · {clean(r['tier'])}"
-                    for i, r in enumerate(await standings(guild.id, period), 1)]
-            if rows:
-                rows.insert(0, period)
         elif kind == "upcoming":
             from cogs.community_events import list_events
             rows = [f"#{e['id']} · {clean(e['title'])} · {e['starts_at']} · الحضور {e['attendees'] or 0}"
@@ -430,9 +389,6 @@ class Services:
             rows = await tickets(guild, actor, community, await self.db.get_active_tickets(guild.id))
         elif kind == "applications":
             rows = await applications(guild, actor)
-        elif kind == "games":
-            from prime_games.game_catalog import catalog
-            rows = [clean(r["name"]) for r in await catalog(guild.id) if r["enabled"]]
         else:
             async with self.db.connect() as db:
                 rows = await store_rows(db, guild.id, kind == "sales")
@@ -443,9 +399,6 @@ class Services:
         return ("**" + title + "**\n" + subtitle + "\n" + ("\n".join(rows) or "ما فيه نتائج متاحة لك."))[:1950]
 
     async def snapshot(self, guild, request):
-        if request.kind == "game":
-            from prime_games.game_catalog import catalog
-            return resolve(await catalog(guild.id), *request.args)
         if request.kind in ("event", "award"):
             from cogs import community_events as events
             async with self.db.connect() as db:
@@ -746,15 +699,6 @@ class Services:
             await cog._send_profile(guild=guild, target=member, requester_id=actor.id,
                                     send_method=lambda **kw: it.followup.send(ephemeral=True, **kw))
             return
-        if req.kind == "bracket":
-            from cogs.tournaments import _bracket_embed
-            tournament_id, = req.args
-            matches = await self.db.get_tournament_bracket(guild.id, tournament_id)
-            if not matches:
-                return "لا توجد شجرة مواجهات محفوظة لهذه البطولة في هذا السيرفر."
-            embed = _bracket_embed(guild, f"بطولة {tournament_id}", matches, tournament_id=tournament_id)
-            await it.followup.send(embed=embed, ephemeral=True, allowed_mentions=NONE)
-            return None
         if req.kind == "review_application":
             return await agent_operations.review_application(it, actor, req.args[0])
         if req.kind in agent_operations.WRITES:
@@ -763,14 +707,6 @@ class Services:
             return await self.report(guild, actor, req.kind)
         if snapshot != await self.snapshot(guild, req):
             raise Notice("تغيّرت التفاصيل. أعد الطلب للمراجعة.")
-        if req.kind == "game":
-            games = self.cog.bot.get_cog("Games")
-            if not games:
-                raise Notice("نظام الألعاب غير متاح.")
-            family, key, _, cap = snapshot
-            origin = SimpleNamespace(guild=guild, channel=channel, author=actor)
-            await games.launch_selected(origin, family, key, capacity=cap)
-            return "مرّرت الطلب لنظام الألعاب. راجع نتيجة التشغيل في القناة."
         from cogs import community_events as events
         if req.kind == "award":
             event, winner = req.args
