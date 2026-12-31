@@ -188,21 +188,6 @@ def parse(prompt):
     return None
 
 
-def resolve(rows, name, capacity):
-    choices = [r for r in rows if name in {norm(v.replace("_", " ")) for v in
-               [r["name"], *r["aliases"]]} or name in {norm(v) for v in r["aliases"]}]
-    if not choices:
-        return None
-    if len(choices) != 1:
-        raise Notice("الاسم يطابق أكثر من لعبة. استخدم اختصارًا محددًا.")
-    row = choices[0]
-    if not row["enabled"]:
-        raise Notice("هذه اللعبة معطلة في السيرفر.")
-    if capacity is not None and (row["key"] != "mafia" or not 5 <= capacity <= 15):
-        raise Notice("تحديد السعة متاح للمافيا فقط من 5 إلى 15 لاعبًا.")
-    return row["family"], row["key"], row["name"], capacity
-
-
 async def store_rows(db, gid, sales):
     if sales:
         sql = """SELECT i.item_id,i.name,COUNT(*) FROM profile_store_transactions t
@@ -287,20 +272,20 @@ class Services:
 
     async def authorize(self, guild, channel, uid, kind, *, consume=False, include_config=False, args=()):
         from .linked_commands import ensure_command_policy_binding
+        if kind in {"game", "games", "matches", "season", "standings", "bracket"}:
+            raise Notice("هذه الخدمة أزيلت من النظام.")
         write = kind not in READS
         # Separate private member actions and in-channel games from server changes.
         path = SLASH.get(kind)
         personal = path in {"daily", "work", "deposit", "withdraw", "pay", "rob", "reminder_cancel",
-                            "report_member", "services service_cancel", "services application_reply",
-                            "game claim_mission"}
-        game = kind == "game" or bool(path and local_slash.ALL_ROUTES[path].public_game)
+                            "report_member", "services service_cancel", "services application_reply"}
         turn, config = await self.cog.media.fresh(
             guild, channel, uid, write=write and kind not in agent_tickets.ACTIONS and kind not in agent_applications.ACTIONS
-            and kind not in agent_aigon.MEMBER_WRITES, **({"member_action": True} if write and (personal or game) else {}))
+            and kind not in agent_aigon.MEMBER_WRITES, **({"member_action": True} if write and personal else {}))
         service = {"forms": "applications", "form_toggle": "applications", "review_application": "applications",
-                   "cancel_event": "events", "season": "games", "matches": "games", "sales": "store", "products": "store", "game": "games",
+                   "cancel_event": "events", "sales": "store", "products": "store",
                    "award": "events", "event": "events", "upcoming": "events",
-                   "bracket": "games", "standings": "games", "wealth": "economy", "wallet": "economy"}.get(kind, kind)
+                   "wealth": "economy", "wallet": "economy"}.get(kind, kind)
         service = {"member_wallet": "economy", "profile_card": "store"}.get(kind, service)
         service = provision.SERVICES.get(kind, service)
         if kind in agent_tickets.ACTIONS:
@@ -334,11 +319,10 @@ class Services:
             if (safety.get("dry_run", True) or not safety.get("mass_action_protection", True)
                     or not safety.get("prompt_injection_protection", True)):
                 raise Notice("تنفيذ الطلبات متوقف في إعدادات الحماية.")
-        command = {"member_wallet": "wallet", "profile_card": "profile", "bracket": "bracket", "standings": "standings", "wealth": "leaderboard",
+        command = {"member_wallet": "wallet", "profile_card": "profile", "wealth": "leaderboard",
                    "forms": "application_forms", "form_toggle": "application_form_toggle",
                    "review_application": "application_view", "cancel_event": "event_cancel",
                    "wallet": "wallet", "upcoming": "events", "applications": "applications_pending",
-                   "games": "game list", "matches": "game history", "season": "game season",
                    "products": "profile", "event": "event_create", "award": "event_reward"}.get(kind)
         if kind in agent_applications.ACTIONS:
             command = "application_form_create" if kind == "form_edit" else "application_view"
@@ -517,7 +501,7 @@ class Services:
                         raise Notice("منشن العضو المقصود أو رد على رسالته في نفس القناة.")
                     uid = original.author.id
                 req = Request(req.kind, (int(uid) if str(uid).isdigit() else uid,))
-            snapshot = await self.snapshot(guild, req) if req.kind == "game" else ()
+            snapshot = ()
             if snapshot is None:
                 return False
             if req.kind in provision.SERVICES or req.kind in agent_applications.ACTIONS:
@@ -572,10 +556,6 @@ class Services:
                 text = "افتح التقرير هنا. النتيجة تظهر لك وحدك."
             elif req.kind in agent_tickets.ACTIONS:
                 text = agent_tickets.preview(req, snapshot)
-            elif req.kind == "game":
-                text = "تشغيل **" + clean(snapshot[2]) + "** في هذه القناة"
-                if snapshot[3]:
-                    text += f" · السعة القصوى {snapshot[3]} لاعبين"
             elif req.kind == "event":
                 title, when, item = req.args[:3]
                 text = f"نشر فعالية **{clean(title)}** هنا · <t:{int(when.timestamp())}:F>\nجائزة لفائز واحد · #{item} {clean(snapshot[0])}"

@@ -67,7 +67,6 @@ class TestCustom(unittest.IsolatedAsyncioTestCase):
             "database": NS(get_command_policies=AsyncMock(return_value=self.policies),
                            get_guild_settings=AsyncMock(return_value={"settings": {}})),
             "management_access": NS(management_role_ids=lambda settings: {}),
-            "prime_games.game_catalog": NS(resolve_guild_shortcut=AsyncMock(return_value=None)),
         }))
         self.enterContext(patch.object(cmd, "ensure_command_policy_binding", AsyncMock()))
         self.spec = dict(cmd.parse(json.dumps(BODY), PROMPT), owner=1)

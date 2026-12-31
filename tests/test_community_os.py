@@ -7,10 +7,9 @@ from unittest.mock import AsyncMock
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 import database
-from prime_games.engine import ensure_game_schema, create_session, apply_action
 from community_os.store import transaction, install
-from community_os.member import member, profile, standings
-from community_os.insights import experiment, shift, metrics, world
+from community_os.member import member, profile
+from community_os.insights import experiment, shift, metrics
 from community_os.automation import DEFAULT, validate, match, publish, reserve, ADEN
 from community_os.api import register
 
@@ -21,7 +20,6 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
         self.old = database.DB_NAME
         database.DB_NAME = self.tmp.name + "/community.db"
         await database.init_db()
-        await ensure_game_schema()
         await install()
         self.cfg = validate(
             dict(
@@ -119,14 +117,9 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
         await self.act(2, "كلان", "الفريق")
         await self.act(3, "انضم", "الفريق")
         await self.act(2, "غادر")
-        await self.act(2, "رفيق", "xo")
-        self.assertIn("<@2>", await self.act(3, "رفيق", "xo"))
-        self.assertIn("<@3>", await self.act(2, "نتيجة"))
         async with transaction(1, True) as s:
             self.assertEqual(await s.get("leader", "الفريق"), "3")
             self.assertEqual((await profile(s, 3))["clan"], "الفريق")
-            self.assertTrue(await standings(s))
-            self.assertEqual(await world(s), [])
             await shift(s, 3, "حضور", "")
             await shift(s, 3, "انصراف", "")
             self.assertFalse((await s.get("shift", 3))["active"])
@@ -155,27 +148,6 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
             await self.act(2, "انسني")
             self.assertEqual((await client.get("/u/1/2")).status, 404)
 
-    async def test_replay_requires_player_and_finished_match(self):
-        game = await create_session(
-            guild_id=1, channel_id=44, players=[2, 3], game_key="xo"
-        )
-        key = game["id"]
-        with self.assertRaises(ValueError):
-            await self.act(2, "إعادة", str(key))
-        for uid, index in [(2, 0), (3, 3), (2, 1), (3, 4), (2, 2)]:
-            await apply_action(key, uid, {"index": index})
-        with self.assertRaises(ValueError):
-            await self.act(4, "إعادة", str(key))
-        self.assertEqual(len((await self.act(2, "إعادة", str(key))).splitlines()), 5)
-
-        from community_os.replay import open_replay
-
-        interaction = NS(guild=NS(id=1), user=NS(id=2), followup=NS(send=AsyncMock()))
-        await open_replay(interaction, str(key))
-        result = interaction.followup.send.await_args.kwargs
-        self.assertIn("❌", result["embed"].description)
-        self.assertTrue(result["ephemeral"])
-        self.assertEqual(len(result["view"].rows), 5)
 
     async def test_two_distinct_admins_and_scope(self):
         from community_os.approval import approve_bulk
@@ -195,33 +167,6 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await approve_bulk(i, "massrole", 10))
         self.assertFalse(await approve_bulk(i, "massrole", 10))
 
-    async def test_scheduled_plan_and_prize_once(self):
-        from community_os.plans import parse_plan, pay_prizes
-
-        now = datetime(2026, 12, 14, 20, tzinfo=ADEN)
-        text = parse_plan(
-            "افتح بطولة إكس أو بكرة الساعة 9 مساءً، وخلي الجائزة 500 نقطة، وانشر إعلان في روم الفعاليات وجهز التسجيل",
-            now,
-        )
-        self.assertEqual(
-            text,
-            f"جدولة {int(datetime(2026,12,15,21,tzinfo=ADEN).timestamp())} 500 إكس أو",
-        )
-        self.assertIsNone(parse_plan("افتح بطولة بكرة يمكن", now))
-        tid = await database.create_tournament(1, 40, "test", 2, 3)
-        for uid in (7, 8):
-            await database.add_tournament_entry(tid, uid)
-        await database.start_tournament_with_bracket(tid, [7, 8], [7, 8])
-        async with transaction(1, True) as s:
-            await s.put("prize", tid, 500)
-            await pay_prizes(s)
-            self.assertEqual(await s.get("prize", tid), 500)
-        await database.record_tournament_bracket_result(1, tid, 1, 1, 7, "2-1", 3)
-        async with transaction(1, True) as s:
-            await pay_prizes(s)
-            await pay_prizes(s)
-            self.assertIsNone(await s.get("prize", tid))
-            self.assertEqual((await metrics(s))["total"], 600)
 
     async def test_clan_roles_and_contributions(self):
         await self.act(2, "كلان", "برايم")

@@ -13,33 +13,6 @@ from prime_ai.errors import AccessDenied
 
 
 class ServicesTests(unittest.IsolatedAsyncioTestCase):
-    async def test_bracket_private_scoped_reauthorization(self):
-        req = s.parse("اعرض لي شجرة مواجهات البطولة رقم ١٢")
-        self.assertEqual(req, s.Request("bracket", (12,)))
-        self.assertIsNone(s.parse("مواجهات البطولة 0"))
-        self.assertIsNone(s.parse("مواجهات البطولة 7 واحذفها"))
-        actor = N(id=9)
-        cfg = {"agent": {"games": True}}
-        cog = N(media=N(fresh=AsyncMock(return_value=(N(author=actor), cfg))))
-        db = N(get_tournament_bracket=AsyncMock(return_value=[
-            dict(round_number=1, match_number=2, player_one_id=9, player_two_id=8)]))
-        service = s.Services(cog, db)
-        channel = N(id=3, permissions_for=lambda _: N(view_channel=True, send_messages=True))
-        it = N(user=actor, channel=channel, guild=N(id=88), followup=AsyncMock())
-        policies = {}
-        with patch("command_policy_service.get_command_policies", AsyncMock(return_value=policies)):
-            self.assertIsNone(await service.execute(it, req, ()))
-            for key in ("bracket", "tournament bracket"):
-                policies.clear()
-                policies[key] = {"enabled": False}
-                with self.assertRaises(AccessDenied):
-                    await service.execute(it, req, ())
-            cfg["agent"]["games"] = False
-            with self.assertRaises(s.Notice):
-                await service.execute(it, req, ())
-        db.get_tournament_bracket.assert_awaited_once_with(88, 12)
-        self.assertTrue(it.followup.send.await_args.kwargs["ephemeral"])
-        self.assertIn("#2", it.followup.send.await_args.kwargs["embed"].description)
 
     async def test_native_leaderboards(self):
         db = N(get_economy_leaderboard=AsyncMock(return_value=[dict(user_id=4, total=12500)]),
@@ -47,59 +20,24 @@ class ServicesTests(unittest.IsolatedAsyncioTestCase):
                    dict(team_name="@everyone", points=6, wins=2, losses=1)]))
         service = s.Services(N(), db)
         guild = N(id=88, get_member=lambda uid: N(display_name="@here"))
-        self.assertEqual(s.parse("ورني ترتيب فرق البطولات").kind, "standings")
+        self.assertIsNone(s.parse("ورني ترتيب فرق البطولات"))
         self.assertEqual(s.parse("مين أغنى أعضاء السيرفر؟").kind, "wealth")
         self.assertIsNone(s.parse("لا تعرض ترتيب الاقتصاد"))
         wealth = await service.report(guild, N(), "wealth")
-        standings = await service.report(guild, N(), "standings")
         self.assertIn("12,500", wealth)
-        self.assertIn("6 نقطة", standings)
         self.assertNotIn("@here", wealth)
-        self.assertNotIn("@everyone", standings)
         db.get_economy_leaderboard.assert_awaited_once_with(88, 10)
-        db.get_tournament_scores.assert_awaited_once_with(88, 10)
 
-    async def test_competition_reports_use_original_reads_and_requester(self):
-        service = s.Services(N(), N())
-        self.assertEqual(s.parse("وريني آخر مبارياتي").kind, "matches")
-        self.assertEqual(s.parse("وش ترتيب الموسم؟").kind, "season")
-        self.assertIsNone(s.parse("وريني مباريات أحمد"))
-        guild, member = N(id=100), N(id=101)
-        with patch("prime_games.ranked.history", AsyncMock(return_value=[
-                dict(id=3, game_key="retired", winner_id=101, result="win"),
-                dict(id=4, game_key="xo", winner_id=None, result="draw")])) as history:
-            text = await service.report(guild, member, "matches")
-            self.assertIn("فوز", text)
-            self.assertIn("تعادل", text)
-            history.assert_awaited_once_with(100, 101)
-        with patch("prime_games.ranked.standings", AsyncMock(return_value=[
-                dict(user_id=101, rating=1501, tier="DIAMOND")])) as standings:
-            text = await service.report(guild, member, "season")
-            self.assertIn("1501", text)
-            self.assertEqual(standings.await_args.args[0], 100)
 
-    async def test_competition_reports_honor_policies_and_integration(self):
-        actor = N(id=101)
-        cfg = {"agent": {"games": True}}
-        cog = N(media=N(fresh=AsyncMock(return_value=(N(author=actor), cfg))))
-        service = s.Services(cog, N())
-        channel = N(id=3, permissions_for=lambda _: N(view_channel=True, send_messages=True))
-        for kind, name in [("matches", "game history"), ("wealth", "leaderboard"), ("standings", "standings"), ("season", "game season")]:
-            with patch("command_policy_service.get_command_policies", AsyncMock(return_value={name: {"enabled": False}})):
-                with self.assertRaises(AccessDenied):
-                    await service.authorize(N(id=100), channel, actor.id, kind)
-        cfg["agent"]["games"] = False
-        with self.assertRaises(s.Notice):
-            await service.authorize(N(id=100), channel, actor.id, "matches")
 
     def test_examples(self):
         for text, kind in [
             ("طلع لي التذاكر اللي محد استلمها", "tickets"),
             ("اعرض لي التقديمات المعلقة", "applications"),
             ("وش أكثر منتج انشرى بالمتجر؟", "sales"),
-            ("منتجات المتجر", "products"), ("قائمة الألعاب", "games")]:
+            ("منتجات المتجر", "products")]:
             self.assertEqual(s.parse(text).kind, kind)
-        self.assertEqual(s.parse("شغّل مافيا لـ ١٠ أشخاص").args, ("مافيا", 10))
+        self.assertIsNone(s.parse("شغّل مافيا لـ ١٠ أشخاص"))
         self.assertEqual(s.parse("سلم جائزة الفعالية ٧ <@!123456789012345678>").args,
                          (7, 123456789012345678))
         self.assertEqual(s.parse("سوي فعالية ليلة التحدي | 2030-01-01 20:00 | منتج 12").args[1].utcoffset(),
@@ -112,14 +50,6 @@ class ServicesTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(s.Notice):
             s.parse("سو فعالية واربطها بجائزة من المتجر")
 
-    def test_catalog(self):
-        row = dict(name="مافيا", family="live", key="mafia", aliases=["mf"], enabled=True)
-        self.assertEqual(s.resolve([row], "mf", 10), ("live", "mafia", "مافيا", 10))
-        self.assertIsNone(s.resolve([row], "مافيا واحظر فلان", None))
-        for rows, count in [([row], 4), ([row], 16), ([dict(row, enabled=False)], 10),
-                            ([row, row], 7), ([dict(row, key="uno_visual")], 10)]:
-            with self.assertRaises(s.Notice):
-                s.resolve(rows, "مافيا", count)
 
     async def test_visible_unclaimed_only(self):
         g = N(id=1, get_channel=lambda i: N(id=i, permissions_for=lambda a:N(view_channel=i!=2)))
@@ -149,23 +79,6 @@ class ServicesTests(unittest.IsolatedAsyncioTestCase):
         service.execute.assert_awaited_once()
         self.assertTrue(it.followup.send.await_args.kwargs["ephemeral"])
 
-    async def test_recheck_before_launch(self):
-        games = N(launch_selected=AsyncMock())
-        svc = s.Services(N(bot=N(get_cog=lambda name:games)),None)
-        req = s.Request("game", ("مافيا", 10))
-        it = N(guild=N(id=1), channel=N(id=2), user=N(id=3))
-        svc.authorize = AsyncMock(side_effect=AccessDenied())
-        selected = ("live","mafia","مافيا",10)
-        with self.assertRaises(AccessDenied):
-            await svc.execute(it,req,selected)
-        svc.authorize = AsyncMock(return_value=it.user)
-        svc.snapshot = AsyncMock(return_value=None)
-        with self.assertRaises(s.Notice):
-            await svc.execute(it,req,selected)
-        games.launch_selected.assert_not_called()
-        svc.snapshot.return_value = selected
-        await svc.execute(it,req,selected)
-        self.assertEqual(games.launch_selected.await_args.kwargs["capacity"],10)
 
     async def test_owner_and_dry_run(self):
         guild = N(id=1,owner_id=3,me=N(id=8))

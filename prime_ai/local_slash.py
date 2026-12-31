@@ -28,28 +28,6 @@ class Route:
 
 
 TOOLS = "ToolsChannelsCog"
-LIVE = {
-    "mafia": ("Mafia", "مافيا"),
-    "bank_heist": ("BankHeist", "سرقة البنك|سرقه البنك"),
-    "blind_vaults": ("BlindVaults", "الخزائن|مزاد الخزائن"),
-    "buckshot": ("Buckshot", "باكشوت"),
-    "connect4_power": ("Connect4Power", "كونكت باور"),
-    "musical_chairs": ("MusicalChairs", "الكراسي|كراسي"),
-    "roulette_royale": ("RouletteRoyale", "روليت|الروليت"),
-    "uno_visual": ("VisualUNO", "اونو"),
-}
-DUELS = {
-    "xo": "اكس او|xo", "connect4": "كونكت فور|كونكت", "dice": "نرد|النرد",
-    "rps": "حجر ورقة مقص|حجر ورقه مقص", "quiz": "اسئلة|اسئله",
-    "memory": "ذاكرة|ذاكره", "word": "خمن الكلمة|خمن الكلمه",
-    "ranked": "تحدي تنافسي|اكس او تنافسي",
-}
-
-
-def game(labels, argument="", *, public=True):
-    return Route("Games", labels, "games", argument, public, public)
-
-
 ROUTES = {
     "help": Route("Utilities", "دليل الاوامر|اوامر البوت|مساعدة إيجوس|مساعدة ايجوس|مساعدة برايم"),
     "status": Route("Utilities", "حالة البوت|حاله البوت|حالة إيجوس|حالة ايجوس|حالة برايم"),
@@ -253,8 +231,4 @@ async def invoke(bot, it, actor, path, args, *, config=None, form=None, edit=Fal
             raise AccessDenied("command_denied")
     except discord.app_commands.CheckFailure as exc:
         raise AccessDenied("command_denied") from exc
-    # Complete the private ACK before a lobby's public follow-up. Discord
-    # otherwise forces the first follow-up to inherit the ACK's visibility.
-    if route.public_game:
-        await it.edit_original_response(content="أمر اللعبة قيد المعالجة، راجع نتيجة التشغيل في القناة.")
     await command.callback(command.binding, proxy, **values)

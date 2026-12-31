@@ -55,7 +55,7 @@ class RoutedCommandTreeRollbackTests(unittest.TestCase):
         guild = SimpleNamespace(owner_id=10)
         member = SimpleNamespace(id=20, guild_permissions=Permissions.none())
         for root, name in (("tools", "ping"), ("tools", "channel_list"),
-                           ("services", "service_search"), ("tournament", "bracket")):
+                           ("services", "service_search")):
             group = self.tree.get_command(root)
             self.assertIsNone(group.default_permissions)
             self.assertTrue(can_use(group.get_command(name), guild, member))

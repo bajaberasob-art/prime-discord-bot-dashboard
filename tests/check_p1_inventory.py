@@ -62,14 +62,12 @@ async def run(csv_path=None):
     import database
     import main
     from prime_ai import agent_tools, command_catalog
-    from prime_games.engine import ensure_game_schema
 
     with tempfile.TemporaryDirectory() as tmp, patch.object(database, "DB_NAME", str(Path(tmp) / "bot.db")), \
             patch.object(aiohttp.ClientSession, "_request", side_effect=AssertionError("unexpected network I/O")):
         await database.init_db()
         await main.ensure_profile_store_schema()
         await main.ensure_community_application_schema()
-        await ensure_game_schema()
         await main.prime_ai_intelligence.ensure_schema()
         async with main.bot as bot:
             bot.session = aiohttp.ClientSession()
@@ -82,7 +80,7 @@ async def run(csv_path=None):
             for name in ("admin", "channels", "chat", "jail", "manage", "sanctions"):
                 group = bot.tree.get_command(name)
                 assert group.default_permissions.administrator, name
-            for name in ("wallet", "daily", "apply", "tools", "services", "tournament"):
+            for name in ("wallet", "daily", "apply", "tools", "services"):
                 member = bot.tree.get_command(name)
                 assert not getattr(member.default_permissions, "administrator", False), name
 

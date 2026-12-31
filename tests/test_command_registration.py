@@ -96,6 +96,14 @@ class CommandRegistrationTests(unittest.IsolatedAsyncioTestCase):
         )
         return bot
 
+    async def test_retired_games_removed_but_other_commands_preserved(self):
+        from command_registration import remove_retired_game_commands
+        bot = self.make_bot({"wallet": payload("wallet", "wallet")}, [
+            payload("game", "retired"), payload("mafia", "retired"), payload("wallet", "wallet")
+        ])
+        await remove_retired_game_commands(bot)
+        self.assertEqual([cmd.name for cmd in bot.tree.remote if cmd.deleted], ["game", "mafia"])
+
     async def test_registration_report_is_read_only(self):
         bot = self.make_bot(
             {"game": payload("game", "new"), "rank": payload("rank", "rank")},

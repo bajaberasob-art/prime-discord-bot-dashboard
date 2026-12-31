@@ -47,36 +47,6 @@ def _seed_database():
             [(2001, 51), (2002, 52)],
         )
         conn.executemany(
-            "INSERT INTO tournaments "
-            "(id, guild_id, channel_id, title, max_players, created_by) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            [
-                (4001, GUILD_ID, 11, "Guild one tournament", 16, 51),
-                (4002, OTHER_GUILD_ID, 22, "Guild two tournament", 32, 52),
-            ],
-        )
-        conn.executemany(
-            "INSERT INTO tournament_entries (tournament_id, user_id) VALUES (?, ?)",
-            [(4001, 51), (4002, 52)],
-        )
-        conn.executemany(
-            "INSERT INTO scrim_configs (id, guild_id, channel_id, title, game_type) "
-            "VALUES (?, ?, ?, ?, ?)",
-            [
-                (3001, GUILD_ID, 11, "Guild one scrim", "FPS"),
-                (3002, OTHER_GUILD_ID, 22, "Guild two scrim", "FPS"),
-            ],
-        )
-        conn.executemany(
-            "INSERT INTO scrim_registrations "
-            "(id, scrim_id, slot_number, team_name, leader_id, members_json) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            [
-                (3101, 3001, 1, "Team one", 51, "[51]"),
-                (3102, 3002, 1, "Team two", 52, "[52]"),
-            ],
-        )
-        conn.executemany(
             "INSERT INTO announcement_line_images "
             "(guild_id, image_id, mime, width, height, payload, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -197,8 +167,6 @@ class GuildBackupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(backup["guild_id"], str(GUILD_ID))
         self.assertIn("user_levels", tables)
         self.assertIn("giveaway_entries", tables)
-        self.assertIn("scrim_registrations", tables)
-        self.assertIn("tournament_entries", tables)
         self.assertNotIn("user_dashboard_preferences", tables)
         self.assertNotIn("streak_stages", tables)
 
@@ -209,8 +177,6 @@ class GuildBackupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["guild_id"] for row in rows("users")], [GUILD_ID])
         self.assertEqual([row["text_level"] for row in rows("user_levels")], [4])
         self.assertEqual([row["user_id"] for row in rows("giveaway_entries")], [51])
-        self.assertEqual([row["user_id"] for row in rows("tournament_entries")], [51])
-        self.assertEqual([row["team_name"] for row in rows("scrim_registrations")], ["Team one"])
         blob = rows("announcement_line_images")[0]["payload"]
         self.assertIn("$prime_backup_binary", blob)
         self.assertEqual(summary["guild_id"], str(GUILD_ID))
@@ -246,8 +212,6 @@ class GuildBackupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_read_rows("user_levels", "guild_id = ?", (OTHER_GUILD_ID,))[0]["text_xp"], 2400)
         self.assertEqual(_read_rows("giveaway_entries", "giveaway_id = ?", (2001,))[0]["user_id"], 51)
         self.assertEqual(_read_rows("giveaway_entries", "giveaway_id = ?", (2002,))[0]["user_id"], 52)
-        self.assertEqual(_read_rows("scrim_registrations", "scrim_id = ?", (3001,))[0]["team_name"], "Team one")
-        self.assertEqual(_read_rows("scrim_registrations", "scrim_id = ?", (3002,))[0]["team_name"], "Team two")
         image = _read_rows("announcement_line_images", "guild_id = ?", (GUILD_ID,))[0]
         other_image = _read_rows("announcement_line_images", "guild_id = ?", (OTHER_GUILD_ID,))[0]
         self.assertEqual(image["payload"], b"\x89PNG-one")

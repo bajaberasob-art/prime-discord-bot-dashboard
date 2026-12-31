@@ -28,7 +28,6 @@ def system_for(available=None):
         "Never invent amounts or IDs. "
         'Read server info: {"kind":"read","name":"my_level"}. Reads: ' + ",".join(_READ) + ". "
         'Open menu: {"kind":"entry","name":"profile"}. Menus: ' + ",".join(entries) + ". "
-        'Specific game: {"kind":"game","name":"literal game name from request"}. '
         'Math, jokes, greetings and general chat are never actions. Be respectful, never scold or claim repetition. General chat: {"kind":"chat","text":"short Arabic reply"}. '
         'Two channel steps: {"kind":"batch","steps":[{"name":"lock","value":null},{"name":"clear","value":20}]}. '
         "Only lock then clear/slowmode or clear/slowmode then unlock. "

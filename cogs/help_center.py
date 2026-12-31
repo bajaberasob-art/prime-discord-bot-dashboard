@@ -74,7 +74,7 @@ MODULE_SECTIONS = {
     "utilities": "tools",
 }
 ROOT_SECTIONS = {
-    "memory": "ai", "subscription": "subscription",
+    "tools": "tools", "memory": "ai", "subscription": "subscription",
     "services": "applications", "jail": "security",
     "security": "security", "sanctions": "mod", "admin": "mod", "chat": "mod",
     "channels": "mod",
