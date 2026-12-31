@@ -930,6 +930,8 @@ _rank_render_cache = OrderedDict()
 def _rank_cache_key(user, name, handle, values, settings, avatar, background):
     try:
         style = json.dumps(settings, sort_keys=True, ensure_ascii=False)
+        if len(style) > 32768:
+            return None
         asset_keys = tuple(hashlib.blake2b(item or b"", digest_size=16).digest()
                            for item in (avatar, background))
         return (getattr(user, "id", None), name, handle, values, style, asset_keys)
@@ -954,7 +956,8 @@ async def generate_rank_card(
         values = (number(text_level), number(text_xp),
                   number(next_level_xp, xp_required(number(text_level))),
                   number(rank_pos), number(total_members))
-        key = _rank_cache_key(user, name, handle, values, settings, avatar, background)
+        key = (_rank_cache_key(user, name, handle, values, settings, avatar, background)
+               if os.getenv("PRIME_LOW_MEMORY") == "1" else None)
         if key is not None:
             cached = _rank_render_cache.get(key)
             if cached and cached[0] > time.monotonic():

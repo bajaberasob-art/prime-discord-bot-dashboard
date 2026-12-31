@@ -6,6 +6,16 @@ import database
 
 
 class LevelDatabaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_low_memory_policy_snapshot_matches_individual_reads(self):
+        guild_id = 987
+        await database.create_default_level_settings(guild_id)
+        await database.add_level_blacklist(guild_id, "user", 123)
+        await database.add_level_multiplier(guild_id, "channel", 456, 1.5)
+        settings, blacklist, multipliers = await database.get_level_runtime_policy(guild_id)
+        self.assertEqual(settings, await database.get_level_settings(guild_id))
+        self.assertEqual(blacklist, await database.get_level_blacklist(guild_id))
+        self.assertEqual(multipliers, await database.get_level_multipliers(guild_id))
+
     async def asyncSetUp(self):
         database.DB_NAME = f"/tmp/lona_level_phase1_{os.getpid()}.db"
         if os.path.exists(database.DB_NAME):

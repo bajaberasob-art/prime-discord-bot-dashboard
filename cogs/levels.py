@@ -451,9 +451,15 @@ class Levels(EngagementXP, commands.Cog):
         if cached is not None and now_tick < cached:
             return
         self._cooldowns.pop(key, None)
-        settings = await database.get_level_settings(key[0])
+        blacklist = multipliers = None
+        if database.LOW_MEMORY:
+            settings, blacklist, multipliers = await database.get_level_runtime_policy(key[0])
+        else:
+            settings = await database.get_level_settings(key[0])
         if settings is None:
             settings = await database.create_default_level_settings(key[0])
+            # Settings might have been created concurrently; refresh policies.
+            blacklist = multipliers = None
         if not settings["is_enabled"] or not settings.get("text_xp_enabled", True):
             return
         role_ids = {role.id for role in message.author.roles}
@@ -462,7 +468,8 @@ class Levels(EngagementXP, commands.Cog):
         parent_id = getattr(message.channel, "parent_id", None)
         if parent_id:
             channel_ids.add(parent_id)
-        blacklist = await database.get_level_blacklist(key[0])
+        if blacklist is None:
+            blacklist = await database.get_level_blacklist(key[0])
         if is_blacklisted(blacklist, role_ids, channel_ids, message.author.id):
             return
         try:
@@ -472,7 +479,8 @@ class Levels(EngagementXP, commands.Cog):
         if allowed_channels and not allowed_channels.intersection(channel_ids):
             return
         now = datetime.now(timezone.utc)
-        multipliers = await database.get_level_multipliers(key[0])
+        if multipliers is None:
+            multipliers = await database.get_level_multipliers(key[0])
         factor = resolve_multiplier(settings, multipliers, role_ids, channel_ids, now)
         try:
             minimum = max(0, min(1000, int(settings.get("text_xp_min", 15))))

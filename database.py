@@ -4779,6 +4779,33 @@ async def get_level_blacklist(guild_id: int) -> List[Dict[str, Any]]:
             return [dict(row) for row in await cur.fetchall()]
 
 
+async def get_level_runtime_policy(guild_id: int):
+    """Read the XP settings and policy rows together, without caching ACLs."""
+    guild_id = int(guild_id)
+    async with connect(aiosqlite.Row) as db:
+        await db.execute("BEGIN")
+        async with db.execute("SELECT * FROM level_settings WHERE guild_id=?", (guild_id,)) as cur:
+            settings = _decode_level_settings(await cur.fetchone())
+        if settings is None or not settings.get("is_enabled") or not settings.get("text_xp_enabled", True):
+            return settings, [], []
+        async with db.execute(
+            """SELECT id,guild_id,target_type,target_id FROM (
+                   SELECT id,guild_id,target_type,target_id FROM level_blacklist WHERE guild_id=?
+                   UNION ALL
+                   SELECT id,guild_id,'user' AS target_type,target_id FROM level_user_blacklist WHERE guild_id=?
+               ) ORDER BY target_type,target_id,id""",
+            (guild_id, guild_id),
+        ) as cur:
+            blacklist = [dict(row) for row in await cur.fetchall()]
+        async with db.execute(
+            """SELECT id,guild_id,target_type,target_id,multiplier FROM level_multipliers
+               WHERE guild_id=? ORDER BY target_type,target_id,id""",
+            (guild_id,),
+        ) as cur:
+            multipliers = [dict(row) for row in await cur.fetchall()]
+        return settings, blacklist, multipliers
+
+
 async def add_level_blacklist(
     guild_id: int,
     target_type: str,
