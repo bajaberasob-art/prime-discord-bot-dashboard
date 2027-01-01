@@ -51,6 +51,43 @@ class CommunityTicketTests(unittest.IsolatedAsyncioTestCase):
             os.remove(database.DB_NAME)
         await database.init_db()
 
+    async def test_ticket_open_pings_owner_first_and_only_selected_roles(self):
+        member = SimpleNamespace(id=61)
+        content, allowed = Community._ticket_open_mentions(member, {
+            "ping_role_ids": ["9", "9", "12", "700", "bad"],
+            "support_role_ids": ["99"],
+        }, 700)
+        self.assertEqual(content.splitlines(), [
+            "👤 صاحب التذكرة: <@61>", "🔔 فريق الدعم: <@&9> <@&12>",
+        ])
+        policy = allowed.to_dict()
+        self.assertEqual(policy["users"], [61])
+        self.assertEqual(policy["roles"], [9, 12])
+        self.assertNotIn("everyone", policy["parse"])
+        no_roles, policy = Community._ticket_open_mentions(member, {
+            "ping_role_ids": [], "support_role_ids": ["99"],
+        }, 700)
+        self.assertEqual(no_roles, "👤 صاحب التذكرة: <@61>")
+        self.assertEqual(policy.to_dict()["roles"], [])
+        legacy, _ = Community._ticket_open_mentions(member, {"support_role_ids": ["99"]}, 700)
+        self.assertIn("<@&99>", legacy)
+
+    async def test_ticket_card_keeps_long_details_and_stays_within_discord_limits(self):
+        ticket = {"id": 515, "category_label": "الدعم العام", "subject": "س" * 200,
+                  "details": "أ" * 4000, "priority": "normal", "status": "active",
+                  "intake_data": {"Extra": "م" * 1000, "Other": "ب" * 1000}}
+        embed = Community._ticket_embed(ticket, welcome_message="و" * 2000)
+        self.assertLessEqual(len(embed), 5700)
+        self.assertLessEqual(len(embed.description), 4096)
+        self.assertEqual(sum(field.value.count("أ") for field in embed.fields
+                             if field.name == "تكملة تفاصيل الطلب")
+                         + embed.description.count("أ"), 4000)
+        fields = {field.name: field.value for field in embed.fields}
+        self.assertIn("صاحب التذكرة", fields["طريقة التعامل مع التذكرة"])
+        self.assertIn("فريق الدعم", fields["طريقة التعامل مع التذكرة"])
+        self.assertEqual(fields["الأولوية"], "🟢 عادية")
+        self.assertEqual(fields["الحالة"], "🟢 قيد المعالجة")
+
     async def test_persistent_views_have_stable_custom_ids(self):
         categories = normalize_ticket_categories([
             {"key": "billing", "label": "دعم الشحن", "emoji": "💳"},

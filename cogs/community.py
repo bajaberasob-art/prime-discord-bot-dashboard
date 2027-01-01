@@ -2009,7 +2009,7 @@ class Community(commands.Cog):
             except Exception:
                 logger.exception("Ticket creation durable checkpoint failed guild=%s channel=%s", guild.id, channel.id)
                 durable_warning = "\n⚠️ تعذر تأكيد النسخة الدائمة؛ ستُحاول الاستضافة حفظ البيانات مجدداً."
-        embed = self._ticket_embed(ticket)
+        embed = self._ticket_embed(ticket, welcome_message=category.get("welcome_msg"))
         if service_request is not None:
             embed.title = "🎫 تذكرة متابعة الخدمة"
             icon = getattr(guild, "icon", None)
@@ -2020,21 +2020,12 @@ class Community(commands.Cog):
                 embed.set_author(name=guild.name)
             embed.add_field(name="طلب الخدمة", value=f"#{int(service_request)} · تم القبول", inline=False)
             embed.set_footer(text="AIGES • مركز الخدمات")
-        if category.get("welcome_msg"):
-            embed.add_field(
-                name="رسالة القسم",
-                value=str(category["welcome_msg"])[:1024],
-                inline=False,
-            )
-        ping_role_ids = category.get("ping_role_ids") or category.get("support_role_ids") or []
-        ping_mentions = " ".join(
-            f"<@&{role_id}>" for role_id in ping_role_ids if str(role_id).isdigit()
-        )
+        content, allowed_mentions = self._ticket_open_mentions(member, category, guild.id)
         message = await channel.send(
-            content=ping_mentions or member.mention,
+            content=content,
             embed=embed,
             view=StreamlinedTicketControlsView(),
-            allowed_mentions=discord.AllowedMentions(users=True, roles=True, everyone=False),
+            allowed_mentions=allowed_mentions,
         )
         if dispatch := getattr(self.bot, "dispatch", None):
             dispatch("prime_service_created", guild.id, "ticket_open", ticket["id"])
@@ -2062,42 +2053,91 @@ class Community(commands.Cog):
         return ticket
 
     @staticmethod
-    def _ticket_embed(ticket: dict) -> discord.Embed:
+    def _ticket_open_mentions(member, category: dict, guild_id: int):
+        """Always greet the opener first; ping only the configured roles."""
+        raw_roles = category.get("ping_role_ids", category.get("support_role_ids", [])) or []
+        role_ids = []
+        content = f"👤 صاحب التذكرة: <@{int(member.id)}>"
+        for raw in raw_roles:
+            try:
+                role_id = int(raw)
+            except (ValueError, TypeError):
+                continue
+            if not 0 < role_id < 2**64 or role_id == guild_id or role_id in role_ids:
+                continue
+            if len(role_ids) >= 100:
+                break
+            candidate = content + ("\n🔔 فريق الدعم: " if not role_ids else " ") + f"<@&{role_id}>"
+            if len(candidate) > 2000:
+                break
+            content = candidate
+            role_ids.append(role_id)
+        return content, discord.AllowedMentions(
+            users=[discord.Object(id=int(member.id))],
+            roles=[discord.Object(id=role_id) for role_id in role_ids],
+            everyone=False, replied_user=False,
+        )
+
+    @staticmethod
+    def _ticket_embed(ticket: dict, *, welcome_message=None) -> discord.Embed:
         priority = {
             "normal": "🟢 عادية",
             "high": "🟠 عالية",
             "management": "🔴 تصعيد إداري",
         }.get(ticket.get("priority"), "🟢 عادية")
+        status = {
+            "active": "🟢 قيد المعالجة",
+            "waiting_user": "⏳ بانتظار العميل",
+            "waiting_staff": "📥 بانتظار فريق الدعم",
+        }.get(ticket.get("status"), "🟢 قيد المعالجة")
+        subject = str(ticket.get("subject") or "—")[:200]
+        details = str(ticket.get("details") or "—")[:4000]
+        prefix = f"**الموضوع**\n{subject}\n\n**تفاصيل الطلب**\n"
+        # Keep the submitted text intact even when the description needs an overflow field.
+        available = 4096 - len(prefix)
         embed = discord.Embed(
-            title=f"🎫 {ticket['category_label']} · #{ticket['id']}",
-            description=ticket["details"],
+            title=f"🎫 {ticket['category_label']} · #{ticket['id']}"[:256],
+            description=prefix + details[:available],
             color={
-                "normal": 0x00D9A6,
+                "normal": 0xE8B959,
                 "high": 0xF59E0B,
                 "management": 0xEF4444,
-            }.get(ticket.get("priority"), 0x00D9A6),
+            }.get(ticket.get("priority"), 0xE8B959),
         )
-        embed.add_field(name="الموضوع", value=ticket["subject"], inline=False)
+        embed.set_author(name="AIGES • مركز الدعم")
+        embed.set_footer(text="AIGES SUPPORT • تذكرة خاصة")
+        if details[available:]:
+            embed.add_field(name="تكملة تفاصيل الطلب", value=details[available:], inline=False)
+        embed.add_field(name="الحالة", value=status, inline=True)
         embed.add_field(name="الأولوية", value=priority, inline=True)
         embed.add_field(
-            name="الحالة",
-            value={
-                "active": "🟢 قيد المعالجة",
-                "waiting_user": "⏳ بانتظار العميل",
-                "waiting_staff": "📥 بانتظار فريق الدعم",
-            }.get(ticket.get("status"), "🟢 قيد المعالجة"),
-            inline=True,
-        )
-        for key, value in list(ticket.get("intake_data", {}).items())[:3]:
-            embed.add_field(name=str(key)[:256], value=str(value)[:1024] or "—", inline=True)
-        embed.add_field(
-            name="التعليمات",
+            name="طريقة التعامل مع التذكرة",
             value=(
-                "استلم التذكرة، أضف أو أزل أعضاء عند الحاجة، حوّلها لموظف آخر "
-                "أو اتركها للفريق، ثم أغلقها بعد حل الطلب."
+                "**صاحب التذكرة**\n"
+                "• وضّح طلبك وأرفق ما يساعد فريق الدعم.\n\n"
+                "**فريق الدعم**\n"
+                "• ✋ استلم التذكرة لبدء المتابعة.\n"
+                "• ⚙️ استخدم خيارات الإدارة للتحويل أو إدارة الأعضاء.\n"
+                "• 🔒 أغلق التذكرة بعد حل الطلب."
             ),
             inline=False,
         )
+
+        def add_bounded_field(name, value):
+            # Leave room for the service-case field/author and Discord's 6000-character cap.
+            name = str(name)[:100] or "معلومة إضافية"
+            remaining = min(1024, 5700 - len(embed) - len(name))
+            if remaining <= 0:
+                return
+            value = str(value or "—")
+            if len(value) > remaining:
+                value = value[:max(0, remaining - 1)] + "…"
+            embed.add_field(name=name, value=value, inline=False)
+
+        if welcome_message:
+            add_bounded_field("رسالة القسم", welcome_message)
+        for key, value in list(ticket.get("intake_data", {}).items())[:3]:
+            add_bounded_field(key, value)
         return embed
 
     async def claim_ticket_from_interaction(self, itx: discord.Interaction):
