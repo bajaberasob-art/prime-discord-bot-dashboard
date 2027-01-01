@@ -257,6 +257,26 @@ class GuildBackupTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(_read_rows("users", "guild_id = ?", (GUILD_ID,))[0]["balance"], 125)
 
+    async def test_compat_preview_csrf_and_selective_restore_route(self):
+        from urllib.parse import urlencode
+        raw, _ = guild_backup.create_guild_backup(GUILD_ID)
+        blocked = await _call(ws.api_preview_guild_backup, _request(
+            "POST", f"/api/guild/{GUILD_ID}/backup/preview", raw, csrf=False))
+        self.assertEqual(blocked.status, 403)
+        preview = await _call(ws.api_preview_guild_backup, _request(
+            "POST", f"/api/guild/{GUILD_ID}/backup/preview", raw))
+        self.assertEqual(preview.status, 200)
+        report = json.loads(preview.body)
+        with sqlite3.connect(database.DB_NAME) as conn:
+            conn.execute("UPDATE guild_settings SET prefix='$' WHERE guild_id=?", (GUILD_ID,))
+            conn.execute("UPDATE users SET balance=999 WHERE guild_id=?", (GUILD_ID,))
+        query = urlencode({"mode":"merge", "table":"guild_settings", "digest":report["digest"]})
+        result = await _call(ws.api_restore_guild_backup, _request(
+            "POST", f"/api/guild/{GUILD_ID}/backup/restore?{query}", raw))
+        self.assertEqual(result.status, 200, result.body)
+        self.assertEqual(_read_rows("guild_settings","guild_id=?",(GUILD_ID,))[0]["prefix"], "!")
+        self.assertEqual(_read_rows("users","guild_id=?",(GUILD_ID,))[0]["balance"], 999)
+
     async def test_download_and_restore_routes_require_session_and_csrf(self):
         download_route = next(
             route.handler

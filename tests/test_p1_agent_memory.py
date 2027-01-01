@@ -100,6 +100,24 @@ class TestAgentMemory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(await self.p.load_turns(1, 3, 3, "public_chat")), 2)
         self.assertEqual(len(await self.p.load_turns(9, 2, 3, "public_chat")), 2)
 
+    async def test_recall_older_relevant_turns_without_cross_scope_or_anchor_leak(self):
+        await self.add(301, topic="public_chat", text="مشروع البرمجة في عدن")
+        await self.add(302, key=(1, 2, 9), topic="public_chat", text="secret البرمجة")
+        await self.add(303, topic="general", text="private البرمجة")
+        for mid in range(310, 330):
+            await self.add(mid, topic="public_chat", text="ordinary conversation")
+        turns = await self.p.load_turns(1, 2, 3, "public_chat", limit=4, recall_query="البرمجه", recent_turns=2)
+        content = [t["content"] for t in turns]
+        self.assertIn("مشروع البرمجة في عدن", content)
+        self.assertNotIn("secret البرمجة", content)
+        self.assertNotIn("private البرمجة", content)
+        self.assertIn("329", content)
+        self.assertEqual(len(turns),8)
+        anchor = await self.p.load_turns(1,2,3,"public_chat", reference_message_id=301, recall_query="ordinary")
+        self.assertEqual([t["content"] for t in anchor], ["مشروع البرمجة في عدن", "301"])
+        await self.p.forget_public_social(1,2,3)
+        self.assertEqual(await self.p.load_turns(1,2,3,"public_chat",recall_query="البرمجة"), [])
+
     async def test_expiry_and_disabled_history(self):
         self.assertIsNone(await self.add(40, days=0))
         await self.add(41)

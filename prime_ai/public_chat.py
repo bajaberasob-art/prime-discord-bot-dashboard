@@ -34,7 +34,7 @@ def visible_preferences(profile):
     return result
 
 
-def compact_history(history, recent_count, sanitize, *, summarize=True):
+def compact_history(history, recent_count, sanitize, *, summarize=True, query=""):
     """Keep recent turns verbatim within the existing cap and compact older
     public turns into short labeled excerpts. No second AI model call needed.
     """
@@ -42,7 +42,8 @@ def compact_history(history, recent_count, sanitize, *, summarize=True):
     if not recent_count:
         return [], ""
     entries = [row for row in history if row.get("role") in {"user", "assistant"}]
-    older = entries[:-recent_count][-24:] if summarize else []
+    from .long_memory import select_excerpts
+    older = select_excerpts(entries[:-recent_count], query, limit=6) if summarize else []
     excerpts = []
     for row in older:
         speaker = "العضو" if row["role"] == "user" else "A1"

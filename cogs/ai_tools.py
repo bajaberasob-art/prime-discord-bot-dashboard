@@ -57,7 +57,7 @@ def _provider_failure_message(error: Exception) -> str:
     if reason.startswith(("groq_status_401", "groq_status_403")) or status in {401, 403}:
         return "رفض مزوّد الذكاء المفتاح أو صلاحية الوصول. تحقق من GROQ_API_KEY وOPENROUTER_API_KEY في Discloud."
     if "groq_media_unsupported" in reason:
-        return "نوع المرفق غير مدعوم في Groq أو OpenRouter. يمكن تفعيل Gemini اختيارياً للوسائط عبر PRIME_AI_ALLOW_GEMINI_FALLBACK=1؛ وقد يخضع لاستهلاك مدفوع."
+        return "نوع المرفق غير مدعوم في Groq أو OpenRouter. يمكن تفعيل Gemini اختياريًا للوسائط من إعدادات مزودي A1؛ وقد يخضع لاستهلاك مدفوع."
     if "openrouter_paid_model_blocked" in reason:
         return "أوقف AIGES نموذج OpenRouter لأن مجانيته غير مؤكدة. استخدم openrouter/free أو معرّفاً ينتهي بـ :free."
     if "openrouter_api_key_missing" in reason:
@@ -248,7 +248,7 @@ class PrimeAIActionView(discord.ui.View):
                     f"• {discord.utils.escape_markdown(step['restore_expected'])} → {discord.utils.escape_markdown(step['arguments']['name'])}"
                     for step in steps[:3]
                 )
-                embed = discord.Embed(title="✦ PRIME · إعادة تنسيق الأسماء", color=0xD4AF37,
+                embed = discord.Embed(title="✦ AIGES · إعادة تنسيق الأسماء", color=0xD4AF37,
                     description=f"**{len(steps)} اسمًا جاهزًا · {state['skipped']} مستثنى**\n\n{examples}\n\nالملف يحتوي على جميع الأسماء وأسباب الاستثناء. تأكيد واحد ينفذ الخطة بالتدرج دون حذف أو تعديل الصلاحيات.")
                 embed.set_footer(text="لا تنفيذ قبل اعتماد الخطة · الأسماء المتغيرة بعد المراجعة لن تُستبدل")
                 view = AgentApproval(self.cog, op, interaction.message)
@@ -3780,6 +3780,7 @@ class AITools(commands.Cog):
                     conversation_topic,
                     reference_message_id=conversation_reference_id,
                     limit=history_limit // 2,
+                    recall_query=prompt,
                 )
         except Exception as error:
             LOGGER.warning("[P1] History unavailable (%s)", type(error).__name__)

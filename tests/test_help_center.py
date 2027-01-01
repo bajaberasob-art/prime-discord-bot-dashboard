@@ -90,7 +90,7 @@ def test_help_render_navigation_and_data(monkeypatch):
         assert isinstance(view, discord.ui.LayoutView)
         assert view.has_components_v2() and len(view.children) == 1
         assert view.to_components()[0]["type"] == 17
-        assert body(view).startswith("# PRIME")
+        assert body(view).startswith("# AIGES")
         assert "`7` أوامر" in body(view) and "`123ms`" in body(view)
         assert [opt.value for opt in select(view).options] == ["other", "about"]
         assert not any(opt.default for opt in select(view).options)

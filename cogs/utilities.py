@@ -76,7 +76,7 @@ def split_discord_message(content: Any, limit: int = DISCORD_MESSAGE_LIMIT) -> l
     return chunks
 _ARABIC_DIACRITICS = re.compile(r"[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed]")
 _ROUTE_LEADERS = (
-    re.compile(r"^(?:يا\s+)?(?:إيجوس|ايجوس|aiges|a1|برايم|prime)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
+    re.compile(r"^(?:يا\s+)?(?:[أإا]يجوس|aiges|a[1١۱]|a\s+one|[أإا]ي\s*(?:ون|[1١۱]))\b[\s,:;.!؟?_-]*", re.IGNORECASE),
     re.compile(r"^(?:(?:please|kindly)\s+)?(?:run|execute|use|invoke|trigger|call)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
     re.compile(r"^(?:نفّذ|نفذ|شغّل|شغل|استخدم|استعمل|فعّل|فعل|استدع|استدعي|قم\s+بتنفيذ)\b[\s,:;.!؟?_-]*", re.IGNORECASE),
     re.compile(r"^(?:الاختصار|اختصار|الأمر|امر|command|shortcut)\b[\s,:;.!؟?_-]*", re.IGNORECASE),

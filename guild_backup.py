@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import database
+import guild_backup_assets
 
 
 BACKUP_FORMAT = "prime-discord-guild-backup"
@@ -21,6 +22,9 @@ _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # These tables are scoped through their parent event rather than a guild_id
 # column. Global streak stage definitions and personal dashboard themes are
 # intentionally excluded from a per-server backup.
+# Authentication and in-flight execution capabilities must never be revived.
+_EXCLUDED_TABLES = {"profile_store_sessions", "profile_store_web_sessions",
+                    "prime_ai_pending_actions", "prime_ai_operations", "ticket_close_jobs"}
 _CHILD_TABLES = {
     "giveaway_entries": ("giveaways", "giveaway_id", "id"),
 }
@@ -59,7 +63,7 @@ def _scope_tables(conn: sqlite3.Connection, *, include_aigon: bool = True) -> di
         ).fetchall()
     }
     # Retired game tables may remain on upgraded installations; leave them untouched.
-    names = {name for name in names if not name.startswith(("prime_game_", "prime_arcade_", "prime_match_", "tournament", "scrim_"))}
+    names = {name for name in names if name not in _EXCLUDED_TABLES and not name.startswith(("prime_game_", "prime_arcade_", "prime_match_", "tournament", "scrim_"))}
     scoped: dict[str, dict[str, str | None]] = {}
     columns_by_table = {name: set(_table_columns(conn, name)) for name in names}
 
@@ -171,12 +175,18 @@ def create_guild_backup(guild_id: int, *, include_aigon: bool = True) -> tuple[b
             }
             total_rows += len(rows)
 
+        try:
+            assets, missing_assets = guild_backup_assets.collect(tables)
+        except ValueError as error:
+            raise GuildBackupError(str(error), 413) from error
         backup = {
             "format": BACKUP_FORMAT,
             "version": BACKUP_VERSION,
             "guild_id": str(guild_id),
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "tables": tables,
+            "profile_assets": assets,
+            "missing_profile_assets": missing_assets,
         }
         body = json.dumps(
             backup,
@@ -193,6 +203,7 @@ def create_guild_backup(guild_id: int, *, include_aigon: bool = True) -> tuple[b
             "guild_id": str(guild_id),
             "table_count": len(tables),
             "row_count": total_rows,
+            "asset_count": len(assets), "missing_asset_count": len(missing_assets),
             "created_at": backup["created_at"],
         }
     finally:
@@ -247,11 +258,11 @@ def _parse_backup(raw: bytes | str, guild_id: int) -> dict[str, Any]:
         if len(raw) > MAX_BACKUP_BYTES:
             raise GuildBackupError("حجم ملف النسخة أكبر من الحد المسموح.", 413)
         try:
-            text = raw.decode("utf-8")
+            text = raw.decode("utf-8-sig")
         except UnicodeDecodeError as error:
             raise GuildBackupError("ملف النسخة ليس نص JSON صالحاً.") from error
     elif isinstance(raw, str):
-        text = raw
+        text = raw.lstrip("\ufeff")
         if len(text.encode("utf-8")) > MAX_BACKUP_BYTES:
             raise GuildBackupError("حجم ملف النسخة أكبر من الحد المسموح.", 413)
     else:
@@ -271,13 +282,15 @@ def _parse_backup(raw: bytes | str, guild_id: int) -> dict[str, Any]:
             "صيغة النسخة غير مدعومة. استخدم ملفاً أُنشئ من لوحة AIGES.",
             409,
         )
-    if backup.get("guild_id") != str(guild_id):
+    if isinstance(backup.get("guild_id"), bool) or str(backup.get("guild_id")) != str(guild_id):
         raise GuildBackupError(
             "هذه النسخة تخص سيرفراً آخر؛ لم يتم تغيير أي بيانات.",
             409,
         )
     if not isinstance(backup.get("tables"), dict):
         raise GuildBackupError("ملف النسخة لا يحتوي على بيانات جداول صالحة.")
+    if not isinstance(backup.get("profile_assets", {}), dict):
+        raise GuildBackupError("بنية صور البروفايل في النسخة غير صالحة.")
     return backup
 
 
@@ -289,6 +302,9 @@ def restore_guild_backup(guild_id: int, raw: bytes | str, *, include_aigon: bool
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("BEGIN IMMEDIATE")
         source_tables = backup["tables"]
+        if backup.get("profile_assets") or any(source_tables.get(t, {}).get("rows")
+               for t in guild_backup_assets.TABLES if isinstance(source_tables.get(t), dict)):
+            raise GuildBackupError("تحتوي النسخة على صور بروفايل؛ استخدم الدمج الانتقائي لاستعادتها بأمان.", 409)
         has_aigon = bool(source_tables.keys() & _AIGON_TABLES)
         if has_aigon and not include_aigon:
             raise GuildBackupError("استعادة بيانات متجر AIGON متاحة لمالك السيرفر فقط.", 403)

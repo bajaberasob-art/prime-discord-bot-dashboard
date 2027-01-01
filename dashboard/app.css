@@ -13037,3 +13037,22 @@ html.dashboard-theme-enabled .overview-pro-card {
 .command-preview-bot { font-weight: 700; letter-spacing: .04em; color: #e46d76; }
 .command-preview-embed, .command-preview-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 .command-preview-embed { border-inline-start: 3px solid #36ab83; background: rgba(199,187,166,.08); padding: .75rem; border-radius: 6px; }
+
+/* AIGES recovery and diagnostics — responsive, uses the existing theme. */
+.aiges-health-output { display:grid; gap: 14px; }
+.aiges-health-grid { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(140px,100%),1fr)); gap: 10px; }
+.aiges-health-metric { border:1px solid color-mix(in srgb,currentColor 17%,transparent); border-radius:14px; padding:14px; display:grid; gap:7px; }
+.aiges-health-metric strong {font-size:1.3rem; font-variant-numeric:tabular-nums;}
+.aiges-check-list,.aiges-backup-preview {display:grid;gap:10px;min-width:0;}
+.aiges-check-row {display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:12px; border:1px solid color-mix(in srgb,currentColor 14%,transparent); border-radius:12px;}
+.aiges-check-row>div {flex:1; min-width:0; overflow-wrap:anywhere;}
+.aiges-check-row p {margin:4px 0 0;}
+.aiges-health-status {padding:4px 9px; font-size:.8rem; font-weight:700; border:1px solid currentColor; border-radius:999px;}
+.aiges-health-status[data-status="ok"],.aiges-health-metric[data-status="ok"] strong {color:#36c998;}
+.aiges-health-status[data-status="warning"],.aiges-health-metric[data-status="warning"] strong {color:#d9ab58;}
+.aiges-health-status[data-status="error"],.aiges-health-metric[data-status="error"] strong {color:#ff8585;}
+.aiges-backup-group {border:1px solid color-mix(in srgb,currentColor 14%,transparent); border-radius:12px; padding:10px; min-width:0;}
+.aiges-backup-group summary {cursor:pointer;font-weight:700;padding:5px;}
+.aiges-backup-group .aiges-check-row {margin:6px 0;}
+.aiges-backup-group input[type="checkbox"] {width:18px;height:18px;accent-color:#d9ab58;}
+@media (max-width:480px) {.aiges-check-row .btn{width:100%;}.aiges-health-grid{grid-template-columns:repeat(2,minmax(0,1fr));}}

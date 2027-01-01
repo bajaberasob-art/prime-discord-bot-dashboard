@@ -185,6 +185,7 @@ async def monitor_loop(
         wall_delta = max(0.001, now - cpu_wall_at)
         cpu_pct = max(0.0, (cpu_now - cpu_at) / wall_delta * 100.0)
         cpu_at, cpu_wall_at = cpu_now, now
+        set_gauge("process.cpu_percent", round(cpu_pct, 1))
         current_rss, peak_rss = _process_memory_mb()
         metrics = snapshot(window_seconds=max(0.0, now - window_started))
         timing_parts = []

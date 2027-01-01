@@ -22,7 +22,10 @@ import prime_ai_control
 import prime_ai_knowledge
 import prime_ai_runtime
 from prime_ai import agent_dashboard as p1_dashboard
+import database
 import guild_backup
+import guild_backup_compat
+import system_diagnostics
 from ticket_panel_images import normalize_ticket_thumbnail
 from database import (
     AUTO_RESPONSE_MAX_LENGTH,
@@ -6386,6 +6389,103 @@ async def _read_guild_backup_upload(req) -> bytes:
     return b"".join(chunks)
 
 
+@routes.post('/api/guild/{guild_id}/backup/preview')
+async def api_preview_guild_backup(req):
+    session, guild = await authorize(req, write=True)
+    try:
+        payload = await _read_guild_backup_upload(req)
+        summary = await asyncio.to_thread(guild_backup_compat.preview, guild.id, payload,
+                                          include_aigon=int(session["id"]) == guild.owner_id)
+    except guild_backup.GuildBackupError as error:
+        return json_error(error.status, str(error))
+    except web.HTTPException as error:
+        return error
+    except Exception:
+        logger.exception("Unable to preview backup for guild %s", guild.id)
+        return json_error(503, "تعذر فحص النسخة حالياً؛ لم تتغير البيانات.")
+    return web.json_response({"ok": True, **summary}, headers={"Cache-Control": "no-store, private"})
+
+
+@routes.get('/api/guild/{guild_id}/diagnostics')
+async def api_system_diagnostics(req):
+    session, guild = await authorize(req)
+    bot = request_bot(req)
+    try:
+        raw = await asyncio.wait_for(health_payload(), timeout=5)
+    except asyncio.TimeoutError:
+        raw = {"database_status": "unhealthy", "bot_latency_ms": None}
+    permissions = getattr(getattr(guild, "me", None), "guild_permissions", None)
+    permissions = {label: bool(getattr(permissions, key, False)) for key, label in (
+        ("view_channel", "عرض القنوات"), ("send_messages", "إرسال الرسائل"),
+        ("manage_messages", "إدارة الرسائل"), ("manage_channels", "إدارة القنوات"),
+        ("manage_roles", "إدارة الرتب"))} if permissions is not None else {}
+    provider_routes, ai_enabled = {}, True
+    try:
+        ai_settings = await asyncio.wait_for(prime_ai_service.get_settings(guild.id), timeout=4)
+        ai_enabled = bool(ai_settings.get("enabled", True))
+    except Exception:
+        pass
+    try:
+        providers = await asyncio.wait_for(prime_ai_service.provider_overview(guild.id), timeout=4)
+        provider_routes = providers.get("routes", {})
+    except Exception:
+        logger.warning("AIGES diagnostics: provider metrics unavailable")
+    # Shared process measurements are restricted to the server owner.
+    owner = int(session["id"]) == guild.owner_id
+    resources = await asyncio.to_thread(system_diagnostics.resources) if owner else {}
+    result = system_diagnostics.report(
+        connected=bot_is_connected(bot), latency_ms=None if not owner else raw.get("bot_latency_ms"),
+        database_ok=raw.get("database_status") == "healthy", provider_routes=provider_routes,
+        permissions=permissions, resource_values=resources, ai_enabled=ai_enabled)
+    try:
+        control_snapshot = await asyncio.wait_for(prime_ai_control.get_control_settings(guild.id), timeout=4)
+        _validate_prime_ai_references(guild, control_snapshot["config"])
+        reference_check = {"id": "ai_references", "title": "ربط قنوات ورتب A1", "status": "ok",
+                           "detail": "المرجعيات الحالية سليمة.", "action": "ai"}
+    except ValueError:
+        reference_check = {"id": "ai_references", "title": "ربط قنوات ورتب A1", "status": "warning",
+                           "detail": "توجد قناة أو رتبة لم تعد صالحة؛ راجع الفحص والإصلاح داخل A1.", "action": "ai"}
+    except Exception:
+        reference_check = {"id": "ai_references", "title": "ربط قنوات ورتب A1", "status": "unknown",
+                           "detail": "تعذر فحص الإعدادات الآن.", "action": "ai"}
+    result["checks"].append(reference_check)
+    result["summary"][reference_check["status"]] += 1
+    result["can_repair"] = owner
+    return web.json_response({"ok": True, **result}, headers={"Cache-Control": "no-store, private"})
+
+
+@routes.post('/api/guild/{guild_id}/diagnostics/repair')
+async def api_system_diagnostics_repair(req):
+    session, guild = await authorize(req, write=True)
+    if int(session["id"]) != guild.owner_id:
+        return json_error(403, "إصلاح ذاكرة الإعدادات المؤقتة متاح لمالك السيرفر فقط.")
+    try:
+        body = await read_json_body(req)
+    except (ValueError, UnicodeDecodeError):
+        return json_error(400, "invalid_json")
+    action = body.get("action") if isinstance(body, dict) else None
+    if not isinstance(action, str) or action not in {"refresh_guild_cache", "reload_command_policies"} or body.get("confirm") is not True:
+        return json_error(400, "الإصلاح غير معروف أو لم يتم تأكيده.")
+    if action == "reload_command_policies":
+        utilities = _utilities_cog()
+        if utilities is None:
+            return json_error(503, "وحدة الأوامر غير متوفرة. راجع سجلات تشغيل البوت.")
+        try:
+            await asyncio.wait_for(utilities.sync_auto_responders(guild.id), timeout=10)
+            await asyncio.wait_for(utilities._load_command_controls(guild.id, refresh=True), timeout=10)
+        except Exception:
+            logger.warning("AIGES command cache reload failed for guild %s", guild.id, exc_info=True)
+            return json_error(503, "تعذر تحديث قوائم الأوامر من قاعدة البيانات؛ أعد الفحص.")
+        return web.json_response({"ok": True, "message": "تم تحديث الردود التلقائية والاختصارات وسياسات الأوامر لهذا السيرفر."})
+    database.invalidate_guild_settings(guild.id)
+    database.invalidate_command_cache(guild.id)
+    database._stats_cache.pop(guild.id, None)
+    database.LOG_ROUTING_CACHE.pop(guild.id, None)
+    database.LOG_CATEGORY_SETTINGS_CACHE.pop(guild.id, None)
+    logger.info("AIGES diagnostics cache refresh for guild %s by %s", guild.id, session["id"])
+    return web.json_response({"ok": True, "message": "تم تحديث ذاكرة إعدادات السيرفر المؤقتة دون تغيير بياناته. أعد الفحص."})
+
+
 @routes.get('/api/guild/{guild_id}/backup')
 async def api_download_guild_backup(req):
     session, guild = await authorize(req)
@@ -6414,6 +6514,8 @@ async def api_download_guild_backup(req):
             "X-Content-Type-Options": "nosniff",
             "X-Prime-Backup-Tables": str(summary["table_count"]),
             "X-Prime-Backup-Rows": str(summary["row_count"]),
+            "X-AIGES-Backup-Assets": str(summary.get("asset_count", 0)),
+            "X-AIGES-Backup-Missing-Assets": str(summary.get("missing_asset_count", 0)),
         },
     )
 
@@ -6424,12 +6526,22 @@ async def api_restore_guild_backup(req):
     try:
         payload = await _read_guild_backup_upload(req)
         owner = int(session["id"]) == guild.owner_id
+        mode = req.query.get("mode", "strict")
+        if mode == "merge":
+            operation = guild_backup_compat.restore
+            args = (guild.id, payload, req.query.getall("table", []))
+            kwargs = {"include_aigon": owner, "expected_digest": req.query.get("digest", "")}
+        elif mode == "strict":
+            operation = guild_backup.restore_guild_backup
+            args, kwargs = (guild.id, payload), {"include_aigon": owner}
+        else:
+            return json_error(400, "طريقة الاستعادة غير مدعومة.")
         market = getattr(_economy_cog(), "market", None)
         if market is None:
-            summary = await asyncio.to_thread(guild_backup.restore_guild_backup, guild.id, payload, include_aigon=owner)
+            summary = await asyncio.to_thread(operation, *args, **kwargs)
         else:
             async with market.locks[guild.id]:
-                summary = await asyncio.to_thread(guild_backup.restore_guild_backup, guild.id, payload, include_aigon=owner)
+                summary = await asyncio.to_thread(operation, *args, **kwargs)
     except guild_backup.GuildBackupError as error:
         return json_error(error.status, str(error))
     except web.HTTPException as error:
@@ -6446,6 +6558,14 @@ async def api_restore_guild_backup(req):
             logger.exception("Could not persist restored guild %s", guild.id)
             return json_error(503, "تمت الاستعادة محلياً وتعذّر تأكيد الحفظ الخارجي. احتفظ بالملف وتحقق من سجل النسخ قبل إعادة التشغيل.")
 
+    utilities = _utilities_cog()
+    if utilities is not None:
+        try:
+            await asyncio.wait_for(utilities.sync_auto_responders(guild.id), timeout=10)
+            await asyncio.wait_for(utilities._load_command_controls(guild.id, refresh=True), timeout=10)
+        except Exception:
+            logger.warning("Restored AIGES data saved; command cache refresh incomplete", exc_info=True)
+            summary["cache_refresh_pending"] = True
     logger.warning(
         "Guild backup restored for guild %s by user %s: %s tables, %s rows",
         guild.id,

@@ -351,7 +351,7 @@ async def list_context_memories(
         scopes.append("(guild_id = 0 AND scope = 'GLOBAL' AND scope_id = '')")
     params.append(int(user_id) if user_id is not None else 0)
     params.append(prime_ai_control.timestamp())
-    params.append(min(100, limit * 5))
+    params.append(min(300, max(100, limit * 10)) if query else min(100, limit * 5))
     scope_clause = " OR ".join(scopes)
     async with database.connect(aiosqlite.Row) as db:
         async with db.execute(
@@ -395,33 +395,18 @@ async def list_context_memories(
         if not memory["related_user_ids"]
         or current_user_id in {str(value) for value in memory["related_user_ids"]}
     ]
-    query_terms = {
-        token.casefold()
-        for token in re.findall(r"[A-Za-z0-9\u0600-\u06ff]{3,}", str(query or ""))
-    }
+    from prime_ai.long_memory import terms, relevance
+    query_terms = terms(query)
     if query_terms:
-        def relevance(memory):
-            words = {
-                token.casefold()
-                for token in re.findall(
-                    r"[A-Za-z0-9\u0600-\u06ff]{3,}", memory["content"]
-                )
-            }
-            matches = len(words & query_terms)
-            # A member's own approved preferences are relevant across topics.
-            return (1 if memory["scope"] == "USER" else 0, matches, int(memory["id"]))
-
-        user_memories = [item for item in memories if item["scope"] == "USER"]
-        scoped_memories = [
-            item for item in memories
-            if item["scope"] != "USER"
-            and relevance(item)[1] > 0
-        ]
-        memories = sorted(
-            user_memories[:2] + scoped_memories,
-            key=relevance,
-            reverse=True,
-        )
+        def rank(memory):
+            return (relevance(query_terms, memory["content"]),
+                    int(memory.get("importance", 3)), int(memory["id"]))
+        user_memories = sorted((item for item in memories if item["scope"] == "USER"), key=rank, reverse=True)
+        scoped_memories = sorted((item for item in memories if item["scope"] != "USER" and rank(item)[0] > 0),
+                                 key=rank, reverse=True)
+        # Preserve the two private approved preferences allowance and do not
+        # use server memories without a relevant match.
+        memories = user_memories[:2] + scoped_memories
     return memories[:limit]
 
 
