@@ -3,6 +3,7 @@ from types import SimpleNamespace as Obj
 from unittest.mock import AsyncMock
 
 from prime_ai import group_context, member_preferences as prefs
+from prime_ai.agent_routing import retired_wake, strip_p1_wake
 
 class MemberPreferenceTests(unittest.TestCase):
     def test_explicit_settings(self):
@@ -48,6 +49,22 @@ class GroupReplyTests(unittest.IsolatedAsyncioTestCase):
         origin = await group_context.reply_origin(self.current, self.reply, 99)
         self.assertIs(origin, self.original)
         self.assertEqual(group_context.declared_name(origin, 99), "ماريسال")
+    async def test_quoted_legacy_names_do_not_restore_live_activation(self):
+        for name in ("برايم", "P1", "إبراهيم", "Prime"):
+            with self.subTest(name=name):
+                self.original.content = f"يا {name}، ناديني ماريسال"
+                origin = await group_context.reply_origin(self.current, self.reply, 99)
+                self.assertEqual(group_context.declared_name(origin, 99), "ماريسال")
+                self.assertFalse(strip_p1_wake(self.original.content)[0])
+                self.assertTrue(retired_wake(self.original.content))
+        self.original.content = "يا إيجوس ناديني ماريسال"
+        self.assertTrue(strip_p1_wake(self.original.content)[0])
+        self.assertEqual(group_context.declared_name(self.original, 99), "ماريسال")
+        self.original.content = "برايم كان اسمك؟"
+        self.assertEqual(group_context.declared_name(self.original, 99), "")
+        self.reply.content = "برايم ناديني ماريسال"
+        self.assertEqual(group_context.declared_name(self.reply, 99), "")
+
     async def test_fetch_and_scope(self):
         self.reply.reference.resolved = None
         self.channel.fetch_message.return_value = self.original

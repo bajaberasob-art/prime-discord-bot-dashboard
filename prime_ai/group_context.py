@@ -6,7 +6,7 @@ import re
 from datetime import timedelta
 
 from .member_preferences import preferred_name_request, valid_preferred_name
-from .agent_routing import strip_p1_wake
+from .agent_routing import strip_quoted_wake
 
 _NAME_QUERY = re.compile(
     r"^(?:وش|ايش|أيش|شو|شنو|ما|ما هو)\s+(?:هو\s+)?(?:اسم(?:ه|ها|هم)|الاسم المفضل له|الاسم المفضل لها)[؟?!. ]*$"
@@ -79,7 +79,7 @@ def declared_name(message, bot_id=None):
     content = str(getattr(message, "content", "")).strip()
     if bot_id and str(bot_id).isdigit():
         content = re.sub(r"^<@!?" + re.escape(str(bot_id)) + r">\s*", "", content)
-    _, content = strip_p1_wake(content)
+    content = strip_quoted_wake(content)
     request = preferred_name_request(content)
     return request[1] if request and request[0] in ("set", "set_public") else ""
 

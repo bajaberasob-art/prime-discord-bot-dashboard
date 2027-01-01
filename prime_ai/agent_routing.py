@@ -41,6 +41,17 @@ def strip_p1_wake(text: str) -> tuple[bool, str]:
     return True, value[match.end():].lstrip(" \t,،:;.!…—-").strip()
 
 
+def strip_quoted_wake(text: str) -> str:
+    """Parse an already-visible quoted message, never decide live activation."""
+    current, content = strip_p1_wake(text)
+    if current:
+        return content
+    match = _RETIRED_PREFIX.match(content)
+    if match:
+        return content[match.end():].lstrip(" \t,،:;.!…—-").strip()
+    return content
+
+
 STAFF_PERMISSIONS = (
     "administrator", "manage_guild", "manage_channels", "manage_roles",
     "moderate_members", "ban_members", "kick_members", "manage_messages",
