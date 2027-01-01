@@ -180,3 +180,9 @@ body.intro-open{overflow:hidden;overscroll-behavior:none}
 @keyframes camera-breathe{0%{transform:scale(1)}100%{transform:scale(1.075) translateY(-.6%)}}
 .intro-open .cinematic-world .hero-copy{animation:none}
 .intro-open .hero-camera,.hero-offscreen .hero-camera,.hero-offscreen .hero-scan,.hero-offscreen .hotspot-beacon{animation-play-state:paused}
+
+/* The landmark receives focus after the modal, not a visible page-sized ring.
+   Keyboard focus remains fully visible on all interactive controls. */
+#main:focus{outline:none}
+.experience-ready .hero-copy{animation-duration:.72s}
+@keyframes hero-copy-enter{from{transform:translateY(13px);opacity:.66}to{transform:none;opacity:1}}

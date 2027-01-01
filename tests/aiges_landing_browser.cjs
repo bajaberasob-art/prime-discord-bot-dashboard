@@ -75,6 +75,7 @@ async function verifyEntrance(browser,url) {
   if(output) await intro.screenshot({path:output+"/intro-desktop.png"});
   await intro.locator("#aiges-intro").waitFor({state:"hidden"});
   assert.equal(await intro.locator("body").evaluate(body=>body.classList.contains("intro-open")),false);
+  assert.equal(await intro.locator("#main").evaluate(el=>getComputedStyle(el).outlineStyle),"none");
   assert.equal(await intro.evaluate(()=>sessionStorage.getItem("aiges-intro-v1")),"seen");
   await intro.waitForTimeout(850);
   // A reload in this same tab must not force the visitor to watch the intro again.
@@ -124,6 +125,7 @@ async function run() {
     assert.equal(await page.locator(".scene-image img").evaluateAll(images=>images.every(img=>img.naturalWidth===506)),true);
     await noOverflow(page,"Arabic desktop");
     if (process.env.LANDING_SCREENSHOTS) {
+      await page.waitForTimeout(850);
       await page.screenshot({path:process.env.LANDING_SCREENSHOTS+"/landing-desktop.png",fullPage:true});
     }
     assert.equal(await page.locator("[data-scene]").count(),8);
@@ -240,6 +242,7 @@ async function run() {
       }
       if (size.width===390 && process.env.LANDING_SCREENSHOTS) {
         await prepareScreenshots(mobile);
+        await mobile.waitForTimeout(850);
         await mobile.screenshot({path:process.env.LANDING_SCREENSHOTS+"/landing-mobile.png",fullPage:true});
       }
       await mobile.locator("[data-scene=voice]").click();
