@@ -1,5 +1,6 @@
 """Server-authoritative pricing, persistent panel identity and purchase journal."""
 import json
+import logging
 import re
 import time
 import secrets
@@ -9,6 +10,8 @@ import database
 
 from . import COLORS
 
+log = logging.getLogger(__name__)
+
 
 class ShopError(ValueError):
     pass
@@ -16,7 +19,7 @@ class ShopError(ValueError):
 
 async def initialize():
     from .treasury import SCHEMA as TREASURY_SCHEMA
-    async with database.connect() as db:
+    async with database.connect(aiosqlite.Row) as db:
         await db.executescript("""
         CREATE TABLE IF NOT EXISTS aigon_shops(
             guild INTEGER PRIMARY KEY, revision INTEGER NOT NULL, catalog TEXT NOT NULL,
@@ -50,6 +53,27 @@ async def initialize():
             await db.execute("ALTER TABLE aigon_orders ADD COLUMN days INTEGER NOT NULL DEFAULT 0")
         if "payer" not in {column[1] for column in columns}:
             await db.execute("ALTER TABLE aigon_orders ADD COLUMN payer INTEGER")
+        # Store the exact latest catalog and panel identity in the existing
+        # private audit journal, not in Discord or a free/default catalog.
+        audit_columns = {row[1] for row in await db.execute_fetchall("PRAGMA table_info(aigon_audit)")}
+        for name, kind in (("catalog", "TEXT"), ("channel", "INTEGER"), ("message", "INTEGER")):
+            if name not in audit_columns:
+                await db.execute(f"ALTER TABLE aigon_audit ADD COLUMN {name} {kind}")
+        await db.execute("""INSERT OR IGNORE INTO aigon_audit
+            (guild,editor,revision,action,catalog,channel,message)
+            SELECT guild,editor,revision,'save',catalog,channel,message
+            FROM aigon_shops WHERE revision > 0""")
+        # Backfill existing installations, but never replace a recorded checkpoint.
+        await db.execute("""UPDATE aigon_audit AS a SET (catalog,channel,message) =
+            (SELECT s.catalog,s.channel,s.message FROM aigon_shops s
+             WHERE s.guild=a.guild AND s.revision=a.revision)
+            WHERE a.catalog IS NULL AND EXISTS (SELECT 1 FROM aigon_shops s
+             WHERE s.guild=a.guild AND s.revision=a.revision AND s.revision > 0)""")
+        missing = await db.execute_fetchall("""SELECT DISTINCT a.guild FROM aigon_audit a
+            WHERE a.catalog IS NOT NULL AND NOT EXISTS
+            (SELECT 1 FROM aigon_shops s WHERE s.guild=a.guild)""")
+        for row in missing:
+            await _restore_missing_shop(db, row[0])
         await db.commit()
 
 
@@ -151,9 +175,47 @@ async def _shop(db, gid):
                 channel=str(row["channel"] or ""), message=str(row["message"] or ""))
 
 
+async def _latest_audit(db, gid):
+    return await one(db, """SELECT * FROM aigon_audit WHERE guild=?
+                           ORDER BY revision DESC LIMIT 1""", (gid,))
+
+
+async def _restore_missing_shop(db, gid):
+    """Only restore the exact latest checkpoint; never revive an older panel."""
+    if await one(db, "SELECT 1 FROM aigon_shops WHERE guild=?", (gid,)):
+        return False
+    row = await _latest_audit(db, gid)
+    if not row or not row["catalog"] or row["revision"] <= 0:
+        return False
+    try:
+        validate(json.loads(row["catalog"]))
+        channel, message = row["channel"], row["message"]
+        if bool(channel) != bool(message) or (row["action"] == "stop" and message):
+            raise ValueError("inconsistent checkpoint panel")
+        if any(v is not None and (type(v) is not int or v <= 0) for v in (channel, message)):
+            raise ValueError("invalid checkpoint snowflake")
+    except (ValueError, TypeError, KeyError, AttributeError):
+        log.warning("AIGON invalid catalog checkpoint guild=%s revision=%s", gid, row["revision"])
+        return False
+    await db.execute("""INSERT INTO aigon_shops(guild,revision,catalog,channel,message,editor)
+        VALUES(?,?,?,?,?,?)""", (gid, row["revision"], row["catalog"], channel, message, row["editor"]))
+    log.info("AIGON recovered exact catalog checkpoint guild=%s revision=%s", gid, row["revision"])
+    return True
+
+
 async def shop(gid):
     async with database.connect(aiosqlite.Row) as db:
-        return await _shop(db, gid)
+        current = await _shop(db, gid)
+        if current["revision"]:
+            return current
+        row = await _latest_audit(db, gid)
+        if row and row["catalog"]:
+            # Recheck under a writer lock; concurrent clicks cannot recreate twice.
+            await db.execute("BEGIN IMMEDIATE")
+            await _restore_missing_shop(db, gid)
+            await db.commit()
+            return await _shop(db, gid)
+        return current
 
 
 async def published_guilds():
@@ -166,6 +228,7 @@ async def save(gid, editor, revision, items, *, panel=None):
     validate(items)
     async with database.connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
+        await _restore_missing_shop(db, gid)
         old = await _shop(db, gid)
         if type(revision) is not int or old["revision"] != revision:
             raise ShopError("تغيّرت الإعدادات. أعد تحميل اللوحة.")
@@ -174,12 +237,21 @@ async def save(gid, editor, revision, items, *, panel=None):
                                      for field in ("hex", "secondary_hex")):
                 raise ShopError("رقم اللون المخصص ثابت بعد حفظه. عطّله وأضف رقمًا جديدًا.")
         channel, message = panel or (old["channel"] or None, old["message"] or None)
+        last = await _latest_audit(db, gid)
+        # An orphaned audit or a selective restore can have a higher revision
+        # than the shop row. Never reuse a revision or overwrite its history.
+        next_revision = max(revision, last["revision"] if last else 0) + 1
+        catalog = json.dumps(items, ensure_ascii=False)
         await db.execute("""INSERT INTO aigon_shops(guild,revision,catalog,channel,message,editor)
             VALUES(?,?,?,?,?,?) ON CONFLICT(guild) DO UPDATE SET revision=excluded.revision,
             catalog=excluded.catalog,channel=excluded.channel,message=excluded.message,editor=excluded.editor""",
-            (gid, revision+1, json.dumps(items), channel, message, editor))
-        await db.execute("INSERT INTO aigon_audit(guild,editor,revision,action) VALUES(?,?,?,?)",
-                         (gid,editor,revision+1,"save" if panel is None else "publish" if message else "stop"))
+            (gid, next_revision, catalog, channel, message, editor))
+        # Keep the latest exact checkpoint only, alongside the unchanged audit history.
+        await db.execute("UPDATE aigon_audit SET catalog=NULL,channel=NULL,message=NULL WHERE guild=? AND catalog IS NOT NULL", (gid,))
+        await db.execute("""INSERT INTO aigon_audit(guild,editor,revision,action,catalog,channel,message)
+            VALUES(?,?,?,?,?,?,?)""",
+            (gid, editor, next_revision, "save" if panel is None else "publish" if message else "stop",
+             catalog, channel, message))
         await db.commit()
 
 

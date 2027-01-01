@@ -50,7 +50,7 @@ def register(routes, authorize, read_body, economy):
         data = await store.shop(guild.id)
         if not data["revision"]:
             return web.json_response({"state": "not_configured", "message":
-                "قاعدة البيانات الحالية لا تحتوي إعدادات لهذا المتجر. إذا كان المتجر موجودًا من قبل، استعد بياناته أولًا. للمتجر الجديد، راجع الأسعار واحفظ الكتالوج."})
+                "لا توجد إعدادات قابلة للاستعادة تلقائيًا. استعد النسخة الاحتياطية إن توفرت، أو راجع أسعار الكتالوج ثم اعتمد رابط اللوحة القديمة بخيار استعادة اللوحة."})
         if not data["message"] or not data["channel"]:
             return web.json_response({"state": "unpublished", "message": "لا توجد لوحة معتمدة."})
         try:
@@ -101,7 +101,7 @@ def register(routes, authorize, read_body, economy):
         cog = economy()
         market = cog.market
         try:
-            if not isinstance(body, dict) or body.get("action") not in ("save", "publish", "stop", "repair"):
+            if not isinstance(body, dict) or body.get("action") not in ("save", "publish", "stop", "repair", "recover"):
                 raise ShopError("اختر الحفظ أو النشر أو الإصلاح أو الإيقاف.")
             async with market.locks[guild.id]:
                 old = await store.shop(guild.id)
@@ -109,6 +109,16 @@ def register(routes, authorize, read_body, economy):
                     raise ShopError("تغيّرت اللوحة. أعد التحميل.")
                 stop = body["action"] == "stop"
                 repair = body["action"] == "repair"
+                recover = body["action"] == "recover"
+                if recover and old["revision"]:
+                    raise ShopError("الإعدادات موجودة. استخدم إصلاح اللوحة دون استبدال الكتالوج.")
+                if not old["revision"] and not repair:
+                    if stop:
+                        raise ShopError("لا توجد لوحة معتمدة لإيقافها.")
+                    if body.get("confirm_catalog") is not True:
+                        raise ShopError("راجع جميع الأسعار والشروط ثم أكد اعتماد الكتالوج. لن نستبدل أسعارًا مفقودة تلقائيًا.")
+                if recover and not body.get("message"):
+                    raise ShopError("أدخل رابط أو معرّف رسالة اللوحة الأصلية.")
                 items = old["items"] if stop or repair else body.get("items")
                 store.validate(items)
                 panel = (None, None) if stop else None
@@ -144,11 +154,15 @@ def register(routes, authorize, read_body, economy):
                         message = await publish(channel)
                         created = True
                     panel = channel.id, message.id
-                elif repair:
-                    if not old["revision"]:
+                elif repair or recover:
+                    if repair and not old["revision"]:
                         raise ShopError("استعد إعدادات المتجر أولًا. للمتجر الجديد، راجع الأسعار واحفظ الكتالوج قبل اعتماد لوحة قديمة.")
                     if not any(rule["enabled"] for rule in items.values()):
                         raise ShopError("فعّل منتجًا واحدًا على الأقل قبل اعتماد اللوحة.")
+                    if recover:
+                        for rule in items.values():
+                            if rule["enabled"]:
+                                check_gradient(guild, rule)
                     channel = text_channel(guild, body.get("channel") if body.get("message") else old["channel"])
                     check_channel(guild, channel)
                     raw = str(body.get("message") or old["message"])
@@ -158,7 +172,7 @@ def register(routes, authorize, read_body, economy):
                         message = await channel.fetch_message(int(raw))
                     except discord.NotFound:
                         raise ShopError("لم نجد هذه الرسالة. تحقق من القناة ومعرّف اللوحة.") from None
-                    if not is_shop_panel(message, guild.me.id):
+                    if str(message.id) != raw or not is_shop_panel(message, guild.me.id):
                         raise ShopError("هذه الرسالة ليست لوحة AIGON أصلية من البوت.")
                     panel = channel.id, message.id
                 try:

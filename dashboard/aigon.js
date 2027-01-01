@@ -373,15 +373,18 @@
     function summary() {
       badge.replaceChildren(data.message ? el("a", {href:"https://discord.com/channels/"+guild.id+"/"+data.channel+"/"+data.message, target:"_blank",rel:"noopener",text:"فتح اللوحة المعتمدة ↗"}) : "غير منشورة");
       stop.hidden = !data.message;
+      repair.textContent = data.revision ? "إصلاح / اعتماد اللوحة" : "استعادة واعتماد اللوحة";
       channel.value = data.channel;
       save.disabled = !dirty;
     }
     async function submit(action) {
       if (busy) return;
+      if (action === "repair" && !data.revision) action = "recover";
+      const adopting = action === "repair" || action === "recover";
       if (action === "publish" && !channel.value) return notice("اختر قناة للنشر أولًا.",true);
       if (["stop","repair"].includes(action) && dirty) return notice("احفظ التعديلات أو تجاهلها أولًا.",true);
       let repairChannel = channel.value, repairMessage = repairId.value.trim();
-      if (action === "repair" && repairMessage) {
+      if (adopting && repairMessage) {
         const link = /^https:\/\/discord\.com\/channels\/(\d+)\/(\d+)\/(\d+)\/?$/.exec(repairMessage);
         if (link) {
           if (link[1] !== String(guild.id)) return notice("الرابط لسيرفر مختلف.",true);
@@ -389,24 +392,28 @@
         }
         if (!repairChannel || !/^\d{15,20}$/.test(repairMessage)) return notice("اختر قناة وأدخل رابطًا أو معرّف رسالة صحيحًا.",true);
       }
-      if (action === "repair" && !repairMessage && !data.message) return notice("أدخل رابط لوحة AIGON الموجودة أو انشر لوحة جديدة.",true);
-      if (action !== "save" && !confirm(action === "stop" ? "إيقاف اللوحة مع حفظ المقتنيات؟" : action === "repair" ?
+      if (adopting && !repairMessage && !data.message) return notice("أدخل رابط لوحة AIGON الموجودة أو انشر لوحة جديدة.",true);
+      const confirmCatalog = !data.revision && ["save","publish","recover"].includes(action);
+      if (confirmCatalog) {
+        if (!confirm("لا يوجد كتالوج محفوظ. إذا توفرت نسخة احتياطية، استعدها أولًا. وإلا راجع كل الأسعار والشروط هنا: الأرقام الافتراضية مجانية. هل تؤكد اعتماد الأسعار الحالية؟ لن يتغير رصيد أو سجل مشتريات أو رتب الأعضاء بهذه العملية.")) return;
+      } else if (action !== "save" && !confirm(action === "stop" ? "إيقاف اللوحة مع حفظ المقتنيات؟" : action === "repair" ?
         "اعتماد اللوحة المحددة وإعادة أزرارها دون تغيير الأسعار أو المقتنيات؟" :
         data.message && data.channel === channel.value ? "تحديث لوحة المتجر في القناة نفسها؟" :
         "نشر لوحة المتجر في " + channel.selectedOptions[0].textContent + "؟")) return;
       busy = true; stage.inert = true; notice("جارٍ الحفظ…");
       try {
         const response = await writeApi(url,{action,revision:data.revision,items:data.items,
-          channel:action === "repair" ? repairChannel : channel.value,
-          ...(action === "repair" && repairMessage ? {message:repairMessage} : {})});
+          channel:adopting ? repairChannel : channel.value,
+          ...(adopting && repairMessage ? {message:repairMessage} : {}),
+          ...(confirmCatalog ? {confirm_catalog:true} : {})});
         const result = await response.json();
         if (!response.ok) throw Error(result.message || "تعذّر حفظ اللوحة.");
         Object.assign(data,result);
         dirty = false; drafts.delete(guild.id);
         summary(); selectTab(mode);
-        if (action === "repair") repairId.value = "";
+        if (adopting) repairId.value = "";
         const published = result.reused ? "تم تحديث اللوحة الحالية على نفس الرابط" : "تم نشر اللوحة وتفعيل أزرارها";
-        notice(result.warning || ({save:"حُفظت الإعدادات",publish:published,repair:"تم اعتماد اللوحة وتفعيل أزرارها",stop:"أُوقفت اللوحة"})[action], !!result.warning || result.panel_ready === false);
+        notice(result.warning || ({save:"حُفظت الإعدادات",publish:published,repair:"تم اعتماد اللوحة وتفعيل أزرارها",recover:"تم حفظ الكتالوج المعتمد واستعادة اللوحة القديمة",stop:"أُوقفت اللوحة"})[action], !!result.warning || result.panel_ready === false);
       } catch (e) { notice(e.message || "خطأ في الاتصال",true); }
       finally { busy = false; stage.inert = false; }
     }
@@ -441,12 +448,12 @@
           box("publish", el("a",{href:"static/aigon-colors.png",target:"_blank",rel:"noopener",text:"معاينة صورة الألوان ↗"}),
             label("قناة اللوحة",channel),publish,stop),
           box("publish", check, label("استعادة لوحة موجودة (اختياري)", repairId), repair,
-            el("small",{text:"اترك الحقل فارغًا لإصلاح اللوحة المعتمدة، أو الصق رابط لوحة AIGON القديمة لاعتمادها بأمان."})),
+            el("small",{text:"الصق رابط لوحة AIGON القديمة لاعتمادها. إذا فقدت الإعدادات ولم تتوفر نسخة احتياطية، راجع الأسعار هنا ثم اضغط استعادة واعتماد اللوحة."})),
           el("small",{text:"ترتيب الرتب في Discord يحدد اللون الظاهر. الحفظ يحدّث الشروط فورًا. النشر يثبت معرّف اللوحة قبل ظهور الأزرار."}));
         root.replaceChildren(stage,box("footer",status,discard,save));
         summary(); selectTab("colors");
         notice(dirty ? "تعديلات غير محفوظة" : data.revision ? "الإعدادات جاهزة" :
-          "إذا كان المتجر موجودًا سابقًا، استعد بياناته قبل تفعيل اللوحة. للمتجر الجديد، راجع الأسعار قبل النشر.", !dirty && !data.revision);
+          "الكتالوج غير محفوظ. استعد نسخة احتياطية إن توفرت، أو راجع الأسعار والشروط ثم اعتمد اللوحة القديمة أو انشر جديدة.", !dirty && !data.revision);
       } catch { root.replaceChildren("تعذّر تحميل المتجر.",btn("حاول مجددًا",load)); }
     }
     const observer = new IntersectionObserver(entries=>{
