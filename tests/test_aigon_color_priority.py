@@ -48,7 +48,7 @@ class ColorPriorityTests(unittest.IsolatedAsyncioTestCase):
 
     def make_roles(self):
         return {rid: discord.Role(guild=self.guild, state=None, data={
-            "id": str(rid), "name": str(rid), "position": pos, "permissions": str(perm.value),
+            "id": str(rid), "name": "Yellow" if rid == COLOR else str(rid), "position": pos, "permissions": str(perm.value),
             "colors": {"primary_color": 0xFFDF00 if rid == COLOR else 0}, "hoist": False, "managed": False,
             "mentionable": False,
         }) for rid, (pos, perm) in self.role_data.items()}

@@ -9,6 +9,7 @@ import discord
 import database
 from application_personal_roles import safe_sale_role, validate_personal_role
 from . import store
+from .color_names import color_role_name
 from .store import ShopError
 
 log = logging.getLogger(__name__)
@@ -166,6 +167,12 @@ class Market:
                 current_secondary = getattr(getattr(role, "secondary_colour", None), "value", None)
                 if role.colour.value != primary_value or current_secondary != secondary_value:
                     raise ShopError("تغيّر لون الرتبة في Discord. راجع الإدارة.")
+                expected_name = color_role_name(key, rule)
+                if role.name != expected_name:
+                    try:
+                        role = await role.edit(name=expected_name, reason="AIGON English color name")
+                    except discord.HTTPException as exc:
+                        raise ShopError("تعذّر تحديث اسم رتبة اللون. راجع صلاحية إدارة الرتب.") from exc
             return role
         if len(guild.roles) >= 250:
             raise ShopError("وصل السيرفر لحد الرتب.")
@@ -174,7 +181,7 @@ class Market:
             if any(name.casefold() == r.name.casefold() for r in guild.roles):
                 raise ShopError("اسم الرتبة مستخدم، اختر اسمًا آخر.")
         else:
-            name, value = f"AIGES · {key.zfill(2)}", int(store.color_code(key, rule)[1:], 16)
+            name, value = color_role_name(key, rule), int(store.color_code(key, rule)[1:], 16)
         style = {"secondary_colour": discord.Colour(secondary_value)} if secondary is not None else {}
         role = await guild.create_role(name=name, colour=discord.Colour(value), permissions=discord.Permissions.none(),
                                        hoist=False, mentionable=False, reason=f"AIGON / {slot}", **style)
@@ -209,7 +216,7 @@ class Market:
             renewing = (key.startswith("r") and rule.get("days") and known in held
                         and await store.lease(guild.id, uid, known))
             if known in held and (not renewing or payer is not None):
-                if key.isdecimal() and payer is None and shop["color_anchor"]:
+                if key.isdecimal() and payer is None:
                     if key not in await store.inventory(guild.id, uid):
                         raise ShopError("هذه الرتبة مفعلة لديك بالفعل.")
                     await store.quote(guild.id, uid, key, revision, {str(rid) for rid in held})
@@ -219,7 +226,7 @@ class Market:
                     role = await self.resolve(guild, uid, key, roles, personal, rule)
                     await prioritize_color(guild, role, shop["color_anchor"], roles)
                     await self.remove_colors(member, roles, keep=known)
-                    return "تم تحديث أولوية لونك الحالي دون خصم."
+                    return f"تم تحديث لونك الحالي · {color_role_name(key, rule)} دون خصم."
                 raise ShopError("هذه الرتبة مفعلة لديك بالفعل.")
             if key == "personal" and known and guild.get_role(known):
                 raise ShopError("لديك رتبة شخصية مسجّلة. راجع الإدارة لاستعادتها.")
@@ -252,7 +259,8 @@ class Market:
             # the persistent order against live membership before issuing a refund.
             expires = await store.settle(oid, True)
             action = "تم التجديد" if renewing else "تم التسليم"
-            text = f"{action} · {label(guild, key, rule)} · {cost:,} AG"
+            product_name = color_role_name(key, rule) if key.isdecimal() else label(guild, key, rule)
+            text = f"{action} · {product_name} · {cost:,} AG"
             if expires:
                 text += f"\nتنتهي المدة <t:{expires}:F>."
             if key.isdecimal() and payer is None:

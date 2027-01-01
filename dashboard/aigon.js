@@ -44,7 +44,7 @@
         tile.setAttribute("aria-pressed", String(selected.has(key)));
         tile.classList.toggle("ag-off", !data.items[key].enabled);
         const item = data.items[key];
-        tile.title = name(key) + " · " + (item.enabled ? item.price + " AG · LV " + item.level : "متوقف");
+        tile.title = name(key) + (data.color_names?.[key] ? " · " + data.color_names[key] : "") + " · " + (item.enabled ? item.price + " AG · LV " + item.level : "متوقف");
       }
     }
     function edit() {
@@ -123,6 +123,8 @@
         dot.style.background = secondary ? `linear-gradient(115deg, ${color}, ${secondary})` : color;
         head.prepend(dot);
         head.querySelector("strong").append(el("small",{text:secondary ? color + " → " + secondary : color,dir:"ltr"}));
+        head.querySelector("strong").append(el("small",{text:data.color_names?.[current] ?
+          "اسم الرتبة: " + data.color_names[current] : "يظهر اسم الرتبة بعد الحفظ"}));
       }
       editor.append(head, box("form", label("السعر بالآيغون · AG",price), label("المستوى المطلوب",level)),
         label("نوع المستوى",track), label("اسمح بالشراء المبكر وأعفِ المؤهل من السعر",waive),

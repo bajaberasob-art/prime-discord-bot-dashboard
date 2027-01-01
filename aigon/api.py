@@ -4,6 +4,7 @@ from aiohttp import web
 import discord
 
 from . import COLORS, store, treasury
+from .color_names import catalog_color_names
 from .market import check_gradient, check_role, gradients_available, color_priority_bounds
 from .panel import activate_panel, is_shop_panel, panel_buttons_ready, publish
 from .store import ShopError
@@ -42,7 +43,9 @@ def register(routes, authorize, read_body, economy):
     @routes.get(url)
     async def read(request):
         guild = await scope(request, False)
-        return web.json_response(dict(**await store.shop(guild.id), colors=COLORS, gradients=gradients_available(guild)))
+        data = await store.shop(guild.id)
+        return web.json_response(dict(data, colors=COLORS, color_names=catalog_color_names(data["items"]),
+                                      gradients=gradients_available(guild)))
 
     @routes.get(url + "/panel-status")
     async def panel_status(request):
@@ -223,7 +226,8 @@ def register(routes, authorize, read_body, economy):
                             await previous.get_partial_message(int(old["message"])).edit(view=None)
                         except discord.HTTPException:
                             pass  # old message ID already fails the server-side check
-                return web.json_response(dict(current, panel_ready=ready, reused=bool(message and not created),
+                return web.json_response(dict(current, color_names=catalog_color_names(current["items"]),
+                                              panel_ready=ready, reused=bool(message and not created),
                                               warning=warning.strip()))
         except ShopError as exc:
             return web.json_response({"error": "market", "message": str(exc)}, status=400)
