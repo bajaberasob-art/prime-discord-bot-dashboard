@@ -33,7 +33,7 @@ from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
 from server_command_access import administrator
 from prime_ai import admin_intent, fast_chat, group_context, bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue, social
-from prime_ai import command_catalog as prime_ai_command_catalog
+from prime_ai import command_catalog as prime_ai_command_catalog, social_identity
 import runtime_diagnostics
 
 LOGGER = logging.getLogger("AITools")
@@ -3175,10 +3175,37 @@ class AITools(commands.Cog):
         finally:
             self._chat_bursts.pop(key, None)
 
-    async def _public_chat_turn(self, message, prompt, config, mode, *, addressed, explicit):
+    async def _public_chat_turn(self, message, prompt, config, mode, *, addressed, explicit, legacy=False):
         if not prompt or (not explicit and agent_commands.key(message.content)):
             return
-        if not explicit:
+        cfg = social.settings(config)
+        policy = dialogue.ConversationPolicy.from_config(config)
+        identity_enabled = cfg["identity_memory"] and cfg["memory"] and cfg["personalization"] and policy.write_profile and policy.retention_days > 0
+        declared = social_identity.declaration(prompt) if identity_enabled and not explicit and not legacy else ""
+        clear_alias = prompt.strip() in {"خل اسمي خاص", "خلي اسمي خاص", "انس اسمي", "انسى اسمي", "امسح اسمي", "احذف اسمي"}
+        alias_saved = False
+        if (declared or clear_alias) and group_context.can_read_group(message):
+            # Observe only an actual self-declaration in the configured public room.
+            # Do not store a quoted third party or private/admin message.
+            try:
+                store = prime_ai_runtime.CONVERSATION_STATE
+                epoch = store.user_epoch(message.guild.id, message.author.id)
+                async with store.mutation_lock_for(message.guild.id, message.author.id):
+                    live_settings, live = await self._runtime_policies(message.guild.id)
+                    current = live["config"]
+                    now_cfg = social.settings(current)
+                    live_policy = dialogue.ConversationPolicy.from_config(current)
+                    if (store.user_epoch(message.guild.id, message.author.id) == epoch
+                        and live_settings["enabled"] and is_public_chat(current, message.channel.id)
+                        and prime_ai_runtime.access_allowed(current, message.author, message.channel)[0]
+                        and (clear_alias or (now_cfg["identity_memory"] and now_cfg["memory"]
+                            and now_cfg["personalization"] and live_policy.write_profile and live_policy.retention_days))):
+                        await social_identity.save_alias(message.guild.id, message.channel.id, message.author.id,
+                            "" if clear_alias else declared, live_policy.retention_days)
+                        alias_saved = True
+            except Exception:
+                LOGGER.exception("[AI] Public identity could not be saved.")
+        if not explicit and not declared and not clear_alias and not legacy:
             prompt = await self._coalesce_chat(message, prompt)
             if not prompt:
                 return
@@ -3190,6 +3217,7 @@ class AITools(commands.Cog):
             getattr(getattr(message, "reference", None), "message_id", None)
             or any(not getattr(m, "bot", False) for m in getattr(message, "mentions", [])))
         key = (message.guild.id, message.channel.id)
+        correct_legacy = legacy and social.ATTENTION.may_correct_legacy(key, message.author.id)
         reservation = social.ATTENTION.begin(
             key, message.author.id, message.id, prompt, cfg, addressed=addressed,
             explicit=explicit, human_reply=human_reply)
@@ -3199,25 +3227,49 @@ class AITools(commands.Cog):
         try:
             if await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
                 return
+            relationship = {1520140745590182020: "المنشئ ليون، تعامل بألفة واحترام",
+                            1291103313655369829: "عسل، لطف وألفة بلا مبالغة",
+                            1565821304190279802: "يوسف نجم، طقطقة متبادلة باحترام"}.get(message.author.id, "")
             context = {"channel": {"name": str(getattr(message.channel, "name", ""))[:100]},
-                       "user": {"display_name": str(getattr(message.author, "display_name", ""))[:100]}}
+                       "user": {"display_name": str(getattr(message.author, "display_name", ""))[:100]},
+                       "verified_relationship": relationship, "legacy_call": correct_legacy}
             policy = dialogue.ConversationPolicy.from_config(config)
             if (cfg["shared_context"] and policy.messages and policy.retention_days
                     and config.get("context", {}).get("include_reply_context", True)):
                 entries = await group_context.recent_group(
                     message, lambda text, size: prime_ai_service.sanitize_discord_text(
-                        prime_ai_persistence._redact_context_text(text), size), limit=policy.messages)
+                        prime_ai_persistence._redact_context_text(text), size), limit=min(policy.messages, cfg["group_depth"]), bot_id=getattr(self.bot.user, "id", None))
                 if entries:
                     context.update(group_context=entries, group_context_kind="recent")
             indicator = (message.channel.typing() if not explicit and cfg["typing"]
                          and config.get("response", {}).get("typing_indicator", True)
                          and hasattr(message.channel, "typing") else nullcontext())
-            async with indicator:
-                answer = await dialogue.generate_public_response(
-                    self._current_http_session(), message.guild, message.author, message.channel, prompt,
-                    store=prime_ai_runtime.CONVERSATION_STATE, config=config, context=context, mode=mode,
-                    turn_key=f"public:{message.id}", user_message_id=message.id, persist=not explicit,
-                )
+            target = None
+            answer = None
+            if alias_saved and declared and not clear_alias:
+                answer = f"حياك يا {declared}، عرفت اسمك في هالقناة."
+            elif alias_saved and clear_alias:
+                answer = "مسحت اسمك المحفوظ في هالقناة."
+            elif cfg["identity_memory"] and cfg["memory"] and cfg["personalization"] and policy.read_profile and policy.retention_days and group_context.can_read_group(message):
+                wanted = social_identity.lookup_name(prompt)
+                if wanted:
+                    try:
+                        matches = await social_identity.find_members(message.guild, message.channel, wanted)
+                    except Exception:
+                        LOGGER.exception("[AI] Social name lookup unavailable")
+                        matches = []
+                    if len(matches) == 1:
+                        target = matches[0]
+                        answer = ("إيقوس الحين، " if correct_legacy else "") + f"تقصد <@{target.id}>."
+                    elif len(matches) > 1:
+                        answer = "في أكثر من عضو يستخدم هالاسم، من تقصد فيهم؟"
+            if answer is None:
+                async with indicator:
+                    answer = await dialogue.generate_public_response(
+                        self._current_http_session(), message.guild, message.author, message.channel, prompt,
+                        store=prime_ai_runtime.CONVERSATION_STATE, config=config, context=context, mode=mode,
+                        turn_key=f"public:{message.id}", user_message_id=message.id, persist=not explicit,
+                    )
             settings, snapshot = await self._runtime_policies(message.guild.id)
             current = snapshot["config"]
             if (not settings["enabled"] or not is_public_chat(current, message.channel.id)
@@ -3227,10 +3279,26 @@ class AITools(commands.Cog):
                     or not prime_ai_runtime.access_allowed(current, message.author, message.channel)[0]):
                 return
             if answer:
+                if target is None:
+                    answer = prime_ai_service.sanitize_discord_text(answer, social.reply_chars(social.settings(current)))
                 answer = answer[:social.reply_chars(social.settings(current))]
                 if not current.get("response", {}).get("markdown", True):
                     answer = discord.utils.escape_markdown(answer, as_needed=False)
-                await message.reply(answer, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                if target is not None:
+                    live_social = social.settings(current)
+                    if not (live_social["identity_memory"] and live_social["memory"] and live_social["personalization"]
+                            and dialogue.ConversationPolicy.from_config(current).read_profile
+                            and dialogue.ConversationPolicy.from_config(current).retention_days):
+                        return
+                    # Re-resolve after policy check; do not ping a stale or guessed ID.
+                    matches = await social_identity.find_members(message.guild, message.channel, wanted)
+                    if len(matches) != 1 or matches[0].id != target.id:
+                        return
+                await message.reply(answer, mention_author=False,
+                    allowed_mentions=discord.AllowedMentions(users=[target], roles=False, everyone=False, replied_user=False)
+                    if target is not None and addressed else discord.AllowedMentions.none())
+                if correct_legacy:
+                    social.ATTENTION.corrected_legacy(key, message.author.id)
                 outcome = "reply"
         except (prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
             return
@@ -3384,7 +3452,9 @@ class AITools(commands.Cog):
         ).strip()
         # Do not let hands-free social or admin chat resurrect the retired names.
         # Explicit slash commands are independent user actions.
-        if not explicit and retired_wake(content_without_mention):
+        legacy_prompt = social_identity.legacy_call(content_without_mention) if not explicit else None
+        legacy = legacy_prompt is not None and access.get("wake_word", True)
+        if not explicit and retired_wake(content_without_mention) and not legacy:
             return
         wake_called, wake_prompt = prime_ai_runtime.strip_wake_word(
             content_without_mention
@@ -3426,7 +3496,7 @@ class AITools(commands.Cog):
             if replied_to_bot and reference_message_id
             else None
         )
-        addressed = explicit or is_mention or replied_to_bot or wake_triggered
+        addressed = explicit or is_mention or replied_to_bot or wake_triggered or legacy
         if not should_listen(config, message, addressed=addressed):
             return
         ident = getattr(message, "id", None)
@@ -3437,10 +3507,20 @@ class AITools(commands.Cog):
             if len(self._seen_ai_messages) > 4096:
                 self._seen_ai_messages.popitem(last=False)
         if is_public_chat(config, message.channel.id):
-            prompt = (wake_prompt if wake_triggered else content_without_mention).strip()
+            prompt = (legacy_prompt if legacy else wake_prompt if wake_triggered else content_without_mention).strip()
             if not prompt and addressed:
                 prompt = "هلا"
-            await self._public_chat_turn(message, prompt, config, mode, addressed=addressed, explicit=explicit)
+            await self._public_chat_turn(message, prompt, config, mode, addressed=addressed, explicit=explicit, legacy=legacy)
+            return
+        if legacy:
+            # An obsolete alias is a social exchange, never an administrative trigger.
+            if await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
+                return
+            key = (message.guild.id, message.channel.id)
+            if social.ATTENTION.may_correct_legacy(key, message.author.id):
+                await message.reply("إيقوس الحين، نادني A1.", mention_author=False,
+                                    allowed_mentions=discord.AllowedMentions.none())
+                social.ATTENTION.corrected_legacy(key, message.author.id)
             return
         pending_action = await prime_ai_control.get_pending_action_context(
             message.guild.id, message.channel.id, message.author.id

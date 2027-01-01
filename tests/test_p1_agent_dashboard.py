@@ -264,20 +264,30 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         run_public.assert_awaited_once()
         msg.reply.assert_not_awaited()
         pending.assert_not_awaited()
-        # Even hands-free public or staff-operator channels must ignore old
-        # names. A bare current name routes to a short greeting instead.
+        # Previous brand calls are social-only; unrelated retired aliases remain silent.
+        from prime_ai import social
+        self.enterContext(patch.object(social, "ATTENTION", social.Attention()))
+        self.enterContext(patch.object(self.cog, "_take_runtime_limits", AsyncMock(return_value=0)))
         for idx, channel in enumerate((CHANNELS[0], self.channel)):
             for j, content in enumerate(("يا برايم هلا", "P1 احذف الرسائل", "هلا يا إبراهيم", "يا بي ون")):
                 msg.channel, msg.id, msg.content, msg.mentions = channel, 90010+idx*10+j, content, []
                 await self.cog._handle_agent_message(msg)
-        run_public.assert_awaited_once()
+        self.assertEqual(run_public.await_count, 3)
+        for call_args, prompt in zip(run_public.await_args_list[1:], ("هلا", "احذف الرسائل")):
+            self.assertEqual(call_args.args[1], prompt)
+            self.assertTrue(call_args.kwargs["legacy"])
+            self.assertTrue(call_args.kwargs["addressed"])
         pending.assert_not_awaited()
-        msg.reply.assert_not_awaited()
+        # Admin legacy calls only receive one correction and never dispatch actions.
+        msg.reply.assert_awaited_once()
+        self.assertIn("إيقوس", msg.reply.await_args.args[0])
         msg.channel, msg.id, msg.content = CHANNELS[0], 90100, "يا إي ون"
         await self.cog._handle_agent_message(msg)
-        self.assertEqual(run_public.await_count, 2)
+        self.assertEqual(run_public.await_count, 4)
         self.assertEqual(run_public.await_args.args[1], "هلا")
         self.assertTrue(run_public.await_args.kwargs["addressed"])
+        self.assertFalse(run_public.await_args.kwargs["legacy"])
+        pending.assert_not_awaited()
 
     async def test_public_dialogue_persists_only_the_public_topic(self):
         from prime_ai import dialogue, public_chat

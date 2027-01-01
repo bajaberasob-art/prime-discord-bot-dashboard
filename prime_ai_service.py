@@ -1546,15 +1546,19 @@ def _model_visible_context(context: dict | None, mode: str) -> dict:
     group = value.get("group_context")
     if isinstance(group, list) and value.get("group_context_kind") in {"recent", "reply_chain"}:
         safe_group = []
-        for item in group[-8:]:
+        for item in group[-24:]:
             if not isinstance(item, dict):
                 continue
             speaker = str(item.get("speaker", ""))
-            if speaker != "أنت" and not re.fullmatch(r"عضو [1-8]", speaker):
+            if speaker not in {"أنت", "A1"} and not re.fullmatch(r"عضو (?:[1-9]|1[0-9]|2[0-4])", speaker):
                 continue
             content = sanitize_discord_text(item.get("content", ""), 350)
             if content:
-                safe_group.append({"speaker": speaker, "display_name": sanitize_discord_text(item.get("display_name", ""), 80), "content": content})
+                entry = {"speaker": speaker, "display_name": sanitize_discord_text(item.get("display_name", ""), 80), "content": content}
+                reply_to = item.get("reply_to")
+                if isinstance(reply_to, str) and (reply_to in {"أنت", "A1"} or re.fullmatch(r"عضو (?:[1-9]|1[0-9]|2[0-4])", reply_to)):
+                    entry["reply_to"] = reply_to
+                safe_group.append(entry)
         if safe_group:
             visible["group_context"] = safe_group
             visible["group_context_kind"] = value["group_context_kind"]
@@ -1791,6 +1795,11 @@ async def generate_response(
         if "current_user" in visible_context:
             visible_context["current_user"].pop("permissions", None)
             visible_context["current_user"].pop("role_names", None)
+        if social_preview is None:
+            visible_context["legacy_call"] = prompt_context.get("legacy_call") is True
+            relationship = prompt_context.get("verified_relationship")
+            if relationship in {"المنشئ ليون، تعامل بألفة واحترام", "عسل، لطف وألفة بلا مبالغة", "يوسف نجم، طقطقة متبادلة باحترام"}:
+                visible_context["verified_relationship"] = relationship
         system_prompt = public_chat_policy.system_prompt(
             visible_context,
             public_chat_policy.visible_preferences(prompt_context.get("user_profile")),
@@ -2054,3 +2063,4 @@ async def generate_response(
         tokens_used=tokens_used,
     )
     return answer
+

@@ -346,6 +346,11 @@ async def generate_public_response(session, guild, actor, channel, question, *, 
                 profile = await intelligence.load_user_profile(guild.id, actor.id)
             except Exception:
                 LOGGER.exception("[AI] Public chat profile unavailable.")
+        if social_cfg["identity_memory"] and policy.read_profile:
+            from .social_identity import channel_alias
+            alias = channel_alias(profile, channel.id)
+            if alias:
+                profile = {**profile, "preferences": {**profile.get("preferences", {}), "preferred_name": alias, "preferred_name_public": True}}
         scoped["user_profile"] = profile
 
         # Explicit self-preference writes still work. Do not use a public
@@ -379,3 +384,4 @@ async def generate_public_response(session, guild, actor, channel, question, *, 
             except Exception:
                 LOGGER.exception("[AI] Public chat context could not be saved.")
         return answer
+

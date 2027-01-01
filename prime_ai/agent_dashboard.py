@@ -20,6 +20,8 @@ from . import agent_audit as audit, agent_builder as builder, agent_commands as 
 from . import agent_schedule as schedule, agent_services as services, agent_tools as tools
 from . import cloudflare, command_catalog, providers, local_plans, xkiro, social
 from .errors import AccessDenied
+from . import social_identity
+import prime_ai_intelligence as intelligence
 
 
 class Notice(ValueError):
@@ -226,13 +228,39 @@ async def run(bot, guild, uid, operation, body):
                 audit_action="AIGES SOCIAL preview", role_ids=[r.id for r in actor.roles],
             )
             return {"message": answer, "latency_ms": round((time.monotonic()-started)*1000)}
-        if action not in {"stats", "memory", "forget"}:
+        if action not in {"stats", "memory", "forget", "identity_lookup", "identity_self", "identity_clear"}:
             raise Notice("طلب SOCIAL غير مدعوم.")
         if not cid:
             if action == "stats":
                 return {"metrics": social.ATTENTION.snapshot((guild.id, 0)), "memory": None}
             raise Notice("اختر قناة السوالف واحفظ إعداداتها أولًا.")
         channel = source_channel(guild, actor, cid)
+        if action in {"identity_lookup", "identity_self", "identity_clear"}:
+            if not runtime.access_allowed(cfg, actor, channel)[0]:
+                raise AccessDenied("channel_denied")
+            if action == "identity_clear":
+                if body.get("confirm") is not True:
+                    raise Notice("أكّد حذف اسمك الاجتماعي.")
+                store = runtime.CONVERSATION_STATE
+                async with store.mutation_lock_for(guild.id, uid):
+                    await social_identity.save_alias(guild.id, channel.id, uid, "", 0)
+                return {"message": "حذف اسمك الاجتماعي في قناة السوالف."}
+            sc = social.settings(cfg)
+            mem = cfg.get("memory", {})
+            if not (sc["identity_memory"] and sc["memory"] and sc["personalization"]
+                    and mem.get("enabled", True) and mem.get("user_memory_enabled", True)
+                    and mem.get("retrieval_enabled", True)
+                    and cfg.get("retention", {}).get("conversation_days", 7)):
+                raise Notice("استرجاع الأسماء الاجتماعية متوقف.")
+            if action == "identity_self":
+                profile = await intelligence.load_user_profile(guild.id, uid)
+                name = social_identity.channel_alias(profile, channel.id)
+                return {"message": ("اسمك المعلن: " + name) if name else "لا يوجد اسم اجتماعي محفوظ."}
+            name = social_identity.valid_preferred_name(body.get("name"))
+            if not name:
+                raise Notice("اكتب اسمًا صالحًا للبحث.")
+            matches = await social_identity.find_members(guild, channel, name)
+            return {"message": " | ".join(m.display_name for m in matches) or "لا يوجد اسم معلن مطابق في هذه القناة."}
         if action == "stats":
             return {"metrics": social.ATTENTION.snapshot((guild.id, channel.id)),
                     "memory": await persistence.public_social_stats(guild.id, channel.id, uid)}
@@ -245,6 +273,9 @@ async def run(bot, guild, uid, operation, body):
         async with store.lock_for((guild.id, channel.id, uid)):
             async with store.mutation_lock_for(guild.id, uid):
                 deleted = await persistence.forget_public_social(guild.id, channel.id, uid)
+                profile = await intelligence.load_user_profile(guild.id, uid)
+                if str((profile.get("preferences") or {}).get("social_name_channel")) == str(channel.id):
+                    await social_identity.save_alias(guild.id, channel.id, uid, "", 0)
         return {"turns": [], "deleted": deleted, "message": "تم حذف سياق سوالفك الشخصي في هذه القناة فقط."}
     if operation == "inventory":
         reviewed = command_catalog.build_reviewed_command_catalog(bot)

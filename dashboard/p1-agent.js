@@ -851,6 +851,7 @@
         grid.append(setting("social.style","الشخصية","",{choices:[["friendly","ودية وعفوية"],["playful","مرحة"],["formal","رسمية وهادئة"],["adaptive","متكيفة"]]}),
           socialRange("length","طول الرد","بين 120 و600 حرف"),socialRange("humor","روح المزاح","بدون مزاح عند الموضوع الجدي"),
           socialRange("emoji","الإيموجي","مدى استخدام الرموز التعبيرية"),toggle("social.mood","فهم سياق الجو العام","يتعامل مع المزح أو الكلام الجدي من نص الرسالة فقط."));
+        grid.append(setting("social.public_persona","برومبت الشخصية الاجتماعية","نص مستقل للسوالف فقط: لا تضع فيه أسرار الإدارة أو مفاتيح API.",{rows:6,max:4000}));
         box.append(grid);
         const sample=el("div","social-chat-demo");
         sample.append(el("small","p1-help","تجربة حقيقية متاحة في المختبر"),el("p","","العضو: وش علومك اليوم؟"),
@@ -867,8 +868,15 @@
       if(selected==="memory") {
         grid.append(toggle("social.memory","سياق العضو المحفوظ"),toggle("social.long_memory","استرجاع مقتطفات السوالف السابقة"),
           toggle("social.shared_context","فهم الرسائل العامة الأخيرة"),toggle("social.personalization","تفضيلات العضو المتاحة"),
+          toggle("social.identity_memory","حفظ الاسم المعلن في قناة السوالف"),number("social.group_depth","عمق سياق المجموعة",1,24),
           number("context.max_messages","عدد رسائل السياق",0,30),number("retention.conversation_days","الاحتفاظ بالأيام",0,365));
         box.append(grid,el("p","social-note","تُعرض بيانات حسابك أنت فقط. عند إيقاف الحفظ لا تُحذف السجلات القديمة فورًا؛ استخدم الحذف أو مدة الاحتفاظ."),link("memberMemory","إدارة تفضيلاتي وذاكرتي العامة"));
+        const identityForm=panelState("social-identity"), identityId="social-identity";
+        box.append(field(identityForm,"name","بحث عن اسم معلن في القناة",{max:40}),
+          actionButton("بحث",()=>run(identityId,"social",{action:"identity_lookup",name:identityForm.name})),
+          actionButton("اسمي الاجتماعي",()=>run(identityId,"social",{action:"identity_self"})),
+          actionButton("حذف اسمي الاجتماعي",()=>{if(confirm("حذف اسمك الاجتماعي؟"))run(identityId,"social",{action:"identity_clear",confirm:true});}),
+          outcome(identityId));
         const mid="social-memory", data=results[mid];
         box.append(actionButton("عرض سوالفي المحفوظة",()=>run(mid,"social",{action:"memory"}),false,data?.busy),
           actionButton("حذف سياق سوالفي في القناة",()=>{if(confirm("حذف محادثات SOCIAL الخاصة بحسابك في القناة المحددة؟ لن تُحذف رسائل Discord أو ذاكرة الإدارة."))run(mid,"social",{action:"forget",confirm:true});},false,data?.busy),outcome(mid));
@@ -889,6 +897,7 @@
         const form=panelState("social-lab"), id="social-lab";
         const bubble=el("div","social-chat-demo");
         bubble.append(el("small","p1-help","رسالة تجريبية"),field(form,"prompt","ماذا تريد أن تقول لإيجوس؟",{rows:3,max:1200,value:"وش علومك اليوم؟"}),
+          actionButton("سيناريو عدة أعضاء",()=>{form.prompt="محاكاة: عضو أ قال اسمي أمير. عضو ب قال اسمي يوسف. يوسف يسأل: مين أمير؟ أجب اعتمادًا على المحاكاة فقط.";render();}),
           actionButton("توليد رد حقيقي",()=>run(id,"social",{action:"preview",prompt:form.prompt,style:clone(cfg.social)}),true,results[id]?.busy));
         if(results[id]?.busy)bubble.classList.add("processing");
         bubble.append(outcome(id));

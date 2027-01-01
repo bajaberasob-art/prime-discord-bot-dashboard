@@ -113,30 +113,40 @@ def can_read_group(message):
         return False
 
 
-def _entries(message, items, sanitize):
+def _entries(message, items, sanitize, *, bot_id=None):
     # Per-request aliases keep people distinct even if their display names match.
     # No persistent relationship graph, raw IDs or other member profiles.
     aliases = {}
     entries = []
+    items = list(items)
+    by_message = {}
     for item in items:
         if not _same_scope(message, item):
             continue
         author = getattr(item, "author", None)
-        if author is None or getattr(author, "bot", False):
+        if author is None or (getattr(author, "bot", False) and str(author.id) != str(bot_id)):
             continue
         text = sanitize(getattr(item, "content", ""), 350)
         if not text:
             continue
         uid = str(author.id)
-        if uid == str(message.author.id):
+        if uid == str(bot_id):
+            speaker = "A1"
+        elif uid == str(message.author.id):
             speaker = "أنت"
         else:
             if uid not in aliases:
                 aliases[uid] = "عضو " + str(len(aliases) + 1)
             speaker = aliases[uid]
-        entries.append({"speaker": speaker, "display_name": sanitize(
+        entry = {"speaker": speaker, "display_name": sanitize(
             getattr(author, "display_name", None) or getattr(author, "name", ""), 80),
-            "content": text})
+            "content": text}
+        # Identify a concrete reply using only already visible messages.
+        anchor = getattr(getattr(item, "reference", None), "message_id", None)
+        if anchor is not None and anchor in by_message:
+            entry["reply_to"] = by_message[anchor]
+        by_message[getattr(item, "id", None)] = speaker
+        entries.append(entry)
     return entries
 
 
@@ -161,7 +171,7 @@ async def reply_chain(message, origin, bot_id, sanitize, *, limit=3):
     return _entries(message, reversed(items), sanitize)
 
 
-async def recent_group(message, sanitize, *, limit=8):
+async def recent_group(message, sanitize, *, limit=8, bot_id=None):
     """Read only when explicitly requested, with a narrow time and message window."""
     if not can_read_group(message) or limit < 1 or not hasattr(message.channel, "history"):
         return []
@@ -171,15 +181,16 @@ async def recent_group(message, sanitize, *, limit=8):
     cutoff = created - timedelta(minutes=20)
     async def collect():
         items = []
-        async for item in message.channel.history(limit=min(limit, 8), before=message):
+        async for item in message.channel.history(limit=min(limit, 24 if bot_id else 8), before=message):
             stamp = getattr(item, "created_at", None)
             if stamp is None or stamp < cutoff:
                 break
             if stamp >= created or item.id == message.id:
                 continue
             items.append(item)
-        return _entries(message, reversed(items), sanitize)
+        return _entries(message, reversed(items), sanitize, bot_id=bot_id)
     try:
         return await asyncio.wait_for(collect(), timeout=2.5)
     except Exception:
         return []
+
