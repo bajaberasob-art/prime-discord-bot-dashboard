@@ -70,7 +70,7 @@ async function mount(browser,width) {
   await page.getByText("أهلًا بك، بخير.",{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>requests.find(r=>r.payload?.action==="preview").payload.style.style),"formal");
   await page.locator('[data-action="save-control"]').click();
-  await page.getByText("AIGES SOCIAL",{exact:true}).first().waitFor();
+  await page.locator(".social-hero h2").waitFor();
   assert.equal(await page.evaluate(()=>requests.find(r=>r.method==="POST"&&r.url.endsWith("/control")).payload.config.social.length),20);
   await page.getByRole("button",{name:"سلوك التفاعل",exact:true}).click();
   await page.locator('[data-control-path="social.attention"]').waitFor();
