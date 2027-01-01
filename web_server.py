@@ -6509,6 +6509,17 @@ async def static_asset(req):
     name = req.match_info["name"]
     if name in {"aiges-share-v1.png", "aiges-favicon-v1.png"}:
         return web.FileResponse(DASHBOARD_DIR / name, headers={"Content-Type": "image/png"})
+    if name in {
+        "aiges-a1-hero-v1.webp",
+        "aiges-scene-welcome-v1.webp", "aiges-scene-security-v1.webp",
+        "aiges-scene-tickets-v1.webp", "aiges-scene-levels-v1.webp",
+        "aiges-scene-economy-v1.webp", "aiges-scene-voice-v1.webp",
+        "aiges-scene-applications-v1.webp", "aiges-scene-announcements-v1.webp",
+    }:
+        return web.FileResponse(DASHBOARD_DIR / name, headers={
+            "Content-Type": "image/webp", "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        })
     if name in {"aigon.webp", "aigon-colors.png"}:
         return web.FileResponse(DASHBOARD_DIR / name, headers={"Cache-Control": "public, max-age=86400"})
     if name in {"royal-wings.webp", "royal-marble.webp", "plex-ar-400.woff2", "plex-ar-600.woff2", "plex-ar-700.woff2"}:

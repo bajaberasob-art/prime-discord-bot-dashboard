@@ -45,6 +45,39 @@
       setting: bilingual("خبرة سارة", "Sara's XP"), channel: bilingual("المستويات", "levels"),
       states: []
     },
+    economy: {
+      kicker: bilingual("الاقتصاد والمتجر","Economy & store"), title: bilingual("خصّص بروفايلك","Personalize your profile"), description: bilingual("جرّب شراء خلفية بعملة افتراضية تجريبية.","Try purchasing a background with simulated virtual currency."), setting: bilingual("الرصيد التجريبي","Sample balance"), channel: bilingual("المتجر","store"),
+      states: [
+        [bilingual("1,250","1,250"), bilingual("شراء خلفية بـ 250","Buy background for 250"), bilingual("سارة تتصفح المتجر.","Sara browses the store."), bilingual("خلفية ذهبية","Golden background"), bilingual("سعر الخلفية 250 من العملة الافتراضية في المثال.","This sample background costs 250 virtual coins."), bilingual("خلفية متاحة","Available")],
+        [bilingual("1,000","1,000"), bilingual("إعادة عملية الشراء","Reset purchase"), bilingual("سارة اختارت الخلفية.","Sara selected the background."), bilingual("تم الشراء في المثال","Sample purchase complete"), bilingual("تم خصم 250 وإضافة الخلفية إلى مقتنيات سارة التجريبية.","250 sample coins deducted; the background is in Sara's demo inventory."), bilingual("✓ لا توجد عملية دفع","✓ No payment")],
+      ]
+    },
+    voice: {
+      kicker: bilingual("الرومات الصوتية","Voice channels"), title: bilingual("مساحة صوتية خاصة","Create your own voice space"), description: bilingual("حاكِ إنشاء روم مؤقت والتحكم فيه.","Simulate creating and managing a temporary voice channel."), setting: bilingual("حالة الروم","Room status"), channel: bilingual("الصوتيات","voice"),
+      states: [
+        [bilingual("جاهز","Ready"), bilingual("إنشاء روم","Create room"), bilingual("سارة تريد رومًا خاصًا.","Sara wants a private room."), bilingual("إنشاء روم مؤقت","Create a temporary room"), bilingual("اختر إنشاء روم لمعاينة أدوات التحكم.","Create a sample room to preview its controls."), bilingual("محاكاة","Simulation")],
+        [bilingual("مفتوح","Open"), bilingual("قفل الروم","Lock room"), bilingual("تم إنشاء روم سارة التجريبي.","Sara's sample room was created."), bilingual("روم سارة","Sara's room"), bilingual("صاحبة الروم تستطيع إدارة وصول الأعضاء.","The room owner can manage member access."), bilingual("✓ مفتوح","✓ Open")],
+        [bilingual("مقفل","Locked"), bilingual("إغلاق الروم","Close room"), bilingual("سارة قفلت رومها.","Sara locked her room."), bilingual("الدخول مقيّد","Access restricted"), bilingual("لا ينضم أعضاء جدد في هذا المثال.","New members cannot join in this example."), bilingual("✓ مقفل","✓ Locked")],
+        [bilingual("مغلق","Closed"), bilingual("إعادة التجربة","Restart example"), bilingual("انتهت الجلسة التجريبية.","The sample session ended."), bilingual("انتهى الروم","Room closed"), bilingual("لم تُنشأ أو تُحذف قناة حقيقية.","No real channel was created or deleted."), bilingual("✓ مغلق","✓ Closed")],
+      ]
+    },
+    applications: {
+      kicker: bilingual("مركز التقديمات","Applications center"), title: bilingual("من الطلب إلى القرار","From application to decision"), description: bilingual("جرب تقديم طلب للطاقم ثم مراجعته وقبوله.","Submit, review and accept a sample staff application."), setting: bilingual("حالة الطلب","Application status"), channel: bilingual("التقديمات","applications"),
+      states: [
+        [bilingual("مسودة","Draft"), bilingual("إرسال الطلب","Submit application"), bilingual("سارة تجهز طلب الانضمام للطاقم.","Sara prepares a staff application."), bilingual("طلب انضمام للطاقم","Staff application"), bilingual("هذا الطلب يحتوي بيانات افتراضية فقط.","This application contains sample data only."), bilingual("نموذج تجريبي","Sample form")],
+        [bilingual("قيد المراجعة","In review"), bilingual("مراجعة الطلب","Review application"), bilingual("أُرسل الطلب إلى سجل المراجعة التجريبي.","The request was sent to the demo review log."), bilingual("طلب جديد","New application"), bilingual("المشرف يراجع معلومات مقدم الطلب.","A moderator reviews the applicant's information."), bilingual("بانتظار المراجعة","Awaiting review")],
+        [bilingual("تمت المراجعة","Reviewed"), bilingual("قبول الطلب","Accept application"), bilingual("راجع المشرف الطلب.","A moderator reviewed the application."), bilingual("الطلب جاهز للقرار","Ready for decision"), bilingual("يمكن قبول الطلب أو رفضه في النظام الحقيقي وفق الصلاحيات.","The real system allows approval or rejection with proper permissions."), bilingual("تمت المراجعة","Reviewed")],
+        [bilingual("مقبول","Accepted"), bilingual("إعادة المثال","Reset example"), bilingual("قُبل طلب سارة في المحاكاة.","Sara's sample request was accepted."), bilingual("مبروك يا سارة!","Congratulations, Sara!"), bilingual("لا تُمنح أي رتبة حقيقية في هذا المثال.","No real role is assigned in this example."), bilingual("✓ مقبول","✓ Accepted")],
+      ]
+    },
+    announcements: {
+      kicker: bilingual("نظام الإعلانات","Announcements"), title: bilingual("جهّز إعلانك وراجعه","Prepare and review an announcement"), description: bilingual("عاين رسالة إعلانية قبل محاكاة نشرها.","Preview an announcement before simulating publication."), setting: bilingual("حالة الإعلان","Announcement status"), channel: bilingual("الإعلانات","announcements"),
+      states: [
+        [bilingual("مسودة","Draft"), bilingual("معاينة الإعلان","Preview announcement"), bilingual("الإدارة تجهز إعلانًا جديدًا.","Staff is preparing an announcement."), bilingual("فعالية المجتمع","Community event"), bilingual("استعدوا للقاء أعضاء المجتمع نهاية الأسبوع!","Get ready for a community meetup this weekend!"), bilingual("مسودة محلية","Local draft")],
+        [bilingual("معاينة","Preview"), bilingual("محاكاة النشر","Simulate publishing"), bilingual("الإدارة راجعت الرسالة.","Staff reviewed the message."), bilingual("فعالية المجتمع","Community event"), bilingual("استعدوا للقاء أعضاء المجتمع نهاية الأسبوع!","Get ready for a community meetup this weekend!"), bilingual("جاهز للمراجعة","Ready for review")],
+        [bilingual("تمت المحاكاة","Simulated"), bilingual("إعادة الإعلان","Reset announcement"), bilingual("تمت محاكاة النشر.","Publishing was simulated."), bilingual("اكتملت المعاينة","Preview complete"), bilingual("لم يُرسل أي إعلان أو رسالة خاصة إلى أعضاء حقيقيين.","No announcement or direct message was sent to real members."), bilingual("✓ نشر تجريبي","✓ Sample publish")],
+      ]
+    },
     ai: {
       kicker: bilingual("A1 Intelligence", "A1 Intelligence"), title: bilingual("اطلب بلغتك", "Ask in your own words"),
       description: bilingual("جرّب أوامر معدّة مسبقًا. الردود أمثلة ثابتة وليست اتصالًا بنموذج ذكاء اصطناعي.", "Try predefined prompts. Replies are scripted examples, not calls to an AI model."),
@@ -56,8 +89,86 @@
       ]
     }
   };
-  const demoState = {welcome:0,tickets:0,security:0,levels:0,ai:0};
+  const demoState = Object.fromEntries(Object.keys(demos).map(name => [name,0]));
   let selected = "welcome";
+  const defaultWelcome = () => ({
+    message: {ar:"نورتِ مجتمع {السيرفر} يا {الاسم}، نتمنى لك وقتًا رائعًا معنا.", en:"Welcome to {server}, {name}! Enjoy your time with us."},
+    color:"gold", mode:"card"
+  });
+  const copyWelcome = state => ({message:{...state.message},color:state.color,mode:state.mode});
+  let welcome = defaultWelcome(), savedWelcome = copyWelcome(welcome), welcomeFeedback = "default";
+  const editor = byId("welcome-message");
+  const colors = document.querySelectorAll("[data-welcome-color]");
+  const modes = document.querySelectorAll("[data-welcome-mode]");
+  function renderWelcome() {
+    const active = selected === "welcome";
+    const enabled = active && demoState.welcome === 0;
+    byId("welcome-editor").hidden = !active;
+    byId("welcome-preview-art").hidden = !enabled || welcome.mode !== "card";
+    const card = byId("demo-card");
+    card.dataset.color = enabled ? welcome.color : "gold";
+    card.dataset.mode = enabled ? welcome.mode : "card";
+    if (!active) return;
+    if (editor.value !== welcome.message[lang]) editor.value = welcome.message[lang];
+    for (const button of colors) button.setAttribute("aria-pressed",String(button.dataset.welcomeColor === welcome.color));
+    for (const button of modes) button.setAttribute("aria-pressed",String(button.dataset.welcomeMode === welcome.mode));
+    const feedback = {
+      default:bilingual("التعديلات تبقى داخل هذه الصفحة فقط.","Edits stay in this page only."),
+      saved:bilingual("حُفظت نسخة من المثال داخل الصفحة.","Sample saved in this page."),
+      undo:bilingual("تمت استعادة النسخة المحفوظة.","Saved sample restored."),
+      editing:bilingual("التعديل ظاهر في المعاينة فقط.","Changes appear in the preview only.")
+    };
+    set("welcome-feedback",choose(feedback[welcomeFeedback]));
+    if (enabled) {
+      const name = choose(bilingual("سارة","Sara"));
+      const text = welcome.message[lang].replace(/\{(?:الاسم|name)\}/g,name).replace(/\{(?:السيرفر|server)\}/g,"AIGES");
+      set("demo-result-text", text || choose(bilingual("رسالتك فارغة","Your message is empty")));
+    }
+  }
+  editor.addEventListener("input", () => {
+    welcome.message[lang] = editor.value.slice(0,140);
+    welcomeFeedback = "editing";
+    renderWelcome();
+  });
+  colors.forEach(button => button.addEventListener("click", () => {
+    if (!["gold","silver","green"].includes(button.dataset.welcomeColor)) return;
+    welcome.color = button.dataset.welcomeColor; welcomeFeedback = "editing"; renderWelcome();
+  }));
+  modes.forEach(button => button.addEventListener("click", () => {
+    if (!["card","text"].includes(button.dataset.welcomeMode)) return;
+    welcome.mode = button.dataset.welcomeMode; welcomeFeedback = "editing"; renderWelcome();
+  }));
+  byId("welcome-save").addEventListener("click", () => { savedWelcome = copyWelcome(welcome); welcomeFeedback = "saved"; renderWelcome(); });
+  byId("welcome-undo").addEventListener("click", () => { welcome = copyWelcome(savedWelcome); welcomeFeedback = "undo"; renderWelcome(); });
+  let story = 0;
+  function renderStory(replay = false) {
+    const sample = demos.ai.states[story];
+    set("story-user",choose(sample[2]));
+    set("story-result",choose(sample[4]));
+    set("story-tag",choose(sample[5]));
+    for (const button of document.querySelectorAll("[data-story]")) button.setAttribute("aria-pressed",String(Number(button.dataset.story) === story));
+    if (replay) {
+      const conversation = byId("story-conversation");
+      conversation.classList.remove("replay");
+      // Restart a short, finite CSS entrance animation after a direct interaction.
+      void conversation.offsetWidth;
+      conversation.classList.add("replay");
+    }
+  }
+  document.querySelectorAll("[data-story]").forEach(button => button.addEventListener("click", () => {
+    const next = Number(button.dataset.story);
+    if (!Number.isInteger(next) || !demos.ai.states[next]) return;
+    story = next; renderStory(true);
+  }));
+  if (typeof IntersectionObserver === "function" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) if (entry.isIntersecting) {
+        entry.target.classList.add("reveal-in");
+        observer.unobserve(entry.target);
+      }
+    },{threshold:.12});
+    document.querySelectorAll("[data-reveal]").forEach(element => observer.observe(element));
+  }
   const progress = byId("demo-progress");
   const action = byId("demo-action");
   function renderDemo() {
@@ -83,6 +194,7 @@
       progress.hidden = true;
       action.disabled = false;
     }
+    renderWelcome();
     for (const button of document.querySelectorAll("[data-demo]")) {
       const active = button.dataset.demo === selected;
       button.classList.toggle("active",active);
@@ -101,7 +213,13 @@
     else demoState[selected] = (demoState[selected] + 1) % demos[selected].states.length;
     renderDemo();
   });
-  byId("demo-reset").addEventListener("click", () => { demoState[selected] = 0; renderDemo(); });
+  byId("demo-reset").addEventListener("click", () => {
+    demoState[selected] = 0;
+    if (selected === "welcome") {
+      welcome = defaultWelcome(); savedWelcome = copyWelcome(welcome); welcomeFeedback = "default";
+    }
+    renderDemo();
+  });
 
   let busy = false, started = null, lastAttempt = 0, snapshot = null, failure = false, checked = null;
   const fmt = new Intl.NumberFormat("en", {notation:"compact",maximumFractionDigits:1});
@@ -170,7 +288,7 @@
     document.querySelector("nav").setAttribute("aria-label",lang === "en" ? "Navigation" : "التنقل");
     document.querySelector(".demo-sidebar").setAttribute("aria-label",lang === "en" ? "Interactive examples" : "الأمثلة التفاعلية");
     document.querySelector(".live-strip").setAttribute("aria-label",lang === "en" ? "Live statistics" : "إحصائيات التشغيل");
-    renderDemo(); renderStatus();
+    renderDemo(); renderStory(); renderStatus();
     if (updateUrl) {
       const url = new URL(location.href);
       url.searchParams.set("lang",lang);

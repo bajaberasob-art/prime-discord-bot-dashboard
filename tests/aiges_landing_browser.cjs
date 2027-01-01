@@ -20,6 +20,8 @@ const publicFiles = {
   "/static/plex-ar-700.woff2": ["plex-ar-700.woff2","font/woff2"],
   "/favicon.ico":["favicon.ico","image/x-icon"]
 };
+const scenes = ["welcome","security","tickets","levels","economy","voice","applications","announcements"];
+for (const file of ["aiges-a1-hero-v1.webp",...scenes.map(scene=>`aiges-scene-${scene}-v1.webp`)]) publicFiles["/static/"+file] = [file,"image/webp"];
 let statusCalls = 0, failStatus = false;
 const server = http.createServer((req,res) => {
   const name = new URL(req.url,"http://localhost").pathname;
@@ -45,6 +47,14 @@ async function noOverflow(page, note) {
   assert.deepEqual(bounds.missing, [], `${note}: missing anchor targets`);
 }
 
+async function prepareScreenshots(page) {
+  // Load all lazy art for a full-page review without changing production loading.
+  await page.evaluate(async () => {
+    const images = [...document.images];
+    for (const img of images) img.loading = "eager";
+    await Promise.all(images.map(img=>img.decode()));
+  });
+}
 async function run() {
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const url = "http://127.0.0.1:" + server.address().port;
@@ -66,10 +76,26 @@ async function run() {
     assert.equal(await page.locator("a[href='./login']").count() >= 2,true);
     assert.equal(await page.locator("a[href='./invite']").count() >= 2,true);
     assert.equal(await page.locator(".feature-grid article").count(),8);
+    assert.equal(await page.locator("[data-demo]").count(),9);
+    assert.equal(await page.locator(".scene-image img[loading=lazy]").count(),8);
+    await prepareScreenshots(page);
+    assert.equal(await page.locator(".hero-art").evaluate(img=>img.naturalWidth),1100);
+    assert.equal(await page.locator(".scene-image img").evaluateAll(images=>images.every(img=>img.naturalWidth===506)),true);
     await noOverflow(page,"Arabic desktop");
     if (process.env.LANDING_SCREENSHOTS) {
       await page.screenshot({path:process.env.LANDING_SCREENSHOTS+"/landing-desktop.png",fullPage:true});
     }
+    await page.locator("#welcome-message").fill("أهلًا {الاسم} في {السيرفر} <b>test</b>");
+    assert.equal(await page.locator("#demo-result-text").textContent(),"أهلًا سارة في AIGES <b>test</b>");
+    assert.equal(await page.locator("#demo-result-text b").count(),0);
+    await page.locator("[data-welcome-color=silver]").click();
+    assert.equal(await page.locator("#demo-card").getAttribute("data-color"),"silver");
+    await page.locator("[data-welcome-mode=text]").click();
+    assert.equal(await page.locator("#welcome-preview-art").isHidden(),true);
+    await page.locator("#welcome-save").click();
+    await page.locator("#welcome-message").fill("changed");
+    await page.locator("#welcome-undo").click();
+    assert.equal(await page.locator("#welcome-message").inputValue(),"أهلًا {الاسم} في {السيرفر} <b>test</b>");
     await page.locator("#demo-action").click();
     assert.equal(await page.locator("#demo-setting-value").textContent(),"متوقفة");
     await page.locator("#demo-reset").click();
@@ -90,6 +116,22 @@ async function run() {
     assert.equal(await page.locator("#demo-action").isDisabled(),true);
     await page.locator("#demo-reset").click();
     assert.equal(await page.locator("#demo-setting-value").textContent(),"40 / 100 XP");
+    for(const [name,states] of [
+      ["economy",["1,000","1,250"]],
+      ["voice",["مفتوح","مقفل","مغلق"]],
+      ["applications",["قيد المراجعة","تمت المراجعة","مقبول"]],
+      ["announcements",["معاينة","تمت المحاكاة"]]
+    ]) {
+      await page.locator(`[data-demo-link=${name}]`).click();
+      assert.equal(await page.locator("#welcome-editor").isHidden(),true);
+      for(const state of states) {
+        await page.locator("#demo-action").click();
+        assert.equal(await page.locator("#demo-setting-value").textContent(),state);
+      }
+    }
+    await page.locator("[data-story='2']").click();
+    assert.match(await page.locator("#story-user").textContent(),/أنشئ قناة/);
+    assert.equal(await page.locator("[data-story='2']").getAttribute("aria-pressed"),"true");
     await page.locator("button[data-demo=ai]").click();
     await page.locator("#demo-action").click();
     assert.match(await page.locator("#demo-result-title").textContent(),/الطلب مفهوم/);
@@ -98,6 +140,7 @@ async function run() {
     assert.equal(await page.locator("html").getAttribute("lang"),"en");
     assert.match(page.url(),/lang=en/);
     assert.equal(await page.locator("#demo-result-title").textContent(),"Request understood");
+    assert.equal(await page.locator("#story-user").textContent(),"A1, create an announcements channel.");
     assert.equal(await page.locator("#connection").textContent(),"Bot connected");
     assert.ok(await page.getByText("Your server. Your rules.",{exact:true}).isVisible());
     await page.locator(".faq-grid summary").first().click();
@@ -121,9 +164,12 @@ async function run() {
             return rect.left>=bounds.left-1 && rect.right<=bounds.right+1 && rect.height>=44;
           });
         });
-        assert.equal(allVisible,true,"All five demo choices must fit without horizontal scrolling");
+        assert.equal(allVisible,true,"All nine demo choices must fit without horizontal scrolling");
       }
-      if (size.width===390 && process.env.LANDING_SCREENSHOTS) await mobile.screenshot({path:process.env.LANDING_SCREENSHOTS+"/landing-mobile.png",fullPage:true});
+      if (size.width===390 && process.env.LANDING_SCREENSHOTS) {
+        await prepareScreenshots(mobile);
+        await mobile.screenshot({path:process.env.LANDING_SCREENSHOTS+"/landing-mobile.png",fullPage:true});
+      }
       await mobile.locator("button[data-demo=levels]").click();
       await mobile.locator("#demo-action").click();
       assert.equal(await mobile.locator("#demo-setting-value").textContent(),"55 / 100 XP");
@@ -139,7 +185,7 @@ async function run() {
     assert.equal(await offline.locator("#members").textContent(),"—");
     assert.equal(await offline.locator("html").getAttribute("dir"),"ltr");
     await offline.close();
-    console.log("AIGES landing page: desktop, mobile, bilingual, five demos, public status and offline fallback passed.");
+    console.log("AIGES landing page: desktop, mobile, bilingual, nine demos, public status and offline fallback passed.");
   } finally {await browser.close(); await new Promise(resolve=>server.close(resolve));}
 }
 run().catch(error=>{console.error(error);server.close();process.exitCode=1;});

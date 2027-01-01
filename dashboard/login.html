@@ -24,8 +24,8 @@
 <title>AIGES — إيجوس | بوت ديسكورد بلوحة تحكم متكاملة</title>
 <link rel="icon" type="image/png" sizes="48x48" href="static/aiges-favicon-v1.png" />
 <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png" />
-<link rel="stylesheet" href="./static/landing.css?v=2">
-<script src="./static/login.js?v=2" defer></script>
+<link rel="stylesheet" href="./static/landing.css?v=3">
+<script src="./static/login.js?v=3" defer></script>
 </head>
 <body class="aiges-landing">
 <a class="skip-link" href="#main" data-en="Skip to content">تخطَّ إلى المحتوى</a>
@@ -62,9 +62,72 @@
         <span class="small-check" aria-hidden="true">✓</span><span data-en="Authorization with Discord only. No passwords or tokens.">التفويض عبر discord.com فقط، دون كلمات مرور أو توكنات.</span>
       </div>
     </div>
-    <div class="hero-visual">
-      <div class="visual-head"><span class="visual-name" dir="ltr"><i></i> AIGES CONTROL</span><span class="sample-label" data-en="Dashboard preview">معاينة اللوحة</span></div>
+    <div class="hero-visual cinematic-hero">
+      <div class="visual-head"><span class="visual-name" dir="ltr"><i></i> AIGES CONTROL</span><span class="sample-label" data-en="Meet A1">تعرّف على A1</span></div>
       <div class="visual-body">
+        <img class="hero-art" src="./static/aiges-a1-hero-v1.webp" width="1100" height="619" alt="" fetchpriority="high" decoding="async">
+        <div class="hero-art-caption"><span>A1</span><small data-en="Your digital guardian">حارس مجتمعك الرقمي</small></div>
+      </div>
+      <div class="visual-foot"><span><span class="mini-dot"></span><span data-en="Illustrative preview">تصوّر توضيحي</span></span><a href="#a1" data-en="Meet the agent ↗">تعرّف على الوكيل ↗</a></div>
+    </div>
+  </section>
+
+  <section class="live-strip" aria-label="إحصائيات التشغيل">
+    <div class="live-item"><span class="live-label" data-en="Connected servers">السيرفرات المتصلة</span><strong id="guilds" dir="ltr">—</strong></div>
+    <div class="live-item" title="مجموع العضويات في السيرفرات، وقد يتكرر العضو"><span class="live-label" data-en="Total memberships">إجمالي العضويات</span><strong id="members" dir="ltr">—</strong></div>
+    <div class="live-item"><span class="live-label" data-en="Uptime">مدة التشغيل</span><strong id="uptime" dir="ltr">—</strong></div>
+    <div class="live-item live-status"><span class="live-label" data-en="Bot connection">اتصال البوت</span><span id="connection" class="connection" role="status">جارٍ الفحص</span></div>
+  </section>
+
+  <section class="page-section" id="systems-list">
+    <div class="section-head">
+      <div><div class="eyebrow" data-en="The control center">مركز التحكم</div><h2 data-en="Everything your community needs.">كل ما يحتاجه مجتمعك.</h2></div>
+      <p data-en="Choose the systems you need and configure them from your server dashboard.">اختر الأنظمة التي تحتاجها واضبطها من لوحة سيرفرك.</p>
+    </div>
+    <div class="feature-grid scene-grid">
+      <article class="feature scene-feature" data-reveal>
+        <div class="scene-image"><img src="./static/aiges-scene-welcome-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></div>
+        <div class="scene-copy"><h3 data-en="Welcome">الترحيب</h3><p data-en="Give new members a memorable entrance with customizable welcome messages and cards.">امنح كل عضو جديد بداية مميزة، برسائل وبطاقات ترحيب قابلة للتخصيص.</p><a href="#demo" data-demo-link="welcome" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <div class="scene-image"><img src="./static/aiges-scene-security-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></div>
+        <div class="scene-copy"><h3 data-en="Security">الحماية</h3><p data-en="Monitor suspicious activity and configure anti-spam and moderation.">راقب النشاط المخالف واضبط الحماية ومكافحة السبام.</p><a href="#demo" data-demo-link="security" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <div class="scene-image"><img src="./static/aiges-scene-tickets-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></div>
+        <div class="scene-copy"><h3 data-en="Tickets">التذاكر</h3><p data-en="Turn support requests into private channels that staff can claim, handle and close.">حوّل طلبات الدعم إلى قنوات خاصة قابلة للاستلام والمتابعة والإغلاق.</p><a href="#demo" data-demo-link="tickets" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <div class="scene-image"><img src="./static/aiges-scene-levels-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></div>
+        <div class="scene-copy"><h3 data-en="Levels & profiles">المستويات والبروفايل</h3><p data-en="Reward activity with XP, ranks and profile cards.">كافئ نشاط الأعضاء بالخبرة والرتب وبطاقات البروفايل.</p><a href="#demo" data-demo-link="levels" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <div class="scene-image"><img src="./static/aiges-scene-economy-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></div>
+        <div class="scene-copy"><h3 data-en="Economy & store">الاقتصاد والمتجر</h3><p data-en="Virtual balances and a store for personalizing the member experience.">أرصدة افتراضية ومتجر لتخصيص تجربة الأعضاء.</p><a href="#demo" data-demo-link="economy" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <div class="scene-image"><img src="./static/aiges-scene-voice-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></div>
+        <div class="scene-copy"><h3 data-en="Temporary voice">الرومات الصوتية</h3><p data-en="Temporary channels with flexible owner controls.">رومات مؤقتة تمنح صاحب الروم أدوات تحكم مرنة.</p><a href="#demo" data-demo-link="voice" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <div class="scene-image"><img src="./static/aiges-scene-applications-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></div>
+        <div class="scene-copy"><h3 data-en="Applications">مركز التقديمات</h3><p data-en="Organize staff, partnership and appeal forms in one place.">نظّم نماذج الطاقم والشراكات والاستئنافات من مكان واحد.</p><a href="#demo" data-demo-link="applications" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <div class="scene-image"><img src="./static/aiges-scene-announcements-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></div>
+        <div class="scene-copy"><h3 data-en="Announcements">الإعلانات</h3><p data-en="Prepare clear announcements and review their layout before publishing.">جهّز رسائل إعلانات واضحة وراجع تنسيقها قبل النشر.</p><a href="#demo" data-demo-link="announcements" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="page-section a1-section" id="a1">
+    <div class="section-head">
+      <div><div class="eyebrow" data-en="Meet your assistant">تعرّف على مساعدك</div><h2 data-en="Your words. A1 understands.">أنت تتكلم، و A1 يفهم.</h2></div>
+      <p data-en="Explore how natural-language instructions become management requests, with permission checks before real actions.">استكشف كيف تتحول أوامرك بلغتك إلى طلبات إدارية، مع التحقق من الصلاحيات قبل التنفيذ الحقيقي.</p>
+    </div>
+    <div class="a1-showcase" data-reveal>
+      <div class="a1-core">
+        <div class="a1-core-label"><strong>A1</strong><span data-en="Intelligence core">نواة الذكاء</span></div>
         <div class="visual-tower" aria-hidden="true"><svg class="aiges-tower" viewBox="-22 -12 412 278" fill="none" focusable="false" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <linearGradient id="glass">
@@ -141,41 +204,29 @@
           <use href="#satellite" transform="translate(75 14) scale(.52)"/>
         </g>
       </svg></div>
-        <div class="visual-module vm-a1"><span class="module-icon">A1</span><span><b data-en="AI assistant">الوكيل الذكي</b><small data-en="Manage in your own words">إدارة بلغتك</small></span></div>
-        <div class="visual-module vm-guard"><span class="module-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 20 6v6c0 5-8 9-8 9s-8-4-8-9V6z"/><path d="m8 12 3 3 5-5"/></svg></span><span><b data-en="Protection">الحماية</b><small data-en="Control & monitoring">تحكم ومراقبة</small></span></div>
+
+        <div class="core-caption" data-en="Illustration of the AIGES control core">تصوّر لنواة تحكم إيجوس</div>
       </div>
-      <div class="visual-foot"><span><span class="mini-dot"></span><span data-en="Illustrative preview">تصوّر توضيحي</span></span><a href="#demo" data-en="Try the experience ↗">جرّب بنفسك ↗</a></div>
-    </div>
-  </section>
-
-  <section class="live-strip" aria-label="إحصائيات التشغيل">
-    <div class="live-item"><span class="live-label" data-en="Connected servers">السيرفرات المتصلة</span><strong id="guilds" dir="ltr">—</strong></div>
-    <div class="live-item" title="مجموع العضويات في السيرفرات، وقد يتكرر العضو"><span class="live-label" data-en="Total memberships">إجمالي العضويات</span><strong id="members" dir="ltr">—</strong></div>
-    <div class="live-item"><span class="live-label" data-en="Uptime">مدة التشغيل</span><strong id="uptime" dir="ltr">—</strong></div>
-    <div class="live-item live-status"><span class="live-label" data-en="Bot connection">اتصال البوت</span><span id="connection" class="connection" role="status">جارٍ الفحص</span></div>
-  </section>
-
-  <section class="page-section" id="systems-list">
-    <div class="section-head">
-      <div><div class="eyebrow" data-en="The control center">مركز التحكم</div><h2 data-en="Everything your community needs.">كل ما يحتاجه مجتمعك.</h2></div>
-      <p data-en="Choose the systems you need and configure them from your server dashboard.">اختر الأنظمة التي تحتاجها واضبطها من لوحة سيرفرك.</p>
-    </div>
-    <div class="feature-grid">
-      <article class="feature feature-ai"><span class="feature-icon ai-icon">A1</span><h3 data-en="A1 Intelligence">الوكيل الذكي A1</h3><p data-en="Ask in natural language, get help, and use authorized management tools.">اطلب بلغتك، واحصل على مساعدة واستخدم أدوات الإدارة المصرّح بها.</p><a href="#demo" data-demo-link="ai" data-en="Try an example ↗">جرّب مثالًا ↗</a></article>
-      <article class="feature"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 20 6v6c0 5-8 9-8 9s-8-4-8-9V6z"/><path d="m8 12 3 3 5-5"/></svg></span><h3 data-en="Security">الحماية</h3><p data-en="Anti-spam, moderation, security controls and activity logs.">مكافحة السبام والتخريب، إعدادات الإشراف وسجل النشاط.</p><a href="#demo" data-demo-link="security" data-en="See how it works ↗">شاهد المثال ↗</a></article>
-      <article class="feature"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4zM13 7v3m0 2v2m0 2v3"/></svg></span><h3 data-en="Tickets">التذاكر</h3><p data-en="Private support channels and a clear staff handling workflow.">قنوات خاصة للدعم، ومسار واضح لاستلام التذاكر وإغلاقها.</p><a href="#demo" data-demo-link="tickets" data-en="See how it works ↗">شاهد المثال ↗</a></article>
-      <article class="feature"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m3 17 6-6 4 4 7-9m-6 0h6v6"/></svg></span><h3 data-en="Levels & profiles">المستويات والبروفايل</h3><p data-en="Reward activity with XP, ranks and customizable profile cards.">كافئ نشاط الأعضاء بالخبرة والرتب وبطاقات البروفايل.</p><a href="#demo" data-demo-link="levels" data-en="See how it works ↗">شاهد المثال ↗</a></article>
-      <article class="feature"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 9h18m-5 5h3"/></svg></span><h3 data-en="Economy & store">الاقتصاد والمتجر</h3><p data-en="Manage the server's virtual currency, store and member balances.">إدارة العملة الافتراضية والمتجر وأرصدة الأعضاء.</p></article>
-      <article class="feature"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-4 0h8"/></svg></span><h3 data-en="Temporary voice">الرومات الصوتية</h3><p data-en="Temporary voice channels and flexible owner controls.">رومات صوتية مؤقتة وتحكم مرن لصاحب الروم.</p></article>
-      <article class="feature"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 3h6v4H9zm-1 9 2 2 4-4m-6 7h8"/></svg></span><h3 data-en="Applications center">مركز التقديمات</h3><p data-en="Create forms and organize staff, partnership and appeal applications.">نماذج تقديم قابلة للتخصيص للطاقم والشراكات والاستئنافات.</p></article>
-      <article class="feature"><span class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m3 10 16-6v16L3 14zm4 6 2 5h4l-2-4m8-8 3-2m-3 8 3 2"/></svg></span><h3 data-en="Announcements & welcome">الإعلانات والترحيب</h3><p data-en="Publish announcements and welcome new members with custom messages.">انشر الإعلانات ورحّب بالأعضاء الجدد برسائل وبطاقات مخصصة.</p><a href="#demo" data-demo-link="welcome" data-en="See how it works ↗">شاهد المثال ↗</a></article>
+      <div class="a1-chat">
+        <div class="story-actions" role="group" aria-label="أمثلة الوكيل الذكي">
+          <button type="button" data-story="0" aria-pressed="true" data-en="Ask A1">اسأل A1</button>
+          <button type="button" data-story="1" aria-pressed="false" data-en="Lock channel">قفل قناة</button>
+          <button type="button" data-story="2" aria-pressed="false" data-en="Create channel">إنشاء قناة</button>
+        </div>
+        <div id="story-conversation" class="story-conversation" aria-live="polite">
+          <div class="story-line"><span class="story-avatar member-avatar" aria-hidden="true">S</span><div><b data-en="Sara">سارة</b><p id="story-user">يا A1 وش تقدر تسوي؟</p></div></div>
+          <div class="story-line story-response"><span class="story-avatar" aria-hidden="true">A1</span><div><b>A1 <small>BOT</small></b><p id="story-result">أقدر أساعدك في إدارة مجتمعك ضمن الصلاحيات والأنظمة المتاحة.</p><span id="story-tag" class="story-tag">مثال رد ثابت</span></div></div>
+        </div>
+        <p class="demo-disclaimer" data-en="Scripted examples · No live AI requests or administrative actions.">أمثلة معدّة مسبقًا · لا طلبات ذكاء حقيقية ولا تنفيذ لأوامر إدارية.</p>
+        <a class="text-button" href="#demo" data-demo-link="ai" data-en="Open the A1 demo ↗">افتح تجربة A1 ↗</a>
+      </div>
     </div>
   </section>
 
   <section class="page-section" id="demo">
     <div class="section-head">
       <div><div class="eyebrow" data-en="Try before you sign in">جرّب قبل تسجيل الدخول</div><h2 data-en="One dashboard. Real possibilities.">لوحة واحدة. إمكانيات متعددة.</h2></div>
-      <p data-en="Explore five interactive examples. These simulations never access Discord or change a real server.">استكشف خمسة أمثلة تفاعلية ببيانات محاكاة، دون الاتصال بديسكورد أو تغيير سيرفر حقيقي.</p>
+      <p data-en="Explore nine interactive examples. These simulations never access Discord or change a real server.">استكشف تسعة أمثلة تفاعلية ببيانات محاكاة، دون الاتصال بديسكورد أو تغيير سيرفر حقيقي.</p>
     </div>
     <div class="demo-frame">
       <div class="demo-top"><div class="demo-brand"><img src="./static/aiges-favicon-v1.png" width="32" height="32" alt=""><span dir="ltr">AIGES STUDIO</span></div><span class="demo-demo" data-en="Demo server">سيرفر تجريبي</span><span class="demo-live" data-en="Local simulation">محاكاة محلية</span></div>
@@ -185,12 +236,32 @@
           <button class="demo-tab" type="button" data-demo="tickets" aria-pressed="false"><span>◎</span><span data-en="Tickets">التذاكر</span></button>
           <button class="demo-tab" type="button" data-demo="security" aria-pressed="false"><span>◇</span><span data-en="Protection">الحماية</span></button>
           <button class="demo-tab" type="button" data-demo="levels" aria-pressed="false"><span>↗</span><span data-en="Levels">المستويات</span></button>
+          <button class="demo-tab" type="button" data-demo="economy" aria-pressed="false"><span>◈</span><span data-en="Store">المتجر</span></button>
+          <button class="demo-tab" type="button" data-demo="voice" aria-pressed="false"><span>♫</span><span data-en="Voice">الصوتيات</span></button>
+          <button class="demo-tab" type="button" data-demo="applications" aria-pressed="false"><span>≡</span><span data-en="Applications">التقديمات</span></button>
+          <button class="demo-tab" type="button" data-demo="announcements" aria-pressed="false"><span>◉</span><span data-en="Announcements">الإعلانات</span></button>
           <button class="demo-tab" type="button" data-demo="ai" aria-pressed="false"><span>A1</span><span data-en="AI assistant">الوكيل الذكي</span></button>
         </div>
         <div class="demo-content">
           <div class="demo-controls">
             <div><span id="demo-kicker" class="demo-kicker">نظام الترحيب</span><h3 id="demo-title">استقبال مميز لكل عضو</h3><p id="demo-description">اختر حالة الترحيب وشاهد نتيجة الرسالة في المثال.</p></div>
             <div class="demo-setting"><span id="demo-setting-label">رسالة الترحيب</span><b id="demo-setting-value">مفعّلة</b></div>
+            <div id="welcome-editor" class="welcome-editor">
+              <label for="welcome-message" data-en="Sample welcome message">نص الترحيب التجريبي</label>
+              <textarea id="welcome-message" maxlength="140" rows="3" dir="auto" aria-describedby="welcome-hint"></textarea>
+              <small id="welcome-hint" data-en="Use {name} and {server} to insert sample values.">استخدم {الاسم} و{السيرفر} لإضافة بيانات المثال.</small>
+              <div class="editor-options"><span data-en="Card color">لون البطاقة</span><div class="swatches" role="group" aria-label="لون البطاقة">
+                <button type="button" data-welcome-color="gold" aria-pressed="true" class="swatch swatch-gold"><span data-en="Gold">ذهبي</span></button>
+                <button type="button" data-welcome-color="silver" aria-pressed="false" class="swatch swatch-silver"><span data-en="Silver">فضي</span></button>
+                <button type="button" data-welcome-color="green" aria-pressed="false" class="swatch swatch-green"><span data-en="Green">أخضر</span></button>
+              </div></div>
+              <div class="editor-options"><span data-en="Display">العرض</span><div class="editor-buttons">
+                <button type="button" data-welcome-mode="card" aria-pressed="true" data-en="Card">بطاقة</button>
+                <button type="button" data-welcome-mode="text" aria-pressed="false" data-en="Text">نص</button>
+              </div></div>
+              <div class="editor-buttons"><button id="welcome-save" type="button" data-en="Save sample">حفظ المثال</button><button id="welcome-undo" type="button" data-en="Undo edits">التراجع عن التعديل</button></div>
+              <small id="welcome-feedback" role="status" data-en="Edits stay in this page only.">التعديلات تبقى داخل هذه الصفحة فقط.</small>
+            </div>
             <button id="demo-action" type="button" class="button button-gold demo-action">إيقاف الترحيب</button>
             <button id="demo-reset" type="button" class="button button-outline demo-reset" data-en="Reset example">إعادة المثال</button>
             <noscript><p>فعّل JavaScript لتجربة المحاكاة.</p></noscript>
@@ -199,7 +270,7 @@
             <div class="preview-channel"><span>＃</span><b id="demo-channel">الترحيب</b><span class="preview-label" data-en="Preview">معاينة</span></div>
             <div class="preview-body" role="status" aria-live="polite">
               <div class="preview-message"><span class="avatar">A</span><div><div class="message-name">AIGES <span>BOT</span></div><div id="demo-user-message" class="message-sub">انضمت سارة إلى المجتمع.</div></div></div>
-              <div class="preview-card" id="demo-card"><div class="preview-card-title" id="demo-result-title">أهلًا سارة!</div><p id="demo-result-text">نورتِ مجتمعنا، نتمنى لك وقتًا رائعًا معنا.</p><div id="demo-progress" class="progress" role="progressbar" aria-label="XP" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40" hidden><div id="demo-progress-fill"></div></div><div class="preview-tag" id="demo-tag">✦ الترحيب مفعّل</div></div>
+              <div class="preview-card" id="demo-card"><img id="welcome-preview-art" class="preview-art" src="./static/aiges-scene-welcome-v1.webp" width="506" height="378" alt="" loading="lazy" decoding="async"><div class="preview-card-title" id="demo-result-title">أهلًا سارة!</div><p id="demo-result-text">نورتِ مجتمعنا، نتمنى لك وقتًا رائعًا معنا.</p><div id="demo-progress" class="progress" role="progressbar" aria-label="XP" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40" hidden><div id="demo-progress-fill"></div></div><div class="preview-tag" id="demo-tag">✦ الترحيب مفعّل</div></div>
               <p class="demo-disclaimer" data-en="Sample data · Nothing is sent to Discord.">بيانات مثال · لا يتم إرسال أي شيء إلى ديسكورد.</p>
             </div>
           </div>
