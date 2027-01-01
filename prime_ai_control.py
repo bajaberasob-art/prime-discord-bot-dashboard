@@ -635,6 +635,14 @@ def normalize_control_settings(
                 section_value.pop(obsolete_key, None)
             fixed_incoming[section] = section_value
     if allow_legacy_values:
+        # Games were removed from the A1 integrations, but previously saved
+        # control rows still contain agent.games. Retire only that old flag
+        # during reads; never accept it (or unrelated unknown fields) on writes.
+        legacy_agent = fixed_incoming.get("agent")
+        if isinstance(legacy_agent, dict) and "games" in legacy_agent:
+            fixed_incoming["agent"] = {
+                key: flag for key, flag in legacy_agent.items() if key != "games"
+            }
         # These retention controls were saved by an earlier dashboard version,
         # but no longer have runtime behavior. Ignore only these known legacy
         # keys while reading persisted settings; current writes stay strict.
