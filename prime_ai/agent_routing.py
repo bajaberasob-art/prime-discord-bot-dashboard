@@ -5,7 +5,7 @@ import unicodedata
 
 # Public identity only. The module's historical function name is retained for
 # callers, not as an accepted nickname.
-WAKE_NAME_PATTERN = r"(?:aiges|[أإا]يجوس|a\s*[1١۱]|a\s+one|[أإا]ي(?:ه)?\s*(?:[1١۱]|ون))"
+WAKE_NAME_PATTERN = r"(?:aiges|[أإا]ي[جق]وس|a\s*[1١۱]|a\s+one|[أإا]ي(?:ه)?\s*(?:[1١۱]|ون))"
 _WAKE_BOUNDARY = r"(?=$|[\s,،:;.!؟?…—-])"
 _P1_WAKE = re.compile(r"^\s*(?:(?:يا|hey|hi|hello|yo)\s+)?" + WAKE_NAME_PATTERN + _WAKE_BOUNDARY, re.I)
 _RETIRED_NAME = r"(?:p\s*[1١۱]|p\s+one|pr[i1]me|برايم|بي\s*(?:[1١۱]|ون|واحد)|[أإا]براهيم|[ie]brahim)"
@@ -103,3 +103,4 @@ def should_listen(config, message, *, addressed):
     return message.guild.owner_id == message.author.id or any(
         getattr(permissions, permission, False) for permission in STAFF_PERMISSIONS
     )
+

@@ -17,6 +17,7 @@ DEFAULTS = {
     "room_cooldown": 4, "member_cooldown": 8, "anti_spam": True,
     "memory": True, "personalization": True, "shared_context": True,
     "long_memory": True, "typing": True,
+    "identity_memory": True, "group_depth": 16, "public_persona": "",
 }
 STYLES = {
     "friendly": "ودود وعفوي، لا يتكلف الرسمية",
@@ -25,7 +26,7 @@ STYLES = {
     "adaptive": "يتكيف مع لغة وأسلوب الرسالة الحالية وتفضيلات العضو العامة دون افتراض شخصيته",
 }
 INT_RANGES = {"length": (0,100), "humor": (0,100), "emoji": (0,100),
-              "initiative": (0,100), "room_cooldown": (1,60), "member_cooldown": (1,120)}
+              "initiative": (0,100), "room_cooldown": (1,60), "member_cooldown": (1,120), "group_depth": (1,24)}
 
 def normalize(value=None):
     if value is None:
@@ -41,6 +42,8 @@ def normalize(value=None):
     for key, default in DEFAULTS.items():
         if type(default) is bool and type(cfg[key]) is not bool:
             raise ValueError("invalid_social_" + key)
+    if not isinstance(cfg["public_persona"], str) or len(cfg["public_persona"]) > 4000:
+        raise ValueError("invalid_social_public_persona")
     return cfg
 
 def settings(config):
@@ -89,6 +92,7 @@ class Room:
     last_reply: float = -10000
     last_member: int | None = None
     members: OrderedDict = field(default_factory=OrderedDict)
+    legacy_corrections: OrderedDict = field(default_factory=OrderedDict)
 
 class Attention:
     """Synchronous reservation makes bursts safe even across concurrent tasks."""
@@ -152,6 +156,20 @@ class Attention:
             room.members.popitem(last=False)
         return room, now, member
 
+    def may_correct_legacy(self, key, member):
+        room = self._room(key)
+        if room is None:
+            return False
+        return self.clock() - room.legacy_corrections.get(member, -100000) >= 600
+
+    def corrected_legacy(self, key, member):
+        room = self._room(key)
+        if room is not None:
+            room.legacy_corrections[member] = self.clock()
+            room.legacy_corrections.move_to_end(member)
+            while len(room.legacy_corrections) > 128:
+                room.legacy_corrections.popitem(last=False)
+
     def finish(self, reservation, outcome):
         room, started, member = reservation
         room.active = max(0, room.active-1)
@@ -182,3 +200,4 @@ class Attention:
                 "uptime_seconds": int(self.clock()-self.started)}
 
 ATTENTION = Attention()
+
