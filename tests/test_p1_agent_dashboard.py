@@ -296,7 +296,10 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         answer = await dialogue.generate_public_response(None, self.guild, self.actor, self.channel,
             "وبعدين؟", store=store, config=cfg, context={}, mode="CHAT", turn_key="public:test")
         self.assertEqual(answer, "كمل وش صار؟")
-        load.assert_awaited_once_with(self.guild.id, self.channel.id, self.uid, public_chat.TOPIC, limit=20)
+        load.assert_awaited_once_with(
+            self.guild.id, self.channel.id, self.uid, public_chat.TOPIC,
+            limit=20, recall_query="وبعدين؟", recent_turns=6,
+        )
         self.assertEqual(model.await_args.kwargs["conversation"], previous)
         self.assertTrue(model.await_args.kwargs["public_chat"])
         self.assertFalse(model.await_args.kwargs["include_memories"])
