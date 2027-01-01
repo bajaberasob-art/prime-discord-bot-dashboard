@@ -1349,8 +1349,11 @@ async def generate_profile_card(user: Any, profile: dict, configuration: dict) -
         _read_store_asset(template, template_asset=True, color_style=tint_style),
         _read_store_asset(background_item),
         _read_store_asset(flag_item),
-        fetch_image(avatar_url) if avatar_url else asyncio.sleep(0, result=None),
+        _read_store_asset(config.get("custom_avatar")) if config.get("custom_avatar") else
+        (fetch_image(avatar_url) if avatar_url else asyncio.sleep(0, result=None)),
     )
+    if avatar_bytes is None and config.get("custom_avatar") and avatar_url:
+        avatar_bytes = await fetch_image(avatar_url)
     badge_bytes = await asyncio.gather(*[_read_store_asset(item) for item in badges[:5]]) if badges else []
 
     loop = asyncio.get_running_loop()

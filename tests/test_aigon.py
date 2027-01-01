@@ -42,6 +42,30 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(aigon_alias("G @everyone 100"))
         self.assertIsNone(aigon_alias("GR <@123456789012345678> -٥"))
 
+    async def test_personal_product_opens_modal_without_preceding_defer_or_database(self):
+        from aigon.panel import Product, Pick
+        from interaction_runtime import _callback_manages_response
+        response = NS(send_modal=AsyncMock(), defer=AsyncMock())
+        interaction = NS(user=NS(id=30), guild=self.guild, guild_id=10, response=response)
+        view = Product(interaction, 60, "personal")
+        self.assertTrue(_callback_manages_response(view.purchase.callback))
+        with patch("aigon.panel.store.inventory", AsyncMock(side_effect=AssertionError("DB before modal"))):
+            await view.purchase.callback(interaction)
+        response.defer.assert_not_awaited()
+        response.send_modal.assert_awaited_once()
+        self.assertIsInstance(response.send_modal.await_args.args[0], Pick)
+
+    async def test_regular_product_acknowledges_before_quote(self):
+        from aigon.panel import Product
+        response = NS(send_modal=AsyncMock(), defer=AsyncMock())
+        interaction = NS(user=NS(id=30), guild=self.guild, guild_id=10, response=response)
+        view = Product(interaction, 60, "1")
+        async def quote(*args):
+            response.defer.assert_awaited_once_with(ephemeral=True, thinking=True)
+        with patch("aigon.panel.offer", AsyncMock(side_effect=quote)) as offer:
+            await view.purchase.callback(interaction)
+            offer.assert_awaited_once_with(interaction, 60, "1")
+
     async def test_paid_and_owned(self):
         await Market().checkout(self.guild,30,7,"1",1,40)
         self.assertEqual(await self.balance(),60)

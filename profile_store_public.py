@@ -338,12 +338,21 @@ async def _store_state(request, session) -> dict:
         ) as cursor:
             custom_settings_row = await cursor.fetchone()
         async with db.execute(
-            "SELECT width, height FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ?",
+            "SELECT asset_path, width, height FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ?",
             (guild_id, user_id),
         ) as cursor:
             custom_background_row = await cursor.fetchone()
+        async with db.execute(
+            "SELECT asset_path, width, height FROM user_profile_custom_avatars WHERE guild_id = ? AND user_id = ?",
+            (guild_id, user_id),
+        ) as cursor:
+            custom_avatar_row = await cursor.fetchone()
+    if custom_background_row and not _resolve_asset_path(custom_background_row["asset_path"]):
+        custom_background_row = None
+    if custom_avatar_row and not _resolve_asset_path(custom_avatar_row["asset_path"]):
+        custom_avatar_row = None
     custom_settings = dict(custom_settings_row) if custom_settings_row else {
-        "custom_upload_enabled": 0,
+        "custom_upload_enabled": 1,
         "custom_upload_price": 0,
         "custom_upload_currency": "moon",
         "max_custom_upload_bytes": profile_store_db.DEFAULT_MAX_UPLOAD_BYTES,
@@ -356,6 +365,10 @@ async def _store_state(request, session) -> dict:
         "has_background": bool(custom_background_row),
         "width": int(custom_background_row["width"]) if custom_background_row else None,
         "height": int(custom_background_row["height"]) if custom_background_row else None,
+        "has_avatar": bool(custom_avatar_row),
+        "avatar_width": int(custom_avatar_row["width"]) if custom_avatar_row else None,
+        "avatar_height": int(custom_avatar_row["height"]) if custom_avatar_row else None,
+        "avatar_url": ("/api/profile-store/custom-avatar/image?v=" + Path(str(custom_avatar_row["asset_path"])).stem) if custom_avatar_row else None,
     }
 
     bot = request.app.get("bot") if hasattr(request, "app") else None
@@ -950,12 +963,40 @@ def register_profile_store_public_routes(routes) -> None:
         mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
         return web.FileResponse(candidate, headers={"Cache-Control": "private, max-age=300", "Content-Type": mime})
 
+    @routes.get("/api/profile-store/custom-avatar/image")
+    async def profile_store_custom_avatar_image(request):
+        session, failure = await _authorize_request(request)
+        if failure:
+            return failure
+        gid, uid = int(session["guild_id"]), int(session["user_id"])
+        async with database.connect(aiosqlite.Row) as db:
+            async with db.execute(
+                "SELECT asset_path FROM user_profile_custom_avatars WHERE guild_id = ? AND user_id = ?",
+                (gid, uid),
+            ) as cursor:
+                row = await cursor.fetchone()
+        if not row:
+            return _error(404, "item_not_found")
+        from profile_store_admin import profile_asset_root
+        path = _resolve_asset_path(row["asset_path"])
+        expected_parent = profile_asset_root().resolve() / "custom-avatars" / str(gid) / str(uid)
+        if not path or path.parent != expected_parent:
+            return _error(404, "item_not_found")
+        return web.FileResponse(path, headers={
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+            "Content-Type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+        })
+
+    @routes.post("/api/profile-store/custom-avatar")
     @routes.post("/api/profile-store/custom-background")
     async def profile_store_custom_background_upload(request):
         session, failure = await _authorize_request(request, write=True)
         if failure:
             return failure
 
+        avatar = request.path == "/api/profile-store/custom-avatar"
+        table = "user_profile_custom_avatars" if avatar else "user_profile_custom_backgrounds"
+        directory = "custom-avatars" if avatar else "custom-backgrounds"
         asset_root = None
         saved_path = None
         committed = False
@@ -1000,15 +1041,15 @@ def register_profile_store_public_routes(routes) -> None:
 
             from profile_store_admin import profile_asset_root, validate_static_image
 
-            normalized = validate_static_image(
-                image_data or b"",
+            normalized = await asyncio.to_thread(
+                validate_static_image, image_data or b"",
                 declared_mime=declared_mime,
                 filename=filename,
                 max_bytes=max_bytes,
             )
             guild_id, user_id = int(session["guild_id"]), int(session["user_id"])
             asset_root = profile_asset_root().resolve()
-            member_dir = (asset_root / "custom-backgrounds" / str(guild_id) / str(user_id)).resolve()
+            member_dir = (asset_root / directory / str(guild_id) / str(user_id)).resolve()
             if asset_root not in member_dir.parents:
                 return _error(400, "invalid_asset_path", "تعذر تحديد مكان آمن لحفظ الصورة.")
             member_dir.mkdir(parents=True, exist_ok=True)
@@ -1041,7 +1082,7 @@ def register_profile_store_public_routes(routes) -> None:
                 price = max(0, int(current_settings["custom_upload_price"] or 0))
                 currency = str(current_settings["custom_upload_currency"] or "moon")
                 async with db.execute(
-                    "SELECT asset_path FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ?",
+                    f"SELECT asset_path FROM {table} WHERE guild_id = ? AND user_id = ?",
                     (guild_id, user_id),
                 ) as cursor:
                     old_row = await cursor.fetchone()
@@ -1094,8 +1135,8 @@ def register_profile_store_public_routes(routes) -> None:
                     raise StoreActionError(409, "invalid_custom_upload_currency", "عملة رفع الخلفية غير صالحة.")
 
                 await db.execute(
-                    """
-                    INSERT INTO user_profile_custom_backgrounds
+                    f"""
+                    INSERT INTO {table}
                         (guild_id, user_id, asset_path, width, height, price_paid, currency, uploaded_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                     ON CONFLICT(guild_id, user_id) DO UPDATE SET
@@ -1121,7 +1162,7 @@ def register_profile_store_public_routes(routes) -> None:
             if old_asset_path:
                 old_candidate = _resolve_asset_path(old_asset_path)
                 if old_candidate and old_candidate != saved_path:
-                    expected_parent = Path("custom-backgrounds") / str(guild_id) / str(user_id)
+                    expected_parent = Path(directory) / str(guild_id) / str(user_id)
                     try:
                         if old_candidate.relative_to(asset_root).parent == expected_parent:
                             old_candidate.unlink(missing_ok=True)
@@ -1130,7 +1171,7 @@ def register_profile_store_public_routes(routes) -> None:
             return web.json_response({
                 "ok": True, "price_paid": price, "currency": currency,
                 "balance": balance_after, "width": normalized["width"],
-                "height": normalized["height"], "has_background": True,
+                "height": normalized["height"], ("has_avatar" if avatar else "has_background"): True,
             }, headers={"Cache-Control": "no-store"})
         except StoreActionError as error:
             if saved_path and not committed:
@@ -1163,22 +1204,26 @@ def register_profile_store_public_routes(routes) -> None:
             logger.exception("PRIME custom profile background upload failed")
             return _error(500, "custom_upload_failed", "تعذر رفع الخلفية. لم يتم تأكيد العملية.")
 
+    @routes.post("/api/profile-store/custom-avatar/clear")
     @routes.post("/api/profile-store/custom-background/clear")
     async def profile_store_custom_background_clear(request):
         session, failure = await _authorize_request(request, write=True)
         if failure:
             return failure
+        avatar = request.path == "/api/profile-store/custom-avatar/clear"
+        table = "user_profile_custom_avatars" if avatar else "user_profile_custom_backgrounds"
+        directory = "custom-avatars" if avatar else "custom-backgrounds"
         guild_id, user_id = int(session["guild_id"]), int(session["user_id"])
         try:
             async with database.connect(aiosqlite.Row) as db:
                 await db.execute("BEGIN IMMEDIATE")
                 async with db.execute(
-                    "SELECT asset_path FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ?",
+                    f"SELECT asset_path FROM {table} WHERE guild_id = ? AND user_id = ?",
                     (guild_id, user_id),
                 ) as cursor:
                     old_row = await cursor.fetchone()
                 await db.execute(
-                    "DELETE FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ?",
+                    f"DELETE FROM {table} WHERE guild_id = ? AND user_id = ?",
                     (guild_id, user_id),
                 )
                 await db.commit()
@@ -1186,13 +1231,14 @@ def register_profile_store_public_routes(routes) -> None:
             if old_asset_path:
                 old_candidate = _resolve_asset_path(old_asset_path)
                 if old_candidate:
-                    expected_parent = Path("custom-backgrounds") / str(guild_id) / str(user_id)
+                    from profile_store_admin import profile_asset_root
+                    expected_parent = profile_asset_root().resolve() / directory / str(guild_id) / str(user_id)
                     try:
-                        if old_candidate.relative_to(old_candidate.parents[3]).parent == expected_parent:
+                        if old_candidate.parent == expected_parent:
                             old_candidate.unlink(missing_ok=True)
                     except (ValueError, OSError, IndexError):
                         logger.warning("Could not remove cleared custom profile background")
-            return web.json_response({"ok": True, "has_background": False}, headers={"Cache-Control": "no-store"})
+            return web.json_response({"ok": True, ("has_avatar" if avatar else "has_background"): False}, headers={"Cache-Control": "no-store"})
         except Exception:
             logger.exception("PRIME custom profile background clear failed")
             return _error(500, "custom_background_clear_failed", "تعذر إزالة الخلفية المخصصة.")

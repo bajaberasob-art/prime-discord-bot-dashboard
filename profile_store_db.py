@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 import aiosqlite
 import database
 
-PROFILE_STORE_SCHEMA_VERSION = 7
+PROFILE_STORE_SCHEMA_VERSION = 8
 DEFAULT_SESSION_TTL_SECONDS = 15 * 60
 DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
@@ -283,7 +283,7 @@ _SCHEMA_STATEMENTS = (
     CREATE TABLE IF NOT EXISTS profile_store_settings (
         settings_id INTEGER PRIMARY KEY CHECK (settings_id = 1),
         enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
-        custom_upload_enabled INTEGER NOT NULL DEFAULT 0
+        custom_upload_enabled INTEGER NOT NULL DEFAULT 1
             CHECK (custom_upload_enabled IN (0, 1)),
         custom_upload_price INTEGER NOT NULL DEFAULT 0
             CHECK (custom_upload_price >= 0),
@@ -559,6 +559,19 @@ _SCHEMA_STATEMENTS = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS user_profile_custom_avatars (
+        guild_id INTEGER NOT NULL CHECK (guild_id > 0),
+        user_id INTEGER NOT NULL CHECK (user_id > 0),
+        asset_path TEXT NOT NULL CHECK (length(trim(asset_path)) BETWEEN 1 AND 512),
+        width INTEGER NOT NULL CHECK (width > 0),
+        height INTEGER NOT NULL CHECK (height > 0),
+        price_paid INTEGER NOT NULL DEFAULT 0 CHECK (price_paid >= 0),
+        currency TEXT NOT NULL DEFAULT 'moon' CHECK (currency IN ('moon', 'gem')),
+        uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (guild_id, user_id)
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS profile_store_custom_upload_transactions (
         upload_id INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id INTEGER NOT NULL CHECK (guild_id > 0),
@@ -598,7 +611,7 @@ async def ensure_profile_store_schema() -> None:
 
             # Singleton row contains global feature flags and safe upload defaults.
             await db.execute(
-                "INSERT OR IGNORE INTO profile_store_settings (settings_id) VALUES (1)"
+                "INSERT OR IGNORE INTO profile_store_settings (settings_id, custom_upload_enabled) VALUES (1, 1)"
             )
             await db.execute(
                 """
@@ -734,7 +747,18 @@ async def ensure_profile_store_schema() -> None:
                     (6, "Add catalog ordering and scheduled sale prices"),
                 )
             await db.execute("INSERT OR IGNORE INTO profile_store_migrations (version, description) VALUES (?, ?)",
-                             (PROFILE_STORE_SCHEMA_VERSION, "Optional shared stock for sales and event prizes"))
+                             (7, "Optional shared stock for sales and event prizes"))
+            # Existing installations may predate the member upload control.
+            # Enable only untouched defaults; never override an administrator's choice.
+            await db.execute("""
+                UPDATE profile_store_settings SET custom_upload_enabled = 1
+                WHERE settings_id = 1 AND updated_by IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM profile_store_migrations WHERE version = 8)
+                """)
+            await db.execute(
+                "INSERT OR IGNORE INTO profile_store_migrations (version, description) VALUES (8, ?)",
+                ("Member image uploads enabled for untouched defaults; add personal avatars",),
+            )
             await db.commit()
         except BaseException:
             await db.rollback()
@@ -896,6 +920,11 @@ async def get_profile_card_configuration(guild_id: int, user_id: int) -> dict:
             (guild_id, user_id),
         ) as cursor:
             custom_background_row = await cursor.fetchone()
+        async with db.execute(
+            "SELECT asset_path FROM user_profile_custom_avatars WHERE guild_id = ? AND user_id = ?",
+            (guild_id, user_id),
+        ) as cursor:
+            custom_avatar_row = await cursor.fetchone()
     if custom_background_row and custom_background_row["asset_path"]:
         background = {
             "slug": "member-custom-background",
@@ -914,6 +943,7 @@ async def get_profile_card_configuration(guild_id: int, user_id: int) -> dict:
     settings.update({
         "template": template,
         "background": background,
+        "custom_avatar": {"asset_path": str(custom_avatar_row["asset_path"])} if custom_avatar_row else None,
         "flag": flag,
         "badges": badges,
     })

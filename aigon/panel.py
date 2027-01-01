@@ -159,9 +159,13 @@ class Product(discord.ui.View):
         return True
 
     @discord.ui.button(label="السعر والشراء", style=discord.ButtonStyle.success)
+    @mark_manual_response
     async def purchase(self, it, button):
         if self.key == "personal":
-            return await it.response.send_modal(Pick(self.panel_id, True, editing=self.key in await store.inventory(it.guild_id,it.user.id),icons="ROLE_ICONS" in getattr(it.guild,"features",())))
+            # A modal must be the FIRST interaction response. Resolve ownership
+            # on submission, not before Discord's three-second ACK deadline.
+            return await it.response.send_modal(Pick(self.panel_id, True, editing=None, icons="ROLE_ICONS" in getattr(it.guild,"features",())))
+        await it.response.defer(ephemeral=True, thinking=True)
         await offer(it, self.panel_id, self.key)
 
     @discord.ui.button(label="⭐ المفضلة")
@@ -471,7 +475,7 @@ class Pick(discord.ui.Modal):
     _interaction_runtime_private_submit = True
 
     def __init__(self, panel_id, personal=False, *, editing=False, icons=False):
-        title = "تعديل رتبتي الشخصية" if editing else "رتبتي الشخصية" if personal else "اختر لونك"
+        title = "تعديل رتبتي الشخصية" if editing is True else "رتبتي الشخصية" if personal else "اختر لونك"
         super().__init__(title=title, timeout=150)
         self.panel_id, self.editing = panel_id, editing
         self.name_input = None
@@ -482,7 +486,7 @@ class Pick(discord.ui.Modal):
         self.number = discord.ui.TextInput(label=number_label, placeholder="1", max_length=3)
         self.add_item(self.number)
         self.icon = None
-        if editing and icons:
+        if editing is not False and personal and icons:
             self.icon = discord.ui.TextInput(label="أيقونة إيموجي · - للإزالة", required=False,max_length=16)
             self.add_item(self.icon)
 
@@ -490,7 +494,16 @@ class Pick(discord.ui.Modal):
         value = self.number.value.strip()
         if not value.isdecimal() or not 1 <= int(value) <= 999:
             return await reply(it, "أدخل رقم اللون الذي تريد اختياره.")
-        if self.editing:
+        editing = self.editing
+        if editing is None:
+            try:
+                data = await active(it, self.panel_id)
+                if not data["items"].get("personal", {}).get("enabled"):
+                    raise ShopError("الرتب الشخصية غير مفعلة في هذا السيرفر.")
+                editing = "personal" in await store.inventory(it.guild_id, it.user.id)
+            except ShopError as exc:
+                return await reply(it, str(exc))
+        if editing:
             try:
                 await active(it, self.panel_id)
                 economy = it.client.get_cog("Economy")
@@ -519,6 +532,10 @@ class Panel(discord.ui.View):
         super().__init__(timeout=None)
 
     async def interaction_check(self, it):
+        # The modal submissions validate the current saved panel before any
+        # quote, edit or purchase. Open these forms immediately, without DB I/O.
+        if getattr(it, "data", None) and it.data.get("custom_id") in {"aigon:pick", "aigon:personal"}:
+            return True
         try:
             it.extras["aigon"] = await active(it, it.message.id)
             return True
@@ -548,11 +565,7 @@ class Panel(discord.ui.View):
     @discord.ui.button(label="رتبة شخصية", custom_id="aigon:personal")
     @mark_manual_response
     async def personal(self, it, button):
-        if not it.extras["aigon"]["items"].get("personal", {}).get("enabled"):
-            return await reply(it, "الرتب الشخصية غير مفعلة في هذا السيرفر.")
-        # Existing owners use the same button to edit their cosmetic settings.
-        owned = "personal" in await store.inventory(it.guild_id, it.user.id)
-        await it.response.send_modal(Pick(it.message.id, True, editing=owned, icons="ROLE_ICONS" in getattr(it.guild,"features",())))
+        await it.response.send_modal(Pick(it.message.id, True, editing=None, icons="ROLE_ICONS" in getattr(it.guild,"features",())))
 
     @discord.ui.button(label="مقتنياتي", custom_id="aigon:owned")
     async def owned(self, it, button):
@@ -663,8 +676,13 @@ async def repair_published_panels(bot, market):
                 continue
             try:
                 message = await channel.fetch_message(int(data["message"]))
-                if (str(message.id) != data["message"] or not is_shop_panel(message, guild.me.id)
-                        or panel_buttons_ready(message)):
+                if str(message.id) != data["message"] or not is_shop_panel(message, guild.me.id):
+                    continue
+                if panel_buttons_ready(message):
+                    # Register this actual message explicitly; a global View can
+                    # be displaced by a reload or an earlier message-specific View.
+                    if hasattr(bot, "add_view"):
+                        bot.add_view(Panel(), message_id=message.id)
                     continue
                 persist = getattr(bot, "persist_guild_restore", None)
                 if persist is not None:
