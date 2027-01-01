@@ -3,6 +3,7 @@ import json
 import math
 import logging
 import asyncio
+from contextlib import nullcontext
 import re
 import os
 from collections import OrderedDict
@@ -31,7 +32,7 @@ from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
 from server_command_access import administrator
-from prime_ai import admin_intent, fast_chat, group_context, bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import admin_intent, fast_chat, group_context, bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue, social
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -3181,47 +3182,74 @@ class AITools(commands.Cog):
             prompt = await self._coalesce_chat(message, prompt)
             if not prompt:
                 return
-        if len(prompt) > prime_ai_service.MAX_CHAT_PROMPT:
-            prompt = prompt[:prime_ai_service.MAX_CHAT_PROMPT]
-        if await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
+        prompt = prompt[:prime_ai_service.MAX_CHAT_PROMPT]
+        cfg = social.settings(config)
+        # An unaddressed reply or mention of another human is not an invitation
+        # for A1 to interrupt. Explicit calls still use existing runtime limits.
+        human_reply = not addressed and bool(
+            getattr(getattr(message, "reference", None), "message_id", None)
+            or any(not getattr(m, "bot", False) for m in getattr(message, "mentions", [])))
+        key = (message.guild.id, message.channel.id)
+        reservation = social.ATTENTION.begin(
+            key, message.author.id, message.id, prompt, cfg, addressed=addressed,
+            explicit=explicit, human_reply=human_reply)
+        if reservation is None:
             return
-        # Use only public, currently visible same-channel messages and the
-        # requester's own durable public turns. No tools or action planning.
-        context = {"channel": {"name": str(getattr(message.channel, "name", ""))[:100]},
-                   "user": {"display_name": str(getattr(message.author, "display_name", ""))[:100]}}
-        policy = dialogue.ConversationPolicy.from_config(config)
-        if policy.messages and policy.retention_days and config.get("context", {}).get("include_reply_context", True):
-            entries = await group_context.recent_group(
-                message, lambda text, size: prime_ai_service.sanitize_discord_text(
-                    prime_ai_persistence._redact_context_text(text), size), limit=policy.messages)
-            if entries:
-                context.update(group_context=entries, group_context_kind="recent")
+        outcome = "skip"
         try:
-            answer = await dialogue.generate_public_response(
-                self._current_http_session(), message.guild, message.author, message.channel, prompt,
-                store=prime_ai_runtime.CONVERSATION_STATE, config=config, context=context, mode=mode,
-                turn_key=f"public:{message.id}", user_message_id=message.id, persist=not explicit,
-            )
-            # A channel change while generation was in flight must not publish
-            # a late response into a room that is no longer selected.
+            if await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
+                return
+            context = {"channel": {"name": str(getattr(message.channel, "name", ""))[:100]},
+                       "user": {"display_name": str(getattr(message.author, "display_name", ""))[:100]}}
+            policy = dialogue.ConversationPolicy.from_config(config)
+            if (cfg["shared_context"] and policy.messages and policy.retention_days
+                    and config.get("context", {}).get("include_reply_context", True)):
+                entries = await group_context.recent_group(
+                    message, lambda text, size: prime_ai_service.sanitize_discord_text(
+                        prime_ai_persistence._redact_context_text(text), size), limit=policy.messages)
+                if entries:
+                    context.update(group_context=entries, group_context_kind="recent")
+            indicator = (message.channel.typing() if not explicit and cfg["typing"]
+                         and config.get("response", {}).get("typing_indicator", True)
+                         and hasattr(message.channel, "typing") else nullcontext())
+            async with indicator:
+                answer = await dialogue.generate_public_response(
+                    self._current_http_session(), message.guild, message.author, message.channel, prompt,
+                    store=prime_ai_runtime.CONVERSATION_STATE, config=config, context=context, mode=mode,
+                    turn_key=f"public:{message.id}", user_message_id=message.id, persist=not explicit,
+                )
             settings, snapshot = await self._runtime_policies(message.guild.id)
             current = snapshot["config"]
             if (not settings["enabled"] or not is_public_chat(current, message.channel.id)
                     or not current.get("natural_commands", {}).get("enabled", True)
+                    or not current.get("modes", {}).get(mode.lower(), False)
                     or (settings["allowed_channel_ids"] and str(message.channel.id) not in settings["allowed_channel_ids"])
                     or not prime_ai_runtime.access_allowed(current, message.author, message.channel)[0]):
                 return
             if answer:
+                answer = answer[:social.reply_chars(social.settings(current))]
                 if not current.get("response", {}).get("markdown", True):
                     answer = discord.utils.escape_markdown(answer, as_needed=False)
                 await message.reply(answer, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                outcome = "reply"
         except (prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
             return
         except prime_ai_service.AIProviderUnavailable:
+            outcome = "error"
+            # No late provider error into a channel that is no longer selected.
             if addressed:
-                await message.reply("ما قدرت أرد الحين، جرب بعد شوي.", mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                live_settings, snapshot = await self._runtime_policies(message.guild.id)
+                if (live_settings["enabled"] and is_public_chat(snapshot["config"], message.channel.id)
+                        and snapshot["config"].get("natural_commands", {}).get("enabled", True)
+                        and snapshot["config"].get("modes", {}).get(mode.lower(), False)
+                        and (not live_settings["allowed_channel_ids"] or str(message.channel.id) in live_settings["allowed_channel_ids"])
+                        and prime_ai_runtime.access_allowed(snapshot["config"], message.author, message.channel)[0]):
+                    await message.reply("ما قدرت أرد الحين، جرب بعد شوي.", mention_author=False, allowed_mentions=discord.AllowedMentions.none())
         except Exception:
+            outcome = "error"
             LOGGER.exception("[AI] Public chat turn failed.")
+        finally:
+            social.ATTENTION.finish(reservation, outcome)
 
     async def _local_admin_turn(self, message, prompt, pending, config, referenced, bot_id):
         """Fast-path only fully grounded administrative commands and one-field continuations."""

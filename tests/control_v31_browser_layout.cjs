@@ -75,6 +75,7 @@ const doc='<!doctype html><html lang="ar" dir="rtl"><head><meta name="viewport" 
     await measure();
     assert.ok((await geometry(".pc3-save-dock")).y+(await geometry(".pc3-save-dock")).height< (await geometry(".mobile-nav-wrap")).y);
     console.log("PASS light theme shell geometry");
+    await require("./aiges_social_browser.cjs").verify(browser);
     require("./community_studio_browser.cjs");
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

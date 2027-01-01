@@ -5629,11 +5629,16 @@ async def api_p1_agent(req):
     uid, op = int(session["id"]), req.match_info["operation"]
     body = await read_json_body(req, max_bytes=16384)
     if op not in {"inventory", "commands", "jobs", "diagnostics", "forget", "report", "build", "preview",
-                  "provider-test", "provider-usage"}:
+                  "provider-test", "provider-usage", "social"}:
         return json_error(404, "not_found")
-    if op in {"preview", "diagnostics", "build", "report"} and prime_ai_service.allow_request(
+    if (op in {"preview", "diagnostics", "build", "report"} or (op == "social" and body.get("action") == "preview")) and prime_ai_service.allow_request(
             guild.id, uid, action="dashboard_" + op, limit=5, window_seconds=60):
         return json_error(429, "rate_limited")
+    if op == "social" and body.get("action") in ("stats", "memory", "forget"):
+        action = body["action"]
+        if prime_ai_service.allow_request(guild.id, uid, action="dashboard_social_" + action,
+                limit={"stats": 12, "memory": 6, "forget": 3}[action], window_seconds=60):
+            return json_error(429, "rate_limited")
     try:
         if op in {"provider-test", "provider-usage"}:
             await p1_dashboard.administrator(guild, uid)

@@ -194,6 +194,54 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         cfg["access"]["allowed_channels"] = [self.cid]
         self.assertEqual((await self.save(cfg, version=2))[0], 400)
 
+    async def test_social_style_save_preview_and_legacy_policy(self):
+        from prime_ai import social
+        cfg = control.normalize_control_settings({})
+        cfg["talk_channel"].update(enabled=True, agent_routing=True, channel_id=self.cid,
+                                   public_chat_enabled=True, public_channel_id=str(CHANNELS[0].id))
+        cfg["social"].update(style="formal", length=15, initiative=0, humor=0)
+        status, data = await self.save(cfg)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["control"]["config"]["social"], cfg["social"])
+        old = json.loads(json.dumps(cfg))
+        old.pop("social")
+        self.assertEqual((await self.save(old, version=1))[0], 200)
+        self.assertEqual((await control.get_control_settings(self.guild.id))["config"]["social"], cfg["social"])
+        preview = self.enterContext(patch.object(ai, "generate_response", AsyncMock(return_value="مرحبًا بك.")))
+        draft = social.normalize({"style": "playful", "length": 25})
+        status, data = await self.post("social", action="preview", prompt="هلا", style=draft)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["message"], "مرحبًا بك.")
+        self.assertEqual(preview.await_args.kwargs["social_preview"], draft)
+        self.assertTrue(preview.await_args.kwargs["public_chat"])
+        self.assertFalse(preview.await_args.kwargs["include_memories"])
+        self.assertEqual((await control.get_control_settings(self.guild.id))["config"]["social"], cfg["social"])
+        self.assertEqual((await self.post("social", action="preview", prompt="هلا", style={"humor": True}))[0], 400)
+        self.actor.guild_permissions.administrator = False
+        self.assertEqual((await self.post("social", action="stats"))[0], 403)
+
+    async def test_social_memory_management_is_scoped_to_session_member(self):
+        import prime_ai_persistence as persistence
+        cfg = control.normalize_control_settings({})
+        public_id = CHANNELS[0].id
+        cfg["talk_channel"].update(enabled=True, agent_routing=True, channel_id=self.cid,
+                                   public_chat_enabled=True, public_channel_id=str(public_id))
+        self.assertEqual((await self.save(cfg))[0], 200)
+        for mid, uid, topic in ((1, self.uid, "public_chat"), (2, self.uid+1, "public_chat"), (3, self.uid, "general")):
+            await persistence.record_turn(turn_key=f"social:{mid}", guild_id=self.guild.id,
+                channel_id=public_id, user_id=uid, topic_key=topic, user_content=f"turn{mid}", assistant_content="answer")
+        status, data = await self.post("social", action="stats")
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["memory"], {"turns":2,"members":2,"own_turns":1})
+        status, data = await self.post("social", action="memory", user_id=str(self.uid+1))
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["turns"][0]["content"], "turn1")
+        self.assertEqual((await self.post("social", action="forget"))[0], 400)
+        self.assertEqual((await self.post("social", action="forget", confirm=True, user_id=str(self.uid+1)))[0], 200)
+        self.assertEqual(await persistence.load_turns(self.guild.id, public_id, self.uid, "public_chat"), [])
+        self.assertEqual(len(await persistence.load_turns(self.guild.id, public_id, self.uid+1, "public_chat")), 2)
+        self.assertEqual(len(await persistence.load_turns(self.guild.id, public_id, self.uid, "general")), 2)
+
     async def test_public_channel_bypasses_all_pending_action_routing(self):
         cfg = control.normalize_control_settings({})
         cfg["talk_channel"].update(enabled=True, agent_routing=True, channel_id=self.cid,

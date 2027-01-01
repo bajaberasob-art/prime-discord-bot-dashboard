@@ -18,7 +18,7 @@ import prime_ai_runtime as runtime
 import prime_ai_service as ai
 from . import agent_audit as audit, agent_builder as builder, agent_commands as commands
 from . import agent_schedule as schedule, agent_services as services, agent_tools as tools
-from . import cloudflare, command_catalog, providers, local_plans, xkiro
+from . import cloudflare, command_catalog, providers, local_plans, xkiro, social
 from .errors import AccessDenied
 
 
@@ -200,6 +200,52 @@ def layout_steps(body):
 
 async def run(bot, guild, uid, operation, body):
     actor = await administrator(guild, uid)
+    if operation == "social":
+        cfg = (await control.get_control_settings(guild.id))["config"]
+        action = body.get("action")
+        talk = cfg["talk_channel"]
+        cid = talk.get("public_channel_id")
+        if action == "preview":
+            # Preview the draft style without Discord dispatch, history or tools.
+            cid = cid or talk.get("channel_id")
+            channel = source_channel(guild, actor, cid)
+            if not runtime.access_allowed(cfg, actor, channel)[0]:
+                raise AccessDenied("channel_denied")
+            prompt = body.get("prompt")
+            if not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= ai.MAX_TEST_PROMPT:
+                raise Notice("اكتب رسالة تجريبية من حرف إلى 1200 حرف.")
+            draft = social.normalize(body.get("style"))
+            cog = bot.get_cog("AITools")
+            if cog is None:
+                raise Notice("وحدة A1 غير محمّلة.")
+            started = time.monotonic()
+            answer = await ai.generate_response(
+                cog._current_http_session(), guild.id, uid, channel.id, prompt,
+                public_chat=True, social_preview=draft, include_memories=False,
+                mode=cfg.get("mode", "CHAT"),
+                audit_action="AIGES SOCIAL preview", role_ids=[r.id for r in actor.roles],
+            )
+            return {"message": answer, "latency_ms": round((time.monotonic()-started)*1000)}
+        if action not in {"stats", "memory", "forget"}:
+            raise Notice("طلب SOCIAL غير مدعوم.")
+        if not cid:
+            if action == "stats":
+                return {"metrics": social.ATTENTION.snapshot((guild.id, 0)), "memory": None}
+            raise Notice("اختر قناة السوالف واحفظ إعداداتها أولًا.")
+        channel = source_channel(guild, actor, cid)
+        if action == "stats":
+            return {"metrics": social.ATTENTION.snapshot((guild.id, channel.id)),
+                    "memory": await persistence.public_social_stats(guild.id, channel.id, uid)}
+        if action == "memory":
+            turns = await persistence.load_turns(guild.id, channel.id, uid, "public_chat", limit=10)
+            return {"turns": turns, "message": "هذه محادثاتك أنت في قناة السوالف المحددة."}
+        if body.get("confirm") is not True:
+            raise Notice("أكّد حذف سياقك الشخصي أولًا.")
+        store = runtime.CONVERSATION_STATE
+        async with store.lock_for((guild.id, channel.id, uid)):
+            async with store.mutation_lock_for(guild.id, uid):
+                deleted = await persistence.forget_public_social(guild.id, channel.id, uid)
+        return {"turns": [], "deleted": deleted, "message": "تم حذف سياق سوالفك الشخصي في هذه القناة فقط."}
     if operation == "inventory":
         reviewed = command_catalog.build_reviewed_command_catalog(bot)
         rows = tools.inventory(bot, guild, reviewed)

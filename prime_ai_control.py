@@ -11,7 +11,7 @@ from typing import Any
 import aiosqlite
 
 import database
-from prime_ai import provider_health, xkiro
+from prime_ai import provider_health, xkiro, social
 from prime_ai.providers import (
     PROVIDER_MODEL, PROVIDER_NAME,
     PROVIDER_NAME as PRIMARY_PROVIDER_NAME,
@@ -329,6 +329,7 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "public_chat_enabled": False,
         "public_channel_id": "",
     },
+    "social": dict(social.DEFAULTS),
     "actions": ACTION_POLICY_DEFAULTS,
     "safety": {
         "p1_paused": False,
@@ -782,6 +783,7 @@ def normalize_control_settings(
     validate_read_aliases(natural.get("local_read_aliases", ""))
     if not isinstance(value["agent"], dict) or any(type(v) is not bool for v in value["agent"].values()):
         raise ValueError("invalid_agent_policy")
+    value["social"] = social.normalize(value["social"])
     talk_channel = value["talk_channel"]
     if (
         not isinstance(talk_channel, dict)
@@ -1296,6 +1298,9 @@ async def save_control_settings(
                 if not normalized["talk_channel"]["agent_routing"] or not normalized["talk_channel"]["enabled"]:
                     normalized["talk_channel"]["public_chat_enabled"] = False
                 normalized = normalize_control_settings(normalized)
+            # Preserve unseen SOCIAL settings on older clients.
+            old_social = current["config"]["social"]
+            normalized["social"] = social.normalize({**old_social, **config.get("social", {})})
             # Clients predating P1 must not reactivate disabled integrations or providers.
             if "agent" not in config:
                 normalized["agent"] = current["config"]["agent"]

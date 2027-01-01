@@ -18,6 +18,7 @@
     ["diagnostics", "الفحص والإصلاح", "M2 12h5l4-9 4 18 3-9h4"],
     ["actions", "سجل النشاط", "M5 3h14v18H5z M9 8h6M9 12h6M9 16h3"],
     ["playground", "مختبر A1", "M9 3h6M10 3v6L3 20q0 1 2 1h14q2 0 2-1L14 9V3M7 14h10"],
+    ["social", "AIGES SOCIAL", "M4 4h16v12H9l-5 4V4z M8 9h8M8 12h5"],
   ];
 
   const tabs = {
@@ -91,7 +92,7 @@
   function fieldValue(input) {
     if (input.type === "checkbox") return input.checked;
     if (input.multiple) return Array.from(input.selectedOptions, o => o.value);
-    if (input.type === "number") return input.value === "" ? null : Number(input.value);
+    if (input.type === "number" || input.type === "range") return input.value === "" ? null : Number(input.value);
     return input.value;
   }
   function mount(host, config) {
@@ -735,7 +736,7 @@
         el("p","","اضبط كيف يتحدّث A1، وأين يستجيب، وما يمكنه تنفيذه."));
       const start=link("general","إعداد التشغيل");
       start.classList.add("p1-button-primary");
-      actions.append(start,link("playground","تجربة الوكيل"));
+      actions.append(start,link("social","AIGES SOCIAL"),link("playground","تجربة الوكيل"));
       copy.append(actions);
       hero.append(signal(),copy);
       const stats=el("div","p1-metrics");
@@ -760,6 +761,142 @@
         });
         wrap.append(el("h3","",title),tiles);
       }
+      return wrap;
+    }
+    const socialTabs = [["setup","قنوات التفاعل"],["style","الشخصية"],["behavior","سلوك التفاعل"],
+      ["memory","الذاكرة"],["monitor","النشاط"],["lab","مختبر SOCIAL"]];
+    const socialTabsInfo = {
+      setup:"اختر قناة واحدة للسوالف. الإدارة تبقى في قناتها فقط.",
+      style:"أسلوب مستقل عن شخصية وكيل الإدارة.",
+      behavior:"حدد متى يشارك إيجوس وكيف يتعامل مع المحادثة.",
+      memory:"ذاكرة عامة معزولة؛ لا تسترجع محادثات الإدارة.",
+      monitor:"مؤشرات فعلية من رسائل SOCIAL منذ بدء عملية البوت.",
+      lab:"جرّب مسودة الشخصية بمزوّد الذكاء دون إرسال رسالة إلى Discord."
+    };
+    function socialChannelName(id) {
+      return state.controlChannels.find(c=>c.id===id)?.name || "غير محددة";
+    }
+    function socialRange(key,label,help) {
+      const value=el("output","social-value",String(controlConfig().social[key])+"%");
+      const item=setting("social."+key,label,help,{type:"range",minValue:0,maxValue:100,
+        onedit:v=>{value.textContent=v+"%";}});
+      item.firstElementChild.append(value);
+      return item;
+    }
+    function socialMetrics(container,data) {
+      if (!container) return;
+      if (!data?.metrics) {
+        container.replaceChildren(el("p","p1-help",data?.error||"اضغط تحديث لقراءة مؤشرات البوت."));
+        return;
+      }
+      const m=data.metrics, memory=data.memory;
+      const metrics=el("div","social-metrics");
+      const values=[["رسائل معالجة",m.seen],["ردود ناجحة",m.replied],["صمت ذكي",m.skipped],
+        ["قيد المعالجة",m.active],["متوسط الاستجابة",m.avg_ms==null?"—":(m.avg_ms/1000).toFixed(2)+"s"],
+        ["أخطاء",m.errors],["رموز أبلغ عنها المزوّد",m.metered?m.tokens:"—"],["طلبات الذكاء",m.requests],["سوالف محفوظة",memory?.turns??"—"],["أعضاء في الذاكرة",memory?.members??"—"]];
+      values.forEach(([label,val])=>{
+        const tile=el("div","social-metric");
+        tile.append(el("small","",label),el("strong","",String(val)));metrics.append(tile);
+      });
+      const activity=el("div","social-activity"), total=Math.max(1,m.replied+m.skipped+m.errors);
+      const bar=el("div","social-bar");
+      for (const [name,count] of [["replied",m.replied],["skipped",m.skipped],["error",m.errors]]) {
+        const seg=el("span",name);seg.style.flexBasis=(count/total*100)+"%";bar.append(seg);
+      }
+      activity.append(el("strong","","توزيع نتائج التفاعل"),bar,
+        el("p","p1-help","ذهب: ردود · رمادي: لم يرد · أحمر: أخطاء. عدادات النشاط مؤقتة؛ الرموز للأجوبة التي أفاد المزوّد بتكلفتها فقط؛ والذاكرة محفوظة حسب المدة."));
+      container.replaceChildren(metrics,activity,el("small","p1-help","آخر تحديث: "+new Date().toLocaleTimeString("ar")));
+    }
+    let socialPollBusy=false, socialLastStats=null;
+    async function pollSocial() {
+      if (state.disposed || state.page!=="social" || state.socialTab!=="monitor" || socialPollBusy || document.hidden) return;
+      socialPollBusy=true;
+      try { socialLastStats=await api("POST","/agent/social",{action:"stats"}); }
+      catch(e) { socialLastStats={error:e.message}; }
+      finally { socialPollBusy=false; if (!state.disposed) socialMetrics(root.querySelector("[data-social-metrics]"),socialLastStats); }
+    }
+    function socialPanel() {
+      const cfg=controlConfig(), talk=cfg.talk_channel;
+      const selected=state.socialTab||"setup";
+      const wrap=el("div","social-workspace");
+      const hero=el("section","social-hero"), copy=el("div","social-copy"), emblem=el("div","social-emblem");
+      const img=el("img");img.src="static/aiges-emblem-v1.png";img.alt="شعار إيجوس";emblem.append(img);
+      const saved=state.controlSnapshot.config;
+      const live=state.agent.loaded && state.settings.enabled && saved.talk_channel.public_chat_enabled
+        && saved.talk_channel.enabled && saved.talk_channel.agent_routing && saved.natural_commands.enabled
+        && saved.modes[saved.mode.toLowerCase()];
+      copy.append(el("span","social-status"+(live?" live":""),live?"السوالف مفعّلة":"السوالف متوقفة"),
+        el("h2","","AIGES SOCIAL"),el("p","","ذكاء اجتماعي خفيف، بذاكرة وشخصية مستقلة عن الإدارة."),
+        el("div","social-rooms","السوالف: #"+socialChannelName(talk.public_channel_id)+"  •  الإدارة: #"+socialChannelName(talk.channel_id)));
+      hero.append(copy,emblem);wrap.append(hero);
+      const tabs=el("nav","social-tabs");tabs.setAttribute("aria-label","أقسام AIGES SOCIAL");
+      socialTabs.forEach(([id,label])=>{
+        const b=actionButton(label,()=>{state.socialTab=id;render();if(id==="monitor")pollSocial();});
+        if(id===selected)b.setAttribute("aria-current","page");tabs.append(b);
+      });
+      wrap.append(tabs);
+      const box=card(socialTabs.find(([id])=>id===selected)[1],socialTabsInfo[selected]);
+      box.classList.add("social-card");
+      const grid=el("div","p1-control-grid social-grid");
+      const channels=state.controlChannels.filter(c=>c.type==="TextChannel").map(c=>[c.id,"#"+c.name]);
+      if(selected==="setup") {
+        grid.append(setting("talk_channel.agent_routing","تشغيل وكيل A1","",{type:"checkbox",
+          onedit:v=>{talk.enabled=v;if(!v)talk.public_chat_enabled=false;render();}}),
+          setting("talk_channel.channel_id","قناة الإدارة","",{choices:[["","اختر القناة"],...channels]}),
+          setting("talk_channel.public_chat_enabled","تشغيل SOCIAL وحصر القنوات","إذا فُعّل، يصمت A1 خارج القناتين.",{type:"checkbox"}),
+          setting("talk_channel.public_channel_id","قناة السوالف العامة","",{choices:[["","اختر القناة"],...channels]}));
+        box.append(grid,el("p","social-note","يحترم SOCIAL صلاحيات Discord وقوائم الوصول وحدود الطلبات. لا توجد أدوات إدارة في قناة السوالف."),link("permissions","قيود الوصول"));
+      }
+      if(selected==="style") {
+        grid.append(setting("social.style","الشخصية","",{choices:[["friendly","ودية وعفوية"],["playful","مرحة"],["formal","رسمية وهادئة"],["adaptive","متكيفة"]]}),
+          socialRange("length","طول الرد","بين 120 و600 حرف"),socialRange("humor","روح المزاح","بدون مزاح عند الموضوع الجدي"),
+          socialRange("emoji","الإيموجي","مدى استخدام الرموز التعبيرية"),toggle("social.mood","فهم سياق الجو العام","يتعامل مع المزح أو الكلام الجدي من نص الرسالة فقط."));
+        box.append(grid);
+        const sample=el("div","social-chat-demo");
+        sample.append(el("small","p1-help","تجربة حقيقية متاحة في المختبر"),el("p","","العضو: وش علومك اليوم؟"),
+          actionButton("جرّب شخصيتك",()=>{state.socialTab="lab";render();},true));box.append(sample);
+      }
+      if(selected==="behavior") {
+        grid.append(setting("social.attention","أسلوب المشاركة","المشاركة الذكية تتجنب ردود الأعضاء على بعضهم.",{choices:[["smart","صمت ذكي وتفاعل تلقائي"],["all","الرد على كل رسالة ممكنة"],["addressed","النداء المباشر فقط"]]}),
+          socialRange("initiative","مستوى المبادرة","يؤثر على الرسائل العادية في الوضع الذكي، ولا يمنع الأسئلة الموجهة."),
+          number("social.room_cooldown","الفاصل بين الردود التلقائية (ثانية)",1,60),
+          number("social.member_cooldown","فاصل ردود العضو (ثانية)",1,120),
+          toggle("social.anti_spam","منع تكرار الردود"),toggle("social.typing","إظهار مؤشر الكتابة في Discord"));
+        box.append(grid,el("p","social-note","المحرك يدمج دفعات الرسائل القصيرة ويحدّ من الطلبات المتزامنة. لا يرسل رسائل عشوائية من تلقاء نفسه."));
+      }
+      if(selected==="memory") {
+        grid.append(toggle("social.memory","سياق العضو المحفوظ"),toggle("social.long_memory","استرجاع مقتطفات السوالف السابقة"),
+          toggle("social.shared_context","فهم الرسائل العامة الأخيرة"),toggle("social.personalization","تفضيلات العضو المتاحة"),
+          number("context.max_messages","عدد رسائل السياق",0,30),number("retention.conversation_days","الاحتفاظ بالأيام",0,365));
+        box.append(grid,el("p","social-note","تُعرض بيانات حسابك أنت فقط. عند إيقاف الحفظ لا تُحذف السجلات القديمة فورًا؛ استخدم الحذف أو مدة الاحتفاظ."),link("memberMemory","إدارة تفضيلاتي وذاكرتي العامة"));
+        const mid="social-memory", data=results[mid];
+        box.append(actionButton("عرض سوالفي المحفوظة",()=>run(mid,"social",{action:"memory"}),false,data?.busy),
+          actionButton("حذف سياق سوالفي في القناة",()=>{if(confirm("حذف محادثات SOCIAL الخاصة بحسابك في القناة المحددة؟ لن تُحذف رسائل Discord أو ذاكرة الإدارة."))run(mid,"social",{action:"forget",confirm:true});},false,data?.busy),outcome(mid));
+        if(data?.turns?.length) {
+          const list=el("div","p1-scroll social-turns");
+          for(const turn of data.turns) {const row=el("div","social-turn");row.append(el("small","p1-help",turn.role==="assistant"?"A1":"أنت"),el("p","",turn.content));list.append(row);}
+          box.append(list);
+        }
+      }
+      if(selected==="monitor") {
+        const metrics=el("div","social-monitor");metrics.dataset.socialMetrics="true";
+        socialMetrics(metrics,socialLastStats);
+        box.append(actionButton("تحديث الآن",pollSocial),metrics);
+        if(!socialLastStats) queueMicrotask(pollSocial);
+        box.append(link("limits","حدود الطلبات"),link("providers","المزودون والاستهلاك"));
+      }
+      if(selected==="lab") {
+        const form=panelState("social-lab"), id="social-lab";
+        const bubble=el("div","social-chat-demo");
+        bubble.append(el("small","p1-help","رسالة تجريبية"),field(form,"prompt","ماذا تريد أن تقول لإيجوس؟",{rows:3,max:1200,value:"وش علومك اليوم؟"}),
+          actionButton("توليد رد حقيقي",()=>run(id,"social",{action:"preview",prompt:form.prompt,style:clone(cfg.social)}),true,results[id]?.busy));
+        if(results[id]?.busy)bubble.classList.add("processing");
+        bubble.append(outcome(id));
+        if(results[id]?.latency_ms!=null)bubble.append(el("small","p1-help","زمن الاختبار: "+(results[id].latency_ms/1000).toFixed(2)+" ثانية"));
+        box.append(bubble,el("p","p1-help","يلزم حفظ قناة الإدارة أو السوالف أولًا وتشغيل الذكاء. التجربة تُحتسب ضمن الاستهلاك، ولا تستخدم ذاكرة الأعضاء."));
+      }
+      if(state.visible.size)box.append(actionButton("استعادة افتراضيات هذا القسم",defaults));
+      wrap.append(box);
       return wrap;
     }
     function policyPage(id) {
@@ -791,7 +928,7 @@
           toggle("natural_commands.enabled","استقبال الطلبات الطبيعية","يشمل محادثات الوكيل وطلبات الإدارة."),
           setting("mode","نمط الاستجابة","يُفعّل نمط المحادثة المحدد.",{choices:[["CHAT","محادثة"],["ASSISTANT","مساعد"]],onedit:v=>{cfg.modes[v.toLowerCase()]=true;}}),
           toggle("activation.command","أوامر ‎/ask و‎/ask_ai"),toggle("activation.mention","منشن البوت"),toggle("activation.reply","الرد على رسالة البوت"),
-          toggle("activation.wake_word","النداء بالاسم أو الاختصار"),link("permissions","قيود القنوات والرتب"));
+          toggle("activation.wake_word","النداء بالاسم أو الاختصار"),link("permissions","قيود القنوات والرتب"),link("social","إعدادات AIGES SOCIAL"));
         if (!cfg.talk_channel.agent_routing && cfg.talk_channel.enabled) {
           group.append(el("p","p1-help","يوجد إعداد قناة سابق محفوظ. يتطلب الانتقال إلى A1 اختيار التفعيل صراحةً."));
         }
@@ -1036,7 +1173,7 @@
       select.onchange=()=>navigate(select.value);
       head.append(brand,select);
       const main=el("div","p1-content");
-      if (id!=="overview") {
+      if (id!=="overview" && id!=="social") {
         const heading=el("h2","",title);
         heading.prepend(icon(path));
         main.append(heading);
@@ -1050,7 +1187,7 @@
           main.append(bar);
         }
       }
-      const widgets={overview,commands:()=>operationsPanel(id),jobs:()=>operationsPanel(id),editor:editorPanel,
+      const widgets={overview,social:socialPanel,commands:()=>operationsPanel(id),jobs:()=>operationsPanel(id),editor:editorPanel,
         schedule:schedulePanel,build:builderPanel,skills:()=>toolsPage(true),writes:()=>toolsPage(false),memories:memoryList,memberMemory:memberMemoryPanel,
         actions:()=>history(false),audit:()=>history(true),playground:()=>previewPanel(id)};
       main.append(widgets[id]?.()||agentPanel(id)||policyPage(id));
@@ -1067,7 +1204,9 @@
     config.guardNavigation(guard);
     window.addEventListener("beforeunload",unload);
     load();
+    const socialTimer=setInterval(pollSocial,10000);
     return ()=>{
+      clearInterval(socialTimer);
       state.disposed=true;
       config.guardNavigation(null);
       window.removeEventListener("beforeunload",unload);
