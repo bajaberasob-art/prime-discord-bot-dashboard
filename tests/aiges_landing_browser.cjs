@@ -113,6 +113,16 @@ async function run() {
       await mobile.waitForFunction(()=>document.querySelector("#guilds").textContent==="7");
       await mobile.evaluate(()=>document.fonts.ready);
       await noOverflow(mobile,`Arabic ${size.width}`);
+      if (size.width <= 640) {
+        const allVisible = await mobile.locator(".demo-sidebar").evaluate(sidebar=>{
+          const bounds = sidebar.getBoundingClientRect();
+          return [...sidebar.querySelectorAll("button")].every(button=>{
+            const rect=button.getBoundingClientRect();
+            return rect.left>=bounds.left-1 && rect.right<=bounds.right+1 && rect.height>=44;
+          });
+        });
+        assert.equal(allVisible,true,"All five demo choices must fit without horizontal scrolling");
+      }
       if (size.width===390 && process.env.LANDING_SCREENSHOTS) await mobile.screenshot({path:process.env.LANDING_SCREENSHOTS+"/landing-mobile.png",fullPage:true});
       await mobile.locator("button[data-demo=levels]").click();
       await mobile.locator("#demo-action").click();

@@ -46,7 +46,7 @@ class PublicLandingTests(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.add_routes(ROUTES)
         async with TestClient(TestServer(app)) as client:
-            for name, content_type in (("landing.css?v=1","text/css"),("login.js?v=2","application/javascript")):
+            for name, content_type in (("landing.css?v=2","text/css"),("login.js?v=2","application/javascript")):
                 with self.subTest(name=name):
                     response = await client.get("/static/"+name)
                     self.assertEqual(response.status,200)
