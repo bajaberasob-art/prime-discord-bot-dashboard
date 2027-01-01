@@ -54,7 +54,7 @@ SLASH_COMMAND_GROUPS = {
             "serverheader", "roles", "emojis", "joinposition",
             "whois", "channelinfo", "rolemembers", "firstmsg",
             "enlarge_emoji", "remind", "countdown", "color", "encode",
-            "decode", "quote", "channel_list", "timestamp",
+            "decode", "quote", "channel_list", "timestamp", "website",
         },
         "manage": {"mutual", "snipe", "editsnipe", "steal_emoji"},
         "channels": {

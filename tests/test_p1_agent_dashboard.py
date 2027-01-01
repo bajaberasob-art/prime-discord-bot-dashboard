@@ -140,6 +140,40 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         self.assertIn("query_leveling", tools)
         self.assertEqual(data["agent"]["media"]["each"], media.MAX_ATTACHMENT_BYTES)
 
+    async def test_saved_game_flag_does_not_break_a1_dashboard_or_runtime(self):
+        previous = control.normalize_control_settings({})
+        previous["agent"].update(games=True, audio=False, gemini=False)
+        previous["safety"].update(p1_paused=True, protected_role_ids=[str(ROLES[2].id)])
+        previous["access"]["allowed_channels"] = [self.cid]
+        previous["personality"]["custom_instructions"] = "إعدادات السيرفر"
+        async with database.connect() as db:
+            await db.execute(
+                "INSERT INTO prime_ai_control_settings "
+                "(guild_id, settings_json, revision) VALUES (?, ?, ?)",
+                (self.guild.id, json.dumps(previous), 7),
+            )
+            await db.commit()
+
+        # The same stored policy is read by incoming Discord messages and the
+        # dashboard. Existing security and agent preferences must be preserved.
+        snapshot = await control.get_control_settings(self.guild.id)
+        self.assertEqual(snapshot["revision"], 7)
+        expected = json.loads(json.dumps(previous))
+        del expected["agent"]["games"]
+        self.assertEqual(snapshot["config"], expected)
+        status, data = await call(ws.api_get_prime_ai_control, request("GET", "/ai/control", "admin"))
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["control"]["config"], expected)
+
+        await control.save_control_settings(self.guild.id, self.uid, expected, 7)
+        self.assertEqual((await control.get_control_settings(self.guild.id))["config"], expected)
+        self.assertIn("games", previous["agent"])
+        with self.assertRaisesRegex(ValueError, "unknown_agent_field"):
+            control.normalize_control_settings(previous)
+        previous["agent"]["unexpected_permission"] = True
+        with self.assertRaisesRegex(ValueError, "unknown_agent_field"):
+            control.normalize_control_settings(previous, allow_legacy_values=True)
+
     async def test_inventory_separates_routed_tools_from_guild_aliases(self):
         self.bot.walk_commands = lambda: [NS(qualified_name="rank", aliases=["lvl"])]
         self.bot.tree = NS(walk_commands=lambda guild=None: [] if guild else [

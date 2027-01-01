@@ -288,6 +288,33 @@ class ToolsChannelsCog(commands.Cog):
         urls = [str(x.url) for x in (guild.banner, guild.splash) if x]
         return await self._reply(interaction, "serverheader", "🖼️ صور السيرفر", "\n".join(urls) or "لا توجد صورة بانر أو Splash.", category="log_server")
 
+    @app_commands.command(name="website", description="مشاركة بطاقة موقع إيجوس دون إظهار الرابط الطويل")
+    @app_commands.check(tools_policy_check)
+    @app_commands.checks.has_permissions(send_messages=True)
+    @app_commands.checks.bot_has_permissions(embed_links=True)
+    @app_commands.checks.cooldown(1, 10.0, key=lambda itx: (itx.guild_id, itx.user.id))
+    async def website(self, interaction: discord.Interaction):
+        # Reuse the trusted canonical origin used by the public link preview.
+        from web_server import _public_share_base
+
+        base = _public_share_base()
+        if not base:
+            return await self._error(interaction, "website", "رابط موقع إيجوس غير متاح حالياً.")
+        embed = discord.Embed(
+            title="AIGES — إيجوس",
+            url=base,
+            description="بوت ديسكورد لإدارة السيرفرات والحماية والتذاكر والمستويات مع لوحة تحكم عربية ومساعد ذكي.",
+            color=0xE9BD69,
+        )
+        embed.set_image(url=base + "static/aiges-share-v1.png")
+        payload = {"embed": embed, "ephemeral": False, "allowed_mentions": discord.AllowedMentions.none()}
+        # Do not put the URL in message content: the card title is the link.
+        if interaction.response.is_done():
+            await interaction.followup.send(**payload)
+        else:
+            await interaction.response.send_message(**payload)
+        set_command_outcome(interaction, CommandOutcome.SUCCESS)
+
     @app_commands.command(name="channel_list", description="ابحث في قنوات السيرفر التي تستطيع رؤيتها")
     @app_commands.check(tools_policy_check)
     async def channel_list(self, interaction: discord.Interaction):
