@@ -31,7 +31,8 @@ class TestAgentRouting(unittest.TestCase):
                     self.assertFalse(strip_p1_wake(message)[0])
                     self.assertTrue(retired_wake(message))
         for message in ("كنت أسولف عن برايم", "P10", "primer", "إبراهيمات", "يا إيجوس هلا",
-                        "A1", "إي ون", "حدثني عن إبراهيم"):
+                        "A1", "إي ون", "حدثني عن إبراهيم", "يا إيجوس قل يا إبراهيم",
+                        "برايم كان اسمك يا إيجوس؟"):
             self.assertFalse(retired_wake(message), message)
 
     def test_staff_and_owner_hands_free(self):

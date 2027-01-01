@@ -23,6 +23,12 @@ def retired_wake(text: str) -> bool:
     """Ignore obsolete direct calls even in hands-free rooms, not words inside topics."""
     value = unicodedata.normalize("NFKC", str(text or ""))
     value = "".join(c for c in value if not unicodedata.combining(c) and c != "ـ")
+    # A valid leading call can discuss another person or the old project name.
+    # A valid final vocative can also address a question about that old name.
+    if _P1_WAKE.match(value) or re.search(
+            r"(?:\s+يا\s+|[,،]\s*)" + WAKE_NAME_PATTERN + r"[.!؟?،,;:…—-]*\s*$",
+            value, re.I):
+        return False
     return bool(_RETIRED_PREFIX.search(value) or _RETIRED_VOCATIVE.search(value)
                 or _RETIRED_TRAILING.search(value))
 
