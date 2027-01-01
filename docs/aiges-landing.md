@@ -11,10 +11,17 @@ OAuth login, session validation, permissions and private APIs are unchanged.
 - Welcome, tickets, protection, leveling, economy, voice, applications,
   announcements and A1 examples use local simulated data.
   They never send mutations or AI requests. No real guild is accessed.
-- Original A1 concept art and eight system illustrations are optimized as
-  nine explicitly allowlisted WebP assets (~267 KB total); only the hero is
-  eager-loaded. Scroll and conversation animations are finite, respecting
-  reduced-motion preferences.
+- A cinematic first-visit introduction uses the existing AIGES emblem and an
+  original gold/obsidian portal. The 3.4-second presentation transitions into
+  the anonymous landing, supports Skip/Enter/Escape, and can be replayed.
+  Session storage prevents forced repeated intros on reload; deep links and
+  OS reduced-motion preferences bypass automatic playback.
+- The panoramic A1 hero reacts to pointer movement. Original illustrated system
+  scenes form an eight-chapter mission gallery, with next/previous controls,
+  matching demo links and bilingual descriptive steps. Canvas embers and
+  visual transitions run locally; canvas drawing pauses offscreen, in hidden
+  tabs and with reduced motion. A motion switch is provided. No new server API
+  or Discord calls are introduced.
 - Welcome message content, template variables, color and display mode update
   locally. Save/undo are in-memory only (no storage or network writes).
   A1 conversations are scripted, not live model calls.
@@ -29,4 +36,4 @@ Run `node tests/aiges_landing_smoke.cjs` for fast offline behavior checks,
 public routes, and `node tests/aiges_landing_browser.cjs` with Playwright and
 Chromium installed for real responsive layout and browser interaction tests.
 Set LANDING_SCREENSHOTS to an existing directory for mobile and desktop
-screenshots. The browser CI job runs and captures screenshots automatically.
+screenshots and the actual opening animation as a WebM video. The browser CI job captures them automatically.

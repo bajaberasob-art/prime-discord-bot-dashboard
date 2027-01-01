@@ -13,6 +13,9 @@ const publicFiles = {
   "/dashboard": ["login.html","text/html; charset=utf-8"],
   "/static/landing.css": ["landing.css","text/css"],
   "/static/login.js": ["login.js","application/javascript"],
+  "/static/experience.css": ["experience.css","text/css"],
+  "/static/experience.js": ["experience.js","application/javascript"],
+  "/static/aiges-emblem-v1.png": ["aiges-emblem-v1.png","image/png"],
   "/static/aiges-favicon-v1.png": ["aiges-favicon-v1.png","image/png"],
   "/icon-192.png": ["aiges-favicon-v1.png","image/png"],
   "/static/plex-ar-400.woff2": ["plex-ar-400.woff2","font/woff2"],
@@ -21,7 +24,7 @@ const publicFiles = {
   "/favicon.ico":["favicon.ico","image/x-icon"]
 };
 const scenes = ["welcome","security","tickets","levels","economy","voice","applications","announcements"];
-for (const file of ["aiges-a1-hero-v1.webp",...scenes.map(scene=>`aiges-scene-${scene}-v1.webp`)]) publicFiles["/static/"+file] = [file,"image/webp"];
+for (const file of ["aiges-a1-hero-v1.webp","aiges-a1-hero-v2.webp","aiges-portal-v1.webp",...scenes.map(scene=>`aiges-scene-${scene}-v1.webp`)]) publicFiles["/static/"+file] = [file,"image/webp"];
 let statusCalls = 0, failStatus = false;
 const server = http.createServer((req,res) => {
   const name = new URL(req.url,"http://localhost").pathname;
@@ -55,6 +58,41 @@ async function prepareScreenshots(page) {
     await Promise.all(images.map(img=>img.decode()));
   });
 }
+async function verifyEntrance(browser,url) {
+  const output = process.env.LANDING_SCREENSHOTS;
+  const context = await browser.newContext({
+    viewport:{width:1440,height:900},
+    ...(output ? {recordVideo:{dir:output,size:{width:1280,height:800}}} : {})
+  });
+  const intro = await context.newPage();
+  const errors = [];
+  intro.on("pageerror",error=>errors.push(String(error)));
+  await intro.goto(url,{waitUntil:"domcontentloaded"});
+  await intro.locator("#aiges-intro").waitFor({state:"visible"});
+  assert.equal(await intro.locator("#intro-title").textContent(),"أهلًا بك في إيجوس");
+  assert.equal(await intro.locator("#aiges-intro").evaluate(dialog=>dialog.matches(":modal")),true);
+  await intro.waitForTimeout(1800);
+  if(output) await intro.screenshot({path:output+"/intro-desktop.png"});
+  await intro.locator("#aiges-intro").waitFor({state:"hidden"});
+  assert.equal(await intro.locator("body").evaluate(body=>body.classList.contains("intro-open")),false);
+  assert.equal(await intro.evaluate(()=>sessionStorage.getItem("aiges-intro-v1")),"seen");
+  await intro.waitForTimeout(850);
+  // A reload in this same tab must not force the visitor to watch the intro again.
+  const video=intro.video();
+  await context.close();
+  if(output && video) {
+    const videoPath=await video.path();
+    fs.renameSync(videoPath,path.join(output,"aiges-intro-desktop.webm"));
+  }
+  assert.deepEqual(errors,[]);
+  const page = await browser.newPage({viewport:{width:1280,height:800}});
+  await page.goto(url);
+  await page.locator("#intro-skip").click();
+  await page.locator("#aiges-intro").waitFor({state:"hidden"});
+  await page.reload();
+  assert.equal(await page.locator("#aiges-intro").isHidden(),true,"Do not repeat the intro on reload");
+  await page.close();
+}
 async function run() {
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const url = "http://127.0.0.1:" + server.address().port;
@@ -63,11 +101,14 @@ async function run() {
     args:["--no-sandbox","--disable-dev-shm-usage"]
   });
   try {
+    await verifyEntrance(browser,url);
     const page = await browser.newPage({viewport:{width:1440,height:900}});
     const errors = [];
     page.on("pageerror",error=>errors.push(String(error)));
     const before = statusCalls;
     await page.goto(url);
+    await page.locator("#intro-skip").click();
+    await page.locator("#aiges-intro").waitFor({state:"hidden"});
     await page.waitForFunction(()=>document.querySelector("#guilds").textContent==="7");
     await page.evaluate(()=>document.fonts.ready);
     assert.equal(await page.locator("html").getAttribute("dir"),"rtl");
@@ -79,12 +120,34 @@ async function run() {
     assert.equal(await page.locator("[data-demo]").count(),9);
     assert.equal(await page.locator(".scene-image img[loading=lazy]").count(),8);
     await prepareScreenshots(page);
-    assert.equal(await page.locator(".hero-art").evaluate(img=>img.naturalWidth),1100);
+    assert.equal(await page.locator(".hero-art").evaluate(img=>img.naturalWidth),1672);
     assert.equal(await page.locator(".scene-image img").evaluateAll(images=>images.every(img=>img.naturalWidth===506)),true);
     await noOverflow(page,"Arabic desktop");
     if (process.env.LANDING_SCREENSHOTS) {
       await page.screenshot({path:process.env.LANDING_SCREENSHOTS+"/landing-desktop.png",fullPage:true});
     }
+    assert.equal(await page.locator("[data-scene]").count(),8);
+    await page.locator("#mission-next").click();
+    assert.equal(await page.locator("#mission-title").textContent(),"الحماية");
+    assert.match(await page.locator("#mission-image").getAttribute("src"),/security/);
+    await page.locator("#mission-prev").click();
+    assert.equal(await page.locator("#mission-title").textContent(),"الترحيب");
+    await page.locator("[data-scene=tickets]").click();
+    assert.equal(await page.locator("[data-scene=tickets]").getAttribute("aria-pressed"),"true");
+    assert.equal(await page.locator("#mission-title").textContent(),"التذاكر");
+    if(process.env.LANDING_SCREENSHOTS) {
+      await page.locator("#mission-stage").screenshot({path:process.env.LANDING_SCREENSHOTS+"/mission-tickets.png",animations:"disabled"});
+    }
+    await page.locator("#mission-try").click();
+    assert.equal(await page.locator("button[data-demo=tickets]").getAttribute("aria-pressed"),"true");
+    await page.locator("button[data-demo=welcome]").click();
+    await page.locator("#motion-toggle").click();
+    assert.equal(await page.locator("html").evaluate(el=>el.classList.contains("motion-off")),true);
+    await page.locator("#intro-replay").click();
+    await page.locator("#aiges-intro").waitFor({state:"visible"});
+    await page.keyboard.press("Escape");
+    await page.locator("#aiges-intro").waitFor({state:"hidden"});
+    assert.equal(await page.locator("#intro-replay").evaluate(el=>document.activeElement===el),true);
     await page.locator("#welcome-message").fill("أهلًا {الاسم} في {السيرفر} <b>test</b>");
     assert.equal(await page.locator("#demo-result-text").textContent(),"أهلًا سارة في AIGES <b>test</b>");
     assert.equal(await page.locator("#demo-result-text b").count(),0);
@@ -141,6 +204,8 @@ async function run() {
     assert.match(page.url(),/lang=en/);
     assert.equal(await page.locator("#demo-result-title").textContent(),"Request understood");
     assert.equal(await page.locator("#story-user").textContent(),"A1, create an announcements channel.");
+    assert.equal(await page.locator("#mission-title").textContent(),"Tickets");
+    assert.equal(await page.locator("#motion-label").textContent(),"Enable motion");
     assert.equal(await page.locator("#connection").textContent(),"Bot connected");
     assert.ok(await page.getByText("Your server. Your rules.",{exact:true}).isVisible());
     await page.locator(".faq-grid summary").first().click();
@@ -153,6 +218,13 @@ async function run() {
     for (const size of [{width:390,height:844},{width:320,height:740},{width:768,height:1024}]) {
       const mobile=await browser.newPage({viewport:size,deviceScaleFactor:1,isMobile:true,hasTouch:true});
       await mobile.goto(url);
+      await mobile.locator("#aiges-intro").waitFor({state:"visible"});
+      if (size.width===390 && process.env.LANDING_SCREENSHOTS) {
+        await mobile.waitForTimeout(1600);
+        await mobile.screenshot({path:process.env.LANDING_SCREENSHOTS+"/intro-mobile.png"});
+      }
+      await mobile.locator("#intro-skip").click();
+      await mobile.locator("#aiges-intro").waitFor({state:"hidden"});
       await mobile.waitForFunction(()=>document.querySelector("#guilds").textContent==="7");
       await mobile.evaluate(()=>document.fonts.ready);
       await noOverflow(mobile,`Arabic ${size.width}`);
@@ -170,6 +242,10 @@ async function run() {
         await prepareScreenshots(mobile);
         await mobile.screenshot({path:process.env.LANDING_SCREENSHOTS+"/landing-mobile.png",fullPage:true});
       }
+      await mobile.locator("[data-scene=voice]").click();
+      assert.equal(await mobile.locator("#mission-title").textContent(),"الرومات الصوتية");
+      await mobile.locator("#mission-try").click();
+      assert.equal(await mobile.locator("button[data-demo=voice]").getAttribute("aria-pressed"),"true");
       await mobile.locator("button[data-demo=levels]").click();
       await mobile.locator("#demo-action").click();
       assert.equal(await mobile.locator("#demo-setting-value").textContent(),"55 / 100 XP");
@@ -177,6 +253,22 @@ async function run() {
       await noOverflow(mobile,`English ${size.width}`);
       await mobile.close();
     }
+    const reduced = await browser.newPage({reducedMotion:"reduce"});
+    await reduced.goto(url);
+    assert.equal(await reduced.locator("#aiges-intro").isHidden(),true);
+    assert.equal(await reduced.locator("#motion-toggle").isDisabled(),true);
+    assert.equal(await reduced.locator("html").evaluate(el=>el.classList.contains("motion-off")),true);
+    await reduced.close();
+    const deep = await browser.newPage();
+    await deep.goto(url+"/?lang=en#demo");
+    assert.equal(await deep.locator("#aiges-intro").isHidden(),true);
+    await deep.close();
+    const plain = await browser.newPage({javaScriptEnabled:false});
+    await plain.goto(url);
+    assert.equal(await plain.locator("#aiges-intro").isHidden(),true);
+    assert.equal(await plain.locator("a[href='./login']").first().isVisible(),true);
+    assert.equal(await plain.locator("#mission-stage").isHidden(),true);
+    await plain.close();
     failStatus=true;
     const offline=await browser.newPage();
     await offline.goto(url+"/?lang=en");
@@ -185,7 +277,7 @@ async function run() {
     assert.equal(await offline.locator("#members").textContent(),"—");
     assert.equal(await offline.locator("html").getAttribute("dir"),"ltr");
     await offline.close();
-    console.log("AIGES landing page: desktop, mobile, bilingual, nine demos, public status and offline fallback passed.");
+    console.log("AIGES landing page: cinematic entry, replay/skip, motion settings, chapter selection, responsive layout, bilingual nine demos, public status and offline fallback passed.");
   } finally {await browser.close(); await new Promise(resolve=>server.close(resolve));}
 }
 run().catch(error=>{console.error(error);server.close();process.exitCode=1;});

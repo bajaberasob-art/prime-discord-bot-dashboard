@@ -32,6 +32,7 @@ jobs:
         run: |
           node --check dashboard/app.js
           node --check dashboard/login.js
+          node --check dashboard/experience.js
           node tests/aiges_landing_smoke.cjs
           node tests/control_v3_ui_smoke.cjs
           node --check dashboard/static/community-applications.js

@@ -6507,10 +6507,10 @@ async def api_status(req):
 @routes.get('/static/{name}')
 async def static_asset(req):
     name = req.match_info["name"]
-    if name in {"aiges-share-v1.png", "aiges-favicon-v1.png"}:
+    if name in {"aiges-share-v1.png", "aiges-favicon-v1.png", "aiges-emblem-v1.png"}:
         return web.FileResponse(DASHBOARD_DIR / name, headers={"Content-Type": "image/png"})
     if name in {
-        "aiges-a1-hero-v1.webp",
+        "aiges-a1-hero-v1.webp", "aiges-a1-hero-v2.webp", "aiges-portal-v1.webp",
         "aiges-scene-welcome-v1.webp", "aiges-scene-security-v1.webp",
         "aiges-scene-tickets-v1.webp", "aiges-scene-levels-v1.webp",
         "aiges-scene-economy-v1.webp", "aiges-scene-voice-v1.webp",
@@ -6531,6 +6531,8 @@ async def static_asset(req):
     types = {
         "royal.css": "text/css",
         "landing.css": "text/css",
+        "experience.css": "text/css",
+        "experience.js": "application/javascript",
         "login.js": "application/javascript",
         "app.css": "text/css",
         "p1-agent.css": "text/css",

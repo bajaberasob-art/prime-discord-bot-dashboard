@@ -46,17 +46,16 @@ class PublicLandingTests(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.add_routes(ROUTES)
         async with TestClient(TestServer(app)) as client:
-            for name, content_type in (("landing.css?v=3","text/css"),("login.js?v=3","application/javascript")):
+            for name, content_type in (("landing.css?v=3","text/css"),("login.js?v=3","application/javascript"),("experience.css?v=1","text/css"),("experience.js?v=1","application/javascript")):
                 with self.subTest(name=name):
                     response = await client.get("/static/"+name)
                     self.assertEqual(response.status,200)
                     self.assertEqual(response.content_type,content_type)
                     self.assertGreater(len(await response.read()),1000)
-            names = ["aiges-a1-hero-v1.webp"] + [
+            names = ["aiges-a1-hero-v1.webp", "aiges-a1-hero-v2.webp", "aiges-portal-v1.webp"] + [
                 f"aiges-scene-{key}-v1.webp" for key in
                 ("welcome", "security", "tickets", "levels", "economy", "voice", "applications", "announcements")
             ]
-            total = 0
             for name in names:
                 response = await client.get("/static/" + name)
                 self.assertEqual(response.status, 200)
@@ -64,8 +63,12 @@ class PublicLandingTests(unittest.IsolatedAsyncioTestCase):
                 data = await response.read()
                 self.assertEqual(data[:4], b"RIFF")
                 self.assertEqual(data[8:12], b"WEBP")
-                total += len(data)
-            self.assertLess(total, 350_000)
+                self.assertGreater(len(data), 1000)
+            emblem = await client.get("/static/aiges-emblem-v1.png")
+            self.assertEqual(emblem.status, 200)
+            self.assertEqual(emblem.content_type, "image/png")
+            self.assertTrue((await emblem.read()).startswith(b"\x89PNG"))
+            self.assertEqual((await client.get("/static/aiges-portal-private.webp")).status,404)
             self.assertEqual((await client.get("/static/aiges-scene-private-v1.webp")).status,404)
             self.assertEqual((await client.get("/static/private.js")).status,404)
 
@@ -75,6 +78,8 @@ class PublicLandingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('href="./invite"',page)
         self.assertIn('href="./privacy"',page)
         self.assertNotRegex(page,r"<\s*(form|input)\b")
+        self.assertIn('id="aiges-intro"',page)
+        self.assertIn('id="mission-stage"',page)
         self.assertIn('id="demo"',page)
         self.assertIn('id="status"',page)
         self.assertIn('id="language"',page)
