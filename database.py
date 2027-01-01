@@ -2307,6 +2307,7 @@ async def init_db() -> None:
                 "color": "INTEGER NOT NULL DEFAULT 6514417",
                 "mode": "TEXT NOT NULL DEFAULT 'dropdown'",
                 "version": "INTEGER NOT NULL DEFAULT 1",
+                "thumbnail_data": "TEXT NOT NULL DEFAULT ''",
             }
             for column, definition in ticket_panel_migrations.items():
                 if column not in ticket_panel_columns:
@@ -8208,6 +8209,7 @@ async def save_ticket_panel(
     description: str = "",
     color: int = 0x6366F1,
     mode: str = "dropdown",
+    thumbnail_data: str | None = None,
 ) -> dict[str, Any]:
     encoded = json.dumps(categories, ensure_ascii=False)
     async with connect(aiosqlite.Row) as db:
@@ -8215,14 +8217,16 @@ async def save_ticket_panel(
             """
             INSERT INTO ticket_panels
                 (guild_id, channel_id, message_id, categories, title,
-                 description, color, mode, version, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
+                 description, color, mode, thumbnail_data, version, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, ''), 1, CURRENT_TIMESTAMP)
             ON CONFLICT(guild_id, channel_id, message_id) DO UPDATE SET
                 categories = excluded.categories,
                 title = excluded.title,
                 description = excluded.description,
                 color = excluded.color,
                 mode = excluded.mode,
+                thumbnail_data = CASE WHEN ? IS NULL THEN ticket_panels.thumbnail_data
+                                      ELSE excluded.thumbnail_data END,
                 version = ticket_panels.version + 1,
                 updated_at = CURRENT_TIMESTAMP
             """,
@@ -8235,13 +8239,15 @@ async def save_ticket_panel(
                 str(description or "")[:4096],
                 max(0, min(0xFFFFFF, int(color))),
                 "buttons" if mode == "buttons" else "dropdown",
+                thumbnail_data,
+                thumbnail_data,
             ),
         )
         await db.commit()
         async with db.execute(
             """
             SELECT rowid AS id, guild_id, channel_id, message_id, categories,
-                   title, description, color, mode, version, updated_at
+                   title, description, color, mode, thumbnail_data, version, updated_at
             FROM ticket_panels
             WHERE guild_id = ? AND channel_id = ? AND message_id = ?
             """,
@@ -8264,7 +8270,7 @@ async def get_ticket_panels() -> list[dict[str, Any]]:
     async with connect(aiosqlite.Row) as db:
         async with db.execute(
             "SELECT rowid AS id, guild_id, channel_id, message_id, categories, "
-            "title, description, color, mode, version, updated_at "
+            "title, description, color, mode, thumbnail_data, version, updated_at "
             "FROM ticket_panels ORDER BY updated_at DESC"
         ) as cur:
             rows = []

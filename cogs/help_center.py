@@ -177,11 +177,43 @@ def _safe_url(value):
     return None
 
 
+def current_dashboard_url():
+    """Resolve the running deployment, never fall back to a retired hostname."""
+    # Platform-provided URLs take priority over stale manually set values.
+    for raw in (
+        os.getenv("RENDER_EXTERNAL_URL"),
+        "https://" + os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip(),
+        "https://" + os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip(),
+        os.getenv("DASHBOARD_PUBLIC_URL"),
+        os.getenv("DASHBOARD_BASE_URL"),
+        os.getenv("PUBLIC_URL"),
+    ):
+        url = _safe_url(raw)
+        if not url:
+            continue
+        parts = urlsplit(url)
+        if parts.hostname == "prime-panel.discloud.app":
+            continue  # Retired deployment; do not re-advertise it.
+        # Render and Railway expose the origin, not the dashboard route.
+        path = parts.path.rstrip("/")
+        if not path:
+            base_path = os.getenv("DASHBOARD_BASE_PATH", "").strip().rstrip("/")
+            path = base_path if base_path.endswith("/dashboard") else base_path + "/dashboard"
+        elif not path.endswith("/dashboard"):
+            path += "/dashboard"
+        return parts._replace(path=path, query="", fragment="").geturl()
+    # OAuth's explicitly configured public callback can identify a host on
+    # providers that do not expose a public URL environment variable.
+    callback = _safe_url(os.getenv("REDIRECT_URI"))
+    if callback and urlsplit(callback).hostname != "prime-panel.discloud.app":
+        return urlsplit(callback)._replace(path="/dashboard", query="", fragment="").geturl()
+    return None
+
+
 def link_buttons(english, icons):
-    dashboard = next((url for key in ("DASHBOARD_BASE_URL", "RENDER_EXTERNAL_URL")
-                      if (url := _safe_url(os.getenv(key)))), None)
+    dashboard = current_dashboard_url()
     return [
-        ("Dashboard" if english else "لوحة التحكم", icons.get("dashboard", "💎"), dashboard or "https://prime-panel.discloud.app"),
+        ("Dashboard" if english else "لوحة التحكم", icons.get("dashboard", "💎"), dashboard),
         ("Support" if english else "الدعم", icons.get("support", "🤝"), _safe_url(os.getenv("HELP_SUPPORT_URL"))),
         ("Invite" if english else "دعوة برايم", icons.get("invite", "🔗"), _safe_url(os.getenv("HELP_INVITE_URL"))),
     ]
@@ -345,8 +377,11 @@ class HelpCenter(discord.ui.LayoutView):
             card.add_item(discord.ui.TextDisplay(f"-# {self.icons.get('dashboard', '🖥️')} {hint}"))
             card.add_item(discord.ui.Separator())
             buttons = [self.button("العربية" if self.english else "English", self.icons.get("globe", "🌐"), "language")]
-            buttons.extend(discord.ui.Button(label=label, emoji=emoji, url=url)
-                           for label, emoji, url in link_buttons(self.english, self.icons) if url)
+            for index, (label, emoji, url) in enumerate(link_buttons(self.english, self.icons)):
+                if url:
+                    buttons.append(discord.ui.Button(label=label, emoji=emoji, url=url))
+                elif index == 0:
+                    buttons.append(discord.ui.Button(label=label, emoji=emoji, disabled=True))
             for start in range(0, len(buttons), 2):
                 card.add_item(discord.ui.ActionRow(*buttons[start:start + 2]))
         else:

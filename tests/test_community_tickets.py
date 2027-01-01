@@ -1,6 +1,11 @@
 import os
+import io
+import base64
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from PIL import Image
+from ticket_panel_images import normalize_ticket_thumbnail, THUMBNAIL_FILENAME
 
 import database
 from cogs.community import (
@@ -174,6 +179,44 @@ class CommunityTicketTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(closed)
         self.assertEqual((await database.get_ticket(700, ticket["id"]))["status"], "waiting_staff")
+
+    async def test_panel_thumbnail_upload_preserve_and_remove(self):
+        buffer = io.BytesIO()
+        Image.new("RGBA", (500, 300), (255, 180, 0, 160)).save(buffer, format="PNG")
+        thumbnail = normalize_ticket_thumbnail("data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode())
+        bot = FakeBot()
+        cog = Community.__new__(Community)
+        cog.bot = bot
+        message = FakeMessage()
+        message.edit = AsyncMock()
+        message.attachments = []
+        bot.channel.send = AsyncMock(return_value=message)
+        bot.channel.fetch_message = AsyncMock(return_value=message)
+        categories = [{"key": "support", "label": "Support"}]
+
+        panel = await cog.deploy_ticket_panel(300, categories, {"thumbnail_data": thumbnail})
+        sent = bot.channel.send.await_args.kwargs
+        self.assertEqual(sent["file"].filename, THUMBNAIL_FILENAME)
+        self.assertEqual(sent["embed"].thumbnail.url, f"attachment://{THUMBNAIL_FILENAME}")
+        self.assertEqual(panel["thumbnail_data"], thumbnail)
+        self.assertEqual((await database.get_ticket_panels())[0]["thumbnail_data"], thumbnail)
+
+        # The old image must survive unrelated database saves and old callers.
+        await database.save_ticket_panel(700, 300, 800, categories)
+        panel = await cog.deploy_ticket_panel(300, categories, {"message_id": 800, "channel_id": 300})
+        self.assertEqual(panel["thumbnail_data"], thumbnail)
+        self.assertEqual(message.edit.await_args.kwargs["attachments"][0].filename, THUMBNAIL_FILENAME)
+
+        managed = SimpleNamespace(filename=THUMBNAIL_FILENAME)
+        other = SimpleNamespace(filename="unrelated.txt")
+        message.attachments = [managed, other]
+        panel = await cog.deploy_ticket_panel(300, categories, {
+            "message_id": 800, "channel_id": 300, "thumbnail_data": "",
+        })
+        self.assertFalse(panel["thumbnail_data"])
+        self.assertEqual(message.edit.await_args.kwargs["attachments"], [other])
+        self.assertIsNone(message.edit.await_args.kwargs["embed"].thumbnail.url)
+        self.assertEqual((await database.get_ticket_panels())[0]["thumbnail_data"], "")
 
     async def test_deploy_panel_and_staff_kpi_helpers_persist_data(self):
         bot = FakeBot()

@@ -60,6 +60,7 @@
     },
     ticketTab: sessionStorage.getItem("ticket-tab") || "overview",
     ticketPanels: [],
+    ticketPanelEditor: null,
     ticketRatings: [],
     ticketAnalytics: { overview: {}, priorities: [], ratings: [], staff: [], activity: [] },
     ticketBlacklist: [],
@@ -4735,8 +4736,69 @@
        card("مكتبة الردود السريعة", el("div", { class: "canned-drawer" }, cannedForm, cannedList)),
     );
   }
+  async function prepareTicketThumbnail(file) {
+    if (!file || !/\.(png|jpe?g|webp)$/i.test(file.name) || file.size > 12 * 1024 * 1024) {
+      throw new Error("اختر صورة PNG أو JPG أو WebP لا تتجاوز 12 MB");
+    }
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error("تعذر قراءة الصورة"));
+        image.src = url;
+      });
+      const scale = Math.min(1, 256 / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      let data = canvas.toDataURL("image/webp", .82);
+      if (data.length > 175000) {
+        context.globalCompositeOperation = "destination-over";
+        context.fillStyle = "#16181d";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        data = canvas.toDataURL("image/jpeg", .78);
+      }
+      if (data.length > 175000 || !/^data:image\/(png|jpeg|webp);base64,/.test(data)) {
+        throw new Error("تعذر تجهيز الصورة المصغرة؛ اختر صورة أخرى");
+      }
+      return data;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  function ticketThumbnailNode(data, size = 76) {
+    if (typeof data !== "string" || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(data)) return null;
+    return el("img", { src: data, alt: "الصورة المصغرة للوحة التذاكر",
+      style: `width:${size}px;height:${size}px;object-fit:contain;border-radius:10px;float:left;margin:0 0 8px 12px;` });
+  }
   function ticketsViewNextGen() {
     const config = state.ticketConfig || {};
+    const makeEditor = (panel = null) => ({
+      guildId: String(state.guild.id),
+      panelId: panel?.id ?? null,
+      published: Boolean(Number(panel?.message_id || 0)),
+      channelId: String(panel?.channel_id || ""),
+      title: panel?.title ?? config.embed_title ?? "مركز الدعم والتذاكر",
+      description: panel?.description ?? config.embed_description ?? "",
+      color: `#${Number(panel?.color ?? config.embed_color ?? 0xF4B740).toString(16).padStart(6, "0").slice(-6)}`,
+      footer: config.footer_text || "",
+      thumbnail: panel?.thumbnail_data || "",
+      loading: false,
+    });
+    if (!state.ticketPanelEditor || state.ticketPanelEditor.guildId !== String(state.guild.id)) {
+      state.ticketPanelEditor = makeEditor();
+    }
+    const editor = state.ticketPanelEditor;
+    const openPanelEditor = (panel = null) => {
+      state.ticketPanelEditor = makeEditor(panel);
+      if (panel) state.ticketCategories = (panel.categories || []).map((item) => ({ ...item }));
+      state.ticketTab = "builder";
+      sessionStorage.setItem("ticket-tab", "builder");
+      renderPage();
+    };
     const analytics = state.ticketAnalytics || {};
     const overview = analytics.overview || {};
     const channels = state.commandStudio?.channels || [];
@@ -4788,6 +4850,7 @@
       }
     };
     const deployPanel = async (form) => {
+      if (editor.loading) return toast("انتظر تجهيز الصورة المصغرة");
       const channelId = form.elements.target_channel_id.value;
       if (!channelId) return toast("اختر قناة نشر اللوحة");
       const submitButton = form.querySelector("button[type=submit]");
@@ -4799,6 +4862,9 @@
       try {
         const response = await writeApi(`api/guild/${state.guild.id}/tickets/deploy`, {
           target_channel_id: channelId,
+          panel_id: editor.panelId,
+          new_panel: editor.panelId == null,
+          thumbnail_data: editor.thumbnail,
           categories,
           embed_title: form.elements.embed_title.value.trim(),
           embed_description: form.elements.embed_description.value.trim(),
@@ -4808,6 +4874,9 @@
         const data = await readJson(response, {});
         if (!response.ok) return toast(data.fields ? Object.values(data.fields)[0] : "تعذر نشر اللوحة");
         toast("✅ تم نشر وتحديث البانل في ديسكورد بنجاح!", "success", 2600);
+        state.ticketPanelEditor = null;
+        state.ticketTab = "panels";
+        sessionStorage.setItem("ticket-tab", "panels");
         await refreshTickets();
       } catch (error) {
         if (error.message !== "unauth") toast("تعذر الاتصال لنشر اللوحة");
@@ -4889,6 +4958,7 @@
           color: panel.color,
           mode: panel.mode || "dropdown",
           categories: panel.categories || [],
+          thumbnail_data: panel.thumbnail_data || "",
         });
         const data = await readJson(response, {});
         if (!response.ok) return toast(data.fields ? Object.values(data.fields)[0] : "تعذر نسخ اللوحة");
@@ -5218,6 +5288,7 @@
           const panelDescription = panel.description || config.embed_description || "اختر القسم المناسب لطلبك";
           const panelColor = `#${Number(panel.color || 0x5865F2).toString(16).padStart(6, "0").slice(-6)}`;
           const preview = el("div", { class: "ticket-panel-preview-mini", style: `--panel-accent:${panelColor}` },
+            ticketThumbnailNode(panel.thumbnail_data, 64),
             el("span", { class: "ticket-kicker", text: "AIGES SUPPORT" }),
             el("strong", { text: panelTitle }),
             el("small", { text: panelDescription }),
@@ -5226,7 +5297,7 @@
             )),
           );
           const actions = [
-            el("button", { class: "ticket-inline-action", type: "button", text: "تحرير", onClick: () => { state.ticketCategories = (panel.categories || []).map((item) => ({ ...item })); state.ticketTab = "builder"; renderPage(); } }),
+            el("button", { class: "ticket-inline-action", type: "button", text: "تحرير", onClick: () => openPanelEditor(panel) }),
             isDraft
               ? el("button", { class: "ticket-inline-action publish ticket-publish-button", type: "button", text: "🚀 نشر في ديسكورد", onClick: (event) => publishPanel(panel, event.currentTarget) })
               : null,
@@ -5250,24 +5321,33 @@
       ));
       if (!cards.length) cards.push(el("div", { class: "ticket-next-empty", text: "لم تنشر أي لوحة بعد. أنشئ أول لوحة من المحرر المرئي." }));
       return el("div", { class: "ticket-next-content" },
-        el("div", { class: "ticket-section-title-row" }, el("div", {}, el("span", { class: "ticket-kicker", text: "DISCORD PANELS" }), el("h3", { text: "لوحات التذاكر" }), el("p", { text: "أدر الرسائل المنشورة واتصل بالمحرر المرئي دون مغادرة لوحة التحكم." })), el("button", { class: "ticket-add-button", type: "button", text: "+ بانل جديد", onClick: () => { state.ticketCategories = state.ticketCategories.map((item) => ({ ...item })); state.ticketTab = "builder"; renderPage(); } })),
+        el("div", { class: "ticket-section-title-row" }, el("div", {}, el("span", { class: "ticket-kicker", text: "DISCORD PANELS" }), el("h3", { text: "لوحات التذاكر" }), el("p", { text: "أدر الرسائل المنشورة واتصل بالمحرر المرئي دون مغادرة لوحة التحكم." })), el("button", { class: "ticket-add-button", type: "button", text: "+ بانل جديد", onClick: () => openPanelEditor() })),
         el("div", { class: "ticket-panels-grid" }, cards),
       );
     };
     const builderView = (sectionsOnly = false) => {
       const form = el("form", { class: "ticket-visual-builder" },
         !sectionsOnly && el("div", { class: "ticket-builder-preview" },
+          ticketThumbnailNode(editor.thumbnail),
           el("span", { class: "ticket-kicker", text: "VISUAL BUILDER" }),
-          el("h3", { text: config.embed_title || "مركز الدعم والتذاكر" }),
-          el("p", { text: config.embed_description || "اختر القسم المناسب لفتح تذكرة خاصة مع فريق الدعم." }),
+          el("h3", { text: editor.title || "مركز الدعم والتذاكر" }),
+          el("p", { text: editor.description || "اختر القسم المناسب لفتح تذكرة خاصة مع فريق الدعم." }),
           el("div", { class: "ticket-builder-options" }, categories.slice(0, 6).map((item) => el("span", {}, ticketEmojiNode(item.emoji || "🎫"), item.label))),
         ),
         !sectionsOnly && el("div", { class: "ticket-builder-form-grid" },
-          el("label", {}, "قناة النشر", el("select", { name: "target_channel_id", class: "studio-input" }, channelOptions("اختر قناة نصية"))),
-          el("label", {}, "عنوان اللوحة", el("input", { name: "embed_title", class: "studio-input", value: config.embed_title || "مركز الدعم والتذاكر", maxlength: "256" })),
-          el("label", {}, "لون Accent", el("input", { name: "embed_color", class: "studio-input ticket-color-input", type: "color", value: `#${Number(config.embed_color || 0xF4B740).toString(16).padStart(6, "0").slice(-6)}` })),
-          el("label", { class: "ticket-builder-wide" }, "الوصف", el("textarea", { name: "embed_description", class: "studio-textarea", rows: "2", maxlength: "4096", text: config.embed_description || "" })),
-          el("label", { class: "ticket-builder-wide" }, "التذييل", el("input", { name: "footer_text", class: "studio-input", value: config.footer_text || "" })),
+          el("label", {}, "قناة النشر", el("select", { name: "target_channel_id", class: "studio-input", disabled: editor.published }, channelOptions("اختر قناة نصية"))),
+          el("label", {}, "عنوان اللوحة", el("input", { name: "embed_title", class: "studio-input", value: editor.title, maxlength: "256" })),
+          el("label", {}, "لون Accent", el("input", { name: "embed_color", class: "studio-input ticket-color-input", type: "color", value: editor.color })),
+          el("label", { class: "ticket-builder-wide" }, "الوصف", el("textarea", { name: "embed_description", class: "studio-textarea", rows: "2", maxlength: "4096", text: editor.description })),
+          el("label", { class: "ticket-builder-wide" }, "التذييل", el("input", { name: "footer_text", class: "studio-input", value: editor.footer })),
+          el("div", { class: "ticket-builder-wide" },
+            el("label", {}, "صورة البانل المصغّرة (اختياري)",
+              el("input", { name: "thumbnail_file", class: "studio-input", type: "file", accept: "image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp", disabled: editor.loading }),
+            ),
+            el("small", { text: editor.loading ? "جارٍ تجهيز الصورة…" : editor.thumbnail ? "تم اختيار صورة؛ ستظهر داخل رسالة البانل في Discord." : "اختر صورة من معرض الجهاز. تُصغّر تلقائياً." }),
+            editor.thumbnail && el("button", { class: "ticket-inline-action danger", type: "button", text: "إزالة الصورة", disabled: editor.loading,
+              onClick: () => { editor.thumbnail = ""; renderPage(); } }),
+          ),
         ),
         el("div", { class: "ticket-builder-section-head" }, el("div", {}, el("span", { class: "ticket-kicker", text: "SECTION BUILDER" }), el("h3", { text: "أقسام البانل" }), el("small", { text: "اضبط emoji السيرفر، الفئة الأب، رتب الدعم ونموذج الفتح لكل قسم." })), el("button", { class: "ticket-inline-action", type: "button", text: "+ إضافة قسم", onClick: () => { if (categories.length >= 25) return toast("الحد الأقصى 25 قسماً"); categories.push({ key: `support_${Date.now()}`, label: "قسم دعم جديد", description: "", emoji: "🎫", support_role_ids: [], senior_role_ids: [], intake_fields: [] }); renderPage(); } })),
         ticketCategoryEditor(),
@@ -5276,9 +5356,32 @@
           !sectionsOnly && el("span", { class: "ticket-builder-note", text: "سيبقى المحرك الحالي والصلاحيات والقنوات كما هي." }),
         ),
       );
+      if (!sectionsOnly) {
+        form.elements.target_channel_id.value = editor.channelId;
+        [["target_channel_id", "channelId"], ["embed_title", "title"], ["embed_description", "description"],
+         ["embed_color", "color"], ["footer_text", "footer"]].forEach(([name, key]) => {
+          form.elements[name].addEventListener("input", (event) => { editor[key] = event.target.value; });
+          form.elements[name].addEventListener("change", (event) => { editor[key] = event.target.value; });
+        });
+        form.elements.thumbnail_file.addEventListener("change", async (event) => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          editor.loading = true;
+          event.target.disabled = true;
+          try {
+            const data = await prepareTicketThumbnail(file);
+            if (state.ticketPanelEditor === editor) editor.thumbnail = data;
+          } catch (error) {
+            toast(error.message || "تعذر تجهيز الصورة", "warn");
+          } finally {
+            editor.loading = false;
+            if (state.ticketPanelEditor === editor && state.ticketTab === "builder") renderPage();
+          }
+        });
+      }
       form.onsubmit = (event) => { event.preventDefault(); sectionsOnly ? saveSections() : deployPanel(form); };
       return el("div", { class: "ticket-next-content" },
-        el("div", { class: "ticket-section-title-row" }, el("div", {}, el("span", { class: "ticket-kicker", text: sectionsOnly ? "SECTION BUILDER" : "PANEL EDITOR" }), el("h3", { text: sectionsOnly ? "باني الأقسام" : "المحرر المرئي" })), state.ticketTab === "builder" && el("button", { class: "ticket-inline-action", type: "button", text: "إلغاء", onClick: () => { state.ticketTab = "panels"; renderPage(); } })),
+        el("div", { class: "ticket-section-title-row" }, el("div", {}, el("span", { class: "ticket-kicker", text: sectionsOnly ? "SECTION BUILDER" : "PANEL EDITOR" }), el("h3", { text: sectionsOnly ? "باني الأقسام" : "المحرر المرئي" })), state.ticketTab === "builder" && el("button", { class: "ticket-inline-action", type: "button", text: "إلغاء", onClick: () => { state.ticketPanelEditor = null; state.ticketTab = "panels"; renderPage(); } })),
         form,
       );
     };
