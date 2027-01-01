@@ -392,6 +392,56 @@ class PrimeProfilePublicStoreTests(unittest.IsolatedAsyncioTestCase):
             profile_store_public._registered = original_registered
 
 
+    async def test_custom_avatar_is_independent_and_member_private(self):
+        profile_store_public._registered = False
+        routes = web.RouteTableDef()
+        profile_store_public.register_profile_store_public_routes(routes)
+        app = web.Application()
+        app["bot"] = None
+        app.add_routes(routes)
+        client = TestClient(TestServer(app))
+        image = io.BytesIO()
+        Image.new("RGB", (80, 60), "blue").save(image, format="PNG")
+        identity = dict(self.session)
+        async def authorize(_request, *, write=False):
+            return dict(identity, session_hash="avatar-test"), None
+        def form():
+            data = FormData()
+            # Mobile providers may send a generic MIME type for a valid image.
+            data.add_field("file", image.getvalue(), filename="photo.png", content_type="application/octet-stream")
+            return data
+        try:
+            with patch.dict(os.environ, {"PROFILE_STORE_ASSET_DIR": self.temp_dir.name + "/assets", "DB_PATH": ""}):
+                with patch.object(profile_store_public, "_authorize_request", new=authorize):
+                    await client.start_server()
+                    background = await client.post("/api/profile-store/custom-background", data=form())
+                    self.assertEqual(background.status, 200, await background.text())
+                    avatar = await client.post("/api/profile-store/custom-avatar", data=form())
+                    self.assertEqual(avatar.status, 200, await avatar.text())
+                    self.assertTrue((await avatar.json())["has_avatar"])
+                    state = await (await client.get("/api/profile-store/state")).json()
+                    self.assertTrue(state["custom_upload"]["has_avatar"])
+                    self.assertTrue(state["custom_upload"]["has_background"])
+                    picture_path = state["custom_upload"]["avatar_url"]
+                    picture = await client.get(picture_path)
+                    self.assertEqual(picture.status, 200, await picture.text() if picture.status != 200 else "")
+                    with Image.open(io.BytesIO(await picture.read())) as decoded:
+                        self.assertEqual(decoded.size, (80, 60))
+                    identity["user_id"] += 1
+                    other = await client.get(picture_path)
+                    self.assertEqual(other.status, 404)
+                    identity["user_id"] -= 1
+                    cfg = await profile_store_db.get_profile_card_configuration(identity["guild_id"], identity["user_id"])
+                    self.assertTrue(cfg["custom_avatar"]["asset_path"].startswith("custom-avatars/"))
+                    self.assertTrue(cfg["background"]["asset_path"].startswith("custom-backgrounds/"))
+                    cleared = await client.post("/api/profile-store/custom-avatar/clear", json={})
+                    self.assertEqual(cleared.status, 200)
+                    cfg = await profile_store_db.get_profile_card_configuration(identity["guild_id"], identity["user_id"])
+                    self.assertIsNone(cfg["custom_avatar"])
+                    self.assertIsNotNone(cfg["background"])
+        finally:
+            await client.close()
+
     async def test_admin_category_crud_audits_changes_and_hidden_sections_disappear_from_store(self):
         original_registered = profile_store_admin._registered
         profile_store_admin._registered = False

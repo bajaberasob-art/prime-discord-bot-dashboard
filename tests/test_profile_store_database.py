@@ -97,7 +97,7 @@ class ProfileStoreDatabaseTests(unittest.IsolatedAsyncioTestCase):
             "idx_profile_store_categories_order",
             "idx_profile_store_catalog_audit_time",
         }.issubset(indexes))
-        self.assertEqual(tuple(settings), (1, 0, 0, "moon", 5 * 1024 * 1024, 900))
+        self.assertEqual(tuple(settings), (1, 1, 0, "moon", 5 * 1024 * 1024, 900))
 
     async def test_category_migration_seeds_legacy_catalog_without_changing_items(self):
         async with database.connect() as db:
@@ -131,12 +131,27 @@ class ProfileStoreDatabaseTests(unittest.IsolatedAsyncioTestCase):
                 versions = [row[0] for row in await cursor.fetchall()]
 
         self.assertEqual(settings_count, 1)
-        self.assertEqual(versions, [1, 6, profile_store_db.PROFILE_STORE_SCHEMA_VERSION])
-        self.assertEqual(profile_store_db.PROFILE_STORE_SCHEMA_VERSION, 7)
+        self.assertEqual(versions, [1, 6, 7, profile_store_db.PROFILE_STORE_SCHEMA_VERSION])
+        self.assertEqual(profile_store_db.PROFILE_STORE_SCHEMA_VERSION, 8)
         async with database.connect() as db:
             async with db.execute("PRAGMA table_info(profile_store_items)") as cursor:
                 item_columns = {row[1] for row in await cursor.fetchall()}
         self.assertTrue({"sale_price", "sale_starts_at", "sale_ends_at", "sort_order"}.issubset(item_columns))
+
+    async def test_upload_migration_preserves_explicit_admin_disable(self):
+        async with database.connect() as db:
+            await db.execute("DELETE FROM profile_store_migrations WHERE version=8")
+            await db.execute("UPDATE profile_store_settings SET custom_upload_enabled=0, updated_by=123")
+            await db.commit()
+        await profile_store_db.ensure_profile_store_schema()
+        async with database.connect() as db:
+            self.assertEqual(await db.execute_fetchall("SELECT custom_upload_enabled FROM profile_store_settings"), [(0,)])
+            await db.execute("DELETE FROM profile_store_migrations WHERE version=8")
+            await db.execute("UPDATE profile_store_settings SET updated_by=NULL")
+            await db.commit()
+        await profile_store_db.ensure_profile_store_schema()
+        async with database.connect() as db:
+            self.assertEqual(await db.execute_fetchall("SELECT custom_upload_enabled FROM profile_store_settings"), [(1,)])
 
     async def test_scheduled_sale_uses_utc_half_open_window_and_supports_free_promotions(self):
         starts = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)

@@ -107,7 +107,7 @@ def validate_static_image(
                     raise ValueError("animated_image_pixel_limit")
                 if suffix not in ALLOWED_UPLOAD_EXT[actual_format]:
                     raise ValueError("image_extension_mismatch")
-                if mime not in ALLOWED_UPLOAD_MIME[actual_format]:
+                if mime not in ALLOWED_UPLOAD_MIME[actual_format] and mime not in {"", "application/octet-stream"}:
                     raise ValueError("image_mime_mismatch")
                 image.verify()
 
@@ -921,7 +921,7 @@ def register_profile_store_admin_routes(routes, authorize, read_json_body=None) 
 
         settings = dict(settings_row) if settings_row else {
             "enabled": 1,
-            "custom_upload_enabled": 0,
+            "custom_upload_enabled": 1,
             "custom_upload_price": 0,
             "custom_upload_currency": "moon",
             "max_custom_upload_bytes": MAX_PROFILE_UPLOAD_BYTES,
@@ -963,7 +963,7 @@ def register_profile_store_admin_routes(routes, authorize, read_json_body=None) 
                     current_row = await cursor.fetchone()
                 current = dict(current_row) if current_row else {
                     "enabled": 1,
-                    "custom_upload_enabled": 0,
+                    "custom_upload_enabled": 1,
                     "custom_upload_price": 0,
                     "custom_upload_currency": "moon",
                     "max_custom_upload_bytes": MAX_PROFILE_UPLOAD_BYTES,

@@ -214,8 +214,12 @@
     const panel = $("#customBackgroundPanel");
     if (!panel) return;
     const config = state.customUpload || {};
-    panel.hidden = !config.enabled;
-    if (!config.enabled) return;
+    panel.hidden = !state.loaded;
+    const target = $("#customImageTarget").value;
+    const avatar = target === "avatar";
+    const hasImage = avatar ? config.has_avatar : config.has_background;
+    const width = avatar ? config.avatar_width : config.width;
+    const height = avatar ? config.avatar_height : config.height;
     const currency = config.currency === "gem" ? "gem" : "moon";
     const price = amount(config.price);
     const maxBytes = Math.max(1024, Math.min(5 * 1024 * 1024, amount(config.max_bytes) || 5 * 1024 * 1024));
@@ -224,17 +228,24 @@
       ? "الرفع مجاني حسب إعدادات المتجر، بما في ذلك الاستبدال"
       : "تُخصم " + currencyName(currency) + " عند كل رفع ناجح، بما في ذلك الاستبدال";
     $("#customBackgroundMaxSize").textContent = (maxBytes / (1024 * 1024)).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " MB";
-    $("#customBackgroundFile").disabled = state.customUploadBusy;
-    $("#uploadCustomBackground").disabled = state.customUploadBusy;
-    $("#clearCustomBackground").hidden = !config.has_background;
+    $("#customImageTarget").disabled = state.customUploadBusy;
+    $("#customBackgroundFile").disabled = state.customUploadBusy || !config.enabled;
+    $("#uploadCustomBackground").disabled = state.customUploadBusy || !config.enabled;
+    $("#clearCustomBackground").hidden = !hasImage;
     $("#clearCustomBackground").disabled = state.customUploadBusy;
-    $("#customBackgroundStatus").textContent = config.has_background
-      ? "لديك خلفية مخصصة مفعّلة (" + Number(config.width || 0) + "×" + Number(config.height || 0) + "). ستظهر خلف القالب الحالي. رفع صورة أخرى يستبدل هذه الخلفية."
-      : "لا توجد خلفية مخصصة مفعّلة. ستبقى خلفية المتجر التي جهزتها كما هي حتى ترفع صورة.";
+    $("#customBackgroundStatus").textContent = !config.enabled
+      ? "رفع الصور متوقف من إعدادات الإدارة. يمكنك إزالة صورتك الحالية."
+      : hasImage
+        ? "صورتك المخصصة مفعّلة (" + Number(width || 0) + "×" + Number(height || 0) + "). رفع صورة جديدة يستبدلها فقط."
+        : avatar ? "لا توجد صورة شخصية مخصصة. ستُستخدم صورة حساب Discord."
+          : "لا توجد خلفية مخصصة. ستبقى خلفية القالب الحالية حتى ترفع صورة.";
   }
 
   async function uploadCustomBackground() {
     if (state.customUploadBusy) return;
+    const target = $("#customImageTarget").value;
+    const avatar = target === "avatar";
+    const endpoint = "/api/profile-store/custom-" + (avatar ? "avatar" : "background");
     const input = $("#customBackgroundFile");
     const file = input.files && input.files[0];
     if (!file) {
@@ -242,9 +253,9 @@
       input.focus();
       return;
     }
-    const allowedTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+    const allowedTypes = ["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "", "application/octet-stream"];
     const maxBytes = Math.max(1024, Math.min(5 * 1024 * 1024, amount(state.customUpload.max_bytes) || 5 * 1024 * 1024));
-    if (!allowedTypes.includes(String(file.type || "").toLowerCase())) {
+    if (!allowedTypes.includes(String(file.type || "").toLowerCase()) || !/\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
       toast("اختر صورة PNG أو JPG أو WebP أو GIF.", "error");
       return;
     }
@@ -261,7 +272,7 @@
       form.append("file", file, file.name);
       let response;
       try {
-        response = await fetch("/api/profile-store/custom-background", {
+        response = await fetch(endpoint, {
           method: "POST",
           credentials: "same-origin",
           cache: "no-store",
@@ -284,7 +295,7 @@
       }
       input.value = "";
       await loadState(false);
-      toast("تم تطبيق الخلفية (" + data.width + "×" + data.height + "). ستُلاءم تلقائيًا مع أبعاد القالب.");
+      toast("تم تطبيق " + (avatar ? "الصورة الشخصية" : "الخلفية") + " (" + data.width + "×" + data.height + ").");
       if (state.selectedId && findItem(state.selectedId)?.item_type === "card_template") {
         await renderFullPreview();
       }
@@ -300,13 +311,15 @@
   }
 
   async function clearCustomBackground() {
-    if (state.customUploadBusy || !state.customUpload.has_background) return;
+    const avatar = $("#customImageTarget").value === "avatar";
+    const endpoint = "/api/profile-store/custom-" + (avatar ? "avatar" : "background") + "/clear";
+    if (state.customUploadBusy || !(avatar ? state.customUpload.has_avatar : state.customUpload.has_background)) return;
     state.customUploadBusy = true;
     renderCustomBackground();
     try {
-      await api("/api/profile-store/custom-background/clear", { method: "POST", body: {} });
+      await api(endpoint, { method: "POST", body: {} });
       await loadState(false);
-      toast("تمت إزالة الخلفية المخصصة والرجوع إلى الخلفية التي جهزتها من المتجر.");
+      toast(avatar ? "تمت إزالة الصورة الشخصية المخصصة والرجوع لصورة Discord." : "تمت إزالة الخلفية المخصصة والرجوع لخلفية المتجر.");
       if (state.selectedId && findItem(state.selectedId)?.item_type === "card_template") {
         await renderFullPreview();
       }
@@ -577,7 +590,7 @@
     card.style.setProperty("--preview-secondary", secondary);
     $("#previewName").textContent = state.user.name || "عضو AIGES";
     $("#previewHandle").textContent = "@" + String(state.user.username || "aiges_member").replace(/^@/, "");
-    $("#previewAvatar").src = state.user.avatar_url || "https://cdn.discordapp.com/embed/avatars/0.png";
+    $("#previewAvatar").src = state.customUpload.avatar_url || state.user.avatar_url || "https://cdn.discordapp.com/embed/avatars/0.png";
     $("#previewCoins").textContent = fmt(state.wallet.coins);
     $("#previewGems").textContent = fmt(state.wallet.gems);
     $("#previewLevel").textContent = "AIGES";
@@ -838,6 +851,10 @@
     if (button) openSheet(button.dataset.itemId);
   });
   $("#renderFullPreview").addEventListener("click", renderFullPreview);
+  $("#customImageTarget").addEventListener("change", () => {
+    $("#customBackgroundFile").value = "";
+    renderCustomBackground();
+  });
   $("#uploadCustomBackground").addEventListener("click", uploadCustomBackground);
   $("#clearCustomBackground").addEventListener("click", clearCustomBackground);
   $("#closeSheet").addEventListener("click", closeSheet);
