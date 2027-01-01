@@ -29,7 +29,7 @@ SECTIONS = {
     "subscription": ("💎", "الاشتراكات", "تابع اشتراكاتك وعدّل إعداداتها"),
     "mod": ("⚔️", "الإدارة والإشراف", "أدِر الرتب والمحادثات والعقوبات"),
     "security": ("🛡️", "الحماية والأمان", "اضبط التحقّق وراجع سجلات الأمان"),
-    "other": ("📦", "أوامر إضافية", "اكتشف باقي أدوات برايم"),
+    "other": ("📦", "أوامر إضافية", "اكتشف باقي أدوات إيجوس"),
 }
 
 EN_SECTIONS = {
@@ -215,7 +215,7 @@ def link_buttons(english, icons):
     return [
         ("Dashboard" if english else "لوحة التحكم", icons.get("dashboard", "💎"), dashboard),
         ("Support" if english else "الدعم", icons.get("support", "🤝"), _safe_url(os.getenv("HELP_SUPPORT_URL"))),
-        ("Invite" if english else "دعوة برايم", icons.get("invite", "🔗"), _safe_url(os.getenv("HELP_INVITE_URL"))),
+        ("Invite" if english else "دعوة إيجوس", icons.get("invite", "🔗"), _safe_url(os.getenv("HELP_INVITE_URL"))),
     ]
 
 
@@ -277,14 +277,14 @@ class HelpCenter(discord.ui.LayoutView):
             ))
         if options:
             select = discord.ui.Select(
-                placeholder="📂 Explore Prime" if self.english else "📂 وش تبي تستكشف في برايم؟",
+                placeholder="📂 Explore AIGES" if self.english else "📂 وش تبي تستكشف في إيجوس؟",
                 options=options,
             )
             select.callback = self.select_section
             return discord.ui.ActionRow(select)
 
     def home_text(self, sections):
-        name = discord.utils.escape_markdown(getattr(self.bot.user, "name", None) or "PRIME")
+        name = "AIGES"
         commands = sum(map(len, sections.values()))
         servers = len(self.bot.guilds)
         globe = self.icons.get("globe", "🌐")
@@ -312,14 +312,14 @@ class HelpCenter(discord.ui.LayoutView):
             summary = f"You can use `{command_count(commands, True)}` across `{len(sections)} {categories}`."
             prompt = "Choose a category to see how to use each command." if commands else "No commands available here."
             stats = f"{globe} `{servers}` {'server' if servers == 1 else 'servers'}  •  {signal} `{ping}`"
-            title = "Your guide to Prime"
+            title = "Your guide to AIGES"
         else:
             unit = "أوامر" if 3 <= commands % 100 <= 10 else "أمر"
             categories = "أقسام" if 3 <= len(sections) <= 10 else "قسم"
             summary = f"متاح لك `{commands}` {unit} ضمن `{len(sections)}` {categories}."
             prompt = "اختر قسم من القائمة عشان تشوف طريقة استخدام كل أمر." if commands else "ما فيه أوامر متاحة لك هنا حاليًا."
             stats = f"{globe} السيرفرات `{servers}`  •  {signal} الاستجابة `{ping}`"
-            title = "دليلك لأوامر برايم"
+            title = "دليلك لأوامر إيجوس"
         return f"# {name} {crown}\n**{title}**\n{features}{summary}\n\n**{prompt}**\n\n{stats}"
 
     def about_text(self):

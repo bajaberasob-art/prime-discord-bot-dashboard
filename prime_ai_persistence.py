@@ -638,6 +638,8 @@ async def load_turns(
     *,
     reference_message_id: int | None = None,
     limit: int = 8,
+    recall_query: str = "",
+    recent_turns: int | None = None,
 ) -> list[dict[str, str]]:
     gid, cid, uid = int(guild_id), int(channel_id), int(user_id)
     topic = str(topic_key or "general")
@@ -647,6 +649,10 @@ async def load_turns(
         return []
     selected_topic = topic
     count = min(int(limit), 20)
+    from prime_ai.long_memory import select_turns, terms
+    # Anchored replies keep the exact historical boundary. Only ordinary
+    # non-anchored retrieval can search a larger same-user/channel/topic window.
+    scan_count = 80 if not reference_message_id and count > 1 and terms(recall_query) else count
     if reference_message_id:
         # Pin replies to the exact turn, even when the conversation has moved
         # on. A foreign, deleted or expired anchor must yield no history.
@@ -679,9 +685,9 @@ async def load_turns(
                 FROM prime_ai_conversation_turns
                 WHERE guild_id=$1 AND channel_id=$2 AND user_id=$3
                   AND topic_key=$4 AND expires_at>NOW()
-                ORDER BY created_at DESC LIMIT $5
+                ORDER BY created_at DESC, turn_key DESC LIMIT $5
                 """,
-                gid, cid, uid, selected_topic, count,
+                gid, cid, uid, selected_topic, scan_count,
             )
     else:
         async with database.connect(aiosqlite.Row) as db:
@@ -691,11 +697,13 @@ async def load_turns(
                 FROM prime_ai_conversation_turns
                 WHERE guild_id=? AND channel_id=? AND user_id=? AND topic_key=?
                   AND expires_at>?
-                ORDER BY created_at DESC LIMIT ?
+                ORDER BY created_at DESC, turn_key DESC LIMIT ?
                 """,
-                (gid, cid, uid, selected_topic, _now().isoformat(), count),
+                (gid, cid, uid, selected_topic, _now().isoformat(), scan_count),
             ) as cursor:
                 rows = await cursor.fetchall()
+    if not reference_message_id:
+        rows = select_turns(rows, count, recall_query, recent_turns=recent_turns)
     messages: list[dict[str, str]] = []
     for row in reversed(rows):
         messages.extend(

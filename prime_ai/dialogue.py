@@ -233,6 +233,7 @@ async def generate_user_response(
                     int(guild.id), int(channel_id), int(actor.id), topic,
                     reference_message_id=reference_message_id,
                     limit=policy.messages // 2,
+                    recall_query=question,
                 )
             except Exception:
                 # Prefer the isolated in-memory conversation when durable history
@@ -328,12 +329,16 @@ async def generate_public_response(session, guild, actor, channel, question, *, 
         scoped = dict(context or {})
         if social_cfg["memory"] and policy.messages and policy.retention_days:
             try:
-                history = await persistence.load_turns(*key, public_chat.TOPIC, limit=20 if social_cfg["long_memory"] else max(1, policy.messages // 2))
+                history = await persistence.load_turns(
+                    *key, public_chat.TOPIC,
+                    limit=20 if social_cfg["long_memory"] else max(1, policy.messages // 2),
+                    recall_query=question if social_cfg["long_memory"] else "",
+                    recent_turns=max(1, policy.messages // 2))
             except Exception:
                 # The ordinary in-memory store can contain a prior admin session
                 # if the same channel was repurposed. Never fall back to it here.
                 LOGGER.exception("[AI] Public chat history unavailable.")
-        recent, summary = public_chat.compact_history(history, policy.messages, service.sanitize_discord_text, summarize=social_cfg["long_memory"] )
+        recent, summary = public_chat.compact_history(history, policy.messages, service.sanitize_discord_text, summarize=social_cfg["long_memory"], query=question)
         scoped["public_chat_summary"] = summary
         profile = {}
         if social_cfg["personalization"] and policy.read_profile:

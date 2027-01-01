@@ -886,7 +886,7 @@
     appearance: { label: "المظهر الشخصي", icon: "◐", hint: "Personal Theme" },
     settings: { label: "الإعدادات", icon: "⚙", hint: "Configuration" },
     backup: { label: "النسخ الاحتياطي", icon: "⤓", hint: "Guild Backup & Restore" },
-    system: { label: "النظام", icon: "⌁", hint: "Runtime" },
+    system: { label: "تشخيص وإصلاح", icon: "⌁", hint: "System Diagnostics" },
   };
   // PRIME CONTROL 3.0: stable routes organized by task, not implementation.
   const workspaceGroups = [
@@ -7194,6 +7194,70 @@
       el("footer", { class: "footer", text: "الإعدادات تُحفظ في قاعدة بيانات البوت وتُطبّق على الميزات المرتبطة بها" }),
     );
   }
+  function systemDiagnosticsView() {
+    const guildId = String(state.guild?.id || "");
+    const output = el("div", {class: "aiges-health-output", "aria-live": "polite"});
+    const scan = el("button", {class:"btn primary", type:"button", text:"تشغيل الفحص"});
+    const repair = el("button", {class:"btn ghost", type:"button", text:"تحديث ذاكرة الإعدادات", disabled:true});
+    const reloadCommands = el("button", {class:"btn ghost", type:"button", text:"إعادة تحميل الأوامر", disabled:true});
+    const statusLabels = {ok:"سليم", warning:"تنبيه", error:"عطل", unknown:"غير متاح"};
+    let running = false;
+    async function load() {
+      if (running) return;
+      running = true; scan.disabled = true; repair.disabled = true; reloadCommands.disabled = true;
+      output.replaceChildren(el("p", {class:"hint", text:"جاري فحص الاتصال والإعدادات والموارد…"}));
+      try {
+        const response = await api("api/guild/" + guildId + "/diagnostics", {cache:"no-store"});
+        const report = await readJson(response, {});
+        if (!response.ok || !report.ok) throw Error(report.error || "تعذر تشغيل الفحص.");
+        if (!output.isConnected || String(state.guild?.id) !== guildId) return;
+        const resources = report.resources || {};
+        const metricLabels = {cpu_percent:["المعالج","%"], memory_mb:["الرام","MB"],
+          peak_memory_mb:["أعلى RAM","MB"], event_loop_p95_ms:["تأخر المعالجة","ms"],
+          analytics_queue:["طابور السجلات",""], disk_free_mb:["مساحة متاحة","MB"]};
+        const metrics = el("div", {class:"aiges-health-grid"},
+          ...Object.entries(metricLabels).map(([key,[label,unit]]) => el("article", {class:"aiges-health-metric"},
+            el("small",{text:label}), el("strong",{text: resources[key] == null ? "—" : String(resources[key])+" "+unit}))));
+        const summary = el("div",{class:"aiges-health-grid"}, ...Object.entries(statusLabels).map(([key,label]) =>
+          el("article",{class:"aiges-health-metric", "data-status":key},
+            el("small",{text:label}),el("strong",{text:String(report.summary?.[key] ?? 0)}))));
+        const checks = el("div", {class:"aiges-check-list"}, ...(report.checks || []).map(check => {
+          const row = el("article", {class:"aiges-check-row"},
+            el("div",{},el("strong",{text:check.title}),el("p",{class:"hint",text:check.detail})),
+            el("span",{class:"aiges-health-status", "data-status": check.status, text:statusLabels[check.status] || "غير متاح"}));
+          if (["ai","security","backup"].includes(check.action))
+            row.append(el("button",{class:"btn ghost",type:"button",text:"فتح القسم",onClick:()=>navigateView(check.action)}));
+          return row;
+        }));
+        output.replaceChildren(summary, card("موارد التشغيل", metrics), card("نتائج التشخيص", checks));
+        repair.disabled = !report.can_repair; reloadCommands.disabled = !report.can_repair;
+      } catch (error) {
+        if (error.message !== "unauth") output.replaceChildren(el("p",{class:"notice",role:"alert",text:error.message || "تعذر الفحص."}));
+      } finally {running=false; scan.disabled=false;}
+    }
+    scan.addEventListener("click", load);
+    async function fix(action, question) {
+      if (!confirm(question)) return;
+      repair.disabled = true; reloadCommands.disabled = true;
+      try {
+        const response = await writeApi("api/guild/" + guildId + "/diagnostics/repair", {action,confirm:true});
+        const result = await readJson(response,{});
+        if (!response.ok || !result.ok) throw Error(result.error || "تعذر الإصلاح.");
+        toast(result.message,"success"); await load();
+      } catch (error) { if(error.message!=="unauth") toast(error.message,"warn"); await load(); }
+    }
+    repair.addEventListener("click",()=>fix("refresh_guild_cache","تحديث الذاكرة المؤقتة لهذا السيرفر فقط؟ لن تتغير الإعدادات أو السجلات."));
+    reloadCommands.addEventListener("click",()=>fix("reload_command_policies","إعادة قراءة الردود والاختصارات وسياسات الأوامر من قاعدة البيانات؟ لن يتم حذف أو إعادة تسجيل أوامر Discord."));
+    const section = el("section", {class:"operations-view aiges-health-view"},
+      el("div",{class:"section-intro"},el("h1",{text:"مركز التشخيص والإصلاح"}),
+        el("p",{text:"اعرف سبب المشكلة قبل تغيير أي إعداد."})),
+      card("فحص النظام", el("div",{class:"backup-card-actions"},scan,repair,reloadCommands,
+        el("button",{class:"btn ghost",type:"button",text:"فحص وإصلاح A1",onClick:()=>navigateView("ai")}))),
+      output);
+    queueMicrotask(()=>{ if(section.isConnected) load(); });
+    return section;
+  }
+
   function backupView() {
     const guildId = String(state.guild?.id || "");
     const selectedFileLabel = el("p", {
@@ -7211,12 +7275,66 @@
     const restoreButton = el("button", {
       class: "btn danger",
       type: "button",
-      text: "استعادة بيانات السيرفر",
+      text: "دمج الأجزاء المحددة",
       disabled: true,
     });
-    let selectedFile = null;
-
+    let selectedFile = null, previewResult = null;
+    const selectedTables = new Set();
+    const previewPanel = el("div", {class:"aiges-backup-preview", "aria-live":"polite"});
+    const previewButton = el("button",{class:"btn primary",type:"button",text:"فحص توافق النسخة",disabled:true});
+    const fullRestoreButton = el("button",{class:"btn danger",type:"button",text:"استبدال كامل",disabled:true});
+    const syncSelection = () => {restoreButton.disabled = !selectedTables.size || !previewResult;};
+    const resetPreview = () => {
+      previewResult=null; selectedTables.clear(); previewPanel.replaceChildren();
+      previewButton.disabled=true; fullRestoreButton.disabled=true; syncSelection();
+    };
+    const categoryLabels = {settings:"الإعدادات والأوامر", store:"المتاجر والمشتريات", images:"الصور والملفات", ai:"ذاكرة الذكاء",
+      tickets:"التذاكر والتقديمات", economy:"الاقتصاد والمستويات", other:"بيانات أخرى"};
+    previewButton.addEventListener("click", async () => {
+      if (!selectedFile) return;
+      const checkedFile=selectedFile;
+      resetPreview(); previewPanel.replaceChildren(el("p",{class:"hint",text:"جاري مقارنة النسخة بقاعدة البيانات…"}));
+      try {
+        const response=await api("api/guild/"+guildId+"/backup/preview",{method:"POST",
+          headers:{"Content-Type":"application/json","X-CSRF-Token":state.session?.csrf || ""},body:checkedFile});
+        const result=await readJson(response,{});
+        if (!response.ok || !result.ok) throw Error(result.error || "تعذر فحص النسخة.");
+        if (selectedFile!==checkedFile || !previewPanel.isConnected || String(state.guild?.id)!==guildId) return;
+        previewResult=result;
+        const rows=result.tables || [];
+        const summary=el("p",{class:"hint",text:result.ready_count+" جزء قابل للاستعادة · "+(rows.length-result.ready_count)+" غير متوافق · "+(result.preserved_tables || []).length+" جزء أحدث سيبقى كما هو. الصور المرفقة: "+(result.asset_count||0)+" · ملفات غير متوفرة عند إنشاء النسخة: "+(result.missing_asset_count||0)});
+        previewPanel.replaceChildren(summary);
+        const controls=[];
+        const allButton=el("button",{class:"btn ghost",type:"button",text:"تحديد كل الأجزاء المتوافقة",onClick:()=>{
+          controls.forEach(([checkbox,table])=>{checkbox.checked=true;selectedTables.add(table);});syncSelection();
+        }});
+        previewPanel.append(allButton);
+        for (const [key,title] of Object.entries(categoryLabels)) {
+          const tables=rows.filter(row=>row.category===key);
+          if (!tables.length) continue;
+          const group=el("details",{class:"aiges-backup-group"},el("summary",{text:title+" · "+tables.length}));
+          for (const table of tables) {
+            const allowed=table.status!=="blocked";
+            const checkbox=el("input",{type:"checkbox",disabled:!allowed,"aria-label":table.table});
+            if (allowed) {
+              controls.push([checkbox,table.table]);
+              checkbox.addEventListener("change",()=>{if(checkbox.checked)selectedTables.add(table.table);else selectedTables.delete(table.table);syncSelection();});
+            }
+            group.append(el("label",{class:"aiges-check-row"},checkbox,
+              el("div",{},el("strong",{text:table.table+" ("+table.rows+")"}),
+                el("p",{class:"hint",text:table.reason+(table.missing_columns?.length?" · أعمدة جديدة: "+table.missing_columns.join(", "):"")+
+                 (table.ignored_columns?.length?" · أعمدة قديمة: "+table.ignored_columns.join(", "):"")})),
+              el("span",{class:"aiges-health-status","data-status":allowed?"ok":"warning",text:allowed?"متوافق":"غير متوافق"})));
+          }
+          previewPanel.append(group);
+        }
+        fullRestoreButton.disabled=!result.strict_compatible;
+      } catch(error) {
+        if(selectedFile===checkedFile) previewPanel.replaceChildren(el("p",{class:"notice",role:"alert",text:error.message||"تعذر فحص النسخة."}));
+      } finally { if(selectedFile===checkedFile)previewButton.disabled=false; }
+    });
     fileInput.addEventListener("change", () => {
+      resetPreview();
       selectedFile = fileInput.files?.[0] || null;
       if (!selectedFile) {
         selectedFileLabel.textContent = "لم يتم اختيار ملف.";
@@ -7243,7 +7361,7 @@
       }
       const sizeMb = (selectedFile.size / (1024 * 1024)).toFixed(2);
       selectedFileLabel.textContent = `${selectedFile.name} · ${sizeMb} ميغابايت`;
-      restoreButton.disabled = false;
+      previewButton.disabled = false;
     });
 
     const downloadButton = el("button", {
@@ -7272,7 +7390,8 @@
           link.click();
           link.remove();
           setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-          toast("تم تنزيل نسخة السيرفر على جهازك.", "success");
+          const missing=Number(response.headers.get("X-AIGES-Backup-Missing-Assets")||0);
+          toast(missing>0 ? "تم تنزيل النسخة، لكن "+missing+" ملف صورة لم يكن موجودًا عند التصدير." : "تم تنزيل نسخة السيرفر على جهازك.", missing>0?"warn":"success");
         } catch (error) {
           if (error.message !== "unauth") {
             toast(error.message || "تعذر إنشاء النسخة الاحتياطية.", "warn");
@@ -7290,19 +7409,22 @@
       onClick: () => fileInput.click(),
     });
 
-    restoreButton.addEventListener("click", async () => {
-      if (!selectedFile || restoreButton.disabled) return;
-      const confirmed = window.confirm(
-        `سيتم استبدال جميع بيانات AIGES المحفوظة لسيرفر «${state.guild?.name || guildId}» ` +
-        "بالبيانات الموجودة في هذا الملف. لن تتغير بيانات السيرفرات الأخرى. " +
-        "قد تحتوي النسخة على سجلات ومحتوى محفوظ؛ هل تريد المتابعة؟",
-      );
+    async function runRestore(full=false) {
+      if (!selectedFile || !previewResult || (full ? !previewResult.strict_compatible : !selectedTables.size)) return;
+      const confirmed = window.confirm(full
+        ? "سيتم استبدال جميع بيانات السيرفر المشمولة بالنسخة المطابقة، وقد تفقد التغييرات الأحدث. نزّل نسخة حالية أولًا. هل تؤكد؟"
+        : "سيتم تحديث أو إدراج سجلات "+selectedTables.size+" جزء فقط من النسخة. لن تُحذف السجلات أو الأجزاء غير المحددة. نزّل نسخة حالية أولًا. هل تؤكد؟");
       if (!confirmed) return;
 
       restoreButton.disabled = true;
       const originalText = restoreButton.textContent;
       restoreButton.textContent = "جارٍ التحقق والاستعادة…";
-      const url = `api/guild/${guildId}/backup/restore`;
+      fullRestoreButton.disabled = true;
+      previewButton.disabled = true;
+      const params = new URLSearchParams();
+      if (!full) { params.set("mode","merge"); params.set("digest",previewResult.digest);
+        for(const table of selectedTables) params.append("table",table); }
+      const url = `api/guild/${guildId}/backup/restore` + (full ? "" : "?"+params);
       const options = {
         method: "POST",
         headers: {
@@ -7333,16 +7455,21 @@
             (typeof payload.error === "string" ? payload.error : "تعذر استعادة النسخة."),
           );
         }
-        toast("تمت استعادة بيانات السيرفر. سيتم تحديث اللوحة الآن.", "success", 6000);
+        const restored = await readJson(response,{});
+        toast(restored.cache_refresh_pending ? "تم الحفظ؛ يلزم تحديث ذاكرة الأوامر من مركز التشخيص." : "تمت استعادة بيانات السيرفر. سيتم تحديث اللوحة الآن.", restored.cache_refresh_pending?"warn":"success", 6000);
         setTimeout(() => location.reload(), 1200);
       } catch (error) {
         if (error.message !== "unauth") {
           toast(error.message || "تعذر استعادة النسخة.", "warn", 6000);
         }
-        restoreButton.disabled = !selectedFile;
+        syncSelection();
+        previewButton.disabled = !selectedFile;
+        fullRestoreButton.disabled = !previewResult?.strict_compatible;
         restoreButton.textContent = originalText;
       }
-    });
+    }
+    restoreButton.addEventListener("click",()=>runRestore(false));
+    fullRestoreButton.addEventListener("click",()=>runRestore(true));
 
     return el(
       "section",
@@ -7377,10 +7504,11 @@
         ),
         card(
           "استعادة نسخة",
-          el("p", { class: "hint", text: "اختر ملف JSON من AIGES. يتحقق الخادم من سلامته ومن تطابق السيرفر قبل أي تغيير." }),
+          el("p", { class: "hint", text: "اختر ملف JSON قديمًا أو جديدًا. افحص التوافق وحدد أجزاء الاستعادة قبل أي تغيير." }),
           fileInput,
-          el("div", { class: "backup-card-actions" }, chooseFileButton, restoreButton),
-          selectedFileLabel,
+          el("div", { class: "backup-card-actions" }, chooseFileButton, previewButton),
+          selectedFileLabel, previewPanel,
+          el("div", {class:"backup-card-actions"}, restoreButton, fullRestoreButton),
         ),
       ),
       el(
@@ -7388,7 +7516,7 @@
         { class: "backup-warning", role: "alert" },
         el("strong", { text: "تنبيه قبل الاستعادة" }),
         el("p", {
-          text: "الاستعادة تستبدل بيانات AIGES الحالية لهذا السيرفر بالكامل، ولا يمكن التراجع عنها من داخل اللوحة. ستُرفض النسخة التالفة أو التابعة لسيرفر آخر دون تعديل البيانات.",
+          text: "الدمج الانتقائي لا يحذف سجلاتك الحالية. الاستبدال الكامل متاح فقط للمخطط المطابق وهو إجراء غير قابل للتراجع. صور البروفايل الموجودة في التخزين تُرفق بالنسخة. روابط الصور الخارجية والتعريفات العامة غير المشمولة تحتاج نسخة منفصلة. يُرفض أي ملف تابع لسيرفر آخر.",
         }),
       ),
     );
@@ -11804,7 +11932,8 @@
     }
     else if (view === "appearance") main.append(appearanceView());
     else if (view === "backup") main.append(backupView());
-    else if (["moderation", "community", "system"].includes(view)) main.append(operationsView(view));
+    else if (view === "system") main.append(systemDiagnosticsView());
+    else if (["moderation", "community"].includes(view)) main.append(operationsView(view));
     else main.append(settingsView());
     renderDock();
     renderDynamic();
