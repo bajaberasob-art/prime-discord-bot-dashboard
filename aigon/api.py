@@ -4,7 +4,7 @@ from aiohttp import web
 import discord
 
 from . import COLORS, store, treasury
-from .market import check_gradient, check_role, gradients_available
+from .market import check_gradient, check_role, gradients_available, color_priority_bounds
 from .panel import activate_panel, is_shop_panel, panel_buttons_ready, publish
 from .store import ShopError
 
@@ -120,6 +120,11 @@ def register(routes, authorize, read_body, economy):
                 if recover and not body.get("message"):
                     raise ShopError("أدخل رابط أو معرّف رسالة اللوحة الأصلية.")
                 items = old["items"] if stop or repair else body.get("items")
+                anchor = old["color_anchor"] if stop or repair else body.get("color_anchor", old["color_anchor"])
+                if not isinstance(anchor, str):
+                    raise ShopError("اختر رتبة أولوية صالحة.")
+                if not stop and not repair and anchor:
+                    await color_priority_bounds(guild, anchor, await store.roles(guild.id))
                 store.validate(items)
                 panel = (None, None) if stop else None
                 if not stop and not repair:
@@ -176,7 +181,7 @@ def register(routes, authorize, read_body, economy):
                         raise ShopError("هذه الرسالة ليست لوحة AIGON أصلية من البوت.")
                     panel = channel.id, message.id
                 try:
-                    await store.save(guild.id, guild.owner_id, body["revision"], items, panel=panel)
+                    await store.save(guild.id, guild.owner_id, body["revision"], items, panel=panel, color_anchor=anchor)
                 except Exception:
                     if created:
                         try:
@@ -223,4 +228,5 @@ def register(routes, authorize, read_body, economy):
         except ShopError as exc:
             return web.json_response({"error": "market", "message": str(exc)}, status=400)
         except discord.HTTPException:
-            return web.json_response({"error":"discord","message":"تعذّر النشر. تحقق من القناة وصلاحيات البوت."}, status=502)
+            return web.json_response({"error":"discord","message":"تعذّر تنفيذ الطلب في Discord. تحقق من ترتيب الرتب والقناة وصلاحيات البوت."}, status=502)
+

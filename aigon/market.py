@@ -35,6 +35,66 @@ async def check_role(guild, role):
         raise ShopError("لا يمكن بيع رتبة إدارة أو دعم.")
 
 
+async def color_priority_bounds(guild, raw_anchor, bindings, *, fresh=None):
+    """The anchor must be below the bot and every protected staff role."""
+    anchor_id = store.validate_color_anchor(raw_anchor)
+    if not anchor_id:
+        return None, None
+    if not guild.me or not guild.me.guild_permissions.manage_roles:
+        raise ShopError("يحتاج البوت صلاحية إدارة الرتب لترتيب الألوان.")
+    roles = fresh if fresh is not None else await guild.fetch_roles()
+    by_id = {role.id: role for role in roles}
+    anchor = by_id.get(anchor_id)
+    if not anchor or anchor.is_default() or anchor.managed or anchor_id in bindings.values():
+        raise ShopError("اختر رتبة عادية مستقلة عن رتب المتجر لترتيب الألوان.")
+    bot_top = by_id.get(guild.me.top_role.id)
+    if not bot_top:
+        raise ShopError("تعذر تحديد رتبة البوت. راجع ترتيب الرتب.")
+    settings = (await database.get_guild_settings(guild.id))["settings"]
+    protected = {str(rid) for rid in [*settings.get("management_role_ids", {}).values(),
+                                      *settings.get("economy_support_role_ids", [])]}
+    staff_flags = {"administrator", "kick_members", "ban_members", "moderate_members",
+                   "mute_members", "deafen_members", "move_members", "view_audit_log",
+                   "mention_everyone"}
+    staff = [role for role in roles if not role.is_default() and (
+        str(role.id) in protected or any(enabled and (flag in staff_flags or flag.startswith("manage_"))
+                                        for flag, enabled in role.permissions))]
+    ceiling = min([bot_top, *staff])
+    if anchor >= ceiling or anchor.position >= ceiling.position:
+        raise ShopError("رتبة الأولوية يجب أن تكون تحت رتبة البوت وجميع رتب الإدارة والدعم.")
+    return anchor, ceiling
+
+
+async def prioritize_color(guild, role, raw_anchor, bindings):
+    if not raw_anchor:
+        return role
+    fresh = await guild.fetch_roles()
+    anchor, ceiling = await color_priority_bounds(guild, raw_anchor, bindings, fresh=fresh)
+    role = discord.utils.get(fresh, id=role.id)
+    if not role:
+        raise ShopError("رتبة اللون غير موجودة في Discord.")
+    await check_role(guild, role)
+    # Discord shifts intervening roles when moving a role. Moving up to the
+    # anchor's old position places the colour above it without crossing staff.
+    if anchor < role < ceiling and anchor.position < role.position < ceiling.position:
+        return role
+    if role <= anchor:
+        target = anchor.position
+    elif role >= ceiling:
+        target = ceiling.position
+    else:
+        raise ShopError("ترتيب الرتب متداخل. افصل رتبة الأولوية عن الرتب المحمية في Discord.")
+    try:
+        fresh = await guild.edit_role_positions(positions={role: target}, reason="AIGON color priority")
+    except discord.HTTPException as exc:
+        raise ShopError("تعذّر رفع رتبة اللون. راجع ترتيب الرتب وصلاحية إدارة الرتب في Discord.") from exc
+    anchor, ceiling = await color_priority_bounds(guild, raw_anchor, bindings, fresh=fresh)
+    updated = discord.utils.get(fresh, id=role.id)
+    if not updated or not anchor < updated < ceiling:
+        raise ShopError("لم يؤكد Discord ترتيب اللون. راجع تسلسل الرتب وصلاحيات البوت.")
+    return updated
+
+
 def gradients_available(guild):
     return "ENHANCED_ROLE_COLORS" in getattr(guild, "features", ())
 
@@ -149,6 +209,17 @@ class Market:
             renewing = (key.startswith("r") and rule.get("days") and known in held
                         and await store.lease(guild.id, uid, known))
             if known in held and (not renewing or payer is not None):
+                if key.isdecimal() and payer is None and shop["color_anchor"]:
+                    if key not in await store.inventory(guild.id, uid):
+                        raise ShopError("هذه الرتبة مفعلة لديك بالفعل.")
+                    await store.quote(guild.id, uid, key, revision, {str(rid) for rid in held})
+                    role = guild.get_role(known)
+                    if not role:
+                        raise ShopError("رتبة اللون غير موجودة في Discord.")
+                    role = await self.resolve(guild, uid, key, roles, personal, rule)
+                    await prioritize_color(guild, role, shop["color_anchor"], roles)
+                    await self.remove_colors(member, roles, keep=known)
+                    return "تم تحديث أولوية لونك الحالي دون خصم."
                 raise ShopError("هذه الرتبة مفعلة لديك بالفعل.")
             if key == "personal" and known and guild.get_role(known):
                 raise ShopError("لديك رتبة شخصية مسجّلة. راجع الإدارة لاستعادتها.")
@@ -157,6 +228,8 @@ class Market:
                 return await self.checkpoint_result(f"أُضيف اللون {key} إلى مقتنيات العضو. التكلفة {cost:,} AG.")
             try:
                 role = await self.resolve(guild, uid, key, roles, personal, rule)
+                if key.isdecimal() and shop["color_anchor"]:
+                    role = await prioritize_color(guild, role, shop["color_anchor"], roles)
                 await store.sending(oid, role.id, revision)
                 # A crash after Discord delivery must restore the exact
                 # reservation and role ID so reconciliation can settle once.
@@ -327,3 +400,4 @@ class Market:
                 if role and not store.eligible(rule, live_roles):
                     await check_role(guild, role)
                     await live.remove_roles(role, reason="AIGON color eligibility ended")
+
