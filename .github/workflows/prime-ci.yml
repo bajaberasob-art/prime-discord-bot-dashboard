@@ -31,6 +31,8 @@ jobs:
       - name: Check dashboard JavaScript syntax
         run: |
           node --check dashboard/app.js
+          node --check dashboard/login.js
+          node tests/aiges_landing_smoke.cjs
           node tests/control_v3_ui_smoke.cjs
           node --check dashboard/static/community-applications.js
           node --check dashboard/welcome-editor.js
@@ -66,3 +68,14 @@ jobs:
           "$RUNNER_TEMP/prime-ui/node_modules/.bin/playwright" install --with-deps chromium
       - name: Validate dashboard shell in Chromium
         run: NODE_PATH="$RUNNER_TEMP/prime-ui/node_modules" node tests/control_v31_browser_layout.cjs
+      - name: Validate public AIGES landing page in Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/aiges-landing"
+          LANDING_SCREENSHOTS="$RUNNER_TEMP/aiges-landing" NODE_PATH="$RUNNER_TEMP/prime-ui/node_modules" node tests/aiges_landing_browser.cjs
+      - name: Keep landing screenshots for review
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aiges-landing-review
+          path: ${{ runner.temp }}/aiges-landing
+          if-no-files-found: ignore

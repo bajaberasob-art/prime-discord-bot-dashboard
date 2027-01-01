@@ -637,6 +637,15 @@ async def private_responses(req, handler):
     return response
 
 
+@routes.get('/invite')
+async def public_bot_invite(req):
+    # The public landing page uses the existing configured, untargeted install URL.
+    url = bot_invite_url()
+    if not url:
+        return web.Response(text="رابط إضافة إيجوس غير متاح حاليًا.", status=503)
+    raise web.HTTPFound(url)
+
+
 @routes.get('/login')
 async def login(req):
     if not C_ID or not C_SEC or not R_URI:
@@ -6510,6 +6519,7 @@ async def static_asset(req):
         })
     types = {
         "royal.css": "text/css",
+        "landing.css": "text/css",
         "login.js": "application/javascript",
         "app.css": "text/css",
         "p1-agent.css": "text/css",
