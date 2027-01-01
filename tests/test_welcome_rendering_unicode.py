@@ -3,7 +3,7 @@
 from io import BytesIO
 import unittest
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from cogs.engagement import Engagement
 
@@ -88,6 +88,61 @@ class WelcomeImageVariableTests(unittest.TestCase):
         )
         blank = Image.open(blank_output).convert("RGB")
         self.assertNotEqual(rendered.tobytes(), blank.tobytes())
+
+    def test_real_name_layer_centers_short_long_and_mixed_names_in_saved_box(self):
+        avatar = BytesIO()
+        Image.new("RGB", (32, 32), "black").save(avatar, format="PNG")
+        # The saved legacy right alignment must not shift the member name.
+        layer = {
+            "type": "name", "x": 12, "y": 70, "width": 27, "height": 9,
+            "fontSize": 80, "fontFamily": "serif", "fontStyle": "italic",
+            "align": "right", "color": "#ffffff", "text": "اسم العضو",
+        }
+        config = {
+            "canvas_format": "banner", "background_start": "#000000",
+            "background_end": "#000000", "elements": [layer],
+        }
+        blank = Image.open(Engagement._render_welcome_image(
+            avatar.getvalue(), "Fares", "AIGES", 42, "#ffffff",
+            {**config, "elements": [{**layer, "visible": False}]},
+        )).convert("RGB")
+        # 1200x420: the intended box is (144, 294, 324, 37).
+        x, y, width, height = 144, 294, 324, 37
+        measured = {}
+        for name in ("I", "Fares", "Bscoot'!", "Leon S. Kennedy",
+                     "A very long Discord display name", "عَبْدُ اللّٰه",
+                     "Leon عبد الله", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"):
+            with self.subTest(name=name):
+                output = Image.open(Engagement._render_welcome_image(
+                    avatar.getvalue(), name, "AIGES", 42, "#ffffff", config,
+                )).convert("RGB")
+                bounds = ImageChops.difference(blank, output).getbbox()
+                self.assertIsNotNone(bounds)
+                left, top, right, bottom = bounds
+                self.assertGreater(left, x)
+                self.assertLess(right, x + width)
+                self.assertGreaterEqual(top, y)
+                self.assertLessEqual(bottom, y + height)
+                self.assertLessEqual(abs((left + right) / 2 - (x + width / 2)), 1)
+                self.assertLessEqual(abs((top + bottom) / 2 - (y + height / 2)), 1)
+                measured[name] = right - left
+        self.assertLess(measured["I"], measured["Leon S. Kennedy"])
+
+    def test_name_fits_tiny_layer_without_overflow(self):
+        canvas = Image.new("RGBA", (100, 80))
+        Engagement._draw_welcome_name(
+            canvas, "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+            box=(20, 30, 20, 8), font_size=160, fill=(255, 255, 255, 255),
+            font_family="serif", font_style="italic",
+        )
+        bbox = canvas.getchannel("A").getbbox()
+        self.assertIsNotNone(bbox)
+        left, top, right, bottom = bbox
+        self.assertGreaterEqual(left, 20)
+        self.assertGreaterEqual(top, 30)
+        self.assertLessEqual(right, 40)
+        self.assertLessEqual(bottom, 38)
+
 
     def test_fontstack_preprocessor_preserves_arabic_harakat(self):
         import fontstack.manager as fontstack_manager

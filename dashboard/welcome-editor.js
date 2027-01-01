@@ -12,13 +12,13 @@
     { id:"frame", type:"frame", label:"إطار التصميم", x:1.8, y:5.2, width:96.4, height:90, fontSize:20, color:"#7c3aed", visible:true, locked:false, opacity:62, rotation:0, align:"center", text:"" },
     { id:"avatar", type:"avatar", label:"صورة العضو", x:4.8, y:23.8, width:18.3, height:52.4, fontSize:30, color:"#ffffff", visible:true, locked:false, opacity:100, rotation:0, align:"center", text:"" },
     { id:"title", type:"title", label:"عنوان الترحيب", x:44, y:15, width:50, height:10, fontSize:27, color:"#7c3aed", visible:true, locked:false, opacity:100, rotation:0, align:"right", text:"أهلاً بك في AIGES" },
-    { id:"name", type:"name", label:"اسم العضو", x:49, y:27, width:45, height:15, fontSize:48, color:"#f8fafc", visible:true, locked:false, opacity:100, rotation:0, align:"right", text:"اسم العضو" },
+    { id:"name", type:"name", label:"اسم العضو", x:49, y:27, width:45, height:15, fontSize:48, color:"#f8fafc", visible:true, locked:false, opacity:100, rotation:0, align:"center", text:"اسم العضو" },
     { id:"server", type:"server", label:"اسم السيرفر", x:49, y:52, width:45, height:9, fontSize:23, color:"#c0cfe2", visible:true, locked:false, opacity:100, rotation:0, align:"right", text:"اسم السيرفر" },
     { id:"count", type:"count", label:"رقم العضو", x:49, y:68, width:45, height:9, fontSize:23, color:"#7c3aed", visible:true, locked:false, opacity:100, rotation:0, align:"right", text:"العضو رقم 128" },
     { id:"watermark", type:"text", label:"شعار AIGES", x:4, y:83, width:30, height:9, fontSize:22, color:"#7c3aed", visible:true, locked:false, opacity:16, rotation:0, align:"left", text:"AIGES" },
   ];
   let root = null, current = null, selectedId = "name", onSaveCallback = null;
-  let history = [], future = [];
+  let history = [], future = [], nameFitObserver = null;
   const clamp = (v, min, max) => Math.max(min, Math.min(max, Number(v) || 0));
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
   const uid = () => "layer-" + Math.random().toString(36).slice(2, 9);
@@ -41,7 +41,7 @@
         fontStyle: e.fontStyle === "italic" ? "italic" : "normal",
         textTransform: ["none","uppercase","lowercase","capitalize"].includes(e.textTransform) ? e.textTransform : "none",
         visible: e.visible !== false, locked: e.locked === true, opacity: clamp(e.opacity ?? 100, 0, 100),
-        rotation: clamp(e.rotation ?? 0, -180, 180), align: ["left","center","right"].includes(e.align) ? e.align : "left",
+        rotation: clamp(e.rotation ?? 0, -180, 180), align: e.type === "name" ? "center" : (["left","center","right"].includes(e.align) ? e.align : "left"),
         text: String(e.text ?? "").slice(0, 200),
       }));
     } else {
@@ -60,6 +60,7 @@
   }
 
   function close() {
+    nameFitObserver?.disconnect(); nameFitObserver = null;
     if (root) {
       root.querySelectorAll(".welcome-editor-bg-thumb img[data-object-url]").forEach(image => {
         try { URL.revokeObjectURL(image.dataset.objectUrl); } catch (_) {}
@@ -376,8 +377,21 @@
     restoreSnapshot(future.pop());
     setStatus("تمت إعادة التعديل.");
   }
+  function fitNamePreview(node) {
+    const box = node.querySelector(".welcome-editor-name-box");
+    const ink = box?.firstElementChild;
+    if (!ink || !box.clientWidth || !box.clientHeight) return;
+    const maxSize = parseFloat(getComputedStyle(node).fontSize);
+    ink.style.fontSize = maxSize + "px";
+    const ratio = Math.min(1, box.clientWidth / Math.max(1, ink.offsetWidth),
+      box.clientHeight / Math.max(1, ink.offsetHeight));
+    ink.style.fontSize = Math.max(1, maxSize * ratio) + "px";
+  }
   function renderStage() {
     if (!root || !current) return;
+    nameFitObserver?.disconnect();
+    nameFitObserver = typeof ResizeObserver === "function"
+      ? new ResizeObserver(entries => entries.forEach(entry => fitNamePreview(entry.target))) : null;
     const stage = root.querySelector("#welcome-editor-preview");
     stage.style.setProperty("--welcome-accent", current.accent);
     const fixedRatios = { banner: "1200 / 420", landscape: "16 / 9", square: "1 / 1", portrait: "2 / 3" };
@@ -432,7 +446,7 @@
       node.style.setProperty("--element-opacity", String(el.opacity / 100));
       node.style.setProperty("--element-rotation", el.rotation + "deg");
       node.style.setProperty("--element-font", "clamp(6px," + Math.max(.5, el.fontSize / 12) + "cqw,80px)");
-      node.style.textAlign = el.align || "left";
+      node.style.textAlign = el.type === "name" ? "center" : (el.align || "left");
       const fontStacks = {
         sans: 'Tahoma, "Noto Sans Arabic", "DejaVu Sans", Arial, sans-serif',
         serif: '"Noto Naskh Arabic", "Traditional Arabic", "DejaVu Serif", Georgia, serif',
@@ -457,12 +471,20 @@
       node.style.letterSpacing = preset.spacing;
       node.dir = "auto";
       node.style.unicodeBidi = "plaintext";
-      node.style.justifyContent = el.align === "right" ? "flex-end" : (el.align === "center" ? "center" : "flex-start");
+      node.style.justifyContent = el.type === "name" || el.align === "center" ? "center" : (el.align === "right" ? "flex-end" : "flex-start");
       node.hidden = !el.visible;
       if (el.type === "avatar") node.innerHTML = '<span class="welcome-editor-avatar-placeholder">A</span>';
       else if (el.type === "shape") node.innerHTML = '<span class="welcome-editor-shape-fill"></span>';
       else if (el.type === "line") node.innerHTML = '<span class="welcome-editor-line-fill"></span>';
       else if (el.type === "frame") node.setAttribute("aria-label", "إطار التصميم");
+      else if (el.type === "name") {
+        const box = document.createElement("span");
+        box.className = "welcome-editor-name-box";
+        const ink = document.createElement("span");
+        ink.className = "welcome-editor-name-ink";
+        ink.textContent = displayText(el).replace(/\s+/g, " ").trim();
+        box.append(ink); node.append(box);
+      }
       else node.textContent = displayText(el);
       if (el.id === selectedId && el.visible) {
         ["nw","ne","sw","se"].forEach(corner => {
@@ -485,6 +507,10 @@
         }
       });
       stage.append(node);
+      if (el.type === "name") {
+        fitNamePreview(node);
+        nameFitObserver?.observe(node);
+      }
     });
     stage.onclick = () => { selectedId = null; renderAll(); };
   }
@@ -617,7 +643,7 @@
     host.append(propertyField("العرض (%)","width",el.width,"number",{min:2,max:100,step:.5}), propertyField("الارتفاع (%)","height",el.height,"number",{min:1,max:100,step:.5}));
     if (["text","title","name","server","count"].includes(el.type)) {
       host.append(
-        propertyField("حجم الخط","fontSize",el.fontSize,"number",{min:8,max:160,step:1}),
+        propertyField(el.type === "name" ? "حجم الخط الأقصى (تصغير تلقائي)" : "حجم الخط","fontSize",el.fontSize,"number",{min:8,max:160,step:1}),
         propertyField("النمط الجاهز (عربي/إنجليزي)","fontPreset",el.fontPreset || "default","select",{options:[
           ["default","مخصص — تحكم يدوي"],["modern_bold","عريض عصري / Modern Bold"],["formal","رسمي وأنيق / Formal"],["friendly","ودّي وواضح / Friendly"],["tech","تقني / Tech"],["gaming","ألعاب / Gaming"],["minimal","بسيط / Minimal"],["luxury","فاخر / Luxury"]
         ]}),
@@ -628,9 +654,15 @@
         propertyField("ميل الخط","fontStyle",el.fontStyle || "normal","select",{options:[["normal","مستقيم"],["italic","مائل"]]}),
         propertyField("تنسيق الإنجليزية","textTransform",el.textTransform || "none","select",{options:[
           ["none","كما كُتب"],["uppercase","أحرف كبيرة"],["lowercase","أحرف صغيرة"],["capitalize","أول حرف كبير"]
-        ]}),
-        propertyField("محاذاة النص","align",el.align,"select",{options:[["right","يمين"],["center","وسط"],["left","يسار"]]})
+        ]})
       );
+      if (el.type !== "name") {
+        host.append(propertyField("محاذاة النص","align",el.align,"select",{options:[["right","يمين"],["center","وسط"],["left","يسار"]]}));
+      } else {
+        const hint = document.createElement("small");
+        hint.textContent = "اسم العضو يتوسط المساحة المحددة ويصغر تلقائياً عند الحاجة.";
+        host.append(hint);
+      }
     }
     host.append(propertyField("الشفافية (%)","opacity",el.opacity,"number",{min:0,max:100,step:1}), propertyField("الدوران (درجة)","rotation",el.rotation,"number",{min:-180,max:180,step:1}));
     const vis = propertyField("إظهار العنصر","visible",el.visible,"checkbox");
