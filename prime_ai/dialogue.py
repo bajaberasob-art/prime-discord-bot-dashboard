@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import prime_ai_intelligence as intelligence
 import prime_ai_persistence as persistence
 import prime_ai_service as service
-from prime_ai import fast_chat
+from prime_ai import fast_chat, public_chat
 from prime_ai.member_preferences import (
     preferred_name_request, valid_preferred_name, preference_request,
     summarize_preferences, valid_interests,
@@ -308,3 +308,68 @@ async def record_message_turn(
         )
     except Exception:
         LOGGER.exception("[AI] Could not persist PRIME message context.")
+
+
+async def generate_public_response(session, guild, actor, channel, question, *, store,
+                                   config, context, mode, turn_key, user_message_id=None, persist=True):
+    """One cheap chat generation, with no action router, cross-channel profile
+    content, admin history, memory retrieval, or repetition-model retry.
+    """
+    from prime_ai.agent_routing import is_public_chat
+    import prime_ai_control as control
+
+    key = (guild.id, channel.id, actor.id)
+    policy = ConversationPolicy.from_config(config)
+    epoch = store.user_epoch(guild.id, actor.id)
+    question = service.sanitize_discord_text(persistence._redact_context_text(question), service.MAX_CHAT_PROMPT)
+    async with store.lock_for(key):
+        history = []
+        scoped = dict(context or {})
+        if policy.messages and policy.retention_days:
+            try:
+                history = await persistence.load_turns(*key, public_chat.TOPIC, limit=20)
+            except Exception:
+                # The ordinary in-memory store can contain a prior admin session
+                # if the same channel was repurposed. Never fall back to it here.
+                LOGGER.exception("[AI] Public chat history unavailable.")
+        recent, summary = public_chat.compact_history(history, policy.messages, service.sanitize_discord_text)
+        scoped["public_chat_summary"] = summary
+        profile = {}
+        if policy.read_profile:
+            try:
+                profile = await intelligence.load_user_profile(guild.id, actor.id)
+            except Exception:
+                LOGGER.exception("[AI] Public chat profile unavailable.")
+        scoped["user_profile"] = profile
+
+        # Explicit self-preference writes still work. Do not use a public
+        # request to disclose a name or interests previously saved in private.
+        requested = preferred_name_request(question) or preference_request(question)
+        answer = None
+        if requested and requested[0] != "get":
+            answer = await handle_preferred_name(guild, actor, channel, question, store=store, config=config)
+        if answer is None:
+            answer = await service.generate_response(
+                session, guild.id, actor.id, channel.id, question, public_chat=True,
+                audit_action="محادثة A1 العامة", conversation=recent, context=scoped,
+                role_ids=[role.id for role in getattr(actor, "roles", ())],
+                mode=mode, include_memories=False,
+            )
+        answer = str(answer or "")[:public_chat.MAX_REPLY]
+        if persist and policy.messages and policy.retention_days and answer:
+            try:
+                async with store.mutation_lock_for(guild.id, actor.id):
+                    if epoch == store.user_epoch(guild.id, actor.id):
+                        live = (await control.get_control_settings(guild.id))["config"]
+                        live_policy = ConversationPolicy.from_config(live)
+                        if is_public_chat(live, channel.id) and live_policy.messages and live_policy.retention_days:
+                            await persistence.record_turn(
+                                turn_key=turn_key, guild_id=guild.id, channel_id=channel.id,
+                                user_id=actor.id, topic_key=public_chat.TOPIC,
+                                user_content=question, assistant_content=answer,
+                                retention_days=min(policy.retention_days, live_policy.retention_days),
+                                user_message_id=user_message_id,
+                            )
+            except Exception:
+                LOGGER.exception("[AI] Public chat context could not be saved.")
+        return answer

@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace as NS
 
-from prime_ai.agent_routing import agent_enabled, should_listen, strip_p1_wake
+from prime_ai.agent_routing import agent_enabled, should_listen, strip_p1_wake, is_public_chat, action_channel_allowed
 
 
 class TestAgentRouting(unittest.TestCase):
@@ -61,3 +61,24 @@ class TestAgentRouting(unittest.TestCase):
     def test_thread_or_other_channel_does_not_inherit(self):
         self.msg.channel = NS(id=888, parent_id=123)
         self.assertFalse(self.listen())
+
+    def test_selected_public_room_is_hands_free_but_never_an_action_room(self):
+        self.config["talk_channel"].update(public_chat_enabled=True, public_channel_id="456")
+        self.msg.channel.id = 456
+        self.assertTrue(is_public_chat(self.config, 456))
+        self.assertTrue(self.listen())
+        self.assertFalse(action_channel_allowed(self.config, 456))
+        self.permissions.administrator = True
+        self.assertFalse(action_channel_allowed(self.config, 456))
+        self.msg.channel.id = 123
+        self.assertTrue(self.listen())
+        self.assertTrue(action_channel_allowed(self.config, 123))
+        self.msg.channel.id = 789
+        self.assertFalse(self.listen(True))
+        self.assertFalse(action_channel_allowed(self.config, 789))
+
+    def test_switch_off_restores_explicit_calls_without_granting_hands_free(self):
+        self.config["talk_channel"].update(public_chat_enabled=False, public_channel_id="456")
+        self.msg.channel.id = 456
+        self.assertFalse(self.listen())
+        self.assertTrue(self.listen(True))

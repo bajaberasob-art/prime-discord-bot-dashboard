@@ -39,6 +39,7 @@ _FOLLOW_UP_PATTERN = re.compile(
     r"(?![\u0600-\u06ff]))"
 )
 _SAFE_TOPIC_KEYS = {
+    "public_chat",
     "general",
     "design",
     "discord moderation",
@@ -535,7 +536,7 @@ async def resolve_topic_key(
                 reference_message_id,
             )
         )
-        return inherited if inherited in _SAFE_TOPIC_KEYS else "general"
+        return inherited if inherited in _SAFE_TOPIC_KEYS and inherited != "public_chat" else "general"
     return "general"
 
 

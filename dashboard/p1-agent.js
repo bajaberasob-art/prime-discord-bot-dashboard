@@ -196,6 +196,13 @@
         k=>different(cfg.safety[k],state.controlSnapshot.config.safety[k]));
       if (security_change && !confirm("تأكيد تغيير الحماية؟ إيقاف الإجراءات يلغي الطلبات المعلّقة.")) return;
       if (cfg.talk_channel.agent_routing && !cfg.talk_channel.channel_id) return setToast("اختر قناة الإدارة أولًا.","error");
+      if (cfg.talk_channel.public_chat_enabled) {
+        const talk=cfg.talk_channel;
+        if (!talk.agent_routing || !talk.enabled || !talk.public_channel_id) return setToast("فعّل A1 واختر قناة السوالف وقناة الإدارة.","error");
+        if (talk.public_channel_id===talk.channel_id) return setToast("اختر قناتين مختلفتين للإدارة والسوالف.","error");
+        const selected=[talk.channel_id,talk.public_channel_id];
+        if (selected.some(id=>cfg.access.blocked_channels.includes(id) || (cfg.access.allowed_channels.length && !cfg.access.allowed_channels.includes(id)))) return setToast("راجع قيود الوصول: يجب السماح لقناتي الإدارة والسوالف.","error");
+      }
       state.busy=true;
       root.inert=true;
       dock();
@@ -761,7 +768,7 @@
         general:["تشغيل A1","يلزم أيضًا تفعيل الوكيل وتحديد قناة الإدارة من صفحة القنوات."],
         personality:["شخصية الوكيل","جرّب المسودة قبل الحفظ. تُطبّق تعليمات السيرفر ضمن سياسات الحماية."],
         responses:["إخراج الردود","خيارات رسائل Discord في القنوات المسموحة."],
-        channels:["استقبال الطلبات","داخل قناة الإدارة يستجيب للمشرفين دون نداء. في بقية القنوات يحتاج إلى استدعاء صريح."],
+        channels:["قنوات A1","قناة الإدارة للأوامر. عند تفعيل السوالف العامة يقتصر رد A1 على القناتين فقط، حتى عند المنشن."],
         memory:["سياق المحادثة","السياق منفصل بحسب السيرفر والقناة والعضو. تقليل مدة الاحتفاظ قد يحذف بيانات عند التنظيف."],
         permissions:["الوصول إلى A1","القائمة الفارغة لا تضيف قيدًا. الحظر له الأولوية وتبقى صلاحيات Discord مطلوبة."],
         moderation:["مراقبة المحتوى","خيار مستقل عن نداء A1. تُرسل رسائل القنوات المختارة إلى المزوّد للتصنيف عند تفعيله. لا تُنفّذ عقوبة تلقائية."],
@@ -777,8 +784,10 @@
       if (id==="channels") {
         const channels=state.controlChannels.filter(c=>c.type==="TextChannel").map(c=>[c.id,"#"+c.name]);
         group.append(setting("talk_channel.agent_routing","تفعيل وكيل A1 V2","إيقافه يوقف الاستجابة في جميع القنوات.",{
-          type:"checkbox",onedit:v=>{cfg.talk_channel.enabled=v;}}),
+          type:"checkbox",onedit:v=>{cfg.talk_channel.enabled=v;if(!v)cfg.talk_channel.public_chat_enabled=false;render();}}),
           setting("talk_channel.channel_id","قناة الإدارة","قناة نصية يحق لك وللبوت الوصول إليها.",{choices:[["","اختر القناة"],...channels]}),
+          setting("talk_channel.public_chat_enabled","تفعيل السوالف العامة وحصر القنوات","بدون منشن، ردود قصيرة، ولا تُنفّذ أوامر إدارية من قناة السوالف. بقية القنوات صامتة.",{type:"checkbox"}),
+          setting("talk_channel.public_channel_id","قناة السوالف العامة","قناة نصية مختلفة عن الإدارة. تُستخدم الرسائل العامة الأخيرة وسياق كل عضو وفق إعدادات الاحتفاظ؛ لا تُسترجع ذاكرة الإدارة، وتبقى قيود الوصول والرتب سارية.",{choices:[["","اختر القناة"],...channels]}),
           toggle("natural_commands.enabled","استقبال الطلبات الطبيعية","يشمل محادثات الوكيل وطلبات الإدارة."),
           setting("mode","نمط الاستجابة","يُفعّل نمط المحادثة المحدد.",{choices:[["CHAT","محادثة"],["ASSISTANT","مساعد"]],onedit:v=>{cfg.modes[v.toLowerCase()]=true;}}),
           toggle("activation.command","أوامر ‎/ask و‎/ask_ai"),toggle("activation.mention","منشن البوت"),toggle("activation.reply","الرد على رسالة البوت"),

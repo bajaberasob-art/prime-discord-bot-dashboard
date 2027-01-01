@@ -35,7 +35,7 @@ from prime_ai.providers import (
     request_with_gemini_openrouter_fallback,
 )
 from prime_ai.limits import SlidingWindowLimiter
-from prime_ai import cloudflare, provider_health, xkiro
+from prime_ai import cloudflare, provider_health, xkiro, public_chat as public_chat_policy
 import runtime_diagnostics
 
 LOGGER = logging.getLogger("PrimeAI")
@@ -1598,6 +1598,7 @@ async def generate_response(
     agent_routing: bool = False,
     preview_personality: dict | None = None,
     media_parts: list[dict] | None = None,
+    public_chat: bool = False,
 ) -> str:
     value = str(prompt).strip()
     max_prompt = MAX_INTERNAL_PROMPT if internal or skill == "summary" else MAX_CHAT_PROMPT
@@ -1632,6 +1633,18 @@ async def generate_response(
             get_settings(guild_id), prime_ai_control.get_control_settings(guild_id),
         )
     config = control.get("config", {})
+    if public_chat:
+        from prime_ai.agent_routing import is_public_chat
+        if (guild_id is None or internal or bypass_guild_controls or media_parts
+                or str(mode).upper() not in {"CHAT", "ASSISTANT"}
+                or not is_public_chat(config, channel_id)
+                or not config.get("natural_commands", {}).get("enabled", True)):
+            raise AIChannelDenied("public_chat_channel_denied")
+        include_memories = False
+        if not config.get("context", {}).get("max_messages", 12) or not config.get("retention", {}).get("conversation_days", 7):
+            conversation = []
+            context = {k: v for k, v in (context or {}).items()
+                       if k not in {"group_context", "group_context_kind", "public_chat_summary"}}
     if preview_personality is not None:
         # Preview changes style only. All limits and access checks use the saved policy.
         style = prime_ai_control.normalize_control_settings({"personality": preview_personality})
@@ -1679,7 +1692,7 @@ async def generate_response(
     if not all(memory_policy.get(key, True) for key in
                ("enabled", "user_memory_enabled", "retrieval_enabled")):
         prompt_context["user_profile"] = {}
-    elif guild_id is not None and actor_id:
+    elif not public_chat and guild_id is not None and actor_id:
         try:
             from prime_ai_intelligence import extract_preference_signals, load_user_profile
             profile = prompt_context.get("user_profile")
@@ -1744,6 +1757,7 @@ async def generate_response(
         knowledge_sources = []
         if (
             guild_id is not None
+            and not public_chat
             and simple_kind != "social"
             and not internal
             and str(mode or "CHAT").upper() in {"CHAT", "ASSISTANT"}
@@ -1762,7 +1776,20 @@ async def generate_response(
     # Optional, independent enrichments are read concurrently after live access checks.
     memories, knowledge_sources = await asyncio.gather(retrieve_memories(), retrieve_knowledge())
 
-    if agent_routing:
+    if public_chat:
+        # Do not expose server knowledge, private memory, administrative system
+        # instructions, role permissions, or toolkit inventory to this mode.
+        visible_context = _model_visible_context(prompt_context, mode)
+        visible_context = {key: visible_context[key] for key in ("channel", "current_user", "group_context", "group_context_kind") if key in visible_context}
+        if "current_user" in visible_context:
+            visible_context["current_user"].pop("permissions", None)
+            visible_context["current_user"].pop("role_names", None)
+        system_prompt = public_chat_policy.system_prompt(
+            visible_context,
+            public_chat_policy.visible_preferences(prompt_context.get("user_profile")),
+            sanitize_discord_text(prompt_context.get("public_chat_summary", ""), 750),
+        )
+    elif agent_routing:
         from prime_ai.agent_brain import RULES
         if not internal or mode != "ACTION" or media_parts or include_memories:
             raise ValueError("invalid_agent_routing_mode")
@@ -1788,6 +1815,8 @@ async def generate_response(
             "منه فقط، وميّز النص المقروء أو المسموع عن الاستنتاج."
         )
     max_length = int(config.get("response", {}).get("maximum_length", MAX_ANSWER_LENGTH))
+    if public_chat:
+        max_length = min(max_length, public_chat_policy.MAX_REPLY)
     conversation_limit = min(
         30,
         int(config.get("context", {}).get("max_messages", 12)),
@@ -1850,7 +1879,9 @@ async def generate_response(
         ),
     }
 
-    if agent_routing:
+    if public_chat:
+        payload.update(thinking_level="low", max_tokens=min(int(payload["max_tokens"]), public_chat_policy.MAX_TOKENS), stream=False)
+    elif agent_routing:
         payload.update(temperature=0, thinking_level="low", max_tokens=256, stream=False)
     elif simple_kind:
         # Small harmless turns need no deep thinking; keep the chosen provider,

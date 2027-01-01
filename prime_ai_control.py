@@ -326,6 +326,8 @@ DEFAULT_CONTROL_SETTINGS: dict[str, Any] = {
         "agent_routing": False,
         "enabled": False,
         "channel_id": "",
+        "public_chat_enabled": False,
+        "public_channel_id": "",
     },
     "actions": ACTION_POLICY_DEFAULTS,
     "safety": {
@@ -797,6 +799,19 @@ def normalize_control_settings(
     if talk_channel["enabled"] and not talk_channel_id:
         raise ValueError("talk_channel_required")
     talk_channel["channel_id"] = talk_channel_id
+    if type(talk_channel["public_chat_enabled"]) is not bool:
+        raise ValueError("invalid_public_chat_enabled")
+    public_channel_id = talk_channel["public_channel_id"]
+    if not isinstance(public_channel_id, str) or (public_channel_id and (
+        not public_channel_id.isascii() or not public_channel_id.isdigit()
+        or not 15 <= len(public_channel_id) <= 22
+    )):
+        raise ValueError("invalid_public_channel")
+    if talk_channel["public_chat_enabled"]:
+        if not (talk_channel["enabled"] and talk_channel["agent_routing"] and public_channel_id):
+            raise ValueError("public_chat_requires_channels")
+        if public_channel_id == talk_channel_id:
+            raise ValueError("public_chat_requires_distinct_channels")
     actions = value["actions"]
     if not isinstance(actions, dict) or set(actions) != set(ACTION_REGISTRY):
         raise ValueError("invalid_actions")
@@ -1268,6 +1283,19 @@ async def save_control_settings(
             )
             if current["revision"] != expected_revision:
                 raise ControlSettingsConflict(current)
+            # Older clients might save unrelated settings without knowing the
+            # new public-channel fields. Keep the existing channel restriction
+            # rather than silently re-opening other rooms.
+            current_talk = current["config"]["talk_channel"]
+            if current_talk.get("public_chat_enabled") and "talk_channel" not in config:
+                normalized["talk_channel"] = dict(current_talk)
+            elif isinstance(config.get("talk_channel"), dict):
+                for key in ("public_chat_enabled", "public_channel_id"):
+                    if key not in config["talk_channel"]:
+                        normalized["talk_channel"][key] = current_talk[key]
+                if not normalized["talk_channel"]["agent_routing"] or not normalized["talk_channel"]["enabled"]:
+                    normalized["talk_channel"]["public_chat_enabled"] = False
+                normalized = normalize_control_settings(normalized)
             # Clients predating P1 must not reactivate disabled integrations or providers.
             if "agent" not in config:
                 normalized["agent"] = current["config"]["agent"]

@@ -25,12 +25,39 @@ def agent_enabled(config):
                 and talk.get("agent_routing") is True)
 
 
+def channel_allowed(config, channel_id):
+    """In public-chat mode, deny all other channels, even explicit calls."""
+    talk = config.get("talk_channel") or {}
+    if not talk.get("public_chat_enabled"):
+        return True
+    return bool(agent_enabled(config) and str(channel_id) in {
+        str(talk.get("channel_id", "")), str(talk.get("public_channel_id", ""))
+    } and str(channel_id))
+
+
+def is_public_chat(config, channel_id):
+    talk = config.get("talk_channel") or {}
+    return bool(agent_enabled(config) and talk.get("public_chat_enabled") is True
+                and talk.get("public_channel_id")
+                and str(channel_id) == str(talk["public_channel_id"])
+                and str(channel_id) != str(talk["channel_id"]))
+
+
+def action_channel_allowed(config, channel_id):
+    """Existing pending reviews must also obey newly selected channel boundaries."""
+    return channel_allowed(config, channel_id) and not is_public_chat(config, channel_id)
+
+
 def should_listen(config, message, *, addressed):
-    """Only staff get hands-free input. Public follow-ups need a fresh call."""
+    """Hands-free chat in the selected public room; staff policy remains intact."""
     if not message.guild or message.author.bot or getattr(message, "webhook_id", None):
         return False
     if not agent_enabled(config):
         return False
+    if not channel_allowed(config, message.channel.id):
+        return False
+    if is_public_chat(config, message.channel.id):
+        return True
     if str(message.channel.id) != str(config["talk_channel"]["channel_id"]):
         return addressed
     permissions = message.channel.permissions_for(message.author)

@@ -839,6 +839,9 @@ def label_member_mentions(text: Any, mentions: Any, bot_user_id: Any = None) -> 
 
 
 def talk_channel_allows(config: dict, channel_id: Any) -> bool:
+    from prime_ai.agent_routing import channel_allowed
+    if not channel_allowed(config or {}, channel_id):
+        return False
     talk_channel = (config or {}).get("talk_channel", {})
     # Agent mode accepts direct calls elsewhere. Access lists still apply.
     if talk_channel.get("agent_routing") is True and talk_channel.get("channel_id"):
