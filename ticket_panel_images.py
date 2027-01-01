@@ -1,4 +1,4 @@
-"""Small, validated ticket thumbnails stored with their own panel."""
+"""Validated ticket panel banners stored with their own panel."""
 from __future__ import annotations
 
 import base64
@@ -20,7 +20,7 @@ def normalize_ticket_thumbnail(value: str | None) -> str:
     if value is None or value == "":
         return ""
     if not isinstance(value, str) or len(value) > MAX_DATA_URI:
-        raise ValueError("حجم الصورة المصغرة كبير جداً")
+        raise ValueError("حجم صورة اللوحة كبير جداً")
     match = re.fullmatch(r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)", value)
     if not match:
         raise ValueError("اختر صورة PNG أو JPG أو WebP من جهازك")
@@ -33,15 +33,20 @@ def normalize_ticket_thumbnail(value: str | None) -> str:
                         or source.width * source.height > MAX_PIXELS):
                     raise ValueError("نوع الصورة أو أبعادها غير صالحة")
                 image = ImageOps.exif_transpose(source).convert("RGBA")
-                image.thumbnail((256, 256), Image.Resampling.LANCZOS)
-                output = io.BytesIO()
-                image.save(output, format="WEBP", quality=80, method=4)
-        data = "data:image/webp;base64," + base64.b64encode(output.getvalue()).decode("ascii")
-        if len(data) > MAX_DATA_URI:
-            raise ValueError("حجم الصورة المصغرة كبير جداً")
-        return data
+                image.thumbnail((1024, 640), Image.Resampling.LANCZOS)
+                # Keep the original aspect ratio; fit the existing bounded data URI.
+                for _ in range(4):
+                    for quality in (85, 72, 58):
+                        output = io.BytesIO()
+                        image.save(output, format="WEBP", quality=quality, method=4)
+                        data = "data:image/webp;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+                        if len(data) <= MAX_DATA_URI:
+                            return data
+                    image.thumbnail((max(1, int(image.width * .8)), max(1, int(image.height * .8))),
+                                    Image.Resampling.LANCZOS)
+        raise ValueError("حجم صورة اللوحة كبير جداً")
     except (OSError, binascii.Error, Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
-        raise ValueError("تعذر قراءة الصورة المصغرة") from exc
+        raise ValueError("تعذر قراءة صورة اللوحة") from exc
 
 
 def ticket_thumbnail_bytes(value: str) -> bytes:

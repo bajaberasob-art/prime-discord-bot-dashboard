@@ -31,6 +31,7 @@ from database import (
     get_ticket_configs,
     get_ticket_config,
     get_ticket_permissions,
+    get_ticket_settings,
     get_ticket_options,
     replace_ticket_options,
     get_ticket_dropdown_config,
@@ -389,7 +390,7 @@ class TicketCloseConfirmView(discord.ui.View):
         self.used = True
         await cog.close_ticket_from_interaction(
             itx,
-            "أُغلقت بواسطة فريق الدعم",
+            "أُغلقت بتأكيد مقدم طلب الإغلاق",
             delay_seconds=5, archived_ok=True,
         )
 
@@ -565,8 +566,12 @@ class StreamlinedTicketControlsView(discord.ui.View):
             await itx.response.send_message("نظام التذاكر غير متاح حالياً.", ephemeral=True)
             return None
         ticket = await get_ticket_by_channel(itx.channel.id)
-        if not ticket:
-            await itx.response.send_message("هذه القناة ليست تذكرة.", ephemeral=True)
+        if not ticket or ticket["guild_id"] != itx.guild.id:
+            logger.warning("Missing ticket record guild=%s channel=%s", itx.guild.id, itx.channel.id)
+            await itx.response.send_message(
+                "سجل التذكرة غير موجود في قاعدة البيانات. اطلب من الإدارة استعادة سجلها من النسخة الاحتياطية؛ لن تُحذف القناة دون سجل.",
+                ephemeral=True,
+            )
             return None
         if not await cog._ticket_action_allowed(itx.user, ticket, action):
             await cog._ticket_denied(itx)
@@ -581,7 +586,7 @@ class StreamlinedTicketControlsView(discord.ui.View):
 
     @discord.ui.button(label="إغلاق التذكرة", style=discord.ButtonStyle.danger, emoji="🔒", custom_id="tkt_ctrl_close")
     async def close(self, itx, btn):
-        cog = await self._ticket(itx)
+        cog = await self._ticket(itx, "close")
         if cog:
             await itx.response.send_message(
                 "بعد التأكيد بـ5 ثوانٍ سيُحفظ السجل ويُرسل التقييم لصاحب التذكرة بالخاص ثم تُحذف القناة. ينطبق الحذف أيضًا على التذكرة المؤرشفة.",
@@ -1280,7 +1285,7 @@ class Community(commands.Cog):
         thumbnail_data = thumbnail_data or ""
         if thumbnail_data:
             raw = ticket_thumbnail_bytes(thumbnail_data)
-            embed.set_thumbnail(url=f"attachment://{THUMBNAIL_FILENAME}")
+            embed.set_image(url=f"attachment://{THUMBNAIL_FILENAME}")
 
         def thumbnail_file():
             return discord.File(io.BytesIO(raw), filename=THUMBNAIL_FILENAME)
@@ -1766,6 +1771,19 @@ class Community(commands.Cog):
         )
 
     async def _finish_ticket_close(self, guild_id, key, channel_id, channel=None, itx=None):
+        # Persist the archive and queued deletion before touching Discord.
+        persist = getattr(self.bot, "persist_guild_restore", None)
+        if persist is not None:
+            try:
+                await persist()
+            except Exception:
+                logger.exception("Ticket archive durable checkpoint failed ticket=%s guild=%s", key, guild_id)
+                if itx:
+                    await itx.followup.send(
+                        "حُفظ السجل محلياً لكن تعذر تأكيد النسخة الدائمة. بقيت القناة وسيعيد البوت المحاولة تلقائياً.",
+                        ephemeral=True,
+                    )
+                return
         state = await claim_ticket_closure(guild_id, key, channel_id)
         if not state:
             return
@@ -1846,6 +1864,13 @@ class Community(commands.Cog):
 
     async def _ticket_action_allowed(self, member, ticket: dict, action: str | None) -> bool:
         """Apply the optional CRM matrix without removing legacy staff access."""
+        if member is None:
+            return False
+        # The owner's opt-in grants ONLY closing their own ticket, not staff actions.
+        if action == "close" and getattr(member, "id", None) == ticket.get("user_id"):
+            settings = await get_ticket_settings(ticket["guild_id"])
+            if settings.get("allow_user_close"):
+                return True
         if not self._is_ticket_staff(member, ticket):
             return False
         if not action:
@@ -1973,7 +1998,18 @@ class Community(commands.Cog):
                 ephemeral=True,
             )
         self._non_ticket_channels.pop(channel.id, None)
-        embed = self._ticket_embed(ticket)
+        # Render restores its SQLite snapshot after a redeploy. Checkpoint the
+        # committed identity before posting controls, so a restart cannot
+        # normally leave a clickable channel without its ticket record.
+        durable_warning = ""
+        persist = getattr(self.bot, "persist_guild_restore", None)
+        if persist is not None:
+            try:
+                await persist()
+            except Exception:
+                logger.exception("Ticket creation durable checkpoint failed guild=%s channel=%s", guild.id, channel.id)
+                durable_warning = "\n⚠️ تعذر تأكيد النسخة الدائمة؛ ستُحاول الاستضافة حفظ البيانات مجدداً."
+        embed = self._ticket_embed(ticket, welcome_message=category.get("welcome_msg"))
         if service_request is not None:
             embed.title = "🎫 تذكرة متابعة الخدمة"
             icon = getattr(guild, "icon", None)
@@ -1984,21 +2020,12 @@ class Community(commands.Cog):
                 embed.set_author(name=guild.name)
             embed.add_field(name="طلب الخدمة", value=f"#{int(service_request)} · تم القبول", inline=False)
             embed.set_footer(text="AIGES • مركز الخدمات")
-        if category.get("welcome_msg"):
-            embed.add_field(
-                name="رسالة القسم",
-                value=str(category["welcome_msg"])[:1024],
-                inline=False,
-            )
-        ping_role_ids = category.get("ping_role_ids") or category.get("support_role_ids") or []
-        ping_mentions = " ".join(
-            f"<@&{role_id}>" for role_id in ping_role_ids if str(role_id).isdigit()
-        )
+        content, allowed_mentions = self._ticket_open_mentions(member, category, guild.id)
         message = await channel.send(
-            content=ping_mentions or member.mention,
+            content=content,
             embed=embed,
             view=StreamlinedTicketControlsView(),
-            allowed_mentions=discord.AllowedMentions(users=True, roles=True, everyone=False),
+            allowed_mentions=allowed_mentions,
         )
         if dispatch := getattr(self.bot, "dispatch", None):
             dispatch("prime_service_created", guild.id, "ticket_open", ticket["id"])
@@ -2007,7 +2034,7 @@ class Community(commands.Cog):
         except (AttributeError, discord.Forbidden, discord.HTTPException):
             logger.debug("Unable to pin ticket control message", exc_info=True)
         await notify(
-            f"✅ تم فتح تذكرتك: {channel.mention}", ephemeral=True
+            f"✅ تم فتح تذكرتك: {channel.mention}{durable_warning}", ephemeral=True
         )
         analytics = self.bot.get_cog("Analytics")
         if analytics:
@@ -2026,42 +2053,91 @@ class Community(commands.Cog):
         return ticket
 
     @staticmethod
-    def _ticket_embed(ticket: dict) -> discord.Embed:
+    def _ticket_open_mentions(member, category: dict, guild_id: int):
+        """Always greet the opener first; ping only the configured roles."""
+        raw_roles = category.get("ping_role_ids", category.get("support_role_ids", [])) or []
+        role_ids = []
+        content = f"👤 صاحب التذكرة: <@{int(member.id)}>"
+        for raw in raw_roles:
+            try:
+                role_id = int(raw)
+            except (ValueError, TypeError):
+                continue
+            if not 0 < role_id < 2**64 or role_id == guild_id or role_id in role_ids:
+                continue
+            if len(role_ids) >= 100:
+                break
+            candidate = content + ("\n🔔 فريق الدعم: " if not role_ids else " ") + f"<@&{role_id}>"
+            if len(candidate) > 2000:
+                break
+            content = candidate
+            role_ids.append(role_id)
+        return content, discord.AllowedMentions(
+            users=[discord.Object(id=int(member.id))],
+            roles=[discord.Object(id=role_id) for role_id in role_ids],
+            everyone=False, replied_user=False,
+        )
+
+    @staticmethod
+    def _ticket_embed(ticket: dict, *, welcome_message=None) -> discord.Embed:
         priority = {
             "normal": "🟢 عادية",
             "high": "🟠 عالية",
             "management": "🔴 تصعيد إداري",
         }.get(ticket.get("priority"), "🟢 عادية")
+        status = {
+            "active": "🟢 قيد المعالجة",
+            "waiting_user": "⏳ بانتظار العميل",
+            "waiting_staff": "📥 بانتظار فريق الدعم",
+        }.get(ticket.get("status"), "🟢 قيد المعالجة")
+        subject = str(ticket.get("subject") or "—")[:200]
+        details = str(ticket.get("details") or "—")[:4000]
+        prefix = f"**الموضوع**\n{subject}\n\n**تفاصيل الطلب**\n"
+        # Keep the submitted text intact even when the description needs an overflow field.
+        available = 4096 - len(prefix)
         embed = discord.Embed(
-            title=f"🎫 {ticket['category_label']} · #{ticket['id']}",
-            description=ticket["details"],
+            title=f"🎫 {ticket['category_label']} · #{ticket['id']}"[:256],
+            description=prefix + details[:available],
             color={
-                "normal": 0x00D9A6,
+                "normal": 0xE8B959,
                 "high": 0xF59E0B,
                 "management": 0xEF4444,
-            }.get(ticket.get("priority"), 0x00D9A6),
+            }.get(ticket.get("priority"), 0xE8B959),
         )
-        embed.add_field(name="الموضوع", value=ticket["subject"], inline=False)
+        embed.set_author(name="AIGES • مركز الدعم")
+        embed.set_footer(text="AIGES SUPPORT • تذكرة خاصة")
+        if details[available:]:
+            embed.add_field(name="تكملة تفاصيل الطلب", value=details[available:], inline=False)
+        embed.add_field(name="الحالة", value=status, inline=True)
         embed.add_field(name="الأولوية", value=priority, inline=True)
         embed.add_field(
-            name="الحالة",
-            value={
-                "active": "🟢 قيد المعالجة",
-                "waiting_user": "⏳ بانتظار العميل",
-                "waiting_staff": "📥 بانتظار فريق الدعم",
-            }.get(ticket.get("status"), "🟢 قيد المعالجة"),
-            inline=True,
-        )
-        for key, value in list(ticket.get("intake_data", {}).items())[:3]:
-            embed.add_field(name=str(key)[:256], value=str(value)[:1024] or "—", inline=True)
-        embed.add_field(
-            name="التعليمات",
+            name="طريقة التعامل مع التذكرة",
             value=(
-                "استلم التذكرة، أضف أو أزل أعضاء عند الحاجة، حوّلها لموظف آخر "
-                "أو اتركها للفريق، ثم أغلقها بعد حل الطلب."
+                "**صاحب التذكرة**\n"
+                "• وضّح طلبك وأرفق ما يساعد فريق الدعم.\n\n"
+                "**فريق الدعم**\n"
+                "• ✋ استلم التذكرة لبدء المتابعة.\n"
+                "• ⚙️ استخدم خيارات الإدارة للتحويل أو إدارة الأعضاء.\n"
+                "• 🔒 أغلق التذكرة بعد حل الطلب."
             ),
             inline=False,
         )
+
+        def add_bounded_field(name, value):
+            # Leave room for the service-case field/author and Discord's 6000-character cap.
+            name = str(name)[:100] or "معلومة إضافية"
+            remaining = min(1024, 5700 - len(embed) - len(name))
+            if remaining <= 0:
+                return
+            value = str(value or "—")
+            if len(value) > remaining:
+                value = value[:max(0, remaining - 1)] + "…"
+            embed.add_field(name=name, value=value, inline=False)
+
+        if welcome_message:
+            add_bounded_field("رسالة القسم", welcome_message)
+        for key, value in list(ticket.get("intake_data", {}).items())[:3]:
+            add_bounded_field(key, value)
         return embed
 
     async def claim_ticket_from_interaction(self, itx: discord.Interaction):
@@ -2421,12 +2497,21 @@ class Community(commands.Cog):
     ):
         ticket = await get_ticket_by_channel(itx.channel.id)
         if not ticket or ticket["guild_id"] != itx.guild.id:
-            return await itx.response.send_message("هذه القناة ليست تذكرة.", ephemeral=True)
+            logger.warning("Missing ticket record on close guild=%s channel=%s", itx.guild.id, itx.channel.id)
+            return await itx.response.send_message(
+                "سجل التذكرة غير موجود في قاعدة البيانات. استعد سجلها أولاً؛ لن تُحذف القناة دون أرشفة.",
+                ephemeral=True,
+            )
         if not await self._ticket_action_allowed(itx.user, ticket, "close"):
             return await self._ticket_denied(itx)
         await itx.response.defer(ephemeral=True)
         if delay_seconds:
             await asyncio.sleep(max(0, min(int(delay_seconds), 30)))
+            ticket = await get_ticket_by_channel(itx.channel.id)
+            if not ticket or ticket["guild_id"] != itx.guild.id:
+                return await itx.followup.send("تغير سجل التذكرة؛ لم تُحذف القناة.", ephemeral=True)
+            if not await self._ticket_action_allowed(itx.user, ticket, "close"):
+                return await self._ticket_denied(itx)
         try:
             snapshot = await self._ticket_snapshot(itx.channel, ticket, reason)
         except (PermissionError, discord.HTTPException, AttributeError):

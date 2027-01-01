@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 
 import database as db
-from cogs.community import Community, PersistentDMRatingView
+from cogs.community import Community, PersistentDMRatingView, StreamlinedTicketControlsView
 
 
 class TicketDeliveryTests(unittest.IsolatedAsyncioTestCase):
@@ -41,6 +41,49 @@ class TicketDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def close(self):
         await self.cog.close_ticket_from_interaction(self.itx, "solved", archived_ok=True)
+
+    async def test_owner_close_setting_applies_to_button_and_final_deletion(self):
+        self.cog._ticket_action_allowed = Community._ticket_action_allowed.__get__(self.cog)
+        self.itx.user = self.owner
+        self.itx.client = NS(get_cog=lambda _: self.cog)
+        self.owner.roles = []
+        self.owner.guild_permissions = discord.Permissions.none()
+        self.itx.response.is_done = Mock(return_value=False)
+        button = next(item for item in StreamlinedTicketControlsView().children if item.custom_id == "tkt_ctrl_close")
+        await button.callback(self.itx)
+        self.assertNotIn("view", self.itx.response.send_message.await_args.kwargs)
+        await db.save_ticket_settings(1, allow_user_close=True)
+        await db.save_ticket_permissions(1, {"close": ["999"]})
+        self.assertTrue(await self.cog._ticket_action_allowed(self.owner, self.ticket, "close"))
+        self.assertFalse(await self.cog._ticket_action_allowed(self.owner, self.ticket, "claim"))
+        outsider = NS(id=31, roles=[], guild_permissions=discord.Permissions.none())
+        self.assertFalse(await self.cog._ticket_action_allowed(outsider, self.ticket, "close"))
+        admin = NS(id=99, roles=[], guild_permissions=discord.Permissions(administrator=True))
+        self.assertTrue(await self.cog._ticket_action_allowed(admin, self.ticket, "close"))
+        await button.callback(self.itx)
+        self.assertIn("view", self.itx.response.send_message.await_args.kwargs)
+        await self.close()
+        self.channel.delete.assert_awaited_once()
+        self.assertEqual((await db.get_ticket(1, self.key))["closed_by"], 30)
+
+    async def test_missing_ticket_does_not_delete_unverified_channel(self):
+        async with db.connect() as con:
+            await con.execute("DELETE FROM tickets WHERE id=?", (self.key,))
+            await con.commit()
+        await self.close()
+        self.assertIn("سجل التذكرة غير موجود", self.itx.response.send_message.await_args.args[0])
+        self.channel.delete.assert_not_awaited()
+
+    async def test_durable_archive_failure_leaves_channel_for_retry(self):
+        self.cog.bot.persist_guild_restore = AsyncMock(side_effect=RuntimeError("offline"))
+        await self.close()
+        self.channel.delete.assert_not_awaited()
+        self.assertTrue(await db.due_ticket_closures(1))
+        self.assertIsNotNone(await db.get_ticket_transcript(1, self.key))
+        self.cog.bot.persist_guild_restore.side_effect = None
+        await self.cog.ticket_auto_close_task()
+        self.channel.delete.assert_awaited_once()
+        self.owner.send.assert_awaited_once()
 
     async def test_owner_dm_and_restart_rating(self):
         await self.close()

@@ -329,9 +329,11 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
             channel.send.assert_awaited_once()
             self.assertEqual((await store.shop(10))["message"], "70")
 
-            # With a fresh DB a real old panel must never activate with default prices.
+            # With no saved catalog or usable checkpoint a real old panel
+            # must never activate automatically with default prices.
             async with database.connect() as db:
                 await db.execute("DELETE FROM aigon_shops WHERE guild=10")
+                await db.execute("UPDATE aigon_audit SET catalog=NULL,channel=NULL,message=NULL WHERE guild=10")
                 await db.commit()
             response = await client.get(url + "/panel-status")
             self.assertEqual((await response.json())["state"], "not_configured")

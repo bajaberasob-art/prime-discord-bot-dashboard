@@ -326,7 +326,15 @@ def restore_guild_backup(guild_id: int, raw: bytes | str, *, include_aigon: bool
             if not isinstance(table_data, dict):
                 raise GuildBackupError("بيانات أحد الجداول في النسخة غير صالحة.")
             columns = _table_columns(conn, table)
-            if table_data.get("columns") != columns:
+            source_columns = table_data.get("columns")
+            # Only these explicitly known, nullable AIGON additions may be
+            # absent in backups from before color priority / catalog recovery.
+            optional = {"color_anchor"} if table == "aigon_shops" else (
+                {"catalog", "channel", "message", "color_anchor"} if table == "aigon_audit" else set())
+            missing = [column for column in columns if isinstance(source_columns, list) and column not in source_columns]
+            if (source_columns != columns and (not isinstance(source_columns, list)
+                    or not set(missing) <= optional
+                    or source_columns != [column for column in columns if column not in missing])):
                 raise GuildBackupError(
                     "أعمدة النسخة لا تطابق قاعدة البيانات الحالية؛ لم يتم تغيير أي بيانات.",
                     409,
@@ -337,9 +345,10 @@ def restore_guild_backup(guild_id: int, raw: bytes | str, *, include_aigon: bool
 
             decoded_rows = []
             for row in rows:
-                if not isinstance(row, list) or len(row) != len(columns):
+                if not isinstance(row, list) or len(row) != len(source_columns):
                     raise GuildBackupError("أحد صفوف النسخة غير صالح.")
-                values = tuple(_decode_value(value) for value in row)
+                by_column = dict(zip(source_columns, map(_decode_value, row)))
+                values = tuple(by_column.get(column) for column in columns)
                 relation = scoped[table]
                 if relation["parent"] is None:
                     guild_value = values[columns.index(str(relation["scope_key"]))]
@@ -436,3 +445,4 @@ def restore_guild_backup(guild_id: int, raw: bytes | str, *, include_aigon: bool
         ) from error
     finally:
         conn.close()
+

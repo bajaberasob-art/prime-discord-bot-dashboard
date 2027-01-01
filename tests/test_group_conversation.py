@@ -32,7 +32,8 @@ class GroupConversationTests(unittest.IsolatedAsyncioTestCase):
         entries=await group.reply_chain(current,third,99,self.clean)
         self.assertEqual([x["speaker"] for x in entries],["عضو 1","عضو 2","عضو 1"])
         self.assertEqual([x["content"] for x in entries],["أ","ب","ج"])
-        self.assertTrue(all(set(x)=={"speaker","display_name","content"} for x in entries))
+        self.assertEqual([x.get("reply_to") for x in entries], [None, "عضو 1", "عضو 2"])
+        self.assertTrue(all(set(x) <= {"speaker","display_name","content","reply_to"} for x in entries))
         self.channel.fetch_message.assert_not_awaited()
     async def test_chain_stops_at_cross_channel_or_bot(self):
         other=self.msg(1,self.a,"secret",channel=Obj(id=4))

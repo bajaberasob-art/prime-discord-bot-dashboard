@@ -1002,6 +1002,46 @@ class Engagement(commands.Cog):
             anchor=anchor,
         )
 
+    @classmethod
+    def _draw_welcome_name(
+        cls, target: Image.Image, text_value: str, *,
+        box: tuple[int, int, int, int], font_size: int,
+        fill: tuple[int, int, int, int], font_family: str = "sans",
+        font_weight: str = "normal", font_style: str = "normal",
+    ) -> None:
+        """Fit a single-line name using the actual ink bounds, not the text anchor."""
+        x, y, width, height = box
+        # Keep a small safe margin inside the configured name layer.
+        inner_w = max(1, int(width * .92))
+        inner_h = max(1, int(height * .88))
+        size = max(6, min(font_size, inner_h * 2))
+        manager = cls._welcome_font_manager(font_family, font_weight, font_style)
+        faces = tuple((entry.path, entry.ttc_index) for entry in manager.default_stack)
+        text_value = readable_text(" ".join(str(text_value).split()), faces)
+        if not text_value:
+            return
+
+        # FontStack combines block alignment and anchoring. Render from a
+        # single left anchor into a padded scratch image instead; this also
+        # captures italic overhang, accents and fallback font glyphs.
+        pad = max(16, size * 2)
+        scratch = Image.new("RGBA", (inner_w + 2 * pad, inner_h + 2 * pad))
+        manager.draw(
+            scratch, text_value, position=(pad, pad), size=size,
+            weight=700 if font_weight == "bold" else 400,
+            mode="scale", max_width=inner_w, min_size=6,
+            align="left", anchor="lt", fill=fill,
+        )
+        bounds = scratch.getchannel("A").getbbox()
+        if bounds is None:
+            return
+        ink = scratch.crop(bounds)
+        # Actual glyph height and overhang can exceed nominal font metrics.
+        # This final guard guarantees that no name pixels escape the box.
+        ink.thumbnail((inner_w, inner_h), Image.Resampling.LANCZOS)
+        target.alpha_composite(ink, (x + (width - ink.width) // 2,
+                                    y + (height - ink.height) // 2))
+
     @staticmethod
     def _welcome_image_text(value: str) -> str:
         """Convert logical Arabic text once for Pillow's BASIC layout engine."""
@@ -1316,34 +1356,42 @@ class Engagement(commands.Cog):
                             text_value = text_value.lower()
                         elif transform == "capitalize":
                             text_value = text_value.title()
-                        max_text_width = max(4, box_w - 8)
-                        max_text_height = max(4, box_h - 4)
+                        if element_type == "name":
+                            cls._draw_welcome_name(
+                                overlay, text_value, box=(x0, y0, box_w, box_h),
+                                font_size=font_size, fill=(*base_color, alpha),
+                                font_family=font_family, font_weight=font_weight,
+                                font_style=font_style,
+                            )
+                        else:
+                            max_text_width = max(4, box_w - 8)
+                            max_text_height = max(4, box_h - 4)
 
-                        align = element.get("align", "left")
-                        horizontal_anchor = {
-                            "right": "rm",
-                            "center": "mm",
-                            "left": "lm",
-                        }.get(align, "lm")
-                        anchor_x = (
-                            x0 + box_w - 4 if align == "right"
-                            else x0 + box_w // 2 if align == "center"
-                            else x0 + 4
-                        )
-                        cls._draw_welcome_text(
-                            overlay,
-                            text_value,
-                            position=(anchor_x, y0 + box_h // 2),
-                            max_width=max_text_width,
-                            max_height=max_text_height,
-                            font_size=font_size,
-                            fill=(*base_color, alpha),
-                            align=align,
-                            anchor=horizontal_anchor,
-                            font_family=font_family,
-                            font_weight=font_weight,
-                            font_style=font_style,
-                        )
+                            align = element.get("align", "left")
+                            horizontal_anchor = {
+                                "right": "rm",
+                                "center": "mm",
+                                "left": "lm",
+                            }.get(align, "lm")
+                            anchor_x = (
+                                x0 + box_w - 4 if align == "right"
+                                else x0 + box_w // 2 if align == "center"
+                                else x0 + 4
+                            )
+                            cls._draw_welcome_text(
+                                overlay,
+                                text_value,
+                                position=(anchor_x, y0 + box_h // 2),
+                                max_width=max_text_width,
+                                max_height=max_text_height,
+                                font_size=font_size,
+                                fill=(*base_color, alpha),
+                                align=align,
+                                anchor=horizontal_anchor,
+                                font_family=font_family,
+                                font_weight=font_weight,
+                                font_style=font_style,
+                            )
                 if rotation:
                     overlay = overlay.rotate(-rotation, resample=Image.Resampling.BICUBIC,
                                              center=(x0 + box_w / 2, y0 + box_h / 2))

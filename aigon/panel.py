@@ -7,6 +7,7 @@ import discord
 
 from interaction_runtime import mark_manual_response, send_interaction_message
 from . import ASSETS, COLORS, store
+from .color_names import color_role_name
 from .market import check_gradient, gradients_available, label, personal_data, personal_palette
 from .store import ShopError
 
@@ -34,7 +35,7 @@ async def active(it, message):
             link = f"https://discord.com/channels/{guild_id}/{data['channel']}/{data['message']}"
             raise ShopError(f"هذه ليست لوحة المتجر المعتمدة حاليًا. [افتح اللوحة الحالية]({link}).")
         if not data["revision"]:
-            raise ShopError("المتجر ينتظر استعادة بياناته. لم يُخصم من رصيدك شيء بسبب هذه الضغطة. اطلب من مالك السيرفر مراجعة لوحة المتجر في الداشبورد.")
+            raise ShopError("تعذر العثور على كتالوج المتجر المحفوظ. لم يُخصم أي رصيد. يستطيع مالك السيرفر استعادة النسخة أو مراجعة الأسعار واعتماد رابط هذه اللوحة من الداشبورد.")
         raise ShopError("المتجر متوقف أو لم تُعتمد لوحته بعد. اطلب من المالك فحص اللوحة وإصلاحها من الداشبورد.")
     return data
 
@@ -99,6 +100,7 @@ async def offer(it, panel_id, key, personal=None, *, coupon=None):
         if rule.get("sale_until", 0) > time.time():
             body += f"\n⏳ ينتهي العرض <t:{rule['sale_until']}:R>."
         if key.isdecimal():
+            body += f"\nاسم الرتبة: **{color_role_name(key, rule)}**"
             body += "\nيستبدل لون المتجر الحالي وتبقى ألوانك في مقتنياتك."
         if rule.get("days"):
             expires = await store.lease(it.guild_id, it.user.id, int(key[1:]))
@@ -211,7 +213,7 @@ async def preview_product(it, panel_id, key):
         if key.isdecimal():
             code = store.color_code(key,rule)
             color = int(code[1:],16)
-            desc += f"\nرقم {key} · `{code}`"
+            desc += f"\nرقم {key} · `{code}`\nاسم الرتبة: **{color_role_name(key, rule)}**"
             if rule.get("secondary_hex"):
                 desc += f" → `{rule['secondary_hex']}`"
         try:
@@ -694,3 +696,4 @@ async def repair_published_panels(bot, market):
                 continue
             except Exception:
                 log.warning("AIGON automatic panel repair deferred guild=%s", guild_id, exc_info=True)
+
