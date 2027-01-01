@@ -18,8 +18,13 @@
     const publish = btn("حفظ ونشر اللوحة", () => submit("publish"), "ag-primary");
     const channel = el("select", {}, option("", "اختر قناة النشر"), channels.map(c => option(c.id, "# " + c.name)));
     const priority = el("select", {}, option("", "ترتيب يدوي (بدون رفع تلقائي)"),
-      roles.map(r => option(r.id, r.name)));
-    priority.onchange = () => { data.color_anchor = priority.value; mark(); };
+      roles.filter(r => String(r.id) !== String(guild.id)).map(r => option(r.id, r.name)));
+    priority.onchange = () => {
+      data.color_anchor = priority.value.startsWith("legacy:") ? priority.value.slice(7) : "";
+      data.color_ceiling = data.color_anchor ? "" : priority.value;
+      mark();
+    };
+    const applyPriority = btn("حفظ وتطبيق ترتيب الألوان الحالية", () => submit("save"));
     const repairId = el("input", {type:"text", dir:"ltr", placeholder:"رابط اللوحة أو معرّف الرسالة"});
     const repair = btn("إصلاح / اعتماد اللوحة", () => submit("repair"));
     const check = btn("فحص اللوحة", checkPanel);
@@ -380,11 +385,16 @@
       stop.hidden = !data.message;
       repair.textContent = data.revision ? "إصلاح / اعتماد اللوحة" : "استعادة واعتماد اللوحة";
       channel.value = data.channel;
+      const ceiling = data.color_ceiling || "";
       const anchor = data.color_anchor || "";
-      if (anchor && !Array.from(priority.options).some(o => o.value === anchor)) {
-        priority.append(option(anchor, "رتبة الأولوية غير موجودة — اختر بديلًا"));
+      if (ceiling && !Array.from(priority.options).some(o => o.value === ceiling)) {
+        priority.append(option(ceiling, "الحد الأعلى غير موجود — اختر بديلًا"));
       }
-      priority.value = anchor;
+      if (anchor && !Array.from(priority.options).some(o => o.value === "legacy:" + anchor)) {
+        const role = roles.find(r => String(r.id) === anchor);
+        priority.append(option("legacy:" + anchor, "الإعداد السابق: فوق " + (role?.name || "رتبة غير موجودة")));
+      }
+      priority.value = ceiling || (anchor ? "legacy:" + anchor : "");
       save.disabled = !dirty;
     }
     async function submit(action) {
@@ -412,7 +422,7 @@
         "نشر لوحة المتجر في " + channel.selectedOptions[0].textContent + "؟")) return;
       busy = true; stage.inert = true; notice("جارٍ الحفظ…");
       try {
-        const response = await writeApi(url,{action,revision:data.revision,items:data.items,color_anchor:data.color_anchor || "",
+        const response = await writeApi(url,{action,revision:data.revision,items:data.items,color_anchor:data.color_anchor || "",color_ceiling:data.color_ceiling || "",
           channel:adopting ? repairChannel : channel.value,
           ...(adopting && repairMessage ? {message:repairMessage} : {}),
           ...(confirmCatalog ? {confirm_catalog:true} : {})});
@@ -423,7 +433,7 @@
         summary(); selectTab(mode);
         if (adopting) repairId.value = "";
         const published = result.reused ? "تم تحديث اللوحة الحالية على نفس الرابط" : "تم نشر اللوحة وتفعيل أزرارها";
-        notice(result.warning || ({save:"حُفظت الإعدادات",publish:published,repair:"تم اعتماد اللوحة وتفعيل أزرارها",recover:"تم حفظ الكتالوج المعتمد واستعادة اللوحة القديمة",stop:"أُوقفت اللوحة"})[action], !!result.warning || result.panel_ready === false);
+        notice(result.warning || ({save:result.color_sync ? `حُفظ الحد الأعلى وتم التحقق من ترتيب ${result.color_sync.count} رتبة لون` : "حُفظت الإعدادات",publish:published,repair:"تم اعتماد اللوحة وتفعيل أزرارها",recover:"تم حفظ الكتالوج المعتمد واستعادة اللوحة القديمة",stop:"أُوقفت اللوحة"})[action], !!result.warning || result.panel_ready === false);
       } catch (e) { notice(e.message || "خطأ في الاتصال",true); }
       finally { busy = false; stage.inert = false; }
     }
@@ -455,8 +465,8 @@
         stage.replaceChildren(box("hero", el("img",{src:"static/aigon.webp",alt:"",width:86,height:86}),
           box("heading",el("small",{text:"AIGES  /  AIGON",dir:"ltr"}),el("h2",{text:"متجر الألوان والرتب"})),badge),
           nav, box("body",board,editor),
-          box("publish", label("أولوية رتب الألوان: فوق رتبة", priority),
-            el("small",{text:"اختر أعلى رتبة عادية تريد أن تظهر الألوان فوقها، على أن تكون تحت البوت والإدارة والدعم. يطبّق عند شراء اللون أو إعادة اختياره من المقتنيات، دون رفع الرتب الشخصية أو رتب الإدارة."})),
+          box("publish", label("الحد الأعلى لرتب الألوان (أسفل الرتبة المختارة)", priority), applyPriority,
+            el("small",{text:"اختر الرتبة التي تريد أن تتجمع الألوان مباشرة تحتها وفوق الرتب العادية. يجب ألا تتجاوز أدنى رتبة إدارة أو دعم أو رتبة البوت. الحفظ يطبّق على الألوان الموجودة والجديدة فقط؛ أي رتبة ملوّنة أعلى من الحد ستظل صاحبة الأولوية."})),
           box("publish", el("a",{href:"static/aigon-colors.png",target:"_blank",rel:"noopener",text:"معاينة صورة الألوان ↗"}),
             label("قناة اللوحة",channel),publish,stop),
           box("publish", check, label("استعادة لوحة موجودة (اختياري)", repairId), repair,

@@ -5,7 +5,7 @@ import discord
 
 from . import COLORS, store, treasury
 from .color_names import catalog_color_names
-from .market import check_gradient, check_role, gradients_available, color_priority_bounds
+from .market import check_gradient, check_role, gradients_available, color_priority_bounds, sync_color_positions
 from .panel import activate_panel, is_shop_panel, panel_buttons_ready, publish
 from .store import ShopError
 
@@ -124,10 +124,13 @@ def register(routes, authorize, read_body, economy):
                     raise ShopError("أدخل رابط أو معرّف رسالة اللوحة الأصلية.")
                 items = old["items"] if stop or repair else body.get("items")
                 anchor = old["color_anchor"] if stop or repair else body.get("color_anchor", old["color_anchor"])
-                if not isinstance(anchor, str):
+                ceiling = old.get("color_ceiling", "") if stop or repair else body.get("color_ceiling", old.get("color_ceiling", ""))
+                if not isinstance(anchor, str) or not isinstance(ceiling, str):
                     raise ShopError("اختر رتبة أولوية صالحة.")
-                if not stop and not repair and anchor:
-                    await color_priority_bounds(guild, anchor, await store.roles(guild.id))
+                if anchor and ceiling:
+                    raise ShopError("اختر وضعًا واحدًا لترتيب الألوان.")
+                if not stop and not repair and (anchor or ceiling):
+                    await color_priority_bounds(guild, ceiling or anchor, await store.roles(guild.id), upper=bool(ceiling))
                 store.validate(items)
                 panel = (None, None) if stop else None
                 if not stop and not repair:
@@ -184,7 +187,7 @@ def register(routes, authorize, read_body, economy):
                         raise ShopError("هذه الرسالة ليست لوحة AIGON أصلية من البوت.")
                     panel = channel.id, message.id
                 try:
-                    await store.save(guild.id, guild.owner_id, body["revision"], items, panel=panel, color_anchor=anchor)
+                    await store.save(guild.id, guild.owner_id, body["revision"], items, panel=panel, color_anchor=anchor, color_ceiling=ceiling)
                 except Exception:
                     if created:
                         try:
@@ -195,6 +198,16 @@ def register(routes, authorize, read_body, economy):
 
                 current = await store.shop(guild.id)
                 warning = ""
+                color_sync = None
+                if not stop and not repair and ceiling:
+                    try:
+                        count, failed = await sync_color_positions(guild, ceiling, await store.roles(guild.id))
+                        color_sync = {"count": count, "failed": failed}
+                        if failed:
+                            warning = f"حُفظ الحد الأعلى، لكن تعذر ترتيب {len(failed)} من رتب الألوان: {'، '.join(failed[:5])}. أعد الحفظ للمحاولة."
+                    except (ShopError, discord.HTTPException):
+                        log.exception("AIGON upper limit sync failed guild=%s", guild.id)
+                        warning = "حُفظ الحد الأعلى لكن تعذر تطبيقه على الرتب الحالية. أعد الحفظ بعد مراجعة ترتيب الرتب."
                 ready = None
                 durable = True
                 # Save catalog changes as well as publication, revocation and repair.
@@ -205,7 +218,7 @@ def register(routes, authorize, read_body, economy):
                     except Exception:
                         durable = False
                         log.exception("AIGON durable panel snapshot failed guild=%s", guild.id)
-                        warning = "حُفظت التغييرات محليًا لكن تعذر حفظ النسخة الدائمة؛ أعد الحفظ/الإصلاح قبل إعادة التشغيل."
+                        warning += " حُفظت التغييرات محليًا لكن تعذر حفظ النسخة الدائمة؛ أعد الحفظ/الإصلاح قبل إعادة التشغيل."
                 if message and not durable:
                     ready = False
                     warning += " لم تُفعّل اللوحة الجديدة قبل تأكيد النسخة الدائمة."
@@ -228,7 +241,7 @@ def register(routes, authorize, read_body, economy):
                             pass  # old message ID already fails the server-side check
                 return web.json_response(dict(current, color_names=catalog_color_names(current["items"]),
                                               panel_ready=ready, reused=bool(message and not created),
-                                              warning=warning.strip()))
+                                              warning=warning.strip(), color_sync=color_sync))
         except ShopError as exc:
             return web.json_response({"error": "market", "message": str(exc)}, status=400)
         except discord.HTTPException:

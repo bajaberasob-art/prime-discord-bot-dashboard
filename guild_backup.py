@@ -329,8 +329,8 @@ def restore_guild_backup(guild_id: int, raw: bytes | str, *, include_aigon: bool
             source_columns = table_data.get("columns")
             # Only these explicitly known, nullable AIGON additions may be
             # absent in backups from before color priority / catalog recovery.
-            optional = {"color_anchor"} if table == "aigon_shops" else (
-                {"catalog", "channel", "message", "color_anchor"} if table == "aigon_audit" else set())
+            optional = {"color_anchor", "color_ceiling"} if table == "aigon_shops" else (
+                {"catalog", "channel", "message", "color_anchor", "color_ceiling"} if table == "aigon_audit" else set())
             missing = [column for column in columns if isinstance(source_columns, list) and column not in source_columns]
             if (source_columns != columns and (not isinstance(source_columns, list)
                     or not set(missing) <= optional
