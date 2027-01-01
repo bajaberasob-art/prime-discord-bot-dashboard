@@ -37,7 +37,7 @@ async def check_role(guild, role):
 
 
 async def color_priority_bounds(guild, raw_anchor, bindings, *, fresh=None, upper=False):
-    """The anchor must be below the bot and every protected staff role."""
+    """Upper bounds follow Discord bot hierarchy; retain legacy lower-anchor policy."""
     anchor_id = store.validate_color_anchor(raw_anchor)
     if not anchor_id:
         return None, None
@@ -51,6 +51,10 @@ async def color_priority_bounds(guild, raw_anchor, bindings, *, fresh=None, uppe
     bot_top = by_id.get(guild.me.top_role.id)
     if not bot_top:
         raise ShopError("تعذر تحديد رتبة البوت. راجع ترتيب الرتب.")
+    if upper:
+        if anchor > bot_top or anchor.position > bot_top.position:
+            raise ShopError("الحد الأعلى لا يمكن أن يتجاوز أعلى رتبة للبوت في Discord. ارفع رتبة البوت أولًا.")
+        return anchor, anchor
     settings = (await database.get_guild_settings(guild.id))["settings"]
     protected = {str(rid) for rid in [*settings.get("management_role_ids", {}).values(),
                                       *settings.get("economy_support_role_ids", [])]}
@@ -61,10 +65,6 @@ async def color_priority_bounds(guild, raw_anchor, bindings, *, fresh=None, uppe
         str(role.id) in protected or any(enabled and (flag in staff_flags or flag.startswith("manage_"))
                                         for flag, enabled in role.permissions))]
     ceiling = min([bot_top, *staff])
-    if upper:
-        if anchor > ceiling or anchor.position > ceiling.position:
-            raise ShopError("الحد الأعلى يجب ألا يتجاوز رتبة البوت أو أدنى رتبة إدارة أو دعم.")
-        return anchor, anchor
     if anchor >= ceiling or anchor.position >= ceiling.position:
         raise ShopError("رتبة الأولوية يجب أن تكون تحت رتبة البوت وجميع رتب الإدارة والدعم.")
     return anchor, ceiling
