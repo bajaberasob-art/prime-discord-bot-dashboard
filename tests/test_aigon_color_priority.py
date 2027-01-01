@@ -9,7 +9,7 @@ import discord
 import database
 import guild_backup
 from aigon import store
-from aigon.market import Market, color_priority_bounds, prioritize_color
+from aigon.market import Market, color_priority_bounds, prioritize_color, prioritize_color_upper, sync_color_positions
 
 GID = 123456789012345678
 ANCHOR = GID + 1
@@ -159,3 +159,67 @@ class ColorPriorityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved.status, 200)
             self.assertEqual((await saved.json())["color_anchor"], str(ORDINARY))
             self.assertEqual((await (await client.get(url)).json())["color_anchor"], str(ORDINARY))
+
+    async def test_upper_limit_reorders_existing_colors_and_keeps_ordinary_roles(self):
+        second = GID + 6
+        self.role_data[second] = (1, discord.Permissions.none())
+        self.role_data[COLOR] = (2, discord.Permissions.none())
+        self.role_data[ORDINARY] = (3, discord.Permissions(view_channel=True))
+        self.role_data[ANCHOR] = (4, discord.Permissions(view_channel=True))
+        self.role_data[STAFF] = (5, discord.Permissions(manage_messages=True))
+        self.role_data[BOT] = (6, discord.Permissions.all())
+        self.roles = self.make_roles()
+        self.guild.me.top_role = self.roles[BOT]
+        bindings = {"1": COLOR, "2": second, "p30": ORDINARY}
+        count, failed = await sync_color_positions(self.guild, str(STAFF), bindings)
+        self.assertEqual((count, failed), (2, []))
+        self.assertEqual({self.roles[COLOR].position, self.roles[second].position}, {3, 4})
+        self.assertLess(self.roles[ANCHOR], self.roles[COLOR])
+        self.assertLess(self.roles[COLOR], self.roles[STAFF])
+        self.assertEqual(self.roles[ORDINARY].position, 1)
+        await sync_color_positions(self.guild, str(STAFF), bindings)
+        self.assertEqual(self.guild.edit_role_positions.await_count, 2)
+
+    async def test_upper_limit_moves_down_when_needed(self):
+        role = await prioritize_color_upper(self.guild, self.roles[COLOR], str(STAFF), {"1": COLOR})
+        self.assertEqual(role.position, self.roles[STAFF].position - 1)
+        role = await prioritize_color_upper(self.guild, role, str(ORDINARY), {"1": COLOR})
+        self.assertEqual(role.position, self.roles[ORDINARY].position - 1)
+
+    async def test_upper_limit_rejects_crossing_staff(self):
+        with self.assertRaises(store.ShopError):
+            await color_priority_bounds(self.guild, str(BOT), {"1": COLOR}, upper=True)
+        with self.assertRaises(store.ShopError):
+            await color_priority_bounds(self.guild, str(COLOR), {"1": COLOR}, upper=True)
+
+    async def test_upper_limit_saved_and_restored(self):
+        await store.save(GID, 20, 1, self.items, color_anchor="", color_ceiling=str(STAFF))
+        async with database.connect() as db:
+            await db.execute("DELETE FROM aigon_shops WHERE guild=?", (GID,))
+            await db.commit()
+        self.assertEqual((await store.shop(GID))["color_ceiling"], str(STAFF))
+        raw, _ = guild_backup.create_guild_backup(GID)
+        guild_backup.restore_guild_backup(GID, raw)
+        self.assertEqual((await store.shop(GID))["color_ceiling"], str(STAFF))
+        await store.save(GID, 20, 2, self.items, color_ceiling="")
+        self.assertEqual((await store.shop(GID))["color_ceiling"], "")
+
+    async def test_owner_api_applies_ceiling_to_existing_roles(self):
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+        from aigon.api import register
+        await store.bind(GID, "1", COLOR)
+        self.guild.owner_id = 20
+        routes = web.RouteTableDef()
+        register(routes, AsyncMock(return_value=({"id": "20"}, self.guild)),
+                 lambda request: request.json(), lambda: NS(market=Market()))
+        app = web.Application()
+        app.add_routes(routes)
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post(f"/api/guild/{GID}/economy/market", json=dict(
+                action="save", revision=1, items=self.items, color_anchor="", color_ceiling=str(STAFF)))
+            self.assertEqual(response.status, 200)
+            result = await response.json()
+            self.assertEqual(result["color_sync"], {"count": 1, "failed": []})
+            self.assertEqual(result["color_ceiling"], str(STAFF))
+            self.assertEqual(self.roles[COLOR].position, self.roles[STAFF].position - 1)
