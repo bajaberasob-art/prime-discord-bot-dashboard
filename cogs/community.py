@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import html
+import io
 import json
 import logging
 import re
@@ -64,6 +65,7 @@ from database import (
     get_user_reminders,
     set_streak_reminder,
 )
+from ticket_panel_images import THUMBNAIL_FILENAME, ticket_thumbnail_bytes
 from interaction_runtime import mark_modal_callback
 from prime_level_controls import render_template
 from streak_experience import build_streak_context
@@ -1267,17 +1269,41 @@ class Community(commands.Cog):
         message = None
         previous_message_id = config.get("message_id")
         previous_channel_id = config.get("channel_id")
+        thumbnail_data = config.get("thumbnail_data")
+        if thumbnail_data is None and previous_message_id and int(previous_channel_id or channel.id) == channel.id:
+            # Legacy callers may omit the image. Preserve the selected message's image.
+            previous = next((row for row in await get_ticket_panels()
+                             if int(row["guild_id"]) == guild_id
+                             and int(row["channel_id"]) == channel.id
+                             and int(row.get("message_id") or 0) == int(previous_message_id)), None)
+            thumbnail_data = (previous or {}).get("thumbnail_data")
+        thumbnail_data = thumbnail_data or ""
+        if thumbnail_data:
+            raw = ticket_thumbnail_bytes(thumbnail_data)
+            embed.set_thumbnail(url=f"attachment://{THUMBNAIL_FILENAME}")
+
+        def thumbnail_file():
+            return discord.File(io.BytesIO(raw), filename=THUMBNAIL_FILENAME)
+
         if previous_message_id and int(previous_channel_id or channel.id) == channel.id:
             try:
-                message = await channel.fetch_message(int(previous_message_id))
-                await message.edit(embed=embed, view=view)
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                logger.info(
-                    "Ticket panel message %s is unavailable; sending a replacement.",
-                    previous_message_id,
-                )
+                previous_message = await channel.fetch_message(int(previous_message_id))
+                if thumbnail_data or any(getattr(item, "filename", "") == THUMBNAIL_FILENAME
+                                         for item in getattr(previous_message, "attachments", [])):
+                    attachments = [item for item in getattr(previous_message, "attachments", [])
+                                   if getattr(item, "filename", "") != THUMBNAIL_FILENAME]
+                    if thumbnail_data:
+                        attachments.append(thumbnail_file())
+                    await previous_message.edit(embed=embed, view=view, attachments=attachments)
+                else:
+                    await previous_message.edit(embed=embed, view=view)
+                message = previous_message
+            except discord.NotFound:
+                logger.info("Ticket panel message %s was deleted; sending a replacement.", previous_message_id)
+            # Never report an edit as successful on Forbidden or HTTP failure.
         if message is None:
-            message = await channel.send(embed=embed, view=view)
+            kwargs = {"file": thumbnail_file()} if thumbnail_data else {}
+            message = await channel.send(embed=embed, view=view, **kwargs)
             try:
                 await message.pin()
             except (AttributeError, discord.Forbidden, discord.HTTPException):
@@ -1304,6 +1330,7 @@ class Community(commands.Cog):
             description=str(config.get("embed_description") or ""),
             color=int(config.get("embed_color") or 0x6366F1),
             mode=str(config.get("panel_mode") or "dropdown"),
+            thumbnail_data=thumbnail_data,
         )
         # Keep the public Discord deployment contract snowflake-safe for
         # browser JSON consumers and legacy callers that compare IDs as text.

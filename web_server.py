@@ -23,6 +23,7 @@ import prime_ai_knowledge
 import prime_ai_runtime
 from prime_ai import agent_dashboard as p1_dashboard
 import guild_backup
+from ticket_panel_images import normalize_ticket_thumbnail
 from database import (
     AUTO_RESPONSE_MAX_LENGTH,
     LOG_ROUTING_ALL_KEYS,
@@ -3816,7 +3817,7 @@ async def api_guild_tickets_deploy(req):
     if community is None:
         return json_error(503, "community_unavailable")
     try:
-        body = await read_json_body(req)
+        body = await read_json_body(req, max_bytes=MAX_BODY + 180_000)
     except (json.JSONDecodeError, ValueError):
         return json_error(400, "invalid_json")
     if not isinstance(body, dict):
@@ -3830,19 +3831,51 @@ async def api_guild_tickets_deploy(req):
     categories, category_error = _ticket_role_ids(guild, body.get("categories", body.get("options")))
     if category_error:
         return json_error(400, "validation", fields={"categories": category_error})
-    embed_config, embed_error = _ticket_embed_config(
-        body,
-        await get_ticket_config(guild.id),
-    )
+    current = await get_ticket_config(guild.id) or {}
+    selected = None
+    if body.get("panel_id") not in (None, ""):
+        try:
+            panel_id = int(body["panel_id"])
+        except (TypeError, ValueError):
+            return json_error(400, "validation", fields={"panel_id": "معرف اللوحة غير صالح"})
+        selected = next((panel for panel in await get_ticket_panels()
+                         if int(panel["guild_id"]) == guild.id and int(panel["id"]) == panel_id), None)
+        if selected is None:
+            return json_error(404, "ticket_panel_not_found")
+        if selected.get("message_id") and int(selected["channel_id"]) != channel.id:
+            return json_error(400, "validation", fields={"target_channel_id": "عدّل اللوحة في قناتها الحالية"})
+        current = {
+            **current, "embed_title": selected["title"], "embed_description": selected["description"],
+            "embed_color": selected["color"], "panel_mode": selected["mode"],
+        }
+    embed_config, embed_error = _ticket_embed_config(body, current)
     if embed_error:
         return json_error(400, "validation", fields=embed_error)
+    if selected is not None:
+        embed_config.update(channel_id=selected["channel_id"], message_id=selected["message_id"],
+                            panel_mode=selected["mode"], thumbnail_data=selected.get("thumbnail_data") or "")
+    elif body.get("new_panel") is True:
+        embed_config.update(channel_id=channel.id, message_id=None, thumbnail_data="")
+    if "thumbnail_data" in body:
+        try:
+            embed_config["thumbnail_data"] = await asyncio.to_thread(normalize_ticket_thumbnail, body["thumbnail_data"])
+        except ValueError as error:
+            return json_error(400, "validation", fields={"thumbnail_data": str(error)})
     try:
         result = await community.deploy_ticket_panel(channel.id, categories, embed_config)
     except (ValueError, discord.Forbidden, discord.HTTPException) as error:
         logger.warning("Ticket panel deployment failed: %s", error)
         return json_error(400, "ticket_panel_deploy_failed")
+    if selected is not None and (int(selected.get("message_id") or 0) != int(result["message_id"])
+                                 or int(selected["channel_id"]) != channel.id):
+        await delete_ticket_panel(guild.id, int(selected["channel_id"]), int(selected["message_id"] or 0))
     logger.info("Ticket panel deployed in guild %s by user %s", guild.id, session["id"])
     return web.json_response({"ok": True, "panel": result})
+
+
+def _serialize_ticket_panel(panel):
+    return {**panel, **{key: str(panel[key]) for key in ("guild_id", "channel_id", "message_id")
+                       if panel.get(key) is not None}}
 
 
 @routes.get('/api/guild/{guild_id}/tickets/panels')
@@ -3852,7 +3885,7 @@ async def api_guild_tickets_panels(req):
         panel for panel in await get_ticket_panels()
         if int(panel.get("guild_id", 0)) == int(guild.id)
     ]
-    return web.json_response({"panels": panels})
+    return web.json_response({"panels": [_serialize_ticket_panel(panel) for panel in panels]})
 
 
 @routes.delete('/api/guild/{guild_id}/tickets/panels/{message_id}')
@@ -3902,7 +3935,7 @@ async def api_guilds_tickets_panels(req):
         panel for panel in await get_ticket_panels()
         if int(panel.get("guild_id", 0)) == int(guild.id)
     ]
-    return web.json_response({"panels": panels})
+    return web.json_response({"panels": [_serialize_ticket_panel(panel) for panel in panels]})
 
 
 @routes.get('/api/guilds/{guild_id}/tickets/ratings')
@@ -4045,7 +4078,7 @@ def _ticket_category_payload_for_guild(guild, raw: dict):
 async def api_guilds_tickets_panels_save(req):
     _, guild = await authorize(req, write=True)
     try:
-        body = await read_json_body(req)
+        body = await read_json_body(req, max_bytes=MAX_BODY + 180_000)
     except (json.JSONDecodeError, ValueError):
         return json_error(400, "invalid_json")
     if not isinstance(body, dict):
@@ -4059,6 +4092,8 @@ async def api_guilds_tickets_panels_save(req):
         if int(panel.get("guild_id", 0)) == int(guild.id)
     ]
     existing = next((panel for panel in panels if panel_id and int(panel["id"]) == panel_id), None)
+    if panel_id is not None and existing is None:
+        return json_error(404, "ticket_panel_not_found")
     payload, error = _ticket_panel_payload(body, existing)
     if error:
         return json_error(400, "validation", fields=error)
@@ -4069,6 +4104,14 @@ async def api_guilds_tickets_panels_save(req):
     if not isinstance(channel, MESSAGE_CHANNEL_TYPES):
         return json_error(400, "validation", fields={"channel_id": "القناة غير موجودة"})
     message_id = int(existing.get("message_id") or 0) if existing else 0
+    if existing and int(existing["channel_id"]) != channel.id:
+        return json_error(400, "validation", fields={"channel_id": "عدّل اللوحة في قناتها الحالية"})
+    thumbnail_data = None
+    if "thumbnail_data" in body:
+        try:
+            thumbnail_data = await asyncio.to_thread(normalize_ticket_thumbnail, body["thumbnail_data"])
+        except ValueError as error:
+            return json_error(400, "validation", fields={"thumbnail_data": str(error)})
     panel = await save_ticket_panel(
         guild.id,
         channel.id,
@@ -4078,9 +4121,10 @@ async def api_guilds_tickets_panels_save(req):
         description=payload["description"],
         color=payload["color"],
         mode=payload["mode"],
+        thumbnail_data=thumbnail_data,
     )
     await replace_ticket_options(guild.id, payload["categories"])
-    return web.json_response({"panel": panel})
+    return web.json_response({"panel": _serialize_ticket_panel(panel)})
 
 
 @routes.post('/api/guilds/{guild_id}/tickets/panels/{panel_id}/publish')
@@ -4109,7 +4153,7 @@ async def api_guilds_tickets_panel_publish(req):
     try:
         result = await community.deploy_ticket_panel(
             channel.id,
-            await get_ticket_categories(guild.id) or panel.get("categories") or [],
+            panel.get("categories") or await get_ticket_categories(guild.id) or [],
             {
                 "embed_title": panel.get("title"),
                 "embed_description": panel.get("description"),
@@ -4117,6 +4161,7 @@ async def api_guilds_tickets_panel_publish(req):
                 "panel_mode": panel.get("mode"),
                 "channel_id": panel.get("channel_id"),
                 "message_id": panel.get("message_id"),
+                "thumbnail_data": panel.get("thumbnail_data") or "",
             },
         )
     except (ValueError, discord.Forbidden, discord.HTTPException) as error:

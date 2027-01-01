@@ -77,6 +77,9 @@ def body(view):
 
 
 def test_help_render_navigation_and_data(monkeypatch):
+    for key in ("RENDER_EXTERNAL_URL", "RENDER_EXTERNAL_HOSTNAME", "RAILWAY_PUBLIC_DOMAIN",
+                "DASHBOARD_PUBLIC_URL", "DASHBOARD_BASE_PATH", "REDIRECT_URI", "PUBLIC_URL"):
+        monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("DASHBOARD_BASE_URL", "https://dashboard.example.com")
     monkeypatch.setenv("HELP_SUPPORT_URL", "https://discord.gg/example")
     monkeypatch.setenv("HELP_INVITE_URL", "javascript:invalid")
@@ -94,7 +97,7 @@ def test_help_render_navigation_and_data(monkeypatch):
         assert all(opt.emoji and opt.description for opt in select(view).options)
         assert set(buttons(view)) == {"English", "لوحة التحكم", "الدعم"}
         assert {button.url for button in buttons(view).values() if button.url} == {
-            "https://dashboard.example.com", "https://discord.gg/example",
+            "https://dashboard.example.com/dashboard", "https://discord.gg/example",
         }
 
         itx = SimpleNamespace(response=AsyncMock(), data={"values": ["other"]})
@@ -241,3 +244,21 @@ def test_application_emojis_opt_in_and_no_duplicates(monkeypatch):
         assert client.create_application_emoji.await_count == 24
 
     asyncio.run(run())
+
+
+def test_dashboard_link_tracks_current_host_without_retired_fallback(monkeypatch):
+    from cogs.help_center import current_dashboard_url
+    for key in ("RENDER_EXTERNAL_URL", "RENDER_EXTERNAL_HOSTNAME", "RAILWAY_PUBLIC_DOMAIN",
+                "DASHBOARD_PUBLIC_URL", "DASHBOARD_BASE_URL", "DASHBOARD_BASE_PATH",
+                "REDIRECT_URI", "PUBLIC_URL"):
+        monkeypatch.delenv(key, raising=False)
+    assert current_dashboard_url() is None
+    monkeypatch.setenv("DASHBOARD_BASE_URL", "https://prime-panel.discloud.app")
+    assert current_dashboard_url() is None
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://current.onrender.com")
+    assert current_dashboard_url() == "https://current.onrender.com/dashboard"
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://migrated.onrender.com/")
+    assert current_dashboard_url() == "https://migrated.onrender.com/dashboard"
+    monkeypatch.delenv("RENDER_EXTERNAL_URL")
+    monkeypatch.setenv("RAILWAY_PUBLIC_DOMAIN", "new-app.up.railway.app")
+    assert current_dashboard_url() == "https://new-app.up.railway.app/dashboard"
