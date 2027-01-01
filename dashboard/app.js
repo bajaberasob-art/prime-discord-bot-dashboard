@@ -4748,31 +4748,33 @@
         image.onerror = () => reject(new Error("تعذر قراءة الصورة"));
         image.src = url;
       });
-      const scale = Math.min(1, 256 / Math.max(image.naturalWidth, image.naturalHeight));
+      const scale = Math.min(1, 1024 / image.naturalWidth, 640 / image.naturalHeight);
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
       canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
       const context = canvas.getContext("2d");
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      let data = canvas.toDataURL("image/webp", .82);
-      if (data.length > 175000) {
-        context.globalCompositeOperation = "destination-over";
-        context.fillStyle = "#16181d";
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        data = canvas.toDataURL("image/jpeg", .78);
+      let data = canvas.toDataURL("image/webp", .85);
+      for (let step = 0; data.length > 175000 && step < 4; step++) {
+        data = canvas.toDataURL("image/webp", .62);
+        if (data.length <= 175000) break;
+        canvas.width = Math.max(1, Math.round(canvas.width * .8));
+        canvas.height = Math.max(1, Math.round(canvas.height * .8));
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        data = canvas.toDataURL("image/webp", .8);
       }
       if (data.length > 175000 || !/^data:image\/(png|jpeg|webp);base64,/.test(data)) {
-        throw new Error("تعذر تجهيز الصورة المصغرة؛ اختر صورة أخرى");
+        throw new Error("تعذر تجهيز صورة اللوحة؛ اختر صورة أخرى");
       }
       return data;
     } finally {
       URL.revokeObjectURL(url);
     }
   }
-  function ticketThumbnailNode(data, size = 76) {
+  function ticketThumbnailNode(data) {
     if (typeof data !== "string" || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(data)) return null;
-    return el("img", { src: data, alt: "الصورة المصغرة للوحة التذاكر",
-      style: `width:${size}px;height:${size}px;object-fit:contain;border-radius:10px;float:left;margin:0 0 8px 12px;` });
+    return el("img", { src: data, alt: "الصورة العريضة للوحة التذاكر",
+      style: "display:block;width:100%;max-height:320px;height:auto;object-fit:contain;border-radius:10px;margin:12px 0 8px;" });
   }
   function ticketsViewNextGen() {
     const config = state.ticketConfig || {};
@@ -4850,7 +4852,7 @@
       }
     };
     const deployPanel = async (form) => {
-      if (editor.loading) return toast("انتظر تجهيز الصورة المصغرة");
+      if (editor.loading) return toast("انتظر تجهيز صورة اللوحة");
       const channelId = form.elements.target_channel_id.value;
       if (!channelId) return toast("اختر قناة نشر اللوحة");
       const submitButton = form.querySelector("button[type=submit]");
@@ -5288,10 +5290,10 @@
           const panelDescription = panel.description || config.embed_description || "اختر القسم المناسب لطلبك";
           const panelColor = `#${Number(panel.color || 0x5865F2).toString(16).padStart(6, "0").slice(-6)}`;
           const preview = el("div", { class: "ticket-panel-preview-mini", style: `--panel-accent:${panelColor}` },
-            ticketThumbnailNode(panel.thumbnail_data, 64),
             el("span", { class: "ticket-kicker", text: "AIGES SUPPORT" }),
             el("strong", { text: panelTitle }),
             el("small", { text: panelDescription }),
+            ticketThumbnailNode(panel.thumbnail_data),
             el("div", { class: "ticket-panel-category-list" }, (panel.categories || []).slice(0, 4).map((item) =>
               el("span", {}, ticketEmojiNode(item.emoji || "🎫"), item.label || "قسم دعم"),
             )),
@@ -5328,10 +5330,10 @@
     const builderView = (sectionsOnly = false) => {
       const form = el("form", { class: "ticket-visual-builder" },
         !sectionsOnly && el("div", { class: "ticket-builder-preview" },
-          ticketThumbnailNode(editor.thumbnail),
           el("span", { class: "ticket-kicker", text: "VISUAL BUILDER" }),
           el("h3", { text: editor.title || "مركز الدعم والتذاكر" }),
           el("p", { text: editor.description || "اختر القسم المناسب لفتح تذكرة خاصة مع فريق الدعم." }),
+          ticketThumbnailNode(editor.thumbnail),
           el("div", { class: "ticket-builder-options" }, categories.slice(0, 6).map((item) => el("span", {}, ticketEmojiNode(item.emoji || "🎫"), item.label))),
         ),
         !sectionsOnly && el("div", { class: "ticket-builder-form-grid" },
@@ -5341,10 +5343,10 @@
           el("label", { class: "ticket-builder-wide" }, "الوصف", el("textarea", { name: "embed_description", class: "studio-textarea", rows: "2", maxlength: "4096", text: editor.description })),
           el("label", { class: "ticket-builder-wide" }, "التذييل", el("input", { name: "footer_text", class: "studio-input", value: editor.footer })),
           el("div", { class: "ticket-builder-wide" },
-            el("label", {}, "صورة البانل المصغّرة (اختياري)",
+            el("label", {}, "صورة عريضة أسفل البانل (اختياري)",
               el("input", { name: "thumbnail_file", class: "studio-input", type: "file", accept: "image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp", disabled: editor.loading }),
             ),
-            el("small", { text: editor.loading ? "جارٍ تجهيز الصورة…" : editor.thumbnail ? "تم اختيار صورة؛ ستظهر داخل رسالة البانل في Discord." : "اختر صورة من معرض الجهاز. تُصغّر تلقائياً." }),
+            el("small", { text: editor.loading ? "جارٍ تجهيز الصورة…" : editor.thumbnail ? "تم اختيار الصورة؛ ستظهر عريضة أسفل نص رسالة البانل في Discord." : "اختر صورة عريضة من معرض الجهاز. يُحافظ على تناسب أبعادها." }),
             editor.thumbnail && el("button", { class: "ticket-inline-action danger", type: "button", text: "إزالة الصورة", disabled: editor.loading,
               onClick: () => { editor.thumbnail = ""; renderPage(); } }),
           ),

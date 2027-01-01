@@ -197,7 +197,7 @@ class CommunityTicketTests(unittest.IsolatedAsyncioTestCase):
         panel = await cog.deploy_ticket_panel(300, categories, {"thumbnail_data": thumbnail})
         sent = bot.channel.send.await_args.kwargs
         self.assertEqual(sent["file"].filename, THUMBNAIL_FILENAME)
-        self.assertEqual(sent["embed"].thumbnail.url, f"attachment://{THUMBNAIL_FILENAME}")
+        self.assertEqual(sent["embed"].image.url, f"attachment://{THUMBNAIL_FILENAME}")
         self.assertEqual(panel["thumbnail_data"], thumbnail)
         self.assertEqual((await database.get_ticket_panels())[0]["thumbnail_data"], thumbnail)
 
@@ -215,7 +215,7 @@ class CommunityTicketTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertFalse(panel["thumbnail_data"])
         self.assertEqual(message.edit.await_args.kwargs["attachments"], [other])
-        self.assertIsNone(message.edit.await_args.kwargs["embed"].thumbnail.url)
+        self.assertIsNone(message.edit.await_args.kwargs["embed"].image.url)
         self.assertEqual((await database.get_ticket_panels())[0]["thumbnail_data"], "")
 
     async def test_deploy_panel_and_staff_kpi_helpers_persist_data(self):

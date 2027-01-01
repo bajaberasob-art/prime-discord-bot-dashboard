@@ -17,7 +17,7 @@ class TicketPanelThumbnailTests(unittest.TestCase):
                 result = normalize_ticket_thumbnail(data)
                 with Image.open(io.BytesIO(ticket_thumbnail_bytes(result))) as decoded:
                     self.assertEqual(decoded.format, "WEBP")
-                    self.assertEqual(decoded.size, (256, 128))
+                    self.assertEqual(decoded.size, (900, 450))
 
     def test_unsafe_and_invalid_inputs_rejected(self):
         for raw in ("https://example.com/photo.png", "data:image/svg+xml;base64,AA==",
