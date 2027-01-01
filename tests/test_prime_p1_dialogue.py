@@ -37,12 +37,12 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(await simulate(text), ("dispatch", "confirm"))
         self.assertEqual("confirm", await simulate("عيش " + MENTION))
         self.assertEqual("confirm", await simulate(MENTION, pending=True, addressed=False))
-        _, prompt = strip_p1_wake("برايم؟ قفل الشات")
+        _, prompt = strip_p1_wake("إيجوس؟ قفل الشات")
         self.assertNotEqual(parse_local_intent(prompt, addressed=True).status, "ready")
 
     async def test_preview_matches_chat(self):
         with patch("prime_ai_control.get_control_settings", AsyncMock(return_value={"config":{}})):
-            for text in ("برايم ١+١", "برايم عيش " + MENTION + "؟!"):
+            for text in ("إيجوس ١+١", "إيجوس عيش " + MENTION + "؟!"):
                 preview = await local_preview(None, NS(id=1), None, NS(name="test"), text)
                 self.assertEqual(preview["steps"], [])
                 if "١" in text:

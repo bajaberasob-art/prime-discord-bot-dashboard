@@ -22,7 +22,7 @@ import prime_ai_service
 import prime_ai_multimodal
 import prime_ai_control
 import prime_ai_runtime
-from prime_ai.agent_routing import agent_enabled, should_listen, strip_p1_wake, is_public_chat, action_channel_allowed
+from prime_ai.agent_routing import agent_enabled, should_listen, strip_p1_wake, is_public_chat, action_channel_allowed, retired_wake
 import prime_ai_intelligence
 import prime_ai_persistence
 import database
@@ -3382,6 +3382,10 @@ class AITools(commands.Cog):
         content_without_mention = re.sub(
             r"<@!?" + str(bot_id) + r">", "", message.content
         ).strip()
+        # Do not let hands-free social or admin chat resurrect the retired names.
+        # Explicit slash commands are independent user actions.
+        if not explicit and retired_wake(content_without_mention):
+            return
         wake_called, wake_prompt = prime_ai_runtime.strip_wake_word(
             content_without_mention
         )
@@ -3434,6 +3438,8 @@ class AITools(commands.Cog):
                 self._seen_ai_messages.popitem(last=False)
         if is_public_chat(config, message.channel.id):
             prompt = (wake_prompt if wake_triggered else content_without_mention).strip()
+            if not prompt and addressed:
+                prompt = "هلا"
             await self._public_chat_turn(message, prompt, config, mode, addressed=addressed, explicit=explicit)
             return
         pending_action = await prime_ai_control.get_pending_action_context(

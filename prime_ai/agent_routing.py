@@ -1,8 +1,30 @@
 """P1 v2 attention policy. Listening never grants permission to use a tool."""
 
 import re
+import unicodedata
 
-_P1_WAKE = re.compile(r"^\s*(?:(?:يا|hey|hi|hello|yo)\s+)?(?:p1|aiges|إيجوس|ايجوس|a1|prime|برايم)(?=$|[\s,،:;.!؟?…—-])", re.I)
+# Public identity only. The module's historical function name is retained for
+# callers, not as an accepted nickname.
+WAKE_NAME_PATTERN = r"(?:aiges|[أإا]يجوس|a\s*[1١۱]|a\s+one|[أإا]ي(?:ه)?\s*(?:[1١۱]|ون))"
+_WAKE_BOUNDARY = r"(?=$|[\s,،:;.!؟?…—-])"
+_P1_WAKE = re.compile(r"^\s*(?:(?:يا|hey|hi|hello|yo)\s+)?" + WAKE_NAME_PATTERN + _WAKE_BOUNDARY, re.I)
+_RETIRED_NAME = r"(?:p\s*[1١۱]|p\s+one|pr[i1]me|برايم|بي\s*(?:[1١۱]|ون|واحد)|[أإا]براهيم|[ie]brahim)"
+_RETIRED_PREFIX = re.compile(
+    r"^\s*(?:(?:hey|hi|hello|yo|هلا|[أا]هلا|مرحبا|سلام)\s+)?(?:يا\s+)?"
+    + _RETIRED_NAME + _WAKE_BOUNDARY, re.I
+)
+_RETIRED_VOCATIVE = re.compile(r"(?:^|[\s,،])يا\s+" + _RETIRED_NAME + _WAKE_BOUNDARY, re.I)
+_RETIRED_TRAILING = re.compile(
+    r"[,،]\s*" + _RETIRED_NAME + r"[.!؟?،,;:…—-]*\s*$", re.I
+)
+
+
+def retired_wake(text: str) -> bool:
+    """Ignore obsolete direct calls even in hands-free rooms, not words inside topics."""
+    value = unicodedata.normalize("NFKC", str(text or ""))
+    value = "".join(c for c in value if not unicodedata.combining(c) and c != "ـ")
+    return bool(_RETIRED_PREFIX.search(value) or _RETIRED_VOCATIVE.search(value)
+                or _RETIRED_TRAILING.search(value))
 
 
 def strip_p1_wake(text: str) -> tuple[bool, str]:

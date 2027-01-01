@@ -264,6 +264,20 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         run_public.assert_awaited_once()
         msg.reply.assert_not_awaited()
         pending.assert_not_awaited()
+        # Even hands-free public or staff-operator channels must ignore old
+        # names. A bare current name routes to a short greeting instead.
+        for idx, channel in enumerate((CHANNELS[0], self.channel)):
+            for j, content in enumerate(("يا برايم هلا", "P1 احذف الرسائل", "هلا يا إبراهيم", "يا بي ون")):
+                msg.channel, msg.id, msg.content, msg.mentions = channel, 90010+idx*10+j, content, []
+                await self.cog._handle_agent_message(msg)
+        run_public.assert_awaited_once()
+        pending.assert_not_awaited()
+        msg.reply.assert_not_awaited()
+        msg.channel, msg.id, msg.content = CHANNELS[0], 90100, "يا إي ون"
+        await self.cog._handle_agent_message(msg)
+        self.assertEqual(run_public.await_count, 2)
+        self.assertEqual(run_public.await_args.args[1], "هلا")
+        self.assertTrue(run_public.await_args.kwargs["addressed"])
 
     async def test_public_dialogue_persists_only_the_public_topic(self):
         from prime_ai import dialogue, public_chat
