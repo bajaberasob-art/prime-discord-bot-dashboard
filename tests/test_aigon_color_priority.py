@@ -186,11 +186,23 @@ class ColorPriorityTests(unittest.IsolatedAsyncioTestCase):
         role = await prioritize_color_upper(self.guild, role, str(ORDINARY), {"1": COLOR})
         self.assertEqual(role.position, self.roles[ORDINARY].position - 1)
 
-    async def test_upper_limit_rejects_crossing_staff(self):
-        with self.assertRaises(store.ShopError):
-            await color_priority_bounds(self.guild, str(BOT), {"1": COLOR}, upper=True)
-        with self.assertRaises(store.ShopError):
-            await color_priority_bounds(self.guild, str(COLOR), {"1": COLOR}, upper=True)
+    async def test_upper_limit_can_move_above_staff_without_permissions(self):
+        staff_permissions = self.roles[STAFF].permissions.value
+        role = await prioritize_color_upper(self.guild, self.roles[COLOR], str(BOT), {"1": COLOR})
+        self.assertGreater(role, self.roles[STAFF])
+        self.assertLess(role, self.roles[BOT])
+        self.assertEqual(role.permissions.value, 0)
+        self.assertEqual(self.roles[STAFF].permissions.value, staff_permissions)
+        self.assertEqual(self.guild.edit_role_positions.await_args.kwargs["positions"], {role: role.position})
+
+    async def test_upper_limit_rejects_above_bot_and_bound_role(self):
+        above_bot = GID + 6
+        self.role_data[above_bot] = (6, discord.Permissions.none())
+        self.roles = self.make_roles()
+        self.guild.me.top_role = self.roles[BOT]
+        for ceiling in (above_bot, COLOR):
+            with self.assertRaises(store.ShopError):
+                await color_priority_bounds(self.guild, str(ceiling), {"1": COLOR}, upper=True)
 
     async def test_upper_limit_saved_and_restored(self):
         await store.save(GID, 20, 1, self.items, color_anchor="", color_ceiling=str(STAFF))
@@ -217,9 +229,10 @@ class ColorPriorityTests(unittest.IsolatedAsyncioTestCase):
         app.add_routes(routes)
         async with TestClient(TestServer(app)) as client:
             response = await client.post(f"/api/guild/{GID}/economy/market", json=dict(
-                action="save", revision=1, items=self.items, color_anchor="", color_ceiling=str(STAFF)))
+                action="save", revision=1, items=self.items, color_anchor="", color_ceiling=str(BOT)))
             self.assertEqual(response.status, 200)
             result = await response.json()
             self.assertEqual(result["color_sync"], {"count": 1, "failed": []})
-            self.assertEqual(result["color_ceiling"], str(STAFF))
-            self.assertEqual(self.roles[COLOR].position, self.roles[STAFF].position - 1)
+            self.assertEqual(result["color_ceiling"], str(BOT))
+            self.assertGreater(self.roles[COLOR], self.roles[STAFF])
+            self.assertEqual(self.roles[COLOR].position, self.roles[BOT].position - 1)
