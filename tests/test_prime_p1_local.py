@@ -97,14 +97,15 @@ class TestP1Local(unittest.TestCase):
 
     def test_all_wake_names_share_the_same_parser(self):
         from prime_p1_local import strip_p1_wake
-        for name in ("P1", "p1", "PRIME", "prime", "Prime", "برايم",
-                     "يا برايم", "يا p1", "Hey PRIME", "P1:"):
+        for name in ("A1", "a1", "AIGES", "aiges", "إيجوس", "اي ون",
+                     "يا إيجوس", "يا A1", "Hey AIGES", "A1:"):
             with self.subTest(name=name):
                 called, prompt = strip_p1_wake(name + " نظف آخر ٢٠ رسالة")
                 self.assertTrue(called)
                 self.assertEqual(parse(prompt, addressed=called).arguments, "20")
-        self.assertEqual(strip_p1_wake("برايم"), (True, ""))
-        for text in ("P10 نظف 20", "primer نظف 20", "برايمات", "قلت برايم نظف 20"):
+        self.assertEqual(strip_p1_wake("إيجوس"), (True, ""))
+        for text in ("P10 نظف 20", "primer نظف 20", "برايمات", "قلت برايم نظف 20",
+                     "P1 نظف 20", "يا برايم نظف 20", "بي ون", "يا إبراهيم"):
             self.assertEqual(strip_p1_wake(text), (False, text))
 
 

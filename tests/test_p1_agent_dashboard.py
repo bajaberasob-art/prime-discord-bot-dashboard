@@ -174,6 +174,159 @@ class Dashboard(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "unknown_agent_field"):
             control.normalize_control_settings(previous, allow_legacy_values=True)
 
+    async def test_public_chat_channel_selection_and_legacy_save(self):
+        cfg = control.normalize_control_settings({})
+        public_id = str(CHANNELS[0].id)
+        cfg["talk_channel"].update(enabled=True, agent_routing=True, channel_id=self.cid,
+                                   public_chat_enabled=True, public_channel_id=public_id)
+        status, data = await self.save(cfg)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["control"]["config"]["talk_channel"], cfg["talk_channel"])
+        old_client = json.loads(json.dumps(cfg))
+        del old_client["talk_channel"]["public_chat_enabled"]
+        del old_client["talk_channel"]["public_channel_id"]
+        status, data = await self.save(old_client, version=1)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["control"]["config"]["talk_channel"], cfg["talk_channel"])
+        cfg["talk_channel"]["public_channel_id"] = self.cid
+        self.assertEqual((await self.save(cfg, version=2))[0], 400)
+        cfg["talk_channel"]["public_channel_id"] = public_id
+        cfg["access"]["allowed_channels"] = [self.cid]
+        self.assertEqual((await self.save(cfg, version=2))[0], 400)
+
+    async def test_social_style_save_preview_and_legacy_policy(self):
+        from prime_ai import social
+        cfg = control.normalize_control_settings({})
+        cfg["talk_channel"].update(enabled=True, agent_routing=True, channel_id=self.cid,
+                                   public_chat_enabled=True, public_channel_id=str(CHANNELS[0].id))
+        cfg["social"].update(style="formal", length=15, initiative=0, humor=0)
+        status, data = await self.save(cfg)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["control"]["config"]["social"], cfg["social"])
+        old = json.loads(json.dumps(cfg))
+        old.pop("social")
+        self.assertEqual((await self.save(old, version=1))[0], 200)
+        self.assertEqual((await control.get_control_settings(self.guild.id))["config"]["social"], cfg["social"])
+        preview = self.enterContext(patch.object(ai, "generate_response", AsyncMock(return_value="مرحبًا بك.")))
+        draft = social.normalize({"style": "playful", "length": 25})
+        status, data = await self.post("social", action="preview", prompt="هلا", style=draft)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["message"], "مرحبًا بك.")
+        self.assertEqual(preview.await_args.kwargs["social_preview"], draft)
+        self.assertTrue(preview.await_args.kwargs["public_chat"])
+        self.assertFalse(preview.await_args.kwargs["include_memories"])
+        self.assertEqual((await control.get_control_settings(self.guild.id))["config"]["social"], cfg["social"])
+        self.assertEqual((await self.post("social", action="preview", prompt="هلا", style={"humor": True}))[0], 400)
+        self.actor.guild_permissions.administrator = False
+        self.assertEqual((await self.post("social", action="stats"))[0], 403)
+
+    async def test_social_memory_management_is_scoped_to_session_member(self):
+        import prime_ai_persistence as persistence
+        cfg = control.normalize_control_settings({})
+        public_id = CHANNELS[0].id
+        cfg["talk_channel"].update(enabled=True, agent_routing=True, channel_id=self.cid,
+                                   public_chat_enabled=True, public_channel_id=str(public_id))
+        self.assertEqual((await self.save(cfg))[0], 200)
+        for mid, uid, topic in ((1, self.uid, "public_chat"), (2, self.uid+1, "public_chat"), (3, self.uid, "general")):
+            await persistence.record_turn(turn_key=f"social:{mid}", guild_id=self.guild.id,
+                channel_id=public_id, user_id=uid, topic_key=topic, user_content=f"turn{mid}", assistant_content="answer")
+        status, data = await self.post("social", action="stats")
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["memory"], {"turns":2,"members":2,"own_turns":1})
+        status, data = await self.post("social", action="memory", user_id=str(self.uid+1))
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["turns"][0]["content"], "turn1")
+        self.assertEqual((await self.post("social", action="forget"))[0], 400)
+        self.assertEqual((await self.post("social", action="forget", confirm=True, user_id=str(self.uid+1)))[0], 200)
+        self.assertEqual(await persistence.load_turns(self.guild.id, public_id, self.uid, "public_chat"), [])
+        self.assertEqual(len(await persistence.load_turns(self.guild.id, public_id, self.uid+1, "public_chat")), 2)
+        self.assertEqual(len(await persistence.load_turns(self.guild.id, public_id, self.uid, "general")), 2)
+
+    async def test_public_channel_bypasses_all_pending_action_routing(self):
+        cfg = control.normalize_control_settings({})
+        cfg["talk_channel"].update(enabled=True, agent_routing=True, channel_id=self.cid,
+                                   public_chat_enabled=True, public_channel_id=str(CHANNELS[0].id))
+        self.actor.bot = False
+        self.enterContext(patch.object(self.bot, "user", NS(id=4242), create=True))
+        self.enterContext(patch.object(self.bot, "get_context", AsyncMock(return_value=NS(valid=False)), create=True))
+        self.enterContext(patch.object(self.cog, "moderate_message", AsyncMock()))
+        self.enterContext(patch.object(self.cog, "_runtime_policies", AsyncMock(return_value=(
+            {"enabled": True, "allowed_channel_ids": []}, {"config": cfg}))))
+        run_public = self.enterContext(patch.object(self.cog, "_public_chat_turn", AsyncMock()))
+        pending = self.enterContext(patch.object(control, "get_pending_action_context", AsyncMock()))
+        msg = NS(guild=self.guild, author=self.actor, channel=CHANNELS[0], id=90001,
+                 mentions=[], content="وش علومك", reference=None, reply=AsyncMock())
+        await self.cog._handle_agent_message(msg)
+        run_public.assert_awaited_once()
+        pending.assert_not_awaited()
+        msg.channel, msg.id, msg.content, msg.mentions = CHANNELS[2], 90002, "<@4242> هلا", [NS(id=4242)]
+        await self.cog._handle_agent_message(msg)
+        run_public.assert_awaited_once()
+        msg.reply.assert_not_awaited()
+        pending.assert_not_awaited()
+        # Even hands-free public or staff-operator channels must ignore old
+        # names. A bare current name routes to a short greeting instead.
+        for idx, channel in enumerate((CHANNELS[0], self.channel)):
+            for j, content in enumerate(("يا برايم هلا", "P1 احذف الرسائل", "هلا يا إبراهيم", "يا بي ون")):
+                msg.channel, msg.id, msg.content, msg.mentions = channel, 90010+idx*10+j, content, []
+                await self.cog._handle_agent_message(msg)
+        run_public.assert_awaited_once()
+        pending.assert_not_awaited()
+        msg.reply.assert_not_awaited()
+        msg.channel, msg.id, msg.content = CHANNELS[0], 90100, "يا إي ون"
+        await self.cog._handle_agent_message(msg)
+        self.assertEqual(run_public.await_count, 2)
+        self.assertEqual(run_public.await_args.args[1], "هلا")
+        self.assertTrue(run_public.await_args.kwargs["addressed"])
+
+    async def test_public_dialogue_persists_only_the_public_topic(self):
+        from prime_ai import dialogue, public_chat
+        from prime_ai.conversation import ConversationStateStore
+        cfg = control.normalize_control_settings({})
+        cfg["talk_channel"].update(enabled=True, agent_routing=True, channel_id=str(CHANNELS[0].id),
+                                   public_chat_enabled=True, public_channel_id=self.cid)
+        self.enterContext(patch.object(control, "get_control_settings", AsyncMock(return_value={"config": cfg})))
+        previous = [{"role": "user", "content": "كنا نسولف عن البرمجة"}, {"role": "assistant", "content": "إيه صح"}]
+        load = self.enterContext(patch.object(dialogue.persistence, "load_turns", AsyncMock(return_value=previous)))
+        record = self.enterContext(patch.object(dialogue.persistence, "record_turn", AsyncMock()))
+        self.enterContext(patch.object(dialogue.intelligence, "load_user_profile", AsyncMock(return_value={})))
+        model = self.enterContext(patch.object(ai, "generate_response", AsyncMock(return_value="كمل وش صار؟")))
+        store = ConversationStateStore()
+        store.record_turn((self.guild.id, self.channel.id, self.uid), "PRIVATE_ADMIN", "PRIVATE_ANSWER")
+        answer = await dialogue.generate_public_response(None, self.guild, self.actor, self.channel,
+            "وبعدين؟", store=store, config=cfg, context={}, mode="CHAT", turn_key="public:test")
+        self.assertEqual(answer, "كمل وش صار؟")
+        load.assert_awaited_once_with(self.guild.id, self.channel.id, self.uid, public_chat.TOPIC, limit=20)
+        self.assertEqual(model.await_args.kwargs["conversation"], previous)
+        self.assertTrue(model.await_args.kwargs["public_chat"])
+        self.assertFalse(model.await_args.kwargs["include_memories"])
+        self.assertNotIn("PRIVATE_ADMIN", str(model.await_args))
+        self.assertEqual(record.await_args.kwargs["topic_key"], public_chat.TOPIC)
+
+    async def test_public_response_uses_cheap_chat_provider_and_no_private_sources(self):
+        cfg = control.normalize_control_settings({})
+        cfg["talk_channel"].update(enabled=True, agent_routing=True, channel_id=str(CHANNELS[0].id),
+                                   public_chat_enabled=True, public_channel_id=self.cid)
+        self.enterContext(patch.object(control, "get_control_settings", AsyncMock(return_value={"config": cfg})))
+        self.enterContext(patch.object(ai, "get_settings", AsyncMock(return_value={"enabled": True, "allowed_channel_ids": [], "system_prompt": "PRIVATE_ADMIN_INSTRUCTIONS"})))
+        self.enterContext(patch.object(control, "check_usage_budget", AsyncMock(return_value={"exceeded": False})))
+        self.enterContext(patch.object(control, "record_request", AsyncMock()))
+        self.enterContext(patch.object(ai, "record_audit", AsyncMock()))
+        provider = self.enterContext(patch.object(ai, "request_with_gemini_openrouter_fallback", AsyncMock(return_value=("هلا والله", 20, "Groq", "test"))))
+        memories = self.enterContext(patch.object(ai, "list_context_memories", AsyncMock()))
+        knowledge = self.enterContext(patch.object(ai.prime_ai_knowledge, "retrieve", AsyncMock()))
+        answer = await ai.generate_response(NS(closed=False), self.guild.id, self.uid, self.channel.id,
+            "هلا", public_chat=True, context={"user_profile": {"last_topic": "PRIVATE_ADMIN_TOPIC", "preferences": {"preferred_name": "PRIVATE_NAME"}}})
+        self.assertEqual(answer, "هلا والله")
+        payload = provider.await_args.args[1]
+        self.assertEqual(payload["thinking_level"], "low")
+        self.assertLessEqual(payload["max_tokens"], 180)
+        self.assertNotIn("PRIVATE_", json.dumps(payload))
+        memories.assert_not_awaited()
+        knowledge.assert_not_awaited()
+        with self.assertRaises(ai.AIChannelDenied):
+            await ai.generate_response(NS(closed=False), self.guild.id, self.uid, CHANNELS[2].id, "هلا", public_chat=True)
+
     async def test_inventory_separates_routed_tools_from_guild_aliases(self):
         self.bot.walk_commands = lambda: [NS(qualified_name="rank", aliases=["lvl"])]
         self.bot.tree = NS(walk_commands=lambda guild=None: [] if guild else [

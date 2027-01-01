@@ -51,6 +51,10 @@ class AigesIdentity(unittest.TestCase):
         self.assertEqual(values["periodic"]["daily"]["embedTitle"], "PRIME guild")
 
     def test_direct_calls(self):
-        for name in ("إيجوس", "ايجوس", "AiGeS", "A1", "برايم"):
+        for name in ("إيجوس", "ايجوس", "AiGeS", "A1", "A١", "إي ون"):
             self.assertEqual(runtime.strip_wake_word(f"يا {name}، هلا"), (True, "هلا"))
             self.assertEqual(runtime.strip_wake_word(f"هلا يا {name}"), (True, "هلا"))
+
+        for name in ("برايم", "PRIME", "P1", "بي ون", "إبراهيم"):
+            for text in (f"يا {name}، هلا", f"هلا يا {name}"):
+                self.assertEqual(runtime.strip_wake_word(text), (False, text))

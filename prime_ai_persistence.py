@@ -39,6 +39,7 @@ _FOLLOW_UP_PATTERN = re.compile(
     r"(?![\u0600-\u06ff]))"
 )
 _SAFE_TOPIC_KEYS = {
+    "public_chat",
     "general",
     "design",
     "discord moderation",
@@ -535,7 +536,7 @@ async def resolve_topic_key(
                 reference_message_id,
             )
         )
-        return inherited if inherited in _SAFE_TOPIC_KEYS else "general"
+        return inherited if inherited in _SAFE_TOPIC_KEYS and inherited != "public_chat" else "general"
     return "general"
 
 
@@ -792,5 +793,44 @@ async def forget_conversation_user(
                 "WHERE guild_id=? AND user_id=? AND channel_id=?",
                 (int(guild_id), int(user_id), int(channel_id)),
             )
+        await db.commit()
+        return max(0, int(cursor.rowcount or 0))
+
+
+async def public_social_stats(guild_id: int, channel_id: int, user_id: int) -> dict:
+    """Aggregate current room data and count the caller's own turns only."""
+    params = (int(guild_id), int(channel_id), int(user_id))
+    if _pool is not None:
+        async with _pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT COUNT(*) AS turns, COUNT(DISTINCT user_id) AS members, "
+                "COUNT(*) FILTER (WHERE user_id=$3) AS own_turns "
+                "FROM prime_ai_conversation_turns WHERE guild_id=$1 AND channel_id=$2 "
+                "AND topic_key='public_chat' AND expires_at>NOW()", *params)
+    else:
+        async with database.connect(aiosqlite.Row) as db:
+            async with db.execute(
+                "SELECT COUNT(*) AS turns, COUNT(DISTINCT user_id) AS members, "
+                "COALESCE(SUM(CASE WHEN user_id=? THEN 1 ELSE 0 END),0) AS own_turns "
+                "FROM prime_ai_conversation_turns WHERE guild_id=? AND channel_id=? "
+                "AND topic_key='public_chat' AND expires_at>?",
+                (params[2], params[0], params[1], _now().isoformat())) as cursor:
+                row = await cursor.fetchone()
+    return {key: int(row[key] or 0) for key in ("turns", "members", "own_turns")}
+
+
+async def forget_public_social(guild_id: int, channel_id: int, user_id: int) -> int:
+    """Delete only the caller's public-chat topic; never alter admin memory."""
+    params = (int(guild_id), int(channel_id), int(user_id))
+    if _pool is not None:
+        async with _pool.acquire() as conn:
+            result = await conn.execute(
+                "DELETE FROM prime_ai_conversation_turns WHERE guild_id=$1 "
+                "AND channel_id=$2 AND user_id=$3 AND topic_key='public_chat'", *params)
+            return int(result.rsplit(" ", 1)[-1])
+    async with database.connect() as db:
+        cursor = await db.execute(
+            "DELETE FROM prime_ai_conversation_turns WHERE guild_id=? "
+            "AND channel_id=? AND user_id=? AND topic_key='public_chat'", params)
         await db.commit()
         return max(0, int(cursor.rowcount or 0))

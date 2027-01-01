@@ -5354,6 +5354,15 @@ def _validate_prime_ai_references(guild, config: dict) -> dict:
             channels[talk_channel_id], (discord.TextChannel, discord.Thread)
         ):
             raise ValueError("invalid_talk_channel")
+    talk_policy = config.get("talk_channel", {})
+    if talk_policy.get("public_chat_enabled"):
+        public_id = talk_policy["public_channel_id"]
+        if public_id not in channels or not isinstance(channels[public_id], discord.TextChannel):
+            raise ValueError("invalid_public_chat_channel")
+        selected = {talk_channel_id, public_id}
+        allowed_channels = set(access.get("allowed_channels", []))
+        if selected.intersection(access.get("blocked_channels", [])) or (allowed_channels and not selected.issubset(allowed_channels)):
+            raise ValueError("public_chat_channel_access_conflict")
     moderation_ids = config.get("moderation", {}).get("channel_ids", [])
     if any(str(value) not in channel_ids for value in moderation_ids):
         raise ValueError("invalid_moderation_channels")
@@ -5586,6 +5595,14 @@ async def api_save_prime_ai_control(req):
             if not isinstance(channel, discord.TextChannel) or not prime_ai_runtime.access_allowed(
                     normalized, actor, channel)[0]:
                 raise ValueError("invalid_staff_channel")
+            if talk["public_chat_enabled"]:
+                public_channel = guild.get_channel(int(talk["public_channel_id"]))
+                if not isinstance(public_channel, discord.TextChannel) or not prime_ai_runtime.access_allowed(normalized, actor, public_channel)[0]:
+                    raise ValueError("invalid_public_chat_channel")
+                for member in (actor, getattr(guild, "me", None)):
+                    perms = public_channel.permissions_for(member) if member is not None else None
+                    if not all(getattr(perms, permission, False) for permission in ("view_channel", "send_messages", "read_message_history")):
+                        raise ValueError("public_chat_channel_permissions")
         saved = await prime_ai_control.save_control_settings(
             guild.id, int(session["id"]), body["config"], revision,
             security_change=security_change, instant_owner_id=getattr(guild, "owner_id", None),
@@ -5612,11 +5629,16 @@ async def api_p1_agent(req):
     uid, op = int(session["id"]), req.match_info["operation"]
     body = await read_json_body(req, max_bytes=16384)
     if op not in {"inventory", "commands", "jobs", "diagnostics", "forget", "report", "build", "preview",
-                  "provider-test", "provider-usage"}:
+                  "provider-test", "provider-usage", "social"}:
         return json_error(404, "not_found")
-    if op in {"preview", "diagnostics", "build", "report"} and prime_ai_service.allow_request(
+    if (op in {"preview", "diagnostics", "build", "report"} or (op == "social" and body.get("action") == "preview")) and prime_ai_service.allow_request(
             guild.id, uid, action="dashboard_" + op, limit=5, window_seconds=60):
         return json_error(429, "rate_limited")
+    if op == "social" and body.get("action") in ("stats", "memory", "forget"):
+        action = body["action"]
+        if prime_ai_service.allow_request(guild.id, uid, action="dashboard_social_" + action,
+                limit={"stats": 12, "memory": 6, "forget": 3}[action], window_seconds=60):
+            return json_error(429, "rate_limited")
     try:
         if op in {"provider-test", "provider-usage"}:
             await p1_dashboard.administrator(guild, uid)

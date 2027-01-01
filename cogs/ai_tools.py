@@ -3,6 +3,7 @@ import json
 import math
 import logging
 import asyncio
+from contextlib import nullcontext
 import re
 import os
 from collections import OrderedDict
@@ -21,7 +22,7 @@ import prime_ai_service
 import prime_ai_multimodal
 import prime_ai_control
 import prime_ai_runtime
-from prime_ai.agent_routing import agent_enabled, should_listen, strip_p1_wake
+from prime_ai.agent_routing import agent_enabled, should_listen, strip_p1_wake, is_public_chat, action_channel_allowed, retired_wake
 import prime_ai_intelligence
 import prime_ai_persistence
 import database
@@ -31,7 +32,7 @@ from prime_ai.cache import RuntimePolicyCache
 from prime_ai.tasks import TaskSupervisor
 from prime_ai.errors import ActionOutcomeTrackingError
 from server_command_access import administrator
-from prime_ai import admin_intent, fast_chat, group_context, bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue
+from prime_ai import admin_intent, fast_chat, group_context, bulk_rename, category_preview, voice_drafts, local_drafts, local_plans, agent_audit, agent_brain, agent_builder, agent_commands, agent_media, agent_services, agent_plans, agent_recovery, agent_schedule, agent_security, agent_tools, dialogue, social
 from prime_ai import command_catalog as prime_ai_command_catalog
 import runtime_diagnostics
 
@@ -1554,7 +1555,7 @@ class AITools(commands.Cog):
             return "اكتب منشن صريحًا في طلب مستقل."
         if direct and (agent_plan or direct["tool"] != forced_tool or normalized_request != question):
             return "تعذّر التحقق من الطلب المباشر."
-        if (source != "p1_agent" or not agent_enabled(config)
+        if (source != "p1_agent" or not agent_enabled(config) or not action_channel_allowed(config, channel.id)
                 or config.get("safety", {}).get("p1_paused") or not (forced_tool or agent_plan)):
             return "تعذر اعتماد مسار طلب A1. لم يُنفّذ أي إجراء."
         if len(agent_plan) > agent_plans.limit(config):
@@ -1767,7 +1768,7 @@ class AITools(commands.Cog):
 
     async def _prepare_bulk_rename(self, message, scope, style, config, *, preview_only=False):
         guild, actor, channel = message.guild, message.author, message.channel
-        if (not agent_enabled(config) or not config.get("natural_commands", {}).get("enabled", True)
+        if (not agent_enabled(config) or not action_channel_allowed(config, channel.id) or not config.get("natural_commands", {}).get("enabled", True)
                 or config.get("safety", {}).get("p1_paused")):
             return "تنفيذ الإجراءات متوقف. ما تغيّر شيء."
         actor = await prime_ai_runtime._resolve_member(guild, actor.id, force_refresh=True)
@@ -1939,7 +1940,7 @@ class AITools(commands.Cog):
                             or (settings.get("allowed_channel_ids") and str(channel.id) not in settings["allowed_channel_ids"])):
                         raise prime_ai_runtime.AccessDenied("global_access_denied")
                     turn = SimpleNamespace(guild=guild, author=current_actor, channel=channel)
-                    if not should_listen(live_config, turn, addressed=True):
+                    if not action_channel_allowed(live_config, channel.id) or not should_listen(live_config, turn, addressed=True):
                         raise prime_ai_runtime.AccessDenied("global_access_denied")
                 days = agent_security.ban_history_days(steps, live_config)
                 if days:
@@ -1979,7 +1980,7 @@ class AITools(commands.Cog):
                         current_actor = await prime_ai_runtime._resolve_member(guild, int(actor.id), force_refresh=True)
                         if (operation["expires_at"] <= prime_ai_control.timestamp()
                                 or not settings["enabled"] or not administrator(guild, current_actor)
-                                or not agent_enabled(live_config) or live_config["safety"].get("p1_paused")
+                                or not agent_enabled(live_config) or not action_channel_allowed(live_config, channel.id) or live_config["safety"].get("p1_paused")
                                 or not live_config["safety"].get("enabled")
                                 or live_config["safety"].get("dry_run", True)
                                 or not live_config.get("natural_commands", {}).get("enabled", True)
@@ -2349,6 +2350,9 @@ class AITools(commands.Cog):
                 return await send_interaction_message(interaction, "هذا الأمر للمسؤولين فقط.", ephemeral=True)
             if not agent_enabled(config) or config["safety"].get("p1_paused"):
                 return await send_interaction_message(interaction, "تنفيذ A1 متوقف.", ephemeral=True)
+            if not action_channel_allowed(config, channel.id):
+                await prime_ai_control.set_operation_status(operation_id, "CANCELLED", error="A1 management channel changed.")
+                return await send_interaction_message(interaction, "هذه القناة ليست قناة الإدارة المسموحة. أُلغي الطلب.", ephemeral=True)
             if bulk_rename.is_full(operation["steps"]) and (operation["request"] != "p1_agent:bulk_rename" or not bulk_rename.valid_full(operation["steps"])):
                 return await send_interaction_message(interaction, "خطة الأسماء غير صالحة. لم يبدأ التنفيذ.", ephemeral=True)
             if not operation["steps"] or (operation["request"] == "p1_agent:build" and
@@ -3111,7 +3115,8 @@ class AITools(commands.Cog):
         talk = config["talk_channel"]
         if mode == "status":
             if agent_enabled(config):
-                await ctx.send(f"قناة إدارة A1 هي <#{talk['channel_id']}>.")
+                public = f"\nقناة السوالف: <#{talk['public_channel_id']}>. الاستجابة محصورة في القناتين." if talk.get("public_chat_enabled") else ""
+                await ctx.send(f"قناة إدارة A1 هي <#{talk['channel_id']}>." + public)
             else:
                 await ctx.send("وضع قناة إدارة A1 متوقف.")
             return
@@ -3122,15 +3127,18 @@ class AITools(commands.Cog):
             if not isinstance(ctx.channel, discord.TextChannel):
                 await ctx.send("اختر قناة نصية عادية للإدارة.")
                 return
+            if talk.get("public_chat_enabled") and talk.get("public_channel_id") == str(ctx.channel.id):
+                await ctx.send("اختر قناة إدارة مختلفة عن قناة السوالف.")
+                return
             allowed, _ = prime_ai_runtime.access_allowed(config, ctx.author, ctx.channel)
             if not allowed:
                 await ctx.send("راجع قيود الوصول إلى الذكاء في هذه القناة أولًا.")
                 return
             talk.update(enabled=True, channel_id=str(ctx.channel.id), agent_routing=True)
-            result = ("حُفظت قناة إدارة A1 هنا. عند تشغيل الذكاء تُحلّل الطلبات عبر المزوّد المهيّأ. نادني في القنوات الأخرى "
-                      "بالاسم أو المنشن أو الرد. تبقى قيود الوصول والصلاحيات سارية.")
+            result = ("حُفظت قناة إدارة A1 هنا. الاستجابة محصورة في قناة الإدارة والسوالف." if talk.get("public_chat_enabled") else
+                      "حُفظت قناة إدارة A1 هنا. نادني في القنوات الأخرى بالاسم أو المنشن أو الرد. تبقى قيود الوصول والصلاحيات سارية.")
         elif mode == "off" and agent_enabled(config):
-            talk.update(enabled=False, channel_id="", agent_routing=False)
+            talk.update(enabled=False, channel_id="", agent_routing=False, public_chat_enabled=False)
             result = "أوقفت استجابة A1 في جميع القنوات."
         else:
             await ctx.send(f"استخدم {ctx.clean_prefix}a1channel مع here أو status أو off.")
@@ -3166,6 +3174,82 @@ class AITools(commands.Cog):
             return "\n".join(burst)
         finally:
             self._chat_bursts.pop(key, None)
+
+    async def _public_chat_turn(self, message, prompt, config, mode, *, addressed, explicit):
+        if not prompt or (not explicit and agent_commands.key(message.content)):
+            return
+        if not explicit:
+            prompt = await self._coalesce_chat(message, prompt)
+            if not prompt:
+                return
+        prompt = prompt[:prime_ai_service.MAX_CHAT_PROMPT]
+        cfg = social.settings(config)
+        # An unaddressed reply or mention of another human is not an invitation
+        # for A1 to interrupt. Explicit calls still use existing runtime limits.
+        human_reply = not addressed and bool(
+            getattr(getattr(message, "reference", None), "message_id", None)
+            or any(not getattr(m, "bot", False) for m in getattr(message, "mentions", [])))
+        key = (message.guild.id, message.channel.id)
+        reservation = social.ATTENTION.begin(
+            key, message.author.id, message.id, prompt, cfg, addressed=addressed,
+            explicit=explicit, human_reply=human_reply)
+        if reservation is None:
+            return
+        outcome = "skip"
+        try:
+            if await self._take_runtime_limits(message.guild, message.author, message.channel, config, mode):
+                return
+            context = {"channel": {"name": str(getattr(message.channel, "name", ""))[:100]},
+                       "user": {"display_name": str(getattr(message.author, "display_name", ""))[:100]}}
+            policy = dialogue.ConversationPolicy.from_config(config)
+            if (cfg["shared_context"] and policy.messages and policy.retention_days
+                    and config.get("context", {}).get("include_reply_context", True)):
+                entries = await group_context.recent_group(
+                    message, lambda text, size: prime_ai_service.sanitize_discord_text(
+                        prime_ai_persistence._redact_context_text(text), size), limit=policy.messages)
+                if entries:
+                    context.update(group_context=entries, group_context_kind="recent")
+            indicator = (message.channel.typing() if not explicit and cfg["typing"]
+                         and config.get("response", {}).get("typing_indicator", True)
+                         and hasattr(message.channel, "typing") else nullcontext())
+            async with indicator:
+                answer = await dialogue.generate_public_response(
+                    self._current_http_session(), message.guild, message.author, message.channel, prompt,
+                    store=prime_ai_runtime.CONVERSATION_STATE, config=config, context=context, mode=mode,
+                    turn_key=f"public:{message.id}", user_message_id=message.id, persist=not explicit,
+                )
+            settings, snapshot = await self._runtime_policies(message.guild.id)
+            current = snapshot["config"]
+            if (not settings["enabled"] or not is_public_chat(current, message.channel.id)
+                    or not current.get("natural_commands", {}).get("enabled", True)
+                    or not current.get("modes", {}).get(mode.lower(), False)
+                    or (settings["allowed_channel_ids"] and str(message.channel.id) not in settings["allowed_channel_ids"])
+                    or not prime_ai_runtime.access_allowed(current, message.author, message.channel)[0]):
+                return
+            if answer:
+                answer = answer[:social.reply_chars(social.settings(current))]
+                if not current.get("response", {}).get("markdown", True):
+                    answer = discord.utils.escape_markdown(answer, as_needed=False)
+                await message.reply(answer, mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+                outcome = "reply"
+        except (prime_ai_service.AISettingsDisabled, prime_ai_service.AIChannelDenied):
+            return
+        except prime_ai_service.AIProviderUnavailable:
+            outcome = "error"
+            # No late provider error into a channel that is no longer selected.
+            if addressed:
+                live_settings, snapshot = await self._runtime_policies(message.guild.id)
+                if (live_settings["enabled"] and is_public_chat(snapshot["config"], message.channel.id)
+                        and snapshot["config"].get("natural_commands", {}).get("enabled", True)
+                        and snapshot["config"].get("modes", {}).get(mode.lower(), False)
+                        and (not live_settings["allowed_channel_ids"] or str(message.channel.id) in live_settings["allowed_channel_ids"])
+                        and prime_ai_runtime.access_allowed(snapshot["config"], message.author, message.channel)[0]):
+                    await message.reply("ما قدرت أرد الحين، جرب بعد شوي.", mention_author=False, allowed_mentions=discord.AllowedMentions.none())
+        except Exception:
+            outcome = "error"
+            LOGGER.exception("[AI] Public chat turn failed.")
+        finally:
+            social.ATTENTION.finish(reservation, outcome)
 
     async def _local_admin_turn(self, message, prompt, pending, config, referenced, bot_id):
         """Fast-path only fully grounded administrative commands and one-field continuations."""
@@ -3298,6 +3382,10 @@ class AITools(commands.Cog):
         content_without_mention = re.sub(
             r"<@!?" + str(bot_id) + r">", "", message.content
         ).strip()
+        # Do not let hands-free social or admin chat resurrect the retired names.
+        # Explicit slash commands are independent user actions.
+        if not explicit and retired_wake(content_without_mention):
+            return
         wake_called, wake_prompt = prime_ai_runtime.strip_wake_word(
             content_without_mention
         )
@@ -3348,6 +3436,12 @@ class AITools(commands.Cog):
             self._seen_ai_messages[ident] = None
             if len(self._seen_ai_messages) > 4096:
                 self._seen_ai_messages.popitem(last=False)
+        if is_public_chat(config, message.channel.id):
+            prompt = (wake_prompt if wake_triggered else content_without_mention).strip()
+            if not prompt and addressed:
+                prompt = "هلا"
+            await self._public_chat_turn(message, prompt, config, mode, addressed=addressed, explicit=explicit)
+            return
         pending_action = await prime_ai_control.get_pending_action_context(
             message.guild.id, message.channel.id, message.author.id
         )

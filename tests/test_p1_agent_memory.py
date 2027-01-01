@@ -84,6 +84,22 @@ class TestAgentMemory(unittest.IsolatedAsyncioTestCase):
         for key in ((1, 4, 3), (1, 2, 5), (9, 2, 3)):
             self.assertEqual(len(await self.p.load_turns(*key)), 2)
 
+    async def test_social_statistics_and_own_topic_delete(self):
+        await self.add(101, topic="public_chat", text="my own")
+        await self.add(102, key=(1, 2, 4), topic="public_chat", text="another member")
+        await self.add(103, key=(1, 3, 3), topic="public_chat", text="other room")
+        await self.add(104, topic="general", text="admin history")
+        await self.add(105, key=(9, 2, 3), topic="public_chat", text="other guild")
+        self.assertEqual(await self.p.public_social_stats(1, 2, 3),
+            {"turns": 2, "members": 2, "own_turns": 1})
+        self.assertEqual(await self.p.forget_public_social(1, 2, 3), 1)
+        self.assertEqual(await self.p.load_turns(1, 2, 3, "public_chat"), [])
+        self.assertEqual((await self.p.load_turns(1, 2, 3, "general"))[0]["content"], "admin history")
+        self.assertEqual(await self.p.public_social_stats(1, 2, 3),
+            {"turns": 1, "members": 1, "own_turns": 0})
+        self.assertEqual(len(await self.p.load_turns(1, 3, 3, "public_chat")), 2)
+        self.assertEqual(len(await self.p.load_turns(9, 2, 3, "public_chat")), 2)
+
     async def test_expiry_and_disabled_history(self):
         self.assertIsNone(await self.add(40, days=0))
         await self.add(41)

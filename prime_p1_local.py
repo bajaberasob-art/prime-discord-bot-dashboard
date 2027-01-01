@@ -3,6 +3,9 @@ from dataclasses import dataclass
 import re
 import unicodedata
 
+# Re-export the identity parser used by Discord.
+from prime_ai.agent_routing import strip_p1_wake
+
 _TRANSLATE = str.maketrans('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹أإآى', '01234567890123456789اااي')
 _ID = r'[0-9]{15,22}'
 _TARGET = rf'(?:<@!?{_ID}>|{_ID})'
@@ -33,19 +36,6 @@ def normalize(value: str) -> str:
     value = unicodedata.normalize('NFKC', str(value)).translate(_TRANSLATE).casefold()
     value = ''.join(c for c in value if not unicodedata.combining(c) and c != 'ـ')
     return ' '.join(value.split()).strip(' .!؟?،')
-
-
-# A single wake-name parser is shared by Discord and dashboard sandbox.
-# Match whole names only at the beginning, never embedded mentions or substrings.
-_P1_WAKE = re.compile(r"^\s*(?:(?:يا|hey|hi|hello|yo)\s+)?(?:p1|aiges|إيجوس|ايجوس|a1|prime|برايم)(?=$|[\s,،:;.!؟?…—-])", re.I)
-
-
-def strip_p1_wake(text: str) -> tuple[bool, str]:
-    value = str(text or "")
-    match = _P1_WAKE.match(value)
-    if not match:
-        return False, value
-    return True, value[match.end():].lstrip(" \t,،:;.!…—-").strip()
 
 
 def _number(value: str) -> int:

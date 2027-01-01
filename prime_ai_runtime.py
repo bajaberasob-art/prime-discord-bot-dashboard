@@ -26,6 +26,7 @@ import subscription_service
 from prime_ai.conversation import ConversationStateStore, CONVERSATION_STATE
 from prime_ai.errors import AccessDenied, InvalidToolPlan
 from prime_ai.agent_security import guard_targets
+from prime_ai.agent_routing import WAKE_NAME_PATTERN
 from prime_ai.linked_commands import (
     execute_linked_command as _execute_linked_command,
     ensure_command_policy_binding as _ensure_command_policy_binding,
@@ -405,11 +406,11 @@ _ACTION_VERB_MENTION = re.compile(
 )
 _WAKE_PREFIX = re.compile(
     r"^\s*(?:(?:hey|hi|hello|yo)\s+)?(?:(يا)\s+)?"
-    r"(aiges|إيجوس|ايجوس|a1|prime|برايم)(?=$|[\s,،:;.!؟?…—\-])",
+    rf"({WAKE_NAME_PATTERN})(?=$|[\s,،:;.!؟?…—\-])",
     re.I,
 )
 _WAKE_TRAILING_VOCATIVE = re.compile(
-    r"(?P<marker>\s+يا\s+|[,،]\s*)(?:aiges|إيجوس|ايجوس|a1|prime|برايم)[.!؟?،,;:…—\-]*\s*$",
+    rf"(?P<marker>\s+يا\s+|[,،]\s*){WAKE_NAME_PATTERN}[.!؟?،,;:…—\-]*\s*$",
     re.I,
 )
 _WAKE_DIRECT_REQUEST = re.compile(
@@ -447,7 +448,7 @@ def _action_pattern_matches(tool: str, prompt: str) -> bool:
 
 
 def strip_wake_word(text: Any) -> tuple[bool, str]:
-    """Recognize direct PRIME vocatives without matching ordinary name mentions."""
+    """Recognize direct AIGES vocatives without matching ordinary name mentions."""
     value = unicodedata.normalize("NFKC", str(text or ""))
     prefix = _WAKE_PREFIX.match(value)
     if prefix:
@@ -839,6 +840,9 @@ def label_member_mentions(text: Any, mentions: Any, bot_user_id: Any = None) -> 
 
 
 def talk_channel_allows(config: dict, channel_id: Any) -> bool:
+    from prime_ai.agent_routing import channel_allowed
+    if not channel_allowed(config or {}, channel_id):
+        return False
     talk_channel = (config or {}).get("talk_channel", {})
     # Agent mode accepts direct calls elsewhere. Access lists still apply.
     if talk_channel.get("agent_routing") is True and talk_channel.get("channel_id"):
