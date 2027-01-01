@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+ <defs>
+   <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#17130d"/><stop offset=".6" stop-color="#0b0b0a"/><stop offset="1" stop-color="#070706"/></linearGradient>
+   <radialGradient id="halo"><stop stop-color="#b28132" stop-opacity=".29"/><stop offset="1" stop-color="#b28132" stop-opacity="0"/></radialGradient>
+   <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe8b7"/><stop offset=".5" stop-color="#edbe69"/><stop offset="1" stop-color="#bc8b43"/></linearGradient>
+ </defs>
+ <rect width="1200" height="630" fill="url(#bg)"/>
+ <ellipse cx="280" cy="305" rx="440" ry="330" fill="url(#halo)"/>
+ <g stroke="#edbe69" fill="none" opacity=".12">
+  <path d="M0 512 L512 0 M0 551 L551 0 M628 630 L1200 58 M674 630 L1200 104" stroke-width="1.5"/>
+  <circle cx="278" cy="315" r="222"/><circle cx="278" cy="315" r="246"/>
+ </g>
+ <rect x="30" y="30" width="1140" height="570" rx="25" fill="none" stroke="#edbe69" stroke-opacity=".35"/>
+ <path d="M62 30H192M30 62V192M1008 600H1138M1170 438V568" fill="none" stroke="#edbe69" stroke-width="3" stroke-linecap="round"/>
+ <g transform="translate(134 171)">
+  <rect x="0" y="0" width="288" height="288" rx="61" fill="#080807" stroke="url(#gold)" stroke-width="2.4"/>
+  <g transform="translate(24 24) scale(5)">
+    <path d="M24 4 29.4 16.5l13.1 1.2-9.8 8.8 2.9 12.9L24 32.6 12.4 39.5l2.9-12.9-9.8-8.8L18.6 16.5Z" fill="#edbe69"/>
+    <path d="M18 30 24 16 30 30M20 26H28" stroke="#12110f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+ </g>
+ <g font-family="DejaVu Sans, sans-serif" text-anchor="middle">
+    <text x="785" y="292" font-size="113" font-weight="bold" letter-spacing="5" fill="url(#gold)">AIGES</text>
+    <path d="M555 329H1015" stroke="#edbe69" stroke-opacity=".5"/>
+    <text x="785" y="391" font-family="Noto Sans Arabic, sans-serif" font-size="32" font-weight="bold" direction="rtl" fill="#fff5de">بوت ديسكورد بلوحة تحكم متكاملة</text>
+    <text x="785" y="445" font-size="21" letter-spacing="4" fill="#c0aa85">DISCORD • CONTROL • AI</text>
+ </g>
+</svg>

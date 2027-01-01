@@ -615,7 +615,7 @@ async def private_responses(req, handler):
         # The worker must be revalidated so routing fixes can reach existing
         # clients instead of leaving an older worker in control indefinitely.
         response.headers["Cache-Control"] = "no-store"
-    elif req.path.startswith(("/static/", "/manifest.json", "/icon-")):
+    elif req.path == "/favicon.ico" or req.path.startswith(("/static/", "/manifest.json", "/icon-")):
         response.headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=86400"
     else:
         response.headers["Cache-Control"] = "no-store"
@@ -635,6 +635,15 @@ async def private_responses(req, handler):
         "base-uri 'self'; object-src 'none'; form-action 'self' https://discord.com"
     )
     return response
+
+
+@routes.get('/invite')
+async def public_bot_invite(req):
+    # The public landing page uses the existing configured, untargeted install URL.
+    url = bot_invite_url()
+    if not url:
+        return web.Response(text="رابط إضافة إيجوس غير متاح حاليًا.", status=503)
+    raise web.HTTPFound(url)
 
 
 @routes.get('/login')
@@ -6463,6 +6472,12 @@ async def pwa_service_worker(req):
     return web.Response(text=service_worker_source(), content_type="application/javascript")
 
 
+@routes.get('/favicon.ico')
+async def favicon_ico(req):
+    # Some link preview clients look for this conventional URL regardless of HTML.
+    return web.FileResponse(DASHBOARD_DIR / "favicon.ico", headers={"Content-Type": "image/x-icon"})
+
+
 @routes.get('/icon.svg')
 async def pwa_svg_icon(req):
     return web.Response(text=pwa_svg(), content_type="image/svg+xml")
@@ -6492,6 +6507,19 @@ async def api_status(req):
 @routes.get('/static/{name}')
 async def static_asset(req):
     name = req.match_info["name"]
+    if name in {"aiges-share-v1.png", "aiges-favicon-v1.png", "aiges-emblem-v1.png"}:
+        return web.FileResponse(DASHBOARD_DIR / name, headers={"Content-Type": "image/png"})
+    if name in {
+        "aiges-a1-hero-v1.webp", "aiges-a1-hero-v2.webp", "aiges-portal-v1.webp",
+        "aiges-scene-welcome-v1.webp", "aiges-scene-security-v1.webp",
+        "aiges-scene-tickets-v1.webp", "aiges-scene-levels-v1.webp",
+        "aiges-scene-economy-v1.webp", "aiges-scene-voice-v1.webp",
+        "aiges-scene-applications-v1.webp", "aiges-scene-announcements-v1.webp",
+    }:
+        return web.FileResponse(DASHBOARD_DIR / name, headers={
+            "Content-Type": "image/webp", "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        })
     if name in {"aigon.webp", "aigon-colors.png"}:
         return web.FileResponse(DASHBOARD_DIR / name, headers={"Cache-Control": "public, max-age=86400"})
     if name in {"royal-wings.webp", "royal-marble.webp", "plex-ar-400.woff2", "plex-ar-600.woff2", "plex-ar-700.woff2"}:
@@ -6502,6 +6530,9 @@ async def static_asset(req):
         })
     types = {
         "royal.css": "text/css",
+        "landing.css": "text/css",
+        "experience.css": "text/css",
+        "experience.js": "application/javascript",
         "login.js": "application/javascript",
         "app.css": "text/css",
         "p1-agent.css": "text/css",
@@ -6558,6 +6589,53 @@ async def dashboard_trailing_slash(req):
     raise web.HTTPFound(req.path.rstrip("/") or "/")
 
 
+def _public_share_base() -> str:
+    """Use deployment configuration, not an untrusted Host/forwarded header."""
+    for raw in (
+        os.getenv("DASHBOARD_PUBLIC_URL", ""),
+        os.getenv("RENDER_EXTERNAL_URL", ""),
+        "https://" + os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip(),
+        R_URI,
+    ):
+        raw = (raw or "").strip()
+        if not raw or any(ch.isspace() or ord(ch) < 32 for ch in raw):
+            continue
+        try:
+            parsed = urlsplit(raw)
+            # Access port to reject invalid or out-of-range ports.
+            parsed.port
+        except ValueError:
+            continue
+        if parsed.scheme not in {"https", "http"} or not re.fullmatch(
+            r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]+)?", parsed.netloc
+        ):
+            continue
+        path = DASHBOARD_BASE_PATH
+        if not path.startswith("/") or path.startswith("//") or any(
+            ch in path for ch in ("?", "#", "\\")
+        ) or any(ch.isspace() or ord(ch) < 32 for ch in path):
+            path = "/"
+        return f"{parsed.scheme}://{parsed.netloc}{path}"
+    # Development without a configured public origin keeps the relative assets.
+    return ""
+
+
+def _share_document(page: str) -> str:
+    """Make the static Open Graph/Twitter metadata absolute for link crawlers."""
+    base = _public_share_base()
+    if not base:
+        return page
+    image = escape(base + "static/aiges-share-v1.png", quote=True)
+    page = page.replace('content="/static/aiges-share-v1.png"', f'content="{image}"')
+    canonical = escape(base, quote=True)
+    return page.replace(
+        "</head>",
+        f'<meta property="og:url" content="{canonical}" />\n'
+        f'<link rel="canonical" href="{canonical}" />\n</head>',
+        1,
+    )
+
+
 @lru_cache(maxsize=1)
 def _login_document():
     page = (DASHBOARD_DIR / "login.html").read_text("utf-8")
@@ -6606,15 +6684,15 @@ async def index(req):
 
     # شاشة الدخول الاحترافية بالعربية
     if not sess:
-        html = _login_document()
-        return web.Response(text=html, content_type='text/html')
+        html = _share_document(_login_document())
+        return web.Response(text=html, content_type="text/html", charset="utf-8")
 
     # Refresh the server list before returning the shell so the frontend's
     # first /api/me request sees the live bot guild/member authorization.
     await sync_session_guilds(req, sess)
 
     # لوحة التحكم التفاعلية (HTML/CSS/JS في مجلد dashboard/)
-    page = (DASHBOARD_DIR / "index.html").read_text("utf-8")
+    page = _share_document((DASHBOARD_DIR / "index.html").read_text("utf-8"))
     return web.Response(text=page, content_type="text/html", charset="utf-8")
 
 

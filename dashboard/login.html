@@ -4,127 +4,187 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#070706">
-<title>AIGES | تسجيل الدخول</title>
-<link rel="icon" href="/icon.svg">
-<script src="./static/login.js?v=1" defer></script>
-<style>
-*{box-sizing:border-box}
-:root{color-scheme:dark;--line:#ffe6b125;--soft:#ded4c2;--gold:#ffe6b1}
-body{margin:0;color:#fffaf1;font:500 14px/1.9 "IBM Plex Sans Arabic",Tahoma,sans-serif;
- background:radial-gradient(ellipse at 16% 48%,#37250e59,transparent 47%),
- radial-gradient(ellipse at 88% 0%,#37250e33,transparent 52%),#070706}
-body:before,.art:before{content:"";position:absolute;inset:0;pointer-events:none;
- background:radial-gradient(circle at 12% 34%,#fff2d6 0.6px,transparent 1.3px) 0 0/129px 147px,
- radial-gradient(circle at 65% 75%,#ffe6b1 0.8px,transparent 1.5px) 0 0/191px 166px,
- radial-gradient(circle at 80% 8%,#fff 0.5px,transparent 1px) 0 0/87px 112px;
- opacity:.32;mask-image:linear-gradient(120deg,black,transparent)}
-.shell{width:min(1140px,89%);margin:auto;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;position:relative}
-header,footer,.brand,.status,.secure,.btn-login,.metric,.meta{display:flex;align-items:center}
-header,footer{justify-content:space-between}
-header{padding:28px 0;border-bottom:1px solid var(--line)}
-.brand{gap:13px}
-.brand b{font:bold 24px/1.15 Georgia,serif;letter-spacing:4px}
-.brand small{display:block;font:600 10px/1.6 Arial,sans-serif;letter-spacing:4.6px;color:#ded4c2}
-.mark{height:52px;width:52px;border-radius:17px;border:1px solid #ffe6b180;background:linear-gradient(145deg,#f7d89442,#e1af5545);box-shadow:inset 0 0 14px #ffe6b140,0 0 34px #f1c87550;padding:8px}
-.mark path{filter:drop-shadow(0 0 4px #f7d89488)}
-.status{gap:9px;font-size:12px;color:#eee6d9}
-.status:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--dot,#ffbb75);box-shadow:0 0 10px var(--dot,#ffbb75)}
-.status[data-ok=true]{--dot:#62dba0}
-main{flex:1;display:grid;align-items:center;grid-template-columns:46% 54%;padding:clamp(28px,6vh,85px) 0}
-.art{position:relative;isolation:isolate;pointer-events:none}
-.art:before{opacity:.8;mask-image:radial-gradient(ellipse,black,transparent 75%);background-size:68px 87px,129px 91px,65px 47px}
-.art:after{position:absolute;content:"";inset:4% 0;z-index:-1;background:radial-gradient(ellipse,#f1c87540,transparent 70%)}
-.aiges-tower{display:block;width:108%;margin-right:-2%;overflow:visible}
-.tower-core,.beacons{animation:pulse 4s ease-in-out infinite alternate}
-.windows{animation:window 3s linear infinite}
-.signal{stroke-dasharray:20 7;animation:travel 3s linear infinite}
-@keyframes travel{to{stroke-dashoffset:-54}}
-@keyframes window{50%{opacity:.6}to{stroke-dashoffset:-24}}
-@keyframes pulse{from{opacity:.84}to{opacity:1}}
-.copy{position:relative;z-index:1}
-.tag{font-size:13px;color:var(--gold);display:inline-flex;align-items:center;gap:10px}
-.tag:before{content:"";width:28px;height:2px;background:#f7d894;box-shadow:0 0 10px #e1af55}
-h1{font-size:clamp(29px,3.37vw,45px);line-height:1.75;letter-spacing:-.04em;margin:14px 0;font-weight:800}
-h1 span{display:block;color:#ffe6b1;background:linear-gradient(100deg,#e1a746,#ffedc2 52%,#f1be65);background-clip:text;-webkit-text-fill-color:transparent}
-h1 bdi{font-family:Arial,sans-serif;letter-spacing:0;font-weight:900}
-p{max-width:425px;color:var(--soft);margin:0 0 28px;line-height:2;font-size:15px}
-.action{max-width:354px}
-.btn-login{justify-content:center;gap:13px;min-height:62px;border-radius:17px;background:linear-gradient(110deg,#cf963c,#ffe8af 51%,#e3ac52);color:#191005;text-decoration:none;font-size:16px;font-weight:700;border:1px solid #fff2d666;box-shadow:inset 0 1px #ffffff21,0 10px 34px #f1c87540;transition:transform .18s,filter .18s}
-.btn-login svg{width:26px}
-.btn-login:hover{filter:brightness(1.15);transform:translateY(-2px)}
-.btn-login:active{transform:scale(.97)}
-.btn-login:focus-visible{outline:3px solid var(--gold);outline-offset:5px}
-.secure{margin-top:13px;color:#ded4c2;gap:7px;justify-content:center;font-size:11px}
-.secure svg{width:16px;color:var(--gold)}
-.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.metric{justify-content:center;gap:20px;padding:22px 12px;border:1px solid var(--line);border-radius:20px;background:linear-gradient(120deg,#f7d89415,#f1c87509);box-shadow:inset 0 1px #ffffff07}
-.metric svg{width:46px;height:46px;border-radius:14px;padding:11px;background:#f7d89417;color:var(--gold)}
-.metric:nth-child(2) svg{background:#f7d89418;color:#ffe6b1}
-.metric:nth-child(3) svg{background:#edbe6914;color:var(--gold)}
-.metric strong{font:700 25px/1.4 Arial,sans-serif;display:block;font-variant-numeric:tabular-nums}
-.metric span{font-size:12px;color:var(--soft)}
-footer{font-size:11px;color:#c7bba6;padding:24px 0;gap:14px}
-footer bdi{color:#eee6d9;font-family:Arial,sans-serif}
-footer .status{font-size:11px}
-@media(max-width:820px){
- .shell{width:min(90%,520px)}
- header{padding:17px 0}
- .mark{width:42px;height:42px;border-radius:13px;padding:6px}
- .brand{gap:9px}
- .brand b{font-size:20px;letter-spacing:2px}
- .brand small{font-size:8px;letter-spacing:3.4px}
- .status{font-size:10px;gap:7px}
- main{display:flex;flex-direction:column;justify-content:center;padding:8px 0 22px;text-align:center}
- .art{order:-1;width:min(100%,52svh);margin:0 auto 0;align-self:center}
- .aiges-tower{width:100%;margin:auto}
- .tag{display:none}
- h1{font-size:clamp(24px,7vw,36px);margin:0 0 8px;line-height:1.7}
- p{margin:0 auto 17px;font-size:13px;max-width:340px}
- .copy,.action{width:100%;margin:auto}
- .btn-login{min-height:54px;font-size:15px}
- .secure{font-size:10px;margin-top:10px}
- .metrics{gap:8px}
- .metric{padding:12px 2px;gap:6px;flex-direction:column;text-align:center;border-radius:15px}
- .metric svg{width:30px;height:30px;padding:6px;border-radius:9px}
- .metric strong{font-size:clamp(15px,4.6vw,22px)}
- .metric span,footer,footer .status{font-size:10px}
- footer{padding:16px 0}
-}
-@media(max-height:700px) and (max-width:820px){.art{width:min(93%,42svh)}main{padding:4px 0 14px}p{margin-bottom:12px}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
-</style>
-<link rel="stylesheet" href="./static/royal.css?v=1">
+<meta name="description" content="إيجوس، بوت ديسكورد لإدارة السيرفرات والحماية والتذاكر والمستويات مع لوحة تحكم عربية ومساعد ذكي." />
+<meta name="application-name" content="AIGES" />
+<meta name="apple-mobile-web-app-title" content="AIGES" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="AIGES — إيجوس" />
+<meta property="og:title" content="AIGES — إيجوس | بوت ديسكورد بلوحة تحكم متكاملة" />
+<meta property="og:description" content="إيجوس، بوت ديسكورد لإدارة السيرفرات والحماية والتذاكر والمستويات مع لوحة تحكم عربية ومساعد ذكي." />
+<meta property="og:image" content="/static/aiges-share-v1.png" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="شعار AIGES — إيجوس" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="AIGES — إيجوس | بوت ديسكورد بلوحة تحكم متكاملة" />
+<meta name="twitter:description" content="إيجوس، بوت ديسكورد لإدارة السيرفرات والحماية والتذاكر والمستويات مع لوحة تحكم عربية ومساعد ذكي." />
+<meta name="twitter:image" content="/static/aiges-share-v1.png" />
+<meta name="twitter:image:alt" content="شعار AIGES — إيجوس" />
+<title>AIGES — إيجوس | بوت ديسكورد بلوحة تحكم متكاملة</title>
+<link rel="icon" type="image/png" sizes="48x48" href="static/aiges-favicon-v1.png" />
+<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png" />
+<link rel="stylesheet" href="./static/landing.css?v=3">
+<link rel="stylesheet" href="./static/experience.css?v=2">
+<script src="./static/login.js?v=3" defer></script>
+<script src="./static/experience.js?v=1" defer></script>
 </head>
-<body class="royal-login">
-<div class="shell">
-<header>
-  <div class="brand" aria-label="AIGES CONTROL">
-    <svg class="mark" viewBox="0 0 40 40" aria-hidden="true">
-      <defs><linearGradient id="logo" x2="1" y2="1"><stop stop-color="#fff2d6"/><stop offset="1" stop-color="#ffe6b1"/></linearGradient></defs>
-      <path d="M3 35 18 5Q20 1 22 5L37 35H29L20 16 11 35Z M15 33 20 22 25 33Z" fill="url(#logo)"/>
-    </svg>
-    <b dir="ltr">AIGES<small>CONTROL</small></b>
+<body class="aiges-landing">
+<dialog id="aiges-intro" class="aiges-intro" aria-labelledby="intro-title">
+  <div class="intro-world" aria-hidden="true">
+    <img class="intro-portal-art" src="./static/aiges-portal-v1.webp" width="1672" height="941" alt="" decoding="async">
+    <div class="intro-vignette"></div><div class="intro-light"></div>
+    <canvas id="intro-particles" class="cinema-particles" aria-hidden="true"></canvas>
   </div>
-  <span class="status" id="connection" role="status">جارٍ فحص الاتصال</span>
+  <button type="button" class="intro-skip" id="intro-skip" data-en="Skip intro">تخطّ المقدمة</button>
+  <div class="intro-content">
+    <div class="emblem-platform">
+      <div class="emblem-aura" aria-hidden="true"></div>
+      <div class="intro-emblem"><img src="./static/aiges-emblem-v1.png" alt="AIGES" width="288" height="288" decoding="async"></div>
+    </div>
+    <div class="intro-wordmark" dir="ltr" aria-hidden="true">AIGES</div>
+    <h1 id="intro-title" data-en="Welcome to AIGES">أهلًا بك في إيجوس</h1>
+    <p class="intro-subtitle" data-en="A new era for your community">عصر جديد لمجتمعك</p>
+    <button type="button" id="intro-enter" class="intro-enter" data-en="Enter AIGES">ادخل إيجوس</button>
+    <div class="intro-timeline" aria-hidden="true"><div></div></div>
+  </div>
+  <div class="intro-edge" aria-hidden="true"></div>
+</dialog>
+<a class="skip-link" href="#main" data-en="Skip to content">تخطَّ إلى المحتوى</a>
+<header class="site-header" id="top">
+  <div class="wrap header-inner">
+    <a class="brand" href="#top" aria-label="AIGES CONTROL">
+      <img src="./static/aiges-favicon-v1.png" alt="" width="40" height="40">
+      <span dir="ltr"><b>AIGES</b><small>CONTROL</small></span>
+    </a>
+    <nav class="nav" aria-label="التنقل">
+      <a href="#systems-list" data-en="Systems">الأنظمة</a>
+      <a href="#demo" data-en="Live demo">جرّب اللوحة</a>
+      <a href="#guide" data-en="Get started">دليل الاستخدام</a>
+      <a href="#status" data-en="Status">الحالة</a>
+      <a href="#faq" data-en="FAQ">الأسئلة</a>
+    </nav>
+    <div class="header-actions">
+      <button id="language" type="button" class="language" aria-label="English">EN</button>
+      <a href="./login" class="button button-quiet" data-en="Sign in">تسجيل الدخول</a>
+    </div>
+  </div>
+  <div class="reading-progress" aria-hidden="true"></div>
 </header>
-<main>
-  <section class="copy">
-    <div class="tag">مساحة الإدارة الذكية</div>
-    <h1>سيرفرك، تحت سيطرتك.<span>إدارة أذكى مع <bdi>AIGES</bdi>.</span></h1>
-    <p>تابع نشاط الأعضاء وأدر صلاحيات فريقك من مكان واحد. هذه لوحة مستقلة لإدارة بوت PRIME (AIGES)، وليست موقع Discord.</p>
-    <div class="action">
-      <a href="./login" class="btn-login" aria-label="تسجيل الدخول باستخدام Discord">
-        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.929 1.793 8.18 1.793 12.061 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 0 1.873.893.077.077 0 0 1-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
-        <span>تسجيل الدخول عبر <bdi>Discord</bdi></span>
-      </a>
-      <div class="secure">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-        التفويض على discord.com فقط، ولا نطلب كلمة مرورك أو توكن حسابك هنا.
+<main id="main" class="wrap" tabindex="-1">
+  <section class="hero cinematic-world" id="hero-world">
+    <div class="hero-copy">
+      <div class="eyebrow"><span class="eyebrow-dot"></span><span data-en="Your Discord management platform">منصة إدارة مجتمعات ديسكورد</span></div>
+      <h1><span data-en="Your server. Your rules.">سيرفرك، تحت سيطرتك.</span><span class="gold" data-en="Smarter with AIGES.">إدارة أذكى مع إيجوس.</span></h1>
+      <p data-en="Manage your community, protect your server, and get more done with A1 — from one Arabic-first dashboard.">أدر مجتمعك، واحمِ سيرفرك، وأنجز مهامك مع الوكيل الذكي A1، من لوحة تحكم واحدة تدعم العربية.</p>
+      <div class="hero-actions">
+        <a class="button button-gold" href="./invite" data-en="Add AIGES to Discord">أضف إيجوس إلى ديسكورد</a>
+        <a class="button button-outline" href="#demo" data-en="Explore the demo">استكشف اللوحة</a>
+      </div>
+      <div class="hero-experience-actions" id="experience-actions" hidden>
+        <button type="button" id="intro-replay" class="experience-action"><span aria-hidden="true">▷</span><span data-en="Replay intro">إعادة المقدمة</span></button>
+        <button type="button" id="motion-toggle" class="experience-action" aria-pressed="false"><span aria-hidden="true">Ⅱ</span><span id="motion-label">إيقاف الحركة</span></button>
+      </div>
+      <div class="hero-trust">
+        <span class="small-check" aria-hidden="true">✓</span><span data-en="Authorization with Discord only. No passwords or tokens.">التفويض عبر discord.com فقط، دون كلمات مرور أو توكنات.</span>
       </div>
     </div>
+    <div class="hero-visual cinematic-hero">
+      <div class="visual-head"><span class="visual-name" dir="ltr"><i></i> AIGES CONTROL</span><span class="sample-label" data-en="Meet A1">تعرّف على A1</span></div>
+      <div class="visual-body">
+        <div class="hero-camera"><img class="hero-art" src="./static/aiges-a1-hero-v2.webp" width="1672" height="941" alt="" fetchpriority="high" decoding="async"></div>
+        <canvas id="hero-particles" class="cinema-particles" aria-hidden="true"></canvas>
+        <div class="hero-scan" aria-hidden="true"></div>
+        <a href="#systems-list" class="hero-hotspot" data-scene-jump="security"><span class="hotspot-beacon" aria-hidden="true"></span><span data-en="Protection">الحماية</span></a>
+        <div class="hero-art-caption"><span>A1</span><small data-en="Your digital guardian">حارس مجتمعك الرقمي</small></div>
+      </div>
+      <div class="visual-foot"><span><span class="mini-dot"></span><span data-en="Illustrative preview">تصوّر توضيحي</span></span><a href="#a1" data-en="Meet the agent ↗">تعرّف على الوكيل ↗</a></div>
+    </div>
   </section>
-  <div class="art" aria-hidden="true">
-      <svg class="aiges-tower" viewBox="-22 -12 412 278" fill="none" focusable="false" xmlns="http://www.w3.org/2000/svg">
+
+  <section class="live-strip" aria-label="إحصائيات التشغيل">
+    <div class="live-item"><span class="live-label" data-en="Connected servers">السيرفرات المتصلة</span><strong id="guilds" dir="ltr">—</strong></div>
+    <div class="live-item" title="مجموع العضويات في السيرفرات، وقد يتكرر العضو"><span class="live-label" data-en="Total memberships">إجمالي العضويات</span><strong id="members" dir="ltr">—</strong></div>
+    <div class="live-item"><span class="live-label" data-en="Uptime">مدة التشغيل</span><strong id="uptime" dir="ltr">—</strong></div>
+    <div class="live-item live-status"><span class="live-label" data-en="Bot connection">اتصال البوت</span><span id="connection" class="connection" role="status">جارٍ الفحص</span></div>
+  </section>
+
+  <section class="page-section" id="systems-list">
+    <div class="section-head">
+      <div><div class="eyebrow" data-en="The control center">مركز التحكم</div><h2 data-en="Everything your community needs.">كل ما يحتاجه مجتمعك.</h2></div>
+      <p data-en="Choose the systems you need and configure them from your server dashboard.">اختر الأنظمة التي تحتاجها واضبطها من لوحة سيرفرك.</p>
+    </div>
+    <div class="mission-stage" id="mission-stage" role="region" aria-labelledby="mission-title" hidden>
+      <div class="mission-top">
+        <div class="mission-brand" dir="ltr"><span></span> AIGES / CONTROL</div>
+        <div class="mission-nav">
+          <button id="mission-prev" type="button" aria-label="النظام السابق">‹</button>
+          <span id="mission-count" dir="ltr">01 / 08</span>
+          <button id="mission-next" type="button" aria-label="النظام التالي">›</button>
+        </div>
+      </div>
+      <div class="mission-body" id="mission-body">
+        <div class="mission-content">
+          <span id="mission-kicker" class="mission-kicker" data-en="System exploration">استكشاف الأنظمة</span>
+          <h3 id="mission-title">الترحيب</h3>
+          <p id="mission-description">ابدأ تجربة العضو من لحظة دخوله السيرفر.</p>
+          <ol class="mission-steps" id="mission-steps">
+            <li id="mission-step-1">ينضم عضو جديد</li><li id="mission-step-2">تُجهّز رسالة مخصصة</li><li id="mission-step-3">تظهر بطاقة الترحيب</li>
+          </ol>
+          <a href="#demo" id="mission-try" class="button button-gold" data-en="Open interactive demo">افتح التجربة التفاعلية</a>
+        </div>
+        <div class="mission-artwork">
+          <img id="mission-image" src="./static/aiges-scene-welcome-v1.webp" width="506" height="378" alt="" decoding="async">
+          <div class="mission-art-shade"></div>
+          <div class="mission-telemetry"><span class="mini-dot" aria-hidden="true"></span><span data-en="Illustrative scenario">سيناريو توضيحي</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="feature-grid scene-grid">
+      <article class="feature scene-feature" data-reveal>
+        <button type="button" class="scene-select" data-scene="welcome" aria-pressed="false" aria-controls="mission-stage" disabled><span class="scene-image"><img src="./static/aiges-scene-welcome-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></span><span class="scene-select-label" data-en="Welcome">الترحيب</span></button>
+        <div class="scene-copy"><p data-en="Give new members a memorable entrance with customizable welcome messages and cards.">امنح كل عضو جديد بداية مميزة، برسائل وبطاقات ترحيب قابلة للتخصيص.</p><a href="#demo" data-demo-link="welcome" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <button type="button" class="scene-select" data-scene="security" aria-pressed="false" aria-controls="mission-stage" disabled><span class="scene-image"><img src="./static/aiges-scene-security-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></span><span class="scene-select-label" data-en="Security">الحماية</span></button>
+        <div class="scene-copy"><p data-en="Monitor suspicious activity and configure anti-spam and moderation.">راقب النشاط المخالف واضبط الحماية ومكافحة السبام.</p><a href="#demo" data-demo-link="security" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <button type="button" class="scene-select" data-scene="tickets" aria-pressed="false" aria-controls="mission-stage" disabled><span class="scene-image"><img src="./static/aiges-scene-tickets-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></span><span class="scene-select-label" data-en="Tickets">التذاكر</span></button>
+        <div class="scene-copy"><p data-en="Turn support requests into private channels that staff can claim, handle and close.">حوّل طلبات الدعم إلى قنوات خاصة قابلة للاستلام والمتابعة والإغلاق.</p><a href="#demo" data-demo-link="tickets" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <button type="button" class="scene-select" data-scene="levels" aria-pressed="false" aria-controls="mission-stage" disabled><span class="scene-image"><img src="./static/aiges-scene-levels-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></span><span class="scene-select-label" data-en="Levels & profiles">المستويات والبروفايل</span></button>
+        <div class="scene-copy"><p data-en="Reward activity with XP, ranks and profile cards.">كافئ نشاط الأعضاء بالخبرة والرتب وبطاقات البروفايل.</p><a href="#demo" data-demo-link="levels" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <button type="button" class="scene-select" data-scene="economy" aria-pressed="false" aria-controls="mission-stage" disabled><span class="scene-image"><img src="./static/aiges-scene-economy-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></span><span class="scene-select-label" data-en="Economy & store">الاقتصاد والمتجر</span></button>
+        <div class="scene-copy"><p data-en="Virtual balances and a store for personalizing the member experience.">أرصدة افتراضية ومتجر لتخصيص تجربة الأعضاء.</p><a href="#demo" data-demo-link="economy" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <button type="button" class="scene-select" data-scene="voice" aria-pressed="false" aria-controls="mission-stage" disabled><span class="scene-image"><img src="./static/aiges-scene-voice-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></span><span class="scene-select-label" data-en="Temporary voice">الرومات الصوتية</span></button>
+        <div class="scene-copy"><p data-en="Temporary channels with flexible owner controls.">رومات مؤقتة تمنح صاحب الروم أدوات تحكم مرنة.</p><a href="#demo" data-demo-link="voice" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <button type="button" class="scene-select" data-scene="applications" aria-pressed="false" aria-controls="mission-stage" disabled><span class="scene-image"><img src="./static/aiges-scene-applications-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></span><span class="scene-select-label" data-en="Applications">مركز التقديمات</span></button>
+        <div class="scene-copy"><p data-en="Organize staff, partnership and appeal forms in one place.">نظّم نماذج الطاقم والشراكات والاستئنافات من مكان واحد.</p><a href="#demo" data-demo-link="applications" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+      <article class="feature scene-feature" data-reveal>
+        <button type="button" class="scene-select" data-scene="announcements" aria-pressed="false" aria-controls="mission-stage" disabled><span class="scene-image"><img src="./static/aiges-scene-announcements-v1.webp" width="506" height="378" loading="lazy" decoding="async" alt=""></span><span class="scene-select-label" data-en="Announcements">الإعلانات</span></button>
+        <div class="scene-copy"><p data-en="Prepare clear announcements and review their layout before publishing.">جهّز رسائل إعلانات واضحة وراجع تنسيقها قبل النشر.</p><a href="#demo" data-demo-link="announcements" data-en="Try this system ↗">جرّب النظام ↗</a></div>
+      </article>
+    </div>
+  </section>
+
+  <section class="page-section a1-section" id="a1">
+    <div class="section-head">
+      <div><div class="eyebrow" data-en="Meet your assistant">تعرّف على مساعدك</div><h2 data-en="Your words. A1 understands.">أنت تتكلم، و A1 يفهم.</h2></div>
+      <p data-en="Explore how natural-language instructions become management requests, with permission checks before real actions.">استكشف كيف تتحول أوامرك بلغتك إلى طلبات إدارية، مع التحقق من الصلاحيات قبل التنفيذ الحقيقي.</p>
+    </div>
+    <div class="a1-showcase" data-reveal>
+      <div class="a1-core">
+        <div class="a1-core-label"><strong>A1</strong><span data-en="Intelligence core">نواة الذكاء</span></div>
+        <div class="visual-tower" aria-hidden="true"><svg class="aiges-tower" viewBox="-22 -12 412 278" fill="none" focusable="false" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <linearGradient id="glass">
             <stop stop-color="#563a14"/><stop offset=".7" stop-color="#928675"/><stop offset="1" stop-color="#ffe6b1"/>
@@ -199,27 +259,123 @@ footer .status{font-size:11px}
           </g><use href="#satellite" transform="translate(-71 17) scale(.62)"/>
           <use href="#satellite" transform="translate(75 14) scale(.52)"/>
         </g>
-      </svg>
-  </div>
+      </svg></div>
+
+        <div class="core-caption" data-en="Illustration of the AIGES control core">تصوّر لنواة تحكم إيجوس</div>
+      </div>
+      <div class="a1-chat">
+        <div class="story-actions" role="group" aria-label="أمثلة الوكيل الذكي">
+          <button type="button" data-story="0" aria-pressed="true" data-en="Ask A1">اسأل A1</button>
+          <button type="button" data-story="1" aria-pressed="false" data-en="Lock channel">قفل قناة</button>
+          <button type="button" data-story="2" aria-pressed="false" data-en="Create channel">إنشاء قناة</button>
+        </div>
+        <div id="story-conversation" class="story-conversation" aria-live="polite">
+          <div class="story-line"><span class="story-avatar member-avatar" aria-hidden="true">S</span><div><b data-en="Sara">سارة</b><p id="story-user">يا A1 وش تقدر تسوي؟</p></div></div>
+          <div class="story-line story-response"><span class="story-avatar" aria-hidden="true">A1</span><div><b>A1 <small>BOT</small></b><p id="story-result">أقدر أساعدك في إدارة مجتمعك ضمن الصلاحيات والأنظمة المتاحة.</p><span id="story-tag" class="story-tag">مثال رد ثابت</span></div></div>
+        </div>
+        <p class="demo-disclaimer" data-en="Scripted examples · No live AI requests or administrative actions.">أمثلة معدّة مسبقًا · لا طلبات ذكاء حقيقية ولا تنفيذ لأوامر إدارية.</p>
+        <a class="text-button" href="#demo" data-demo-link="ai" data-en="Open the A1 demo ↗">افتح تجربة A1 ↗</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="page-section" id="demo">
+    <div class="section-head">
+      <div><div class="eyebrow" data-en="Try before you sign in">جرّب قبل تسجيل الدخول</div><h2 data-en="One dashboard. Real possibilities.">لوحة واحدة. إمكانيات متعددة.</h2></div>
+      <p data-en="Explore nine interactive examples. These simulations never access Discord or change a real server.">استكشف تسعة أمثلة تفاعلية ببيانات محاكاة، دون الاتصال بديسكورد أو تغيير سيرفر حقيقي.</p>
+    </div>
+    <div class="demo-frame">
+      <div class="demo-top"><div class="demo-brand"><img src="./static/aiges-favicon-v1.png" width="32" height="32" alt=""><span dir="ltr">AIGES STUDIO</span></div><span class="demo-demo" data-en="Demo server">سيرفر تجريبي</span><span class="demo-live" data-en="Local simulation">محاكاة محلية</span></div>
+      <div class="demo-shell">
+        <div class="demo-sidebar" role="group" aria-label="الأمثلة التفاعلية">
+          <button class="demo-tab active" type="button" data-demo="welcome" aria-pressed="true"><span>✦</span><span data-en="Welcome">الترحيب</span></button>
+          <button class="demo-tab" type="button" data-demo="tickets" aria-pressed="false"><span>◎</span><span data-en="Tickets">التذاكر</span></button>
+          <button class="demo-tab" type="button" data-demo="security" aria-pressed="false"><span>◇</span><span data-en="Protection">الحماية</span></button>
+          <button class="demo-tab" type="button" data-demo="levels" aria-pressed="false"><span>↗</span><span data-en="Levels">المستويات</span></button>
+          <button class="demo-tab" type="button" data-demo="economy" aria-pressed="false"><span>◈</span><span data-en="Store">المتجر</span></button>
+          <button class="demo-tab" type="button" data-demo="voice" aria-pressed="false"><span>♫</span><span data-en="Voice">الصوتيات</span></button>
+          <button class="demo-tab" type="button" data-demo="applications" aria-pressed="false"><span>≡</span><span data-en="Applications">التقديمات</span></button>
+          <button class="demo-tab" type="button" data-demo="announcements" aria-pressed="false"><span>◉</span><span data-en="Announcements">الإعلانات</span></button>
+          <button class="demo-tab" type="button" data-demo="ai" aria-pressed="false"><span>A1</span><span data-en="AI assistant">الوكيل الذكي</span></button>
+        </div>
+        <div class="demo-content">
+          <div class="demo-controls">
+            <div><span id="demo-kicker" class="demo-kicker">نظام الترحيب</span><h3 id="demo-title">استقبال مميز لكل عضو</h3><p id="demo-description">اختر حالة الترحيب وشاهد نتيجة الرسالة في المثال.</p></div>
+            <div class="demo-setting"><span id="demo-setting-label">رسالة الترحيب</span><b id="demo-setting-value">مفعّلة</b></div>
+            <div id="welcome-editor" class="welcome-editor">
+              <label for="welcome-message" data-en="Sample welcome message">نص الترحيب التجريبي</label>
+              <textarea id="welcome-message" maxlength="140" rows="3" dir="auto" aria-describedby="welcome-hint"></textarea>
+              <small id="welcome-hint" data-en="Use {name} and {server} to insert sample values.">استخدم {الاسم} و{السيرفر} لإضافة بيانات المثال.</small>
+              <div class="editor-options"><span data-en="Card color">لون البطاقة</span><div class="swatches" role="group" aria-label="لون البطاقة">
+                <button type="button" data-welcome-color="gold" aria-pressed="true" class="swatch swatch-gold"><span data-en="Gold">ذهبي</span></button>
+                <button type="button" data-welcome-color="silver" aria-pressed="false" class="swatch swatch-silver"><span data-en="Silver">فضي</span></button>
+                <button type="button" data-welcome-color="green" aria-pressed="false" class="swatch swatch-green"><span data-en="Green">أخضر</span></button>
+              </div></div>
+              <div class="editor-options"><span data-en="Display">العرض</span><div class="editor-buttons">
+                <button type="button" data-welcome-mode="card" aria-pressed="true" data-en="Card">بطاقة</button>
+                <button type="button" data-welcome-mode="text" aria-pressed="false" data-en="Text">نص</button>
+              </div></div>
+              <div class="editor-buttons"><button id="welcome-save" type="button" data-en="Save sample">حفظ المثال</button><button id="welcome-undo" type="button" data-en="Undo edits">التراجع عن التعديل</button></div>
+              <small id="welcome-feedback" role="status" data-en="Edits stay in this page only.">التعديلات تبقى داخل هذه الصفحة فقط.</small>
+            </div>
+            <button id="demo-action" type="button" class="button button-gold demo-action">إيقاف الترحيب</button>
+            <button id="demo-reset" type="button" class="button button-outline demo-reset" data-en="Reset example">إعادة المثال</button>
+            <noscript><p>فعّل JavaScript لتجربة المحاكاة.</p></noscript>
+          </div>
+          <div class="demo-preview">
+            <div class="preview-channel"><span>＃</span><b id="demo-channel">الترحيب</b><span class="preview-label" data-en="Preview">معاينة</span></div>
+            <div class="preview-body" role="status" aria-live="polite">
+              <div class="preview-message"><span class="avatar">A</span><div><div class="message-name">AIGES <span>BOT</span></div><div id="demo-user-message" class="message-sub">انضمت سارة إلى المجتمع.</div></div></div>
+              <div class="preview-card" id="demo-card"><img id="welcome-preview-art" class="preview-art" src="./static/aiges-scene-welcome-v1.webp" width="506" height="378" alt="" loading="lazy" decoding="async"><div class="preview-card-title" id="demo-result-title">أهلًا سارة!</div><p id="demo-result-text">نورتِ مجتمعنا، نتمنى لك وقتًا رائعًا معنا.</p><div id="demo-progress" class="progress" role="progressbar" aria-label="XP" aria-valuemin="0" aria-valuemax="100" aria-valuenow="40" hidden><div id="demo-progress-fill"></div></div><div class="preview-tag" id="demo-tag">✦ الترحيب مفعّل</div></div>
+              <p class="demo-disclaimer" data-en="Sample data · Nothing is sent to Discord.">بيانات مثال · لا يتم إرسال أي شيء إلى ديسكورد.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="page-section" id="guide">
+    <div class="section-head"><div><div class="eyebrow" data-en="Getting started">دليل الاستخدام</div><h2 data-en="Three steps to get started.">ابدأ في ثلاث خطوات.</h2></div></div>
+    <div class="guide-grid">
+      <article><span class="step-num">1</span><h3 data-en="Add AIGES">أضف إيجوس</h3><p data-en="Choose your server in Discord and authorize the bot with the required permissions.">اختر سيرفرك من ديسكورد ووافق على صلاحيات البوت المطلوبة.</p><a href="./invite" data-en="Add the bot ↗">أضف البوت ↗</a></article>
+      <article><span class="step-num">2</span><h3 data-en="Sign in">سجّل الدخول</h3><p data-en="Connect with your Discord account; only servers you can manage are shown.">اتصل بحسابك في ديسكورد، وتظهر لك السيرفرات التي لديك صلاحية إدارتها.</p><a href="./login" data-en="Open dashboard ↗">افتح اللوحة ↗</a></article>
+      <article><span class="step-num">3</span><h3 data-en="Configure your systems">اضبط أنظمتك</h3><p data-en="Enable and customize the systems that fit your community.">فعّل الأنظمة التي تناسب مجتمعك، وخصص إعداداتها من لوحة الإدارة.</p><a href="#systems-list" data-en="Explore systems ↗">استكشف الأنظمة ↗</a></article>
+    </div>
+  </section>
+
+  <section class="page-section status-updates" id="status">
+    <article class="status-card">
+      <div class="eyebrow" data-en="Service status">حالة الخدمات</div><h2 data-en="Live status.">الحالة مباشرة.</h2>
+      <p data-en="Status and membership counts update periodically and may be unavailable when the service is offline.">تُحدَّث حالة الاتصال وأعداد العضويات دوريًا، وقد لا تتوفر عند توقف الخدمة.</p>
+      <div class="status-line"><span data-en="Bot connection">اتصال البوت</span><span id="connection-detail" class="connection">جارٍ الفحص</span></div>
+      <div class="status-line"><span data-en="Dashboard & database">اللوحة وقاعدة البيانات</span><span id="systems" class="connection" role="status">جارٍ الفحص</span></div>
+      <div class="status-line"><span data-en="Last checked">آخر تحديث</span><span id="last-check">—</span></div>
+      <button class="text-button" type="button" id="refresh-status" data-en="Refresh status">تحديث الحالة</button>
+    </article>
+    <article class="status-card updates-card" id="updates">
+      <div class="eyebrow" data-en="What's new">آخر التحديثات</div><h2 data-en="Built to be lighter.">إيجوس بإدارة أخف.</h2>
+      <div class="update-row"><span class="update-bullet">✦</span><div><b data-en="New welcome experience">تجربة ترحيبية جديدة</b><p data-en="A public overview of systems and a safe, interactive demo.">استعراض للأنظمة وتجربة تفاعلية آمنة قبل تسجيل الدخول.</p></div></div>
+      <div class="update-row"><span class="update-bullet">✦</span><div><b data-en="Performance improvements">تحسينات على الأداء</b><p data-en="Reduced game-related workloads and improvements to database and dashboard operations.">إزالة أحمال الألعاب وتحسين عمليات قاعدة البيانات واللوحة.</p></div></div>
+      <div class="update-row"><span class="update-bullet">✦</span><div><b data-en="AIGES link identity">هوية روابط إيجوس</b><p data-en="Branded site title, icon and share preview.">عنوان وأيقونة وصورة مشاركة بهوية إيجوس.</p></div></div>
+    </article>
+  </section>
+
+  <section class="page-section faq-section" id="faq">
+    <div class="section-head"><div><div class="eyebrow" data-en="Help center">مركز المساعدة</div><h2 data-en="Frequently asked questions">الأسئلة الشائعة.</h2></div></div>
+    <div class="faq-grid">
+      <details><summary data-en="How do I add AIGES?">كيف أضيف إيجوس إلى سيرفري؟</summary><p data-en="Use the Add AIGES button, select your server on Discord, and approve the permissions. You need the appropriate server permissions.">اضغط أضف إيجوس، اختر السيرفر على ديسكورد ووافق على الصلاحيات. تحتاج صلاحية إدارة السيرفر المطلوبة.</p></details>
+      <details><summary data-en="Do I need to enter my Discord password here?">هل أحتاج إلى إدخال كلمة مرور ديسكورد هنا؟</summary><p data-en="No. Authentication takes place on discord.com through Discord OAuth. AIGES does not ask for passwords or account tokens.">لا. التفويض يتم على discord.com من خلال OAuth، ولا يطلب إيجوس كلمة مرورك أو توكن حسابك.</p></details>
+      <details><summary data-en="Does the demo change a real server?">هل التجربة تغيّر سيرفرًا حقيقيًا؟</summary><p data-en="No. The examples run locally in your browser using simulated data. Real settings require signing in and the correct permissions.">لا. الأمثلة تعمل محليًا في متصفحك ببيانات محاكاة؛ تعديل الإعدادات الحقيقية يتطلب تسجيل الدخول والصلاحيات المناسبة.</p></details>
+      <details><summary data-en="Why are counts or status sometimes unavailable?">لماذا لا تظهر بعض الإحصائيات أحيانًا؟</summary><p data-en="If the bot cannot confirm a connection or membership count, the site shows an unavailable value rather than inventing a number.">إذا لم يستطع البوت تأكيد الاتصال أو عدد العضويات، يعرض الموقع قيمة غير متاحة بدلًا من اختلاق أرقام.</p></details>
+    </div>
+  </section>
+
+  <section class="closing"><div><div class="eyebrow" data-en="AIGES CONTROL">AIGES CONTROL</div><h2 data-en="Your community deserves better control.">مجتمعك يستحق إدارة أفضل.</h2><p data-en="Add AIGES and start configuring your community.">أضف إيجوس وابدأ بتخصيص مجتمعك.</p></div><div class="closing-actions"><a href="./invite" class="button button-gold" data-en="Add AIGES">أضف إيجوس</a><a href="./login" class="button button-outline" data-en="Open dashboard">افتح اللوحة</a></div></section>
 </main>
-<section class="metrics" aria-label="إحصائيات التشغيل">
-  <div class="metric">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h3m-3 11h3"/></svg>
-    <div><strong dir="ltr" id="guilds">—</strong><span>السيرفرات</span></div>
-  </div>
-  <div class="metric" title="مجموع العضويات في السيرفرات، وقد يتكرر العضو">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-2a7 5 0 0 1 14 0v2m-1-16a4 4 0 0 1 0 8m3 2q4 1 4 6"/></svg>
-    <div><strong dir="ltr" id="members">—</strong><span>إجمالي الأعضاء</span></div>
-  </div>
-  <div class="metric">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
-    <div><strong dir="ltr" id="uptime">—</strong><span>مدة التشغيل</span></div>
-  </div>
-</section>
-<footer>
-  <span class="status" id="systems">جارٍ فحص الأنظمة</span>
-  <span><a href="./privacy" style="color:inherit">الخصوصية والأمان</a> · تطوير <bdi>Abood515</bdi></span>
+<footer class="site-footer">
+  <div class="wrap footer-inner"><a class="brand" href="#top" aria-label="AIGES CONTROL"><img src="./static/aiges-favicon-v1.png" width="36" height="36" alt=""><span dir="ltr"><b>AIGES</b><small>CONTROL</small></span></a>
+  <p data-en="An independent management platform; not affiliated with Discord.">منصة إدارة مستقلة، غير تابعة لـ Discord.</p><div><a href="./privacy" data-en="Privacy & security">الخصوصية والأمان</a><a href="#faq" data-en="Help">المساعدة</a><a href="#top" data-en="Back to top">العودة للأعلى</a></div></div>
 </footer>
-</div>
 </body>
 </html>
