@@ -9180,6 +9180,7 @@
         el("div", { class: "economy-user-list" }, rows),
       )],
       ["market", "متجر آيغون", window.aigonMarket({el, api, writeApi, guild:state.guild, channels, roles})],
+      ["activity", "التفاعل وقنوات الأوامر", window.aigonActivity({api, writeApi, guild:state.guild})],
       ["settings", "الإعدادات والمكافآت", card("إعدادات الاقتصاد واللوحة الحية", form)],
       ]),
     );

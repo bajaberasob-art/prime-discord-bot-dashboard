@@ -1,4 +1,5 @@
 import asyncio
+from aigon import activity_routes as activity
 import inspect
 import logging
 import math
@@ -922,6 +923,8 @@ class Utilities(commands.Cog):
             raise CommandIntercepted("هذا الأمر للمسؤولين فقط.")
         if ctx.guild is None or ctx.command is None:
             return True
+        if not await activity.gate(self.bot, ctx):
+            raise activity.Handled()
         guild_id = int(ctx.guild.id)
         reason = await self._management_access_reason(
             ctx.command, ctx.author, ctx.guild
@@ -964,12 +967,17 @@ class Utilities(commands.Cog):
             return False
         if interaction.guild is None or interaction.command is None:
             return True
+        if not await activity.gate(self.bot, interaction, slash=True):
+            return False
         autocomplete = getattr(interaction, "type", None) is discord.InteractionType.autocomplete
         # ACK before loading policy state or touching any guild data. The
         # command runtime will pass a follow-up-aware proxy to the callback.
         deferred = False
         if not autocomplete and not command_manages_response(interaction.command):
-            deferred = await defer_if_needed(interaction)
+            if activity.destination(interaction):
+                deferred = await defer_if_needed(interaction, ephemeral=True)
+            else:
+                deferred = await defer_if_needed(interaction)
         if self._original_tree_check is not None:
             try:
                 original_allowed = await self._original_tree_check(
@@ -1102,6 +1110,8 @@ class Utilities(commands.Cog):
 
     @commands.Cog.listener()
     async def on_command_error(self, ctx: commands.Context, error: Exception):
+        if isinstance(error, activity.Handled):
+            return
         if isinstance(error, CommandIntercepted):
             try:
                 await ctx.send(f"⛔ {error.reason}", delete_after=7)
@@ -1156,6 +1166,12 @@ class Utilities(commands.Cog):
             if self._claim_message_dispatch(message):
                 await self._execute_alias_command(message, *shortcut)
             return
+        svc = activity.service(self.bot)
+        shortcut = activity.bare(content) if svc else None
+        if shortcut and (shortcut[0] == "مهماتي" or svc.config(guild_id)["bare"]):
+            if self._claim_message_dispatch(message):
+                await self._execute_alias_command(message, *shortcut)
+            return
         if content.strip().startswith(".") and not getattr(message, "webhook_id", None):
             custom = getattr(self.bot.get_cog("AITools"), "custom", None)
             if custom and await custom.dispatch(message, self._claim_message_dispatch):
@@ -1167,6 +1183,8 @@ class Utilities(commands.Cog):
             # A selected rule consumes the message even when its cooldown is
             # exhausted; never fall through to a lower-priority responder.
             await self._run_auto_responder(message, responder)
+        elif svc and not shortcut and not self._is_message_dispatch_claimed(message):
+            svc.message(message)
 
     def _responder_candidates(
         self, message: discord.Message, content: str
@@ -1686,6 +1704,8 @@ class Utilities(commands.Cog):
             await self._send_alias_error(
                 message, requested, "❌ تعذر إكمال العملية بسبب خطأ من Discord."
             )
+        except activity.Handled:
+            return True
         except commands.CheckFailure:
             LOGGER.exception("[COMMAND_ALIAS] فشل فحص prefix %s", requested)
             await self._send_alias_error(message, requested, "❌ لا تملك صلاحية تنفيذ هذا الأمر.")

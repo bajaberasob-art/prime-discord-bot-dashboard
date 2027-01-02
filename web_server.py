@@ -2476,6 +2476,8 @@ def _economy_cog():
 
 from aigon.api import register as register_aigon_market
 register_aigon_market(routes, authorize, read_json_body, _economy_cog)
+from aigon.activity_service import register as register_activity
+register_activity(routes, authorize, read_json_body, _economy_cog)
 
 
 def _public_economy_user(row: dict) -> dict:
@@ -6745,6 +6747,8 @@ async def static_asset(req):
         "member-reputation.js": "application/javascript",
         "community-os.js": "application/javascript",
         "community-os.css": "text/css",
+        "activity.js": "application/javascript",
+        "activity.css": "text/css",
         "aigon.js": "application/javascript",
         "aigon.css": "text/css",
         "app.js": "application/javascript",

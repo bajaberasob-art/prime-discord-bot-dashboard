@@ -1,4 +1,6 @@
 import datetime
+import time
+from aigon.activity_service import Activity
 import asyncio
 import logging
 import random
@@ -67,6 +69,7 @@ class Economy(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.market = Market(persist=getattr(bot, 'persist_guild_restore', None))
+        self.activity = Activity(bot)
         self.panel = Panel()
         self._leaderboard_locks: dict[int, asyncio.Lock] = {}
         self._leaderboard_pending: dict[int, asyncio.Task] = {}
@@ -75,6 +78,8 @@ class Economy(commands.Cog):
 
     async def cog_load(self):
         await store.initialize()
+        await self.activity.initialize()
+        self.activity_writer.start()
         self.bot.add_view(self.panel)
         self.recover_orders.start()
         self.recover_panels.start()
@@ -84,7 +89,46 @@ class Economy(commands.Cog):
                 message_id=int(giveaway["message_id"]),
             )
 
-    def cog_unload(self):
+    @tasks.loop(seconds=15)
+    async def activity_writer(self):
+        try:
+            await self.activity.tick()
+        except Exception:
+            logger.exception("Activity batch deferred")
+
+    @commands.Cog.listener()
+    async def on_voice_state_update(self, member, before, after):
+        if not self.activity.config(member.guild.id)["enabled"] or not self.bot.is_ready():
+            return
+        now = int(time.time())
+        for channel in {before.channel, after.channel} - {None}:
+            self.activity.sample(channel, now)
+
+    @commands.Cog.listener()
+    async def on_disconnect(self):
+        self.activity.sessions.clear()
+
+    @commands.command(name="مهماتي", aliases=["missions"])
+    @commands.guild_only()
+    async def my_activity(self, ctx):
+        await ctx.send(await self.activity.report(ctx.guild.id, ctx.author.id),
+                       allowed_mentions=discord.AllowedMentions.none(), delete_after=60)
+
+    @commands.command(name="متجر", aliases=["market"])
+    @commands.guild_only()
+    async def shop_link(self, ctx):
+        data = await store.shop(ctx.guild.id)
+        channel = ctx.guild.get_channel(int(data["channel"] or 0))
+        if not channel or not data["message"] or not channel.permissions_for(ctx.author).view_channel:
+            return await ctx.send("المتجر غير متاح لك حاليًا.", delete_after=8)
+        await ctx.send(f"https://discord.com/channels/{ctx.guild.id}/{channel.id}/{data['message']}")
+
+    async def cog_unload(self):
+        self.activity_writer.cancel()
+        try:
+            await self.activity.flush()
+        except Exception:
+            logger.exception("Activity shutdown flush failed")
         self.panel.stop()
         self.recover_orders.cancel()
         self.recover_panels.cancel()
@@ -96,10 +140,12 @@ class Economy(commands.Cog):
 
     @commands.Cog.listener()
     async def on_lona_text_level_up(self, event):
+        self.activity.level(event, "text")
         await self.market.level_up(event, "text")
 
     @commands.Cog.listener()
     async def on_lona_voice_level_up(self, event):
+        self.activity.level(event, "voice")
         await self.market.level_up(event, "voice")
 
     @commands.Cog.listener()

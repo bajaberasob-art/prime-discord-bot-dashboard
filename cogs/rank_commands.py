@@ -1,6 +1,7 @@
 """Phase 6 PRIME rank commands. No XP writes, dashboard, or public leaderboard."""
 import asyncio
 import logging
+from aigon import activity_routes as activity
 import math
 import re
 from collections import OrderedDict
@@ -294,7 +295,7 @@ class RankCommands(commands.Cog):
                 if target.id == interaction.user.id and not rank_config["imageOnly"]:
                     from member_insights import PersonalView
                     payload["view"] = PersonalView(target.id,guild.id,"rank")
-                await send_interaction_message(interaction, **payload)
+                await activity.deliver(interaction, lambda **p: send_interaction_message(interaction, **p), **payload)
             finally:
                 if attachment:
                     attachment.close()
@@ -417,7 +418,7 @@ class RankCommands(commands.Cog):
                 payload["embeds"] = embeds
             else:
                 payload["content"] = self.leaderboard_content(embeds)
-            view.message = await send_interaction_message(interaction, **payload)
+            view.message = await activity.deliver(interaction, lambda **p: send_interaction_message(interaction, **p), **payload)
             if view.message is None:
                 view.stop()
         except RankUnavailable as error:
@@ -459,7 +460,9 @@ class RankCommands(commands.Cog):
                 # Explicit conversion avoids Optional[Member]'s silent
                 # fallback-to-self behavior on invalid input.
                 member = await commands.MemberConverter().convert(ctx, argument)
-        await self.show_rank(ShortcutInteraction(ctx.message, self.rank_slash), member)
+        adapter = ShortcutInteraction(ctx.message, self.rank_slash)
+        adapter.activity_channel = activity.destination(ctx)
+        await self.show_rank(adapter, member)
 
     @app_commands.command(name="give_level", description="منح مستويات نصية")
     @app_commands.guild_only()
@@ -569,11 +572,13 @@ class RankCommands(commands.Cog):
     @commands.command(name="top", aliases=["توب", "متصدرين"], ignore_extra=True)
     @commands.guild_only()
     async def top_prefix(self, ctx: commands.Context):
-        await self.show_top(
-            ShortcutInteraction(ctx.message, self.top_slash), None
-        )
+        adapter = ShortcutInteraction(ctx.message, self.top_slash)
+        adapter.activity_channel = activity.destination(ctx)
+        await self.show_top(adapter, None)
 
     async def cog_command_error(self, ctx, error):
+        if isinstance(error, activity.Handled):
+            return
         if isinstance(error, commands.MemberNotFound):
             message = "لم أجد هذا العضو؛ استخدم منشن أو ID لعضو موجود في السيرفر."
         elif isinstance(error, commands.NoPrivateMessage):
