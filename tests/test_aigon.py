@@ -55,6 +55,26 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         response.send_modal.assert_awaited_once()
         self.assertIsInstance(response.send_modal.await_args.args[0], Pick)
 
+    async def test_replacement_button_and_private_cancellation(self):
+        from aigon.panel import ConfirmReplacement
+        response = NS(send_modal=AsyncMock(), edit_message=AsyncMock())
+        owner = NS(guild_id=10, channel_id=50, user=self.member, message=NS(id=60), response=response)
+        await Panel().replace_personal.callback(owner)
+        modal = response.send_modal.await_args.args[0]
+        self.assertTrue(modal.replacing)
+        self.assertEqual(modal.panel_id, 60)
+        prompt = ConfirmReplacement(owner, 60, 42, 2, "Updated", "2")
+        with patch("aigon.panel.reply", AsyncMock()) as reply:
+            await prompt.confirm.callback(NS(guild_id=10, channel_id=50, user=NS(id=31)))
+            reply.assert_awaited_once()
+            self.assertFalse(prompt.used)
+            await prompt.cancel.callback(owner)
+            self.assertTrue(prompt.used)
+            await prompt.confirm.callback(owner)
+            self.assertEqual(reply.await_count, 2)
+        response.edit_message.assert_awaited_once()
+        self.guild.create_role.assert_not_awaited()
+
     async def test_regular_product_acknowledges_before_quote(self):
         from aigon.panel import Product
         response = NS(send_modal=AsyncMock(), defer=AsyncMock())

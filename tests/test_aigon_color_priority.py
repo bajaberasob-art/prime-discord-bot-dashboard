@@ -84,6 +84,18 @@ class ColorPriorityTests(unittest.IsolatedAsyncioTestCase):
         self.guild.edit_role_positions.assert_awaited_once()
         self.assertEqual(set(self.guild.edit_role_positions.await_args.kwargs["positions"]), {self.roles[ORDINARY]})
 
+    async def test_new_color_goes_directly_below_personal(self):
+        self.role_data[ORDINARY] = 3, discord.Permissions.none()
+        self.role_data[ANCHOR] = 2, discord.Permissions(view_channel=True)
+        self.roles = self.make_roles()
+        self.guild.roles = list(self.roles.values())
+        self.guild.me.top_role = self.roles[BOT]
+        count, failed = await sync_color_positions(self.guild, str(STAFF), {"1": COLOR, "p30": ORDINARY})
+        self.assertEqual((count, failed), (1, []))
+        self.assertLess(self.roles[ANCHOR], self.roles[COLOR])
+        self.assertLess(self.roles[COLOR], self.roles[ORDINARY])
+        self.guild.edit_role_positions.assert_awaited_once()
+
     async def test_moves_above_anchor_below_staff_only_once(self):
         role = await prioritize_color(self.guild, self.roles[COLOR], str(ANCHOR), {"1": COLOR})
         self.assertLess(self.roles[ANCHOR], role)

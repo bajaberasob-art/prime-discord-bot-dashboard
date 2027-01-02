@@ -109,6 +109,17 @@ def color_in_upper_band(role, ceiling, fresh, bindings):
             and not any(role < other < ceiling and other.id not in color_ids for other in fresh))
 
 
+def color_insert_before(ceiling, fresh, bindings):
+    # Keep the existing personal block in place when a new color arrives.
+    personal = personal_ids(bindings)
+    boundary = ceiling
+    for other in sorted((r for r in fresh if r < ceiling), reverse=True):
+        if other.id not in personal or other.permissions.value:
+            break
+        boundary = other
+    return boundary
+
+
 async def prioritize_color_upper(guild, role, raw_ceiling, bindings):
     fresh = await guild.fetch_roles()
     ceiling, _ = await color_priority_bounds(guild, raw_ceiling, bindings, fresh=fresh, upper=True)
@@ -119,7 +130,8 @@ async def prioritize_color_upper(guild, role, raw_ceiling, bindings):
     if color_in_upper_band(role, ceiling, fresh, bindings):
         return role
     # A single-role move normally shifts the intervening roles automatically.
-    target = ceiling.position - 1 if role < ceiling else ceiling.position
+    boundary = color_insert_before(ceiling, fresh, bindings)
+    target = boundary.position - 1 if role < boundary else boundary.position
     if target <= 0:
         raise ShopError("لا توجد مساحة كافية تحت الحد الأعلى لرتب الألوان.")
     try:
@@ -142,7 +154,7 @@ async def prioritize_color_upper(guild, role, raw_ceiling, bindings):
         raise ShopError("رتبة اللون أعلى من رتبة البوت.")
     before = ordered.index(updated)
     ordered.pop(before)
-    after = ordered.index(ceiling)
+    after = ordered.index(color_insert_before(ceiling, fresh, bindings))
     ordered.insert(after, updated)
     low, high = sorted((before, after))
     interval = ordered[low:high + 1]
