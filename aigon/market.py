@@ -116,18 +116,48 @@ async def prioritize_color_upper(guild, role, raw_ceiling, bindings):
     await check_role(guild, role)
     if color_in_upper_band(role, ceiling, fresh, bindings):
         return role
-    # Moving up shifts the ceiling down first; moving down shifts it up.
+    # A single-role move normally shifts the intervening roles automatically.
     target = ceiling.position - 1 if role < ceiling else ceiling.position
     if target <= 0:
         raise ShopError("لا توجد مساحة كافية تحت الحد الأعلى لرتب الألوان.")
     try:
-        fresh = await guild.edit_role_positions(positions={role: target}, reason="AIGON color upper limit")
+        await guild.edit_role_positions(positions={role: target}, reason="AIGON color upper limit")
+        fresh = await guild.fetch_roles()
     except discord.HTTPException as exc:
         raise ShopError("تعذّر ترتيب رتبة اللون تحت الحد الأعلى. راجع صلاحية إدارة الرتب.") from exc
     ceiling, _ = await color_priority_bounds(guild, raw_ceiling, bindings, fresh=fresh, upper=True)
     updated = discord.utils.get(fresh, id=role.id)
+    if updated and color_in_upper_band(updated, ceiling, fresh, bindings):
+        return updated
+    if not updated:
+        raise ShopError("اختفت رتبة اللون أثناء الترتيب.")
+    # Discord may leave a tie or a gap after a one-role PATCH. Rebuild the
+    # affected interval from live hierarchy, preserving all other relative order.
+    await check_role(guild, updated)
+    ordered = sorted(fresh)
+    top = discord.utils.get(ordered, id=guild.me.top_role.id)
+    if updated >= top:
+        raise ShopError("رتبة اللون أعلى من رتبة البوت.")
+    before = ordered.index(updated)
+    ordered.pop(before)
+    after = ordered.index(ceiling)
+    ordered.insert(after, updated)
+    low, high = sorted((before, after))
+    interval = ordered[low:high + 1]
+    if low <= 0 or any(r >= top or r.is_default() for r in interval) or high >= top.position:
+        raise ShopError("تعذر فصل الرتب المتداخلة بأمان. ارفع رتبة البوت فوق الحد المختار.")
+    positions = {r: pos for pos, r in enumerate(interval, start=low)}
+    try:
+        await guild.edit_role_positions(positions=positions, reason="AIGON repair color order")
+        fresh = await guild.fetch_roles()
+    except discord.HTTPException as exc:
+        raise ShopError(f"رفض Discord إعادة الترتيب ({exc.status}). راجع رتبة البوت وصلاحياته.") from exc
+    ceiling, _ = await color_priority_bounds(guild, raw_ceiling, bindings, fresh=fresh, upper=True)
+    updated = discord.utils.get(fresh, id=role.id)
     if not updated or not color_in_upper_band(updated, ceiling, fresh, bindings):
-        raise ShopError("لم يؤكد Discord وضع اللون مباشرة تحت الحد الأعلى.")
+        log.warning("AIGON unconfirmed color guild=%s role=%s pos=%s ceiling=%s pos=%s",
+                    guild.id, role.id, getattr(updated, "position", None), ceiling.id, ceiling.position)
+        raise ShopError(f"لم يثبت اللون تحت {ceiling.name} بعد إعادة الترتيب.")
     return updated
 
 
@@ -136,17 +166,20 @@ async def sync_color_positions(guild, raw_ceiling, bindings):
     fresh = await guild.fetch_roles()
     await color_priority_bounds(guild, raw_ceiling, bindings, fresh=fresh, upper=True)
     updated, failed = 0, []
-    for rid in dict.fromkeys(rid for key, rid in bindings.items() if key.isdecimal()):
+    for key, rid in bindings.items():
+        if not key.isdecimal():
+            continue
         role = discord.utils.get(fresh, id=rid)
         if not role:
-            failed.append(str(rid))
+            failed.append(f"لون {key} (الرتبة المسجلة غير موجودة في Discord، أعد اختياره من المقتنيات)")
             continue
         try:
             await prioritize_color_upper(guild, role, raw_ceiling, bindings)
             updated += 1
-        except (ShopError, discord.HTTPException):
+        except (ShopError, discord.HTTPException) as exc:
             log.warning("AIGON color sync failed guild=%s role=%s", guild.id, rid, exc_info=True)
-            failed.append(role.name)
+            reason = str(exc) if isinstance(exc, ShopError) else f"Discord HTTP {exc.status}"
+            failed.append(f"{role.name} ({reason})")
     return updated, failed
 
 
@@ -296,7 +329,7 @@ class Market:
             try:
                 role = await self.resolve(guild, uid, key, roles, personal, rule)
                 if key.isdecimal() and (shop["color_anchor"] or shop.get("color_ceiling")):
-                    role = await prioritize_color(guild, role, shop["color_anchor"], roles)
+                    role = await apply_color_priority(guild, role, shop, roles)
                 await store.sending(oid, role.id, revision)
                 # A crash after Discord delivery must restore the exact
                 # reservation and role ID so reconciliation can settle once.
