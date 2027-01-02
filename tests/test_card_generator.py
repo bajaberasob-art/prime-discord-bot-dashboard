@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 import aiohttp
 from aiohttp import web
-from PIL import Image, ImageColor, ImageDraw
+from PIL import Image, ImageColor, ImageDraw, ImageEnhance
 
 from cogs import card_generator as cards
 from cogs import card_images
@@ -375,9 +375,13 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
         with patch("cogs.card_generator.fetch_image", side_effect=fetch):
             data = await self.render()
         with Image.open(data) as image:
-            # The portrait is intentionally color/contrast enhanced by the renderer.
-            self.assertEqual(image.getpixel((280, 225)), (13, 213, 174))
-            self.assertNotEqual(image.getpixel((166, 112)), (13, 213, 174))
+            # Pillow versions round enhanced RGB channels differently. Compare
+            # with a flat reference swatch processed by the installed version.
+            swatch = Image.new("RGB", (16, 16), "#26cbab")
+            enhanced = ImageEnhance.Color(swatch).enhance(1.12)
+            expected = ImageEnhance.Contrast(enhanced).enhance(1.08).getpixel((8, 8))
+            self.assertEqual(image.getpixel((280, 225)), expected)
+            self.assertNotEqual(image.getpixel((166, 112)), expected)
 
     async def test_missing_and_failed_avatar_have_same_fallback(self):
         missing = await self.render()
