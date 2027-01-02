@@ -830,7 +830,9 @@
       state.guild = data.guild || {};
       state.equipped = data.equipped || {};
       state.customUpload = data.custom_upload || { enabled: false, price: 0, currency: "moon", max_bytes: 5242880, has_background: false };
+      state.studio = data.studio || {records:{},popular:{}};
       state.loaded = true;
+      if (fsRoot?.open) fsSetup();
       renderWallet();
       renderCustomBackground();
       renderGrid();
@@ -926,6 +928,246 @@
       toast(errorText(error), "error");
     }
   });
+
+  // The editor reads only the selected art. Full-resolution renders are explicit.
+  const fsRoot = $("#studio");
+  const panel = $("#studioPanel");
+  const fs = selector => panel.querySelector(selector);
+  const fsSizes = {portrait:[1024,1536],square:[1080,1080],wide:[1600,900],panorama:[1800,650],mini:[1200,480]};
+  const fsSkins = {royal:"ملكي",obsidian:"سبج",sakura:"ساكورا",motor:"سباقات",cosmic:"كوني",passport:"جواز سفر",crystal:"كريستال",knight:"درع",cyber:"سايبر",minimal:"بسيط",arabian:"عربي",collector:"مقتنيات"};
+  const fsTiers = {common:"عادي",uncommon:"غير شائع",rare:"نادر",epic:"ملحمي",legendary:"أسطوري",mythic:"خرافي",exclusive:"حصري",silver:"فضي",gold:"ذهبي"};
+  const fsFields = {avatar:"الصورة",name:"الاسم",handle:"الحساب",level:"المستوى",xp:"الخبرة",messages:"الرسائل",rank:"الترتيب",balance:"الرصيد",voice:"الصوت",streak:"التتابع",joined:"الانضمام",flag:"العلم",badges:"الأوسمة",bio:"النبذة",quote:"الاقتباس"};
+  const sliders = {x:["أفقي",0,100,50],y:["عمودي",0,100,50],zoom:["تقريب",100,300,100],rotation:["دوران",-180,180,0],brightness:["سطوع",20,180,100],contrast:["تباين",20,180,100],saturation:["تشبع",0,200,100],blur:["تمويه",0,18,0],opacity:["شفافية الصورة",0,100,100],fade:["طول التدرج",0,65,25]};
+  const options = obj => Object.entries(obj).map(([key,v])=>'<option value="'+key+'">'+v+'</option>').join("");
+  let designId, artImage, chosenPhoto, dragging, revision=0, sources=[], studioPending=false;
+  const design = ()=>findItem(designId);
+  const record = item=>state.studio.records[item.item_id]||{};
+  const policy = item=>item.metadata?.studio_rules||{};
+  const tierOf = item=>policy(item).tier||item.rarity;
+  const optionValue = key=>fs("#fs-"+key).value;
+  function fsSetup(){
+    if (!fsRoot?.open || !state.loaded) return;
+    if (panel.childElementCount) {fsGallery();fsInfo();fsArt();return;}
+    panel.innerHTML = `
+      <div class="fsRow">
+       <input id="fs-search" placeholder="اسم القالب" aria-label="البحث في القوالب">
+       <select id="fs-filter" aria-label="ترتيب القوالب"><option value="all">الكل</option><option value="popular">الأكثر استخدامًا</option><option value="new">الأحدث</option><option value="favorite">المفضلة</option><option value="owned">مقتنياتي</option><option value="price">الأقل سعرًا</option></select>
+       <select id="fs-tier" aria-label="الندرة"><option value="">كل الندرات</option>${options(fsTiers)}</select>
+       <select id="fs-shape" aria-label="المقاس الأصلي"><option value="">كل المقاسات الأصلية</option><option value="portrait">طولي</option><option value="square">مربع</option><option value="wide">عرضي</option></select>
+       <select id="fs-color" aria-label="اللون"><option value="">كل الألوان</option><option value="warm">دافئ</option><option value="cool">بارد</option><option value="neutral">محايد</option></select>
+      </div>
+      <div class="fsGallery"></div>
+      <div id="fs-work">
+      <div class="fsRow"><b id="fs-title"></b><button id="fs-heart"></button><button id="fs-buy">عرض المنتج</button><button id="fs-gift">إهداء نسخة</button></div>
+      <small id="fs-rule"></small>
+      <div class="fsBody"><div>
+       <div class="fsRow"><select id="fs-size" aria-label="مقاس التصميم">${options(Object.fromEntries(Object.entries(fsSizes).map(([k,v])=>[k,v.join(" × ")])))}</select>
+       <select id="fs-skin" aria-label="نمط التصميم">${options(fsSkins)}</select></div>
+       <canvas class="fsCrop" aria-label="معاينة القص"></canvas>
+       <small>اسحب الصورة لاختيار الجزء الظاهر. لرفع صورة استخدم خيار المعرض أعلى الاستوديو. المعاينة النهائية تعرض بياناتك الحقيقية.</small>
+       <div class="fsControls">${Object.entries(sliders).map(([k,[title,min,max,value]])=>`<label>${title} <b id="val-${k}"></b><input type="range" id="fs-${k}" min="${min}" max="${max}" value="${value}"></label>`).join("")}</div>
+      </div><div>
+       <div class="fsRow"><select id="fs-mode" aria-label="اختيار الألوان"><option value="original">ألوان القالب</option><option value="smart">تناسق ذكي</option><option value="manual">ألوان يدوية</option></select>
+       <button id="fs-default">تصفير التعديلات</button></div>
+       <div class="fsControls" id="fs-palette">${Object.entries({accent:"الإطار",text:"الخط",track:"الخبرة",base:"الخلفية"}).map(([k,v])=>`<label>${v}<input id="fs-${k}" type="color"></label>`).join("")}</div>
+       <div class="fsRow"><label><input type="checkbox" id="fs-evolve"> تطور ثابت عند المستويات 10 و25 و50 و100 و200</label></div>
+       <b>العناصر الظاهرة</b>
+       <div class="fsRow">${Object.entries(fsFields).map(([k,v])=>`<label><input type="checkbox" id="show-${k}" checked> ${v}</label>`).join("")}</div>
+       <div class="fsControls"><label>نبذة<input id="fs-bio" maxlength="80"></label><label>اقتباس<input id="fs-quote" maxlength="80"></label></div>
+       <div class="fsRow"><select id="fs-slot" aria-label="التصاميم المحفوظة"></select><button id="fs-load">فتح</button><button id="fs-delete">حذف النسخة</button></div>
+       <small>تُحفظ الإعدادات لكل قالب. تستخدم جميع النسخ صورة المعرض الحالية. حذف نسخة محفوظة لا يلغي التصميم المطبّق.</small>
+       <div class="fsRow"><button id="fs-reset">استعادة القالب الأصلي</button></div>
+       <small id="fs-cost"></small>
+      </div></div>
+      <div class="fsRow fsBar"><button id="fs-preview">معاينة نهائية</button><button id="fs-compare">إضافة للمقارنة</button><button class="fsGold" id="fs-save">حفظ وتطبيق</button></div>
+      <output aria-live="polite"></output><div class="fsCompare"></div>
+      </div>`;
+    for(const key of ["filter","shape","tier","color","search"]) fs("#fs-"+key).oninput=fsGallery;
+    const canvas=fs("canvas");
+    canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);dragging=[e.clientX,e.clientY,+optionValue("x"),+optionValue("y")];};
+    canvas.onpointermove=e=>{
+      if(!dragging)return;
+      const [x,y,u,v]=dragging;
+      fs("#fs-x").value=u-(e.clientX-x)*100/canvas.clientWidth;
+      fs("#fs-y").value=v-(e.clientY-y)*100/canvas.clientHeight;
+      fsDraw();
+    };
+    canvas.onlostpointercapture=()=>{dragging=null;};
+    fs("#fs-work").oninput=fsDraw;
+    const bind=(key,fn)=>fs("#fs-"+key).onclick=async()=>{
+      if(studioPending||!design())return;
+      studioPending=true;
+      fs("output").textContent="";
+      try{await fn();}catch(e){fs("output").textContent=errorText(e);}finally{studioPending=false;}
+    };
+    bind("heart",()=>fsSave("favorite",{enabled:!record(design()).favorite}));
+    bind("buy",()=>openSheet(designId));
+    bind("preview",()=>fsRender(false));
+    bind("compare",()=>fsRender(true));
+    bind("default",()=>fsSet({}));
+    bind("load",()=>{
+      const cfg=record(design()).slots?.[optionValue("slot")];
+      if(!cfg)throw Error("الخانة فارغة.");
+      fsSet(cfg);
+    });
+    bind("delete",()=>{if(confirm("حذف النسخة المحفوظة في هذه الخانة؟"))return fsSave("remove");});
+    bind("reset",async()=>{if(confirm("استعادة التخطيط الأصلي مع الاحتفاظ بالنسخ؟")){await fsSave("reset");fsSet({});}});
+    bind("save",async()=>{
+      if(!design().owned){openSheet(designId);return;}
+      const config=fsConfig(),cost=fsCost(config);
+      if(!confirm("تطبيق «"+design().name+"» وحفظه في الخانة "+optionValue("slot")+" مكان محتواها؟ التكلفة "+cost+" عملة."))return;
+      await fsSave("apply",{config,confirm_cost:cost});
+    });
+    bind("gift",async()=>{
+      const item=design(),recipient=prompt("أدخل معرّف عضو السيرفر المستلم");
+      if(!recipient)return;
+      if(!/^\d{1,19}$/.test(recipient))throw Error("معرّف العضو غير صالح.");
+      if(!confirm("إهداء نسخة من "+item.name+" إلى "+recipient+" مقابل "+priceOf(item)+" "+currencyName(item.currency)+"؟"))return;
+      await api("/api/profile-store/purchase",{method:"POST",body:{item_id:item.item_id,recipient,expected:[priceOf(item),item.currency]}});
+      await loadState(false);
+      toast("أُضيفت الهدية إلى مقتنيات العضو.");
+    });
+    designId=state.equipped.template_item_id;
+    if(!design()||!String(design().slug||"").startsWith("folio-"))designId=state.items.find(x=>String(x.slug||"").startsWith("folio-"))?.item_id;
+    fsGallery();
+    if(design())fsSelect(design());
+  }
+  function fsGallery(){
+    const list=fs(".fsGallery");
+    if(!list)return;
+    const filter=optionValue("filter"), query=optionValue("search").trim().toLowerCase();
+    const items=state.items.filter(it=>{
+      if(it.item_type!=="card_template"||!it.asset||!it.asset.startsWith("/api/profile-store/assets/"))return false;
+      const rgb=(it.style?.accent||"#ffffff").match(/[a-f\d]{2}/ig)?.map(v=>parseInt(v,16))||[];
+      const tone=Math.max(...rgb)-Math.min(...rgb)<46?"neutral":rgb[0]>rgb[2]?"warm":"cool";
+      return it.name.toLowerCase().includes(query)&&(!optionValue("tier")||tierOf(it)===optionValue("tier"))&&
+        (!optionValue("shape")||it.metadata?.layout===optionValue("shape"))&&(!optionValue("color")||tone===optionValue("color"))&&
+        (filter!=="favorite"||record(it).favorite)&&(filter!=="owned"||it.owned);
+    });
+    if(filter==="popular")items.sort((a,b)=>(state.studio.popular[b.item_id]||0)-(state.studio.popular[a.item_id]||0));
+    if(filter==="new")items.sort((a,b)=>b.item_id-a.item_id);
+    if(filter==="price")items.sort((a,b)=>priceOf(a)-priceOf(b));
+    list.replaceChildren();
+    for(const item of items){
+      const btn=document.createElement("button"),pic=new Image();
+      pic.loading="lazy";pic.src=item.asset;pic.alt="";
+      btn.append(pic,document.createTextNode((record(item).favorite?"★ ":"")+item.name),
+        document.createTextNode((fsTiers[tierOf(item)]||"")+" · "+(item.owned?"مملوك":priceOf(item)+" "+currencyGlyph(item.currency))));
+      btn.setAttribute("aria-pressed",String(item.item_id===designId));
+      btn.onclick=()=>{if(!studioPending)fsSelect(item);};
+      list.append(btn);
+    }
+    if(!items.length)list.textContent="ما فيه قوالب مطابقة.";
+    if(!design()&&items.length)fsSelect(items[0]);
+    fs("#fs-work").hidden=!design();
+  }
+  function fsSelect(item){
+    designId=item.item_id;
+    const scroll=fs(".fsGallery").scrollLeft;
+    fsGallery();fs(".fsGallery").scrollLeft=scroll;
+    fsInfo();fsSet(record(item).active||{});fsArt();
+  }
+  function fsInfo(){
+    const item=design();if(!item)return;
+    const rules=policy(item),r=record(item);
+    fs("#fs-title").textContent=item.name+" "+(r.edition||"");
+    fs("#fs-heart").textContent=r.favorite?"★ إزالة من المفضلة":"☆ المفضلة";
+    fs("#fs-rule").textContent=[rules.minimum?"المستوى "+rules.minimum:"",rules.role?"الرتبة "+rules.role:"",
+      rules.limit?"إصدار محدود • "+rules.limit:"", "يستخدمه "+(state.studio.popular[item.item_id]||0)+" عضو"].filter(Boolean).join("  ·  ");
+    const slot=optionValue("slot")||"1";
+    fs("#fs-slot").innerHTML=options(Object.fromEntries([1,2,3,4,5].map(n=>[n,"تصميم "+n+(r.slots?.[n]?" • محفوظ":" • فارغ")])));
+    fs("#fs-slot").value=slot;
+    fs("#fs-save").textContent=item.owned?"حفظ وتطبيق":"احصل على القالب";
+  }
+  function fsSet(cfg){
+    const it=design(),colors=it.style||{};
+    for(const [key,v] of Object.entries(sliders))fs("#fs-"+key).value=cfg[key]??v[3];
+    const defaults={mode:"original",size:fsSizes[it.metadata?.layout]?it.metadata.layout:"wide",skin:"royal",
+      accent:colors.accent||"#edc373",text:"#ffffff",track:colors.accent||"#edc373",base:colors.deep||"#121421",bio:"",quote:""};
+    for(const [k,v] of Object.entries(defaults))fs("#fs-"+k).value=cfg[k]??v;
+    fs("#fs-evolve").checked=!!cfg.evolution;
+    for(const key of Object.keys(fsFields)){
+      const box=fs("#show-"+key);box.disabled=(policy(it).locked||[]).includes(key);
+      box.checked=box.disabled||!(cfg.hide||[]).includes(key);
+    }
+    fsDraw();
+  }
+  function fsConfig(){
+    const cfg={evolution:fs("#fs-evolve").checked,hide:Object.keys(fsFields).filter(k=>!fs("#show-"+k).checked)};
+    for(const key of Object.keys(sliders))cfg[key]=+optionValue(key);
+    for(const key of ["size","skin","mode","accent","text","track","base","bio","quote"])cfg[key]=optionValue(key);
+    return cfg;
+  }
+  function fsCost(cfg){
+    const keys=["layout"];
+    if(cfg.evolution)keys.push("evolution");
+    if(cfg.mode!=="original")keys.push("palette");
+    if(Object.entries(sliders).some(([k,v])=>cfg[k]!==v[3]))keys.push("editor");
+    return keys.reduce((total,k)=>total+((record(design()).unlocked||[]).includes(k)?0:Number(policy(design())[k]||0)),0);
+  }
+  async function fsSave(action,more={}){
+    await api("/api/profile-store/studio",{method:"POST",body:{action,item_id:designId,slot:optionValue("slot"),...more}});
+    await loadState(false);fsDraw();toast("تم حفظ التغيير.");
+  }
+  function fsArt(){
+    const it=design();if(!it)return;
+    const rev=++revision;
+    artImage=chosenPhoto=null;
+    const src=String(it.slug||"").startsWith("folio-")?"/api/profile-store/studio-art/"+it.slug.slice(6):it.asset;
+    const load=(url,photo)=>{
+      const img=new Image();
+      img.onload=()=>{if(rev!==revision)return;if(photo)chosenPhoto=img;else artImage=img;fsDraw();};
+      img.src=url;
+    };
+    load(src,false);
+    if(state.customUpload.show_background)load("/api/profile-store/custom-background/image",true);
+    fsDraw();
+  }
+  function fsDraw(){
+    if(!design())return;
+    const c=fsConfig(),canvas=fs("canvas"),ctx=canvas.getContext("2d");
+    fs("#fs-palette").style.display=c.mode==="manual"?"grid":"none";
+    fs("#fs-cost").textContent="تكلفة فتح المزايا المختارة لهذا القالب "+fsCost(c)+" عملة. المعاينة مجانية.";
+    for(const key of Object.keys(sliders))fs("#val-"+key).textContent=c[key];
+    const [w,h]=fsSizes[c.size],vertical=h>=w;
+    canvas.width=520;canvas.height=Math.round(520*(vertical?h*.37/w:h/(w*.38)));
+    const W=canvas.width,H=canvas.height;
+    function draw(img,angle,zoom,x,y){
+      if(!img)return;
+      const a=angle*Math.PI/180,co=Math.abs(Math.cos(a)),si=Math.abs(Math.sin(a));
+      const rw=W*co+H*si,rh=W*si+H*co;
+      const scale=Math.max(rw/img.width,rh/img.height)*zoom/100;
+      const dw=img.width*scale,dh=img.height*scale;
+      ctx.save();ctx.translate(W/2,H/2);ctx.rotate(a);
+      ctx.drawImage(img,-rw/2-(dw-rw)*x/100,-rh/2-(dh-rh)*y/100,dw,dh);ctx.restore();
+    }
+    draw(artImage,0,100,50,50);
+    ctx.globalAlpha=c.opacity/100;
+    ctx.filter="brightness("+c.brightness+"%) contrast("+c.contrast+"%) saturate("+c.saturation+"%) blur("+c.blur/2+"px)";
+    draw(chosenPhoto||artImage,c.rotation,c.zoom,c.x,c.y);
+    ctx.filter="none";ctx.globalAlpha=1;
+    if(c.fade){
+      const gradient=vertical?ctx.createLinearGradient(0,H*(1-c.fade/100),0,H):ctx.createLinearGradient(W*(1-c.fade/100),0,W,0);
+      gradient.addColorStop(0,"transparent");gradient.addColorStop(1,c.mode==="manual"?c.base:design().style?.deep||"#111523");
+      ctx.fillStyle=gradient;ctx.fillRect(0,0,W,H);
+    }
+  }
+  async function fsRender(compare){
+    fs("output").textContent="جاري تجهيز الصورة…";
+    const response=await fetch("/api/profile-store/preview/"+designId,{method:"POST",credentials:"same-origin",
+      headers:{"Content-Type":"application/json","X-CSRF-Token":cookie("prime_profile_csrf")},body:JSON.stringify(fsConfig())});
+    if(!response.ok){const err=await response.json().catch(()=>({}));throw Error(err.message||"تعذرت المعاينة.");}
+    const url=URL.createObjectURL(await response.blob());
+    const wrap=fs(".fsCompare");
+    while(sources.length>=(compare?2:1)){URL.revokeObjectURL(sources.shift());wrap.firstElementChild.remove();}
+    sources.push(url);
+    const box=document.createElement("div"),img=new Image(),link=document.createElement("a");
+    img.src=url;img.alt=design().name;
+    link.href=url;link.download="AIGES-"+designId+".png";link.textContent="تنزيل "+design().name+" PNG";
+    box.append(img,link);wrap.append(box);fs("output").textContent="المعاينة لا تغيّر بطاقتك.";
+    wrap.scrollIntoView({block:"nearest"});
+  }
+  fsRoot?.addEventListener("toggle",fsSetup);
 
   loadState(false);
 })();

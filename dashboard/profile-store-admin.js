@@ -267,7 +267,7 @@ function layoutElements(){
  const meta=normalizeLayoutMetadata(),elements=[];
  for(const key of ['background_area','avatar','name','handle','level','xp_bar','badges','flag']){
   const box=getLayoutBox(key);
-  const label=key==='level'?String(box.text_template||'المستوى {level}').replace('{level}','12').replace('{xp}','742').replace('{required_xp}','1,000'):layoutLabels[key];
+  const label=key==='name'&&$('sampleStudioName').value?$('sampleStudioName').value:key==='level'?String(box.text_template||'المستوى {level}').replace('{level}','12').replace('{xp}','742').replace('{required_xp}','1,000'):layoutLabels[key];
   elements.push({key,label,box,kind:layoutKind(key)});
  }
  for(const stat of meta.stats){if(stat&&stat.key)elements.push({key:'stat:'+stat.key,label:stat.label||layoutLabels[stat.key]||stat.key,box:getLayoutBox('stat:'+stat.key),kind:'stat'})}
@@ -293,9 +293,66 @@ function updateLayoutOverlayStyle(element,key){
   label.style.textShadow=box.shadow?`${shadowOffset}px ${shadowOffset}px ${Math.max(1,shadowOffset)}px ${box.shadow_color||'#000000'}`:'none';
  }
 }
+const studioKeys=['editor','palette','layout','evolution','minimum','limit'];
+const studioFields={avatar:'الصورة',name:'الاسم',handle:'الحساب',level:'المستوى',xp:'الخبرة',rank:'الترتيب',messages:'الرسائل',balance:'الرصيد',voice:'الصوت',joined:'تاريخ الانضمام',streak:'التتابع',flag:'العلم',badges:'الأوسمة',bio:'النبذة',quote:'الاقتباس'};
+const ruleBox=$('folioRules');
+ruleBox.innerHTML=`<summary>شروط القالب ومزايا الاستوديو</summary>
+<p>تكلفة فتح كل ميزة مرة واحدة لهذا القالب بعملات السيرفر. الصفر يعني مجاني أو بلا حد.</p>
+<div class="actions">${['تعديل الصورة','الألوان','التخطيط والمقاسات','التطور','المستوى المطلوب','عدد النسخ المحدودة'].map((v,i)=>'<label>'+v+'<input type="number" min="0" max="1000000" id="rule-'+studioKeys[i]+'"></label>').join('')}
+<label>معرّف الرتبة المطلوبة<input id="rule-role" inputmode="numeric" maxlength="20"></label>
+<label>ندرة الاستوديو<select id="rule-tier"><option value="common">عادي</option><option value="uncommon">غير شائع</option><option value="rare">نادر</option><option value="epic">ملحمي</option><option value="legendary">أسطوري</option><option value="mythic">خرافي</option><option value="exclusive">حصري</option></select></label></div>
+<p>العناصر التي لا يمكن إخفاؤها</p><div class="actions">${Object.entries(studioFields).map(([key,label])=>'<label><input type="checkbox" id="lock-'+key+'"> '+label+'</label>').join('')}</div>`;
+function syncStudioRules(meta){
+ const r=meta.studio_rules||{};
+ for(const k of studioKeys)$('rule-'+k).value=r[k]||0;
+ $('rule-role').value=r.role||'';$('rule-tier').value=r.tier||'common';
+ for(const k of Object.keys(studioFields))$('lock-'+k).checked=(r.locked||[]).includes(k);
+}
+ruleBox.addEventListener('change',()=>{
+ const r={role:$('rule-role').value.trim(),tier:$('rule-tier').value,locked:Object.keys(studioFields).filter(k=>$('lock-'+k).checked)};
+ for(const k of studioKeys)r[k]=Number($('rule-'+k).value);
+ layoutMetadata.studio_rules=r;
+});
+$('sampleStudioName').onchange=renderLayoutEditor;
+$('copyStudio').onclick=async()=>{
+ const id=$('itemId').value;
+ if(!id)return notice('اختر القالب المراد نسخه.',true);
+ try{
+  const response=await fetch(endpoint('/items/'+id+'/asset'),{credentials:'same-origin'});
+  if(!response.ok)throw Error('تعذرت قراءة صورة القالب.');
+  const blob=await response.blob(), ext={'image/png':'png','image/webp':'webp','image/jpeg':'jpg'}[blob.type];
+  if(!ext)throw Error('النسخ متاح للصور الثابتة فقط.');
+  const data=new DataTransfer();data.items.add(new File([blob],'copy.'+ext,{type:blob.type}));
+  const meta=cloneLayoutMetadata(layoutMetadata);
+  $('itemId').value='';$('slug').value=$('slug').value.slice(0,50)+'-copy-'+Date.now();
+  $('name').value=$('name').value.slice(0,60)+' • نسخة';$('active').checked=false;
+  $('asset').files=data.files;$('asset').dispatchEvent(new Event('change'));
+  layoutMetadata=meta;layoutNeedsDefault=false;
+  $('deleteItem').classList.add('hidden');$('editorTitle').textContent='نسخة جديدة غير منشورة';
+  renderLayoutEditor();notice('راجع النسخة ثم احفظها كمنتج جديد.');
+ }catch(e){notice(e.message,true)}
+};
+$('loadStudioHistory').onclick=async()=>{
+ const id=$('itemId').value;if(!id)return notice('اختر قالباً محفوظاً.',true);
+ try{
+  const data=await api('/items/'+id+'/layouts');
+  const list=$('studioHistory');list.replaceChildren();
+  for(const row of data.versions){
+   const btn=document.createElement('button');btn.type='button';btn.textContent=row.date+' • '+row.id;
+   btn.onclick=()=>{
+    if($('itemId').value!==id)return notice('أعد تحميل سجل هذا القالب.',true);
+    pushLayoutHistory();layoutMetadata=cloneLayoutMetadata(row.metadata);layoutNeedsDefault=false;
+    renderLayoutEditor();notice('استعدنا التخطيط للمعاينة. اضغط حفظ التخطيط لتثبيته.');
+   };list.append(btn);
+  }
+  if(!list.childElementCount)list.textContent='لا توجد إصدارات سابقة.';
+ }catch(e){notice(e.message,true)}
+};
+
 function renderLayoutEditor(){
  const panel=$('layoutEditorPanel');if(!panel)return;const active=$('type').value==='card_template';panel.classList.toggle('hidden',!active);if(!active)return;
  const meta=normalizeLayoutMetadata(),stage=$('layoutStage'),img=$('layoutStageImage'),empty=$('layoutStageEmpty');
+ syncStudioRules(meta);
  updateBackgroundPreview();
  const stageMaxHeight=window.innerWidth<=850?380:460;stage.style.maxHeight=stageMaxHeight+'px';stage.style.width='min(100%, '+Math.round(stageMaxHeight*meta.width/meta.height)+'px)';stage.style.aspectRatio=meta.width+' / '+meta.height;
  const item=items.find(x=>String(x.item_id)===String($('itemId').value));

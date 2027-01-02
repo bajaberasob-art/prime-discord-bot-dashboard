@@ -353,6 +353,14 @@ BUILTIN_PROFILE_TEMPLATES = DEFAULT_PROFILE_TEMPLATES + FOLIO_TEMPLATES
 
 
 _SCHEMA_STATEMENTS = (
+    """CREATE TABLE IF NOT EXISTS user_profile_studio (
+        guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+        settings TEXT NOT NULL, PRIMARY KEY(guild_id,user_id,item_id))""",
+    """CREATE TABLE IF NOT EXISTS user_profile_editions (
+        guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+        serial INTEGER NOT NULL, total INTEGER NOT NULL,
+        PRIMARY KEY(guild_id,user_id,item_id), UNIQUE(item_id,serial))""",
+
     """
     CREATE TABLE IF NOT EXISTS profile_store_migrations (
         version INTEGER PRIMARY KEY CHECK (version > 0),
@@ -698,6 +706,7 @@ async def ensure_profile_store_schema() -> None:
                     "display_enabled INTEGER NOT NULL DEFAULT 1 CHECK (display_enabled IN (0, 1))"
                 )
 
+            await db.execute("CREATE INDEX IF NOT EXISTS profile_studio_popular ON user_profile_card_settings(guild_id,template_item_id)")
             # Singleton row contains global feature flags and safe upload defaults.
             await db.execute(
                 "INSERT OR IGNORE INTO profile_store_settings (settings_id, custom_upload_enabled) VALUES (1, 1)"
@@ -970,6 +979,18 @@ async def get_profile_card_configuration(guild_id: int, user_id: int) -> dict:
             # (including profile-neon-wide) keep their own layout and artwork.
             template = {"builtin_prime": True}
 
+        if template.get("item_id"):
+            async with db.execute(
+                "SELECT s.settings,e.serial,e.total FROM (SELECT 1) AS seed "
+                "LEFT JOIN user_profile_studio s ON s.guild_id=? AND s.user_id=? AND s.item_id=? "
+                "LEFT JOIN user_profile_editions e ON e.guild_id=? AND e.user_id=? AND e.item_id=?",
+                (guild_id, user_id, template["item_id"]) * 2,
+            ) as cursor:
+                studio = await cursor.fetchone()
+            if studio and studio[0]:
+                template["studio"] = json.loads(studio[0]).get("active")
+            if studio and studio[1]:
+                template["edition"] = f"#{studio[1]:03d}/{studio[2]}"
         background = await fetch_item(settings.get("background_item_id"))
         flag = await fetch_item(settings.get("flag_item_id"))
         badges = []

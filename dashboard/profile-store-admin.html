@@ -205,6 +205,10 @@ textarea{line-height:1.7}
 </section>
 <section id="layoutEditorPanel" class="layout-editor-panel hidden" aria-labelledby="layoutEditorHeading">
   <div class="layout-editor-heading"><div><h3 id="layoutEditorHeading">محرر تخطيط القالب</h3><div class="muted">اختر «مساحة الخلفية» لتحديد مكان الصورة وحجمها داخل القالب. اسحب الإطار الأخضر أو غيّر X/Y والعرض والارتفاع، ثم احفظ التخطيط.</div></div><span class="pill">تحرير مرئي</span></div>
+  <details id="folioRules"></details>
+  <div class="actions"><label>اختبار الاسم<select id="sampleStudioName"><option value="">الافتراضي</option><option>لي</option><option>عبد الله بن محمد الطويل</option><option>LEON</option><option>Alexandria Montgomery</option></select></label>
+  <button type="button" id="copyStudio">نسخ القالب</button>
+  <button type="button" id="loadStudioHistory">إصدارات التخطيط</button></div><div class="actions" id="studioHistory"></div>
   <div class="studio-toolbar" role="toolbar" aria-label="أدوات الاستوديو">
     <button type="button" id="layoutUndo" disabled>↶ تراجع</button>
     <button type="button" id="layoutRedo" disabled>↷ إعادة</button>
@@ -293,4 +297,4 @@ textarea{line-height:1.7}
 <section class="panel"><div class="sectionhead"><div><h2>كتالوج المنتجات</h2><div class="muted">ابحث بالاسم أو صفِّ حسب النوع والحالة.</div></div><div class="toolbar"><input id="search" placeholder="ابحث عن منتج..."><select id="filterType"><option value="">كل الأنواع</option><option value="background">خلفيات</option><option value="card_template">قوالب</option><option value="badge">استكرات / شارات</option><option value="flag">أعلام</option><option value="shape">إطارات</option><option value="club_logo">شعارات / أيقونات</option><option value="card_color">ألوان</option></select><select id="filterCategory"><option value="">كل الأقسام</option></select><select id="filterStatus"><option value="">كل الحالات</option><option value="active">معروض</option><option value="inactive">مخفي</option><option value="free">مجاني</option><option value="paid">مدفوع</option></select></div></div><div id="items" class="items"><p class="muted">جارٍ تحميل المنتجات...</p></div></section>
 </div>
 <div class="foot">AIGES Store Studio · الإدارة محمية بصلاحيات المالك. كل التغييرات تُحفظ في قاعدة بيانات المتجر الحالية.</div>
-</main><script src="/static/profile-store-admin.js?v=collaboration-1" defer></script></body></html>
+</main><script src="/static/profile-store-admin.js?v=studio-3" defer></script></body></html>

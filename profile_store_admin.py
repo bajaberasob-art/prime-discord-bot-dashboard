@@ -437,6 +437,9 @@ def validate_catalog_item_payload(payload: dict) -> dict:
 
     style = _json_object(payload.get("style", {}), "style")
     metadata = _json_object(payload.get("metadata", {}), "metadata")
+    if "studio_rules" in metadata:
+        from folio_studio import rules
+        rules(metadata)
     for key in ("accent", "accent2", "divider", "xp", "deep", "glow"):
         if key in style and (not isinstance(style[key], str) or not COLOR_RE.fullmatch(style[key])):
             raise ValueError(f"invalid_style_{key}")
@@ -1284,6 +1287,28 @@ def register_profile_store_admin_routes(routes, authorize, read_json_body=None) 
         except Exception:
             logger.exception("PRIME gem wallet adjustment failed guild=%s user=%s", guild.id, user_id)
             return _json_error(500, "gem_adjustment_failed")
+
+    @routes.get("/api/guild/{guild_id}/profile-store/items/{item_id}/layouts")
+    async def studio_versions(request):
+        session, guild = await authorize(request, write=False, management_tier="admin")
+        if not is_profile_store_owner(request, session):
+            raise web.HTTPForbidden()
+        item_id = str(request.match_info.get("item_id", ""))
+        if not item_id.isdigit() or len(item_id) > 18:
+            raise web.HTTPNotFound()
+        async with database.connect(aiosqlite.Row) as db:
+            async with db.execute(
+                "SELECT audit_id,created_at,before_json FROM profile_store_catalog_audit "
+                "WHERE guild_id=? AND entity_type='item' AND entity_id=? ORDER BY audit_id DESC LIMIT 20",
+                (int(guild.id), int(item_id)),
+            ) as cur:
+                rows = await cur.fetchall()
+        versions = []
+        for row in rows:
+            meta = _parse_json_column(row["before_json"]).get("metadata")
+            if meta:
+                versions.append({"id":row["audit_id"], "date":row["created_at"], "metadata":meta})
+        return web.json_response({"versions":versions}, headers={"Cache-Control":"no-store"})
 
     @routes.get("/api/guild/{guild_id}/profile-store/items/{item_id}/asset")
     async def profile_store_item_asset_read(request):

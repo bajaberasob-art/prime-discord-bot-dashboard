@@ -987,6 +987,17 @@ def render_profile_card(
     if template.get("builtin_prime"):
         from prime_profile_art import render
         return render(profile, avatar_bytes, background_bytes, flag_bytes, badge_bytes)
+    if template.get("edition"):
+        profile["edition"] = template["edition"]
+    if template.get("studio"):
+        from folio_studio import render
+        try:
+            result = render(profile, template, template["studio"], avatar_bytes, background_bytes,
+                            flag_bytes, badge_bytes, template_bytes)
+            if result is not None:
+                return result
+        except (OSError, TypeError, KeyError, ValueError):
+            logger.exception("Folio studio failed, using original card")
     metadata = _apply_smart_template_layout(
         _metadata_for_native_frame(_safe_metadata(template), template_bytes),
         template_bytes,
@@ -1334,6 +1345,10 @@ def render_profile_card(
                                       font_family=font_family),
                       fill=light_text, anchor="mm")
 
+    if profile.get("edition"):
+        _draw_display_text(ImageDraw.Draw(canvas), (width//2, 55), profile["edition"],
+                           font=_load_font(26, bold=True), fill=light_text, anchor="mm",
+                           stroke_width=2, stroke_fill="#080B12")
     # A clean, high-resolution PNG avoids accidentally treating template sheets as cards.
     output = io.BytesIO()
     canvas.save(output, format="PNG", optimize=True)

@@ -43,4 +43,12 @@ async def build_profile_card_data(guild: Any, member: Any) -> tuple[dict, dict]:
         "voice_seconds": int(snapshot.get("total_voice_seconds") or 0),
         "streak_days": streak_days,
     }
+    joined = getattr(member, "joined_at", None)
+    if joined:
+        profile["joined"] = joined.strftime("%Y/%m/%d")
+    template = configuration.get("template") or {}
+    policy = (template.get("metadata") or {}).get("studio_rules") or {}
+    if ((policy.get("role") and str(policy["role"]) not in {str(r.id) for r in getattr(member, "roles", ())})
+            or profile["level"] < int(policy.get("minimum") or 0)):
+        configuration["template"] = {"builtin_prime": True}
     return profile, configuration
