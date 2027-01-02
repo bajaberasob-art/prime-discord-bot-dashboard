@@ -83,8 +83,14 @@ class ColorNameTests(unittest.IsolatedAsyncioTestCase):
         market = Market()
         await market.checkout(self.guild, 30, 7, "91", 2, 40)
         self.assertEqual(self.guild.create_role.await_args.kwargs["name"], "Blue to Red Gradient")
-        self.guild.create_role.return_value = NS(id=92)
+        roles = [discord.Role(guild=self.guild, state=None, data={
+            "id": str(rid), "name": name, "position": rid - 90, "permissions": "0",
+            "colors": {"primary_color": 0x0000FF}, "hoist": False, "managed": False, "mentionable": False,
+        }) for rid, name in [(91, "Blue to Red Gradient"), (92, "My Role")]]
+        self.guild.create_role.return_value = roles[1]
+        self.guild.fetch_roles = AsyncMock(return_value=roles)
         await market.checkout(self.guild, 30, 8, "personal", 2, 40, ("My Role", "91"))
+        self.guild.fetch_roles.assert_awaited_once()
         self.assertEqual(self.guild.create_role.await_args.kwargs["name"], "My Role")
 
     async def test_modified_role_is_not_renamed_and_paid_purchase_refunds(self):
