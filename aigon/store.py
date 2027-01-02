@@ -589,3 +589,15 @@ async def stock_remaining(gid,key,rule):
             AND state IN ('reserved','sending','complete')""",(gid,key))
         return max(0,rule["stock"]-row[0])
 
+
+
+async def swap_personal(gid, uid, old, new):
+    async with database.connect() as db:
+        cursor = await db.execute(
+            "UPDATE aigon_roles SET role=? WHERE guild=? AND slot=? AND role=?",
+            (new, gid, f"p{uid}", old),
+        )
+        if cursor.rowcount != 1:
+            await db.rollback()
+            raise ShopError("تغيّرت رتبتك. أعد فتح المتجر.")
+        await db.commit()

@@ -103,6 +103,8 @@ async def prioritize_color(guild, role, raw_anchor, bindings):
 def color_in_upper_band(role, ceiling, fresh, bindings):
     """A purchased colour belongs to the contiguous block just below the cap."""
     color_ids = {rid for key, rid in bindings.items() if key.isdecimal()} | {role.id}
+    personal = personal_ids(bindings)
+    color_ids.update(r.id for r in fresh if r.id in personal and not r.permissions.value)
     return (role < ceiling and role.position < ceiling.position
             and not any(role < other < ceiling and other.id not in color_ids for other in fresh))
 
@@ -161,8 +163,51 @@ async def prioritize_color_upper(guild, role, raw_ceiling, bindings):
     return updated
 
 
+def personal_ids(bindings):
+    return {rid for key, rid in bindings.items() if key.startswith("p") and key[1:].isdecimal()}
+
+
+async def prioritize_personal(guild, bindings, *, only=None, ceiling=None, new_color=None):
+    """Keep cosmetic p<owner> slots above numeric slots. Never target catalog roles."""
+    colors = {rid for key, rid in bindings.items() if key.isdecimal()}
+    if new_color is not None:
+        colors.add(new_color)
+    targets = personal_ids(bindings) if only is None else {only}
+    if not colors or not targets:
+        return
+    fresh = await guild.fetch_roles()
+    bound = store.validate_color_anchor(ceiling) if ceiling else None
+    for rid in [r.id for r in sorted(fresh, reverse=True) if r.id in targets]:
+        role = discord.utils.get(fresh, id=rid)
+        highest = max((r for r in fresh if r.id in colors), default=None)
+        if not role or not highest:
+            continue
+        if role.permissions.value and only is None:
+            # A stale binding to a non-cosmetic role must not change its hierarchy.
+            continue
+        cap = discord.utils.get(fresh, id=bound) if bound else None
+        if bound and (not cap or highest.position >= cap.position):
+            raise ShopError("راجع الحد الأعلى للألوان قبل رفع الرتبة الشخصية.")
+        if role.position > highest.position and (not cap or role.position < cap.position):
+            continue
+        await check_role(guild, role)
+        top = discord.utils.get(fresh, id=guild.me.top_role.id)
+        target = highest.position if role < highest else highest.position + 1
+        if not top or not guild.me.guild_permissions.manage_roles or target >= top.position:
+            raise ShopError("ارفع رتبة البوت فوق ألوان المتجر لترتيب الرتبة الشخصية.")
+        await guild.edit_role_positions(positions={role: target}, reason="AIGON personal above colors")
+        fresh = await guild.fetch_roles()
+        moved = discord.utils.get(fresh, id=rid)
+        cap = discord.utils.get(fresh, id=bound) if bound else None
+        if (not moved or any(r.position >= moved.position for r in fresh if r.id in colors)
+                or (bound and (not cap or moved.position >= cap.position))):
+            raise ShopError("لم يؤكد Discord وضع الرتبة الشخصية فوق الألوان. راجع ترتيب الرتب.")
+    if only is not None and not any(r.id == only for r in fresh):
+        raise ShopError("لم تظهر الرتبة الشخصية في Discord.")
+
+
 async def sync_color_positions(guild, raw_ceiling, bindings):
-    """Move existing bound colour roles, never ordinary or personal roles."""
+    """Apply the cap to colors, then place personal roles above them."""
     fresh = await guild.fetch_roles()
     await color_priority_bounds(guild, raw_ceiling, bindings, fresh=fresh, upper=True)
     updated, failed = 0, []
@@ -180,13 +225,20 @@ async def sync_color_positions(guild, raw_ceiling, bindings):
             log.warning("AIGON color sync failed guild=%s role=%s", guild.id, rid, exc_info=True)
             reason = str(exc) if isinstance(exc, ShopError) else f"Discord HTTP {exc.status}"
             failed.append(f"{role.name} ({reason})")
+    try:
+        await prioritize_personal(guild, bindings, ceiling=raw_ceiling)
+    except (ShopError, discord.HTTPException) as exc:
+        failed.append(f"الرتب الشخصية ({exc})")
     return updated, failed
 
 
 async def apply_color_priority(guild, role, shop, bindings):
     if shop.get("color_ceiling"):
-        return await prioritize_color_upper(guild, role, shop["color_ceiling"], bindings)
-    return await prioritize_color(guild, role, shop["color_anchor"], bindings)
+        role = await prioritize_color_upper(guild, role, shop["color_ceiling"], bindings)
+    else:
+        role = await prioritize_color(guild, role, shop["color_anchor"], bindings)
+    await prioritize_personal(guild, bindings, new_color=role.id, ceiling=shop.get("color_ceiling"))
+    return role
 
 
 def gradients_available(guild):
@@ -278,6 +330,13 @@ class Market:
         style = {"secondary_colour": discord.Colour(secondary_value)} if secondary is not None else {}
         role = await guild.create_role(name=name, colour=discord.Colour(value), permissions=discord.Permissions.none(),
                                        hoist=False, mentionable=False, reason=f"AIGON / {slot}", **style)
+        if key == "personal":
+            try:
+                await prioritize_personal(guild, roles, only=role.id,
+                                          ceiling=(await store.shop(guild.id)).get("color_ceiling"))
+            except Exception:
+                await role.delete(reason="AIGON personal positioning failed")
+                raise
         await store.bind(guild.id, slot, role.id)
         return role
 
@@ -328,7 +387,7 @@ class Market:
                 return await self.checkpoint_result(f"أُضيف اللون {key} إلى مقتنيات العضو. التكلفة {cost:,} AG.")
             try:
                 role = await self.resolve(guild, uid, key, roles, personal, rule)
-                if key.isdecimal() and (shop["color_anchor"] or shop.get("color_ceiling")):
+                if key.isdecimal() and (shop["color_anchor"] or shop.get("color_ceiling") or personal_ids(roles)):
                     role = await apply_color_priority(guild, role, shop, roles)
                 await store.sending(oid, role.id, revision)
                 # A crash after Discord delivery must restore the exact
@@ -400,8 +459,73 @@ class Market:
                              or any(unicodedata.category(c) not in ("So","Sk","Mn","Cf") for c in icon)):
                     raise ShopError("اختر إيموجي Unicode واحدًا، أو اتركه فارغًا لإزالة الأيقونة.")
                 style["display_icon"] = icon or None
+            await prioritize_personal(guild, await store.roles(guild.id), only=rid,
+                                      ceiling=data.get("color_ceiling"))
             await role.edit(name=name, colour=discord.Colour(primary), reason=f"AIGON cosmetic edit by {user_id}", **style)
             return "تحدّث اسم رتبتك الشخصية ولونها."
+
+    async def replace_personal(self, guild, uid, expected, name, number, revision):
+        """Create, position and verify before retiring the exact confirmed role."""
+        async with self.locks[guild.id]:
+            data = await store.shop(guild.id)
+            bindings = await store.roles(guild.id)
+            slot = f"p{uid}"
+            if (not expected or bindings.get(slot) != expected or revision != data["revision"]
+                    or "personal" not in await store.inventory(guild.id, uid)
+                    or not data["items"].get("personal", {}).get("enabled")):
+                raise ShopError("تغيّرت الرتبة أو إعدادات المتجر. افتح الاستبدال من جديد.")
+            if f"r{expected}" in data["items"] or any(k != slot and v == expected for k, v in bindings.items()):
+                raise ShopError("هذه الرتبة معروضة ضمن رتب السيرفر ولا يمكن حذفها.")
+            member = await guild.fetch_member(uid)
+            old = discord.utils.get(member.roles, id=expected)
+            if not old or member.bot:
+                raise ShopError("لم نجد رتبتك الشخصية الحالية على حسابك.")
+            await check_role(guild, old)
+            if any(m.id != uid for m in old.members):
+                raise ShopError("رتبتك مستخدمة من عضو آخر. راجع الإدارة قبل الاستبدال.")
+            rule = personal_palette(data["items"], number)
+            check_gradient(guild, rule)
+            name, primary = personal_data(name, number, rule)
+            if any(r.id != expected and r.name.casefold() == name.casefold() for r in guild.roles):
+                raise ShopError("اسم الرتبة مستخدم، اختر اسمًا آخر.")
+            if len(guild.roles) >= 250:
+                raise ShopError("لا توجد مساحة لإنشاء البديلة. بقيت رتبتك الحالية.")
+            secondary = rule.get("secondary_hex")
+            opts = {"secondary_colour": discord.Colour(int(secondary[1:], 16))} if secondary else {}
+            new = await guild.create_role(name=name, colour=discord.Colour(primary),
+                                          permissions=discord.Permissions.none(), mentionable=False,
+                                          hoist=False, reason=f"AIGON replacement {slot}", **opts)
+            switched = False
+            try:
+                await prioritize_personal(guild, bindings, only=new.id, ceiling=data.get("color_ceiling"))
+                await member.add_roles(new, reason="AIGON personal replacement")
+                confirmed = await guild.fetch_member(uid)
+                if not any(r.id == new.id for r in confirmed.roles):
+                    raise ShopError("لم يتأكد تسليم البديلة، احتفظنا بالقديمة.")
+                current = await store.shop(guild.id)
+                live = discord.utils.get(await guild.fetch_roles(), id=expected)
+                if (not live or current["revision"] != revision or any(m.id != uid for m in live.members)
+                        or not any(r.id == expected for r in confirmed.roles)):
+                    raise ShopError("تغيرت الرتبة القديمة. أُوقف الاستبدال.")
+                await check_role(guild, live)
+                await store.swap_personal(guild.id, uid, expected, new.id)
+                switched = True
+                await self.checkpoint()
+            except Exception:
+                if switched:
+                    await store.swap_personal(guild.id, uid, new.id, expected)
+                try:
+                    await new.delete(reason="AIGON personal replacement rollback")
+                except discord.HTTPException:
+                    log.exception("AIGON replacement cleanup failed role=%s", new.id)
+                raise
+            try:
+                await live.delete(reason=f"AIGON owner confirmed replacement {uid}")
+            except discord.NotFound:
+                pass
+            except discord.HTTPException:
+                return "تم تسليم الرتبة الجديدة دون خصم، لكن تعذّر حذف القديمة. راجع الإدارة ولا تكرر الاستبدال."
+            return "تم استبدال رتبتك الشخصية وحذف القديمة دون خصم جديد."
 
     async def remove_colors(self, member, roles, *, keep=None):
         ids = {rid for slot, rid in roles.items() if slot.isdecimal() and rid != keep}
@@ -501,4 +625,3 @@ class Market:
                 if role and not store.eligible(rule, live_roles):
                     await check_role(guild, role)
                     await live.remove_roles(role, reason="AIGON color eligibility ended")
-

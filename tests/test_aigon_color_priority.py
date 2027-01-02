@@ -9,7 +9,7 @@ import discord
 import database
 import guild_backup
 from aigon import store
-from aigon.market import Market, color_priority_bounds, prioritize_color, prioritize_color_upper, sync_color_positions
+from aigon.market import Market, color_priority_bounds, prioritize_color, prioritize_color_upper, prioritize_personal, sync_color_positions
 
 GID = 123456789012345678
 ANCHOR = GID + 1
@@ -67,6 +67,22 @@ class ColorPriorityTests(unittest.IsolatedAsyncioTestCase):
         self.guild.roles = list(self.roles.values())
         self.guild.me.top_role = self.roles[BOT]
         return self.guild.roles
+
+    async def test_personal_above_custom_color_without_moving_selected_role(self):
+        self.role_data[ORDINARY] = 1, discord.Permissions.none()
+        self.role_data[COLOR] = 3, discord.Permissions.none()
+        self.role_data[ANCHOR] = 2, discord.Permissions(view_channel=True)
+        self.roles = self.make_roles()
+        self.guild.roles = list(self.roles.values())
+        self.guild.me.top_role = self.roles[BOT]
+        bindings = {"91": COLOR, "p30": ORDINARY, f"r{ANCHOR}": ANCHOR}
+        for _ in range(2):
+            await prioritize_personal(self.guild, bindings, ceiling=str(STAFF))
+        self.assertLess(self.roles[COLOR], self.roles[ORDINARY])
+        self.assertLess(self.roles[ORDINARY], self.roles[STAFF])
+        self.assertLess(self.roles[ANCHOR], self.roles[COLOR])
+        self.guild.edit_role_positions.assert_awaited_once()
+        self.assertEqual(set(self.guild.edit_role_positions.await_args.kwargs["positions"]), {self.roles[ORDINARY]})
 
     async def test_moves_above_anchor_below_staff_only_once(self):
         role = await prioritize_color(self.guild, self.roles[COLOR], str(ANCHOR), {"1": COLOR})
