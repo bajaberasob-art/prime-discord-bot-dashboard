@@ -212,44 +212,62 @@ def _profile_template_metadata(width: int, height: int, layout: str, template_ke
 
 
 def _folio_template(key, title, accent, deep, alignment):
-    """Native 1024 × 1536 artwork. Coordinates match the empty etched rings."""
-    center, radius, name_x = {
-        "middle": ((512, 624), 148, 512),
-        "left": ((234, 687), 140, 685),
-        "right": ((790, 687), 140, 339),
-    }[alignment]
-    centered = alignment == "middle"
-    name_y = 854 if centered else 695
-    name_width = 820 if centered else 490
+    """Geometry matches each native frame, including the replaceable art panel."""
+    if key in {"tide", "midnight", "aurora", "west"}:
+        layout, w, h, art_w, art_h = "wide", 1600, 900, 720, 650
+        cx, cy, radius = 360, 620, 134
+        name_x, name_y, name_width = 1157, 156, 700
+        xp_x, xp_y, xp_w = 808, 398, 698
+        sx, sy, sw, sh = 802, 491, 350, 146
+    elif key in {"orbit", "spire", "snow", "koi"}:
+        layout, w, h, art_w, art_h = "square", 1080, 1080, 1080, 510
+        cx, cy, radius = 182, 500, 112
+        name_x, name_y, name_width = 675, 540, 630
+        xp_x, xp_y, xp_w = 76, 725, 928
+        sx, sy, sw, sh = 70, 798, 460, 107
+    else:
+        layout, w, h, art_w, art_h = "portrait", 1024, 1536, 1024, 680
+        cx, cy, radius, name_x = {
+            "middle": (512, 624, 148, 512),
+            "left": (234, 687, 140, 685),
+            "right": (790, 687, 140, 339),
+        }[alignment]
+        name_y, name_width = (854, 820) if alignment == "middle" else (695, 490)
+        xp_x, xp_y, xp_w = 92, 1057, 840
+        sx, sy, sw, sh = 86, 1140, 415, 139
 
     def line(x, y, width, size):
         return dict(x=x, y=y - size // 2, max_width=width, anchor="ma", font_size=size, stroke_width=0)
 
     stats = [
-        dict(key=field, label=label, x=86 + (i % 2) * 437, y=1152 + (i // 2) * 159,
-             w=415, h=116, label_font_size=31, font_size=46, stroke_width=0)
+        dict(key=field, label=label, x=sx + (i % 2) * (sw + 20),
+             y=sy + (i // 2) * (sh + 17) + 7, w=sw, h=sh - 14,
+             label_font_size=28, font_size=min(46, sh // 3), stroke_width=0)
         for i, (field, label) in enumerate((
             ("rank", "الترتيب"), ("messages", "الرسائل"),
             ("balance", "الرصيد"), ("voice", "الصوت"),
         ))
     ]
+    shape = {"wide": "عرضي", "portrait": "طولي", "square": "مربع"}[layout]
     return {
         "slug": f"folio-{key}", "name": title,
-        "description": f"{title} · بطاقة عمودية بإطار للصورة وشريط خبرة مباشر",
+        "description": f"{shape} · {w}×{h} · رسمة القالب أو صورة من معرضك",
         "asset_path": f"assets/profile_templates/folio-{key}.webp",
         "price": 0, "currency": "moon", "rarity": "common",
         "style": {"accent": accent, "accent2": accent, "deep": deep, "font_family": "modern"},
         "metadata": {
-            "layout_engine": "aiges-folio-v1", "layout": "portrait", "orientation": "portrait",
-            "width": 1024, "height": 1536,
-            "avatar": {"x": center[0] - radius, "y": center[1] - radius, "size": radius * 2},
+            "layout_engine": "aiges-folio-v1", "layout": layout,
+            "orientation": "landscape" if layout == "wide" else layout,
+            "width": w, "height": h,
+            "background_area": dict(x=0, y=0, width=art_w, height=art_h, fit="cover"),
+            "avatar": {"x": cx - radius, "y": cy - radius, "size": radius * 2},
             "name": line(name_x, name_y, name_width, 62),
             "handle": line(name_x, name_y + 66, name_width, 32),
-            "level": dict(line(512, 1002, 834, 37), color=accent,
+            "level": dict(line(xp_x + xp_w // 2, xp_y - 55, xp_w, 37), color=accent,
                           text_template="LV. {level}     ·     {xp} / {required_xp} XP"),
-            "xp_bar": {"enabled": True, "x": 92, "y": 1057, "width": 840, "height": 20},
+            "xp_bar": {"enabled": True, "x": xp_x, "y": xp_y, "width": xp_w, "height": 20},
             "badges": {"x": 58, "y": 57, "size": 52, "limit": 5},
-            "flag": {"x": 884, "y": 58, "width": 82, "height": 52},
+            "flag": {"x": art_w - 140, "y": 58, "width": 82, "height": 52},
             "stats": stats,
         },
     }
@@ -672,6 +690,14 @@ async def ensure_profile_store_schema() -> None:
             for statement in _SCHEMA_STATEMENTS:
                 await db.execute(statement)
 
+            async with db.execute("PRAGMA table_info(user_profile_custom_backgrounds)") as cursor:
+                background_columns = {row[1] for row in await cursor.fetchall()}
+            if "display_enabled" not in background_columns:
+                await db.execute(
+                    "ALTER TABLE user_profile_custom_backgrounds ADD COLUMN "
+                    "display_enabled INTEGER NOT NULL DEFAULT 1 CHECK (display_enabled IN (0, 1))"
+                )
+
             # Singleton row contains global feature flags and safe upload defaults.
             await db.execute(
                 "INSERT OR IGNORE INTO profile_store_settings (settings_id, custom_upload_enabled) VALUES (1, 1)"
@@ -979,7 +1005,7 @@ async def get_profile_card_configuration(guild_id: int, user_id: int) -> dict:
     # custom image automatically falls back to the selected catalog background.
     async with database.connect(aiosqlite.Row) as db:
         async with db.execute(
-            "SELECT asset_path, width, height FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ?",
+            "SELECT asset_path, width, height FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ? AND display_enabled = 1",
             (guild_id, user_id),
         ) as cursor:
             custom_background_row = await cursor.fetchone()

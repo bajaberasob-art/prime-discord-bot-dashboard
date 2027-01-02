@@ -229,16 +229,23 @@
       : "تُخصم " + currencyName(currency) + " عند كل رفع ناجح، بما في ذلك الاستبدال";
     $("#customBackgroundMaxSize").textContent = (maxBytes / (1024 * 1024)).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " MB";
     $("#customImageTarget").disabled = state.customUploadBusy;
-    $("#customBackgroundFile").disabled = state.customUploadBusy || !config.enabled;
-    $("#uploadCustomBackground").disabled = state.customUploadBusy || !config.enabled;
+    const toggle = $("#showGalleryPhoto");
+    $("#galleryChoice").hidden = avatar;
+    toggle.checked = config.has_background ? !!config.show_background : !!state.choosePhoto;
+    toggle.disabled = state.customUploadBusy || (!config.enabled && !config.has_background);
+    const blocked = state.customUploadBusy || !config.enabled || (!avatar && !toggle.checked);
+    $("#customBackgroundFile").disabled = blocked;
+    $("#uploadCustomBackground").disabled = blocked;
     $("#clearCustomBackground").hidden = !hasImage;
     $("#clearCustomBackground").disabled = state.customUploadBusy;
-    $("#customBackgroundStatus").textContent = !config.enabled
+    $("#customBackgroundStatus").textContent = !avatar && !toggle.checked
+      ? (hasImage ? "رسمة القالب ظاهرة. صورتك محفوظة ويمكنك إظهارها مجددًا." : "رسمة القالب ظاهرة. فعّل الخيار لاختيار صورة من المعرض.")
+      : !config.enabled
       ? "رفع الصور متوقف من إعدادات الإدارة. يمكنك إزالة صورتك الحالية."
       : hasImage
         ? "صورتك المخصصة مفعّلة (" + Number(width || 0) + "×" + Number(height || 0) + "). رفع صورة جديدة يستبدلها فقط."
         : avatar ? "لا توجد صورة شخصية مخصصة. ستُستخدم صورة حساب Discord."
-          : "لا توجد خلفية مخصصة. ستبقى خلفية القالب الحالية حتى ترفع صورة.";
+          : "اختر صورة ثم اضغط رفع وتطبيق الصورة. تبقى الرسمة الأصلية حتى ينجح الرفع.";
   }
 
   async function uploadCustomBackground() {
@@ -310,6 +317,33 @@
     }
   }
 
+  async function toggleGalleryPhoto() {
+    const enabled = $("#showGalleryPhoto").checked;
+    if (!state.customUpload.has_background) {
+      state.choosePhoto = enabled;
+      if (!enabled) $("#customBackgroundFile").value = "";
+      renderCustomBackground();
+      return;
+    }
+    const previous = state.customUpload.show_background;
+    state.customUploadBusy = true;
+    state.customUpload.show_background = enabled;
+    renderCustomBackground();
+    try {
+      await api("/api/profile-store/custom-background/display", {method: "POST", body: {enabled}});
+    } catch (error) {
+      state.customUpload.show_background = previous;
+      toast(errorText(error), "error");
+      return;
+    } finally {
+      state.customUploadBusy = false;
+      renderCustomBackground();
+    }
+    if (!enabled) $("#customBackgroundFile").value = "";
+    toast(enabled ? "تم إظهار صورتك المحفوظة." : "رجعت رسمة القالب الأصلية.");
+    if (findItem(state.selectedId)?.item_type === "card_template") await renderFullPreview();
+  }
+
   async function clearCustomBackground() {
     const avatar = $("#customImageTarget").value === "avatar";
     const endpoint = "/api/profile-store/custom-" + (avatar ? "avatar" : "background") + "/clear";
@@ -318,6 +352,7 @@
     renderCustomBackground();
     try {
       await api(endpoint, { method: "POST", body: {} });
+      if (!avatar) state.choosePhoto = false;
       await loadState(false);
       toast(avatar ? "تمت إزالة الصورة الشخصية المخصصة والرجوع لصورة Discord." : "تمت إزالة الخلفية المخصصة والرجوع لخلفية المتجر.");
       if (state.selectedId && findItem(state.selectedId)?.item_type === "card_template") {
@@ -851,6 +886,7 @@
     if (button) openSheet(button.dataset.itemId);
   });
   $("#renderFullPreview").addEventListener("click", renderFullPreview);
+  $("#showGalleryPhoto").addEventListener("change", toggleGalleryPhoto);
   $("#customImageTarget").addEventListener("change", () => {
     $("#customBackgroundFile").value = "";
     renderCustomBackground();

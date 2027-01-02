@@ -613,3 +613,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .custom-background-actions { flex-direction: column; }
   .custom-background-actions button { width: 100%; }
 }
+
+#galleryChoice[hidden] { display: none; }
+#galleryChoice label { display: flex; align-items: center; gap: 10px; cursor: pointer; min-height: 44px; }
+#galleryChoice input { width: 22px; height: 22px; flex: none; accent-color: #eac077; }
+#galleryChoice:has(input:checked) { border-color: #eac07788; }

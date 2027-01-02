@@ -338,7 +338,7 @@ async def _store_state(request, session) -> dict:
         ) as cursor:
             custom_settings_row = await cursor.fetchone()
         async with db.execute(
-            "SELECT asset_path, width, height FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ?",
+            "SELECT asset_path, width, height, display_enabled FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ?",
             (guild_id, user_id),
         ) as cursor:
             custom_background_row = await cursor.fetchone()
@@ -363,6 +363,7 @@ async def _store_state(request, session) -> dict:
         "currency": str(custom_settings.get("custom_upload_currency") or "moon"),
         "max_bytes": max(1024, min(5 * 1024 * 1024, int(custom_settings.get("max_custom_upload_bytes") or profile_store_db.DEFAULT_MAX_UPLOAD_BYTES))),
         "has_background": bool(custom_background_row),
+        "show_background": bool(custom_background_row and custom_background_row["display_enabled"]),
         "width": int(custom_background_row["width"]) if custom_background_row else None,
         "height": int(custom_background_row["height"]) if custom_background_row else None,
         "has_avatar": bool(custom_avatar_row),
@@ -1146,6 +1147,11 @@ def register_profile_store_public_routes(routes) -> None:
                     """,
                     (guild_id, user_id, relative_path, normalized["width"], normalized["height"], price, currency),
                 )
+                if not avatar:
+                    await db.execute(
+                        "UPDATE user_profile_custom_backgrounds SET display_enabled = 1 "
+                        "WHERE guild_id = ? AND user_id = ?", (guild_id, user_id),
+                    )
                 await db.execute(
                     """
                     INSERT INTO profile_store_custom_upload_transactions
@@ -1203,6 +1209,30 @@ def register_profile_store_public_routes(routes) -> None:
                     logger.warning("Could not remove failed custom profile background")
             logger.exception("PRIME custom profile background upload failed")
             return _error(500, "custom_upload_failed", "تعذر رفع الخلفية. لم يتم تأكيد العملية.")
+
+    @routes.post("/api/profile-store/custom-background/display")
+    async def profile_store_background_display(request):
+        session, failure = await _authorize_request(request, write=True)
+        if failure:
+            return failure
+        try:
+            enabled = (await _read_json(request)).get("enabled")
+        except ValueError:
+            enabled = None
+        if not isinstance(enabled, bool):
+            return _error(400, "invalid_display", "اختر عرض الصورة أو إخفاءها.")
+        async with database.connect(aiosqlite.Row) as db:
+            cursor = await db.execute(
+                "UPDATE user_profile_custom_backgrounds SET display_enabled = ? "
+                "WHERE guild_id = ? AND user_id = ?",
+                (int(enabled), int(session["guild_id"]), int(session["user_id"])),
+            )
+            changed = cursor.rowcount
+            await db.commit()
+        if not changed:
+            return _error(404, "missing_background", "ارفع صورة من المعرض أولاً.")
+        return web.json_response({"ok": True, "show_background": enabled},
+                                 headers={"Cache-Control": "no-store"})
 
     @routes.post("/api/profile-store/custom-avatar/clear")
     @routes.post("/api/profile-store/custom-background/clear")

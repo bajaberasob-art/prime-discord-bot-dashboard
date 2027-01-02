@@ -1050,6 +1050,8 @@ def render_profile_card(
     # Keep the card surface separate from the member's image. The latter is composited
     # only inside the per-template background_area, leaving margins and frame cut-outs
     # under the designer's control instead of stretching the image over the whole canvas.
+    folio = metadata.get("layout_engine") == "aiges-folio-v1"
+    fitted_background = None
     canvas = _draw_gradient(width, height, deep, accent)
     if bg is not None:
         area = metadata.get("background_area") or {}
@@ -1066,7 +1068,7 @@ def render_profile_card(
                 _clamp(round(float(area.get("focus_y", 0.5)) * 100), 0, 100, 50) / 100,
             ),
         )
-        if fitted_background is not None:
+        if fitted_background is not None and not folio:
             canvas.alpha_composite(fitted_background, (area_x, area_y))
     # Mask the background to the card shape so transparent template corners stay transparent.
     mask = Image.new("L", (width, height), 0)
@@ -1087,6 +1089,24 @@ def render_profile_card(
         if frame.size != (width, height):
             frame = frame.resize((width, height), Image.Resampling.LANCZOS)
         canvas = Image.alpha_composite(canvas, frame)
+        if folio and fitted_background is not None:
+            # The original art stays intact unless a valid member photo is present.
+            # Replace only the illustration, retaining the etched avatar ring.
+            overlay = Image.new("RGBA", (area_width, area_height), deep)
+            overlay.alpha_composite(fitted_background)
+            fade_h = min(180, area_height)
+            fade = Image.linear_gradient("L").resize((area_width, fade_h))
+            overlay.paste(Image.new("RGBA", fade.size, deep), (0, area_height - fade_h), fade)
+            slot = Image.new("L", overlay.size, 255)
+            pen = ImageDraw.Draw(slot)
+            av = metadata["avatar"]
+            radius = int(av["size"]) // 2
+            cx, cy = int(av["x"]) + radius - area_x, int(av["y"]) + radius - area_y
+            outer = radius + 40
+            pen.ellipse((cx - outer, cy - outer, cx + outer, cy + outer), fill=0)
+            pen.rounded_rectangle((26 - area_x, 26 - area_y, width - 27 - area_x,
+                                   height - 27 - area_y), radius=30, outline=0, width=2)
+            canvas.paste(overlay, (area_x, area_y), slot)
     else:
         _draw_fallback_frame(canvas, style, metadata)
 
@@ -1343,6 +1363,9 @@ async def generate_profile_card(user: Any, profile: dict, configuration: dict) -
     except Exception:
         avatar_url = None
     background_item = config.get("background")
+    if (template.get("slug", "").startswith("folio-") and background_item
+            and background_item.get("slug") != "member-custom-background"):
+        background_item = None  # Keep the bundled illustration when the gallery is off.
     flag_item = config.get("flag")
     badges = config.get("badges") or []
     tint_style = dict(color_style) if isinstance(color_style, dict) else {}
