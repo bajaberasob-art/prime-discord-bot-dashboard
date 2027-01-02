@@ -7,9 +7,7 @@ import re
 import time
 import unicodedata
 from collections import deque
-from contextlib import suppress
 
-import discord
 from aiohttp import web
 import database
 from .activity import Event, LABELS, apply, day, defaults, progress, validate
@@ -94,6 +92,7 @@ class Activity:
         self.sessions = {}
         self.notices = {}
         self.refresh_at = 0
+        self.accepting = True
 
     async def initialize(self):
         async with database.connect() as db:
@@ -111,6 +110,8 @@ class Activity:
         return self.configs.get(gid, (0, EMPTY))[1]
 
     def enqueue(self, event):
+        if not self.accepting:
+            return
         if len(self.queue) >= 10000:
             LOG.warning("Activity queue full guild=%s", event.guild)
             return
@@ -128,7 +129,7 @@ class Activity:
 
     def message(self, m):
         c = self.config(m.guild.id)
-        if not c["enabled"] or m.webhook_id or not m.content or m.content.strip().startswith(("/", "!", ".")):
+        if not c["enabled"] or m.is_system() or m.webhook_id or not m.content or m.content.strip().startswith(("/", "!", ".")):
             return
         boost = multiplier(c, m.author, m.channel)
         digest = fingerprint(m.content) if boost else ""
@@ -158,7 +159,7 @@ class Activity:
             v = member.voice
             if not v or v.channel != channel or v.suppress:
                 continue
-            if c["mute"] and (v.self_mute or v.mute) or c["deaf"] and (v.self_deaf or v.deaf):
+            if (c["mute"] and (v.self_mute or v.mute)) or (c["deaf"] and (v.self_deaf or v.deaf)):
                 continue
             boost = multiplier(c, member, channel)
             if boost:
@@ -166,8 +167,13 @@ class Activity:
         if len(active) < 2:
             active.clear()
         if 0 < now - then <= 60:
+            # Attribute a segment spanning midnight to the correct local dates.
+            midnight = day(now) * 86400 - 10800
             for uid, boost in previous.items():
-                self.enqueue(Event(guild.id, uid, now, "voice", now - then, boost))
+                if then < midnight:
+                    self.enqueue(Event(guild.id, uid, midnight, "voice", midnight - then, boost))
+                if now > max(then, midnight):
+                    self.enqueue(Event(guild.id, uid, now, "voice", now - max(then, midnight), boost))
         if active:
             self.sessions[key] = active, now
 
@@ -183,7 +189,7 @@ class Activity:
                 guild = self.bot.get_guild(gid)
                 if not guild or not c["enabled"]:
                     continue
-                for ch in guild.voice_channels + guild.stage_channels:
+                for ch in (*guild.voice_channels, *guild.stage_channels):
                     seen.add((gid, ch.id))
                     self.sample(ch, now)
             for key in self.sessions.keys() - seen:
@@ -237,7 +243,7 @@ def register(routes, authorize, read_body, economy):
         if svc is None:
             raise web.HTTPServiceUnavailable()
         gid = guild.id
-        channels = {str(ch.id): ch.name for ch in guild.text_channels + guild.voice_channels + guild.stage_channels}
+        channels = {str(ch.id): ch.name for ch in (*guild.text_channels, *guild.voice_channels, *guild.stage_channels)}
         texts = {str(ch.id): ch.name for ch in guild.text_channels}
         roles = {str(role.id): role.name for role in guild.roles if role.id != gid}
         warning = ""

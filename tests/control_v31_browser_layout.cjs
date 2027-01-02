@@ -77,6 +77,7 @@ const doc='<!doctype html><html lang="ar" dir="rtl"><head><meta name="viewport" 
     console.log("PASS light theme shell geometry");
     await require("./aiges_social_browser.cjs").verify(browser);
     await require("./folio_browser.cjs").verify(browser);
+    await require("./activity_browser.cjs").verify(browser, cssPaths);
     require("./community_studio_browser.cjs");
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

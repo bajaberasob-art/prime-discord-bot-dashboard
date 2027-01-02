@@ -49,7 +49,7 @@ def accessible(guild, member, ids, public):
 
 
 async def gate(bot, ctx, *, slash=False):
-    name = ctx.command.qualified_name.lower().split()[-1]
+    name = str(getattr(ctx.command, "qualified_name", "")).lower().split(" ")[-1]
     group = INDEX.get(name)
     if not group:
         return True
@@ -60,7 +60,7 @@ async def gate(bot, ctx, *, slash=False):
     c = svc.config(guild.id)
     ids = c["routes"][group]
     member = ctx.user if slash else ctx.author
-    if not ids or str(ctx.channel.id) in ids or any(str(r.id) in c["bypass"] for r in member.roles):
+    if not ids or str(ctx.channel.id) in ids or any(str(r.id) in c["bypass"] for r in getattr(member, "roles", ())):
         return True
     if slash and getattr(ctx, "type", None) is discord.InteractionType.autocomplete:
         return False
@@ -100,7 +100,10 @@ async def gate(bot, ctx, *, slash=False):
 
 
 def destination(ctx):
-    return getattr(ctx, "activity_channel", None) or (getattr(ctx, "extras", None) or {}).get("activity_channel")
+    wrapped = getattr(ctx, "__dict__", {}).get("_interaction", ctx)
+    attrs = getattr(wrapped, "__dict__", {})
+    extras = getattr(ctx, "extras", None)
+    return attrs.get("activity_channel") or (extras.get("activity_channel") if isinstance(extras, dict) else None)
 
 
 async def deliver(ctx, fallback, **payload):
@@ -113,7 +116,7 @@ async def deliver(ctx, fallback, **payload):
     payload["allowed_mentions"] = discord.AllowedMentions(users=[user], everyone=False, roles=False)
     payload["content"] = (user.mention + "\n" + (payload.get("content") or "")).strip()
     sent = await target.send(**payload)
-    if getattr(ctx, "extras", {}).get("activity_channel"):
+    if isinstance(getattr(ctx, "extras", None), dict) and ctx.extras.get("activity_channel"):
         with suppress(discord.HTTPException):
             await ctx.edit_original_response(content=f"تم إرسال النتيجة في {target.mention}.")
     return sent

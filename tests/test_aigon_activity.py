@@ -151,7 +151,11 @@ class ActivityIntegration(unittest.IsolatedAsyncioTestCase):
         self.c["mode"] = "forward"
         self.assertTrue(await gate(bot, ctx))
         fallback = AsyncMock()
-        await deliver(ctx, fallback, content="leaderboard")
+        from interaction_runtime import InteractionProxy
+        ctx.response = NS()
+        ctx.followup = NS()
+        ctx.user = user
+        await deliver(InteractionProxy(ctx, deferred=True), fallback, content="leaderboard")
         self.dest.send.assert_awaited_once()
         fallback.assert_not_awaited()
         slash = NS(guild=self.guild, command=NS(qualified_name="pay"), user=user,

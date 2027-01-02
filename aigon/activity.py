@@ -98,7 +98,7 @@ class Event:
 
 def apply(c, state, e):
     """Apply once. Caller commits state, wallet delta and audit together."""
-    today = day(e.ts)
+    today = day(e.ts - 1 if e.kind == "voice" else e.ts)
     if not c["enabled"] or state.get("day", today) > today:
         return {}
     rules = c["rules"]

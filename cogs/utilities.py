@@ -923,7 +923,7 @@ class Utilities(commands.Cog):
             raise CommandIntercepted("هذا الأمر للمسؤولين فقط.")
         if ctx.guild is None or ctx.command is None:
             return True
-        if not await activity.gate(self.bot, ctx):
+        if not await activity.gate(getattr(self, "bot", None), ctx):
             raise activity.Handled()
         guild_id = int(ctx.guild.id)
         reason = await self._management_access_reason(
@@ -945,7 +945,9 @@ class Utilities(commands.Cog):
         allowed_channels = {
             str(channel_id) for channel_id in control.get("allowed_channels", [])
         }
-        if allowed_channels and str(ctx.channel.id) not in allowed_channels:
+        target = activity.destination(ctx)
+        if allowed_channels and (str(ctx.channel.id) not in allowed_channels
+                                 or (target and str(target.id) not in allowed_channels)):
             raise CommandIntercepted(
                 "⚠️ هذا الأمر مخصص للعمل في قنوات محددة فقط."
             )
@@ -967,7 +969,7 @@ class Utilities(commands.Cog):
             return False
         if interaction.guild is None or interaction.command is None:
             return True
-        if not await activity.gate(self.bot, interaction, slash=True):
+        if not await activity.gate(getattr(self, "bot", None), interaction, slash=True):
             return False
         autocomplete = getattr(interaction, "type", None) is discord.InteractionType.autocomplete
         # ACK before loading policy state or touching any guild data. The
@@ -1016,7 +1018,9 @@ class Utilities(commands.Cog):
             allowed_channels = {
                 str(channel_id) for channel_id in control.get("allowed_channels", [])
             }
-            if allowed_channels and str(interaction.channel_id) not in allowed_channels:
+            target = activity.destination(interaction)
+            if allowed_channels and (str(interaction.channel_id) not in allowed_channels
+                                     or (target and str(target.id) not in allowed_channels)):
                 reason = (
                     "⚠️ هذا الأمر مخصص للعمل في قنوات محددة فقط. "
                     "غير مسموح في هذه القناة."

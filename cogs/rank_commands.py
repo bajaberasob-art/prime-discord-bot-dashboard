@@ -177,7 +177,8 @@ class RankCommands(commands.Cog):
         allowed = {int(value) for value in settings.get(f"command_{family}_channels", [])}
         channel = interaction.channel
         channels = {channel.id, getattr(channel, "parent_id", None)}
-        if allowed and not allowed.intersection(channels):
+        target = activity.destination(interaction)
+        if allowed and (not allowed.intersection(channels) or (target and target.id not in allowed)):
             raise RankUnavailable("هذا الأمر متاح في قنوات المستويات المحددة فقط.")
         return settings
 
