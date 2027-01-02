@@ -87,8 +87,20 @@
         mode.add(new Option(t,id,false,id===c.mode));
       }
       mode.onchange=()=>{c.mode=mode.value;};
-      section("قنوات الأوامر",note("اختر قناة أو أكثر لكل مجموعة. ترك المجموعة فارغة يبقي الصلاحيات الحالية. أزرار اللوحات وأوامر الإدارة مستقلة."),
-        grid(...Object.keys(groups).map(k=>picker(groups[k],texts,c.routes[k]))),
+      const unified=node("select","");
+      unified.add(new Option("بدون قناة موحّدة · استخدام إعدادات المجموعات",""));
+      for(const [id,name] of Object.entries(texts))unified.add(new Option("# "+name,id));
+      c.command_channel ??= "";
+      if(c.command_channel && !(c.command_channel in texts))
+        unified.add(new Option("قناة محذوفة · اختر بديلًا",c.command_channel));
+      unified.value=c.command_channel;
+      const split=node("div","ac-split",note("اختر قناة أو أكثر لكل مجموعة. المجموعة الفارغة تبقى على صلاحياتها الحالية."),
+        grid(...Object.keys(groups).map(k=>picker(groups[k],texts,c.routes[k]))));
+      split.hidden=!!c.command_channel;
+      unified.onchange=()=>{c.command_channel=unified.value;split.hidden=!!unified.value;};
+      section("قنوات الأوامر",label("قناة جميع أوامر الأعضاء",unified),
+        note("اختيار قناة واحدة يطبّقها على كل أوامر الأعضاء الحالية والجديدة، بما فيها السلاش والاختصارات. تتوقف إعدادات المجموعات حتى تلغي الاختيار. أوامر الإدارة وأزرار اللوحات تبقى كما هي."),
+        split,
         grid(label("خارج القنوات",mode),field(c,"ttl","ثواني ظهور التنبيه",1,60)),
         field(c,"hint","نص التنبيه · {member} للعضو و{channel} للقناة"),
         picker("رتب مستثناة من توجيه الأوامر",roles,c.bypass),

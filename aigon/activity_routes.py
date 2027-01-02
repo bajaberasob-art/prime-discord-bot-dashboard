@@ -1,6 +1,8 @@
 """Guild command groups supplement the existing command ACLs."""
 import re
 import time
+from types import SimpleNamespace
+from server_command_access import restricted
 from contextlib import suppress
 
 import discord
@@ -48,19 +50,33 @@ def accessible(guild, member, ids, public):
         return ch
 
 
-async def gate(bot, ctx, *, slash=False):
-    name = str(getattr(ctx.command, "qualified_name", "")).lower().split(" ")[-1]
-    group = INDEX.get(name)
-    if not group:
-        return True
+async def message_gate(bot, message, command=None, *, management=False, preview=False):
+    """Handle custom commands and shortcut help before the normal callback path."""
+    ctx = SimpleNamespace(message=message, guild=message.guild, channel=message.channel,
+                          author=message.author, command=command)
+    return await gate(bot, ctx, management=management, preview=preview)
+
+
+async def gate(bot, ctx, *, slash=False, management=False, preview=False):
     svc = service(bot)
     if not svc:
         return True
     guild = ctx.guild
     c = svc.config(guild.id)
-    ids = c["routes"][group]
+    unified = c.get("command_channel")
+    command = ctx.command
+    name = str(getattr(command, "qualified_name", "")).lower().split(" ")[-1]
+    if unified:
+        root = getattr(command, "root_parent", None)
+        if management or (command and (restricted(command) or (root and restricted(root)))):
+            return True
+        ids = [unified]
+    else:
+        ids = c["routes"].get(INDEX.get(name), [])
+    if not ids:
+        return True
     member = ctx.user if slash else ctx.author
-    if not ids or str(ctx.channel.id) in ids or any(str(r.id) in c["bypass"] for r in getattr(member, "roles", ())):
+    if str(ctx.channel.id) in ids or any(str(r.id) in c["bypass"] for r in getattr(member, "roles", ())):
         return True
     if slash and getattr(ctx, "type", None) is discord.InteractionType.autocomplete:
         return False
@@ -68,6 +84,8 @@ async def gate(bot, ctx, *, slash=False):
     forward = c["mode"] == "forward" and name in PUBLIC
     dest = accessible(guild, member, ids, forward)
     if forward and dest:
+        if preview:
+            return True
         if native:
             ctx.extras["activity_channel"] = dest
         else:

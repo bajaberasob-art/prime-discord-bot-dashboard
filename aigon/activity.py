@@ -20,7 +20,7 @@ def defaults():
                                 ("streak", 7, 500), ("level", 1, 100), ("complete", 1, 250),
                                 *((k, *v) for k, v in TASKS.items())]:
         rules[key] = dict(on=True, target=target, low=amount, high=amount)
-    return dict(enabled=False, cap=2000, rules=rules, include=[], exclude=[], ignored=[],
+    return dict(enabled=False, command_channel="", cap=2000, rules=rules, include=[], exclude=[], ignored=[],
                 mute=True, deaf=True, boost={}, start=0, hours=0, factor=200,
                 routes={k: [] for k in GROUPS}, bypass=[], mode="guide",
                 hint="{member} استخدم الأمر في {channel}", ttl=5, bare=False)
@@ -41,7 +41,11 @@ def validate(c, channels, texts, roles):
         if type(obj) is not dict or obj.keys() != set(keys):
             raise ValueError("حدّث الصفحة وأعد المحاولة.")
 
+    if isinstance(c, dict):
+        c.setdefault("command_channel", "")
     shape(c, defaults())
+    if c["command_channel"] != "":
+        ids([c["command_channel"]], texts)
     shape(c["rules"], LABELS)
     shape(c["routes"], GROUPS)
     for k in ("enabled", "mute", "deaf", "bare"):

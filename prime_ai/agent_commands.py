@@ -510,6 +510,9 @@ class Commands:
             return True
         if not can_use(item, message.author, channel):
             return True
+        from aigon.activity_routes import message_gate
+        if not await message_gate(getattr(self.cog, "bot", None), message):
+            return True
         if self.ai.allow_request(guild.id, message.author.id, action="p1-custom", limit=3, window_seconds=15):
             return True
         try:

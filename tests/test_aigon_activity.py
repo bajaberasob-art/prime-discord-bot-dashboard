@@ -168,3 +168,37 @@ class ActivityIntegration(unittest.IsolatedAsyncioTestCase):
         self.c["bypass"] = ["80"]
         user.roles.append(NS(id=80))
         self.assertTrue(await gate(bot, slash, slash=True))
+
+    async def test_unified_member_channel_covers_new_commands_and_custom_commands(self):
+        from aigon.activity_routes import message_gate
+        self.c.update(command_channel="55", mode="silent")
+        self.c["routes"]["profile"] = ["44"]
+        self.svc.configs[1] = 1, self.c
+        bot = NS(get_cog=lambda name: self.cog)
+        user = NS(id=9, roles=[], mention="<@9>")
+        ctx = NS(author=user, user=user, guild=self.guild, channel=NS(id=44, send=AsyncMock()),
+                 extras={}, response=NS(defer=AsyncMock()), delete_original_response=AsyncMock())
+        for name in ("help", "new_group future_command", "profile", "مهماتي"):
+            ctx.command = NS(qualified_name=name)
+            self.assertFalse(await gate(bot, ctx))
+            self.assertFalse(await gate(bot, ctx, slash=True))
+        self.assertFalse(await message_gate(bot, ctx))
+        ctx.channel.send.assert_not_awaited()
+        ctx.command = NS(qualified_name="give_points")
+        self.assertTrue(await gate(bot, ctx))
+        ctx.command = NS(qualified_name="staff_tool")
+        self.assertTrue(await gate(bot, ctx, management=True))
+        ctx.command = NS(qualified_name="new_group future_command")
+        ctx.channel = self.dest
+        self.assertTrue(await gate(bot, ctx))
+        self.assertTrue(await gate(bot, ctx, slash=True))
+        self.assertTrue(await message_gate(bot, ctx))
+
+    async def test_unified_setting_validation_and_legacy_config(self):
+        self.c.pop("command_channel")
+        self.assertEqual(validate(self.c, {"55"}, {"55"}, set())["command_channel"], "")
+        self.c["command_channel"] = "56"
+        with self.assertRaises(ValueError):
+            validate(self.c, {"55", "56"}, {"55"}, set())
+        self.c["command_channel"] = "55"
+        self.assertEqual(validate(self.c, {"55"}, {"55"}, set())["command_channel"], "55")

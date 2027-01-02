@@ -24,8 +24,12 @@ exports.verify = async (browser, cssPaths) => {
       await page.locator("summary").first().click();
       await page.locator(".ac-list input").first().check();
       await page.locator(".ac-check").filter({hasText:"تفعيل صرف"}).click();
+      await page.getByLabel("قناة جميع أوامر الأعضاء").selectOption("55");
+      assert.equal(await page.locator(".ac-split").isVisible(),false);
       await page.locator(".ac-save").click();
       await page.getByText("تم الحفظ").waitFor();
+      assert.equal(await page.getByLabel("قناة جميع أوامر الأعضاء").inputValue(),"55");
+      assert.equal(await page.evaluate(()=>saved.config.command_channel),"55");
       const state=await page.evaluate(()=>({route:saved.config.routes.profile, active:saved.config.enabled,
         overflow:document.documentElement.scrollWidth>innerWidth+1}));
       assert.deepEqual(state,{route:["55"],active:true,overflow:false});

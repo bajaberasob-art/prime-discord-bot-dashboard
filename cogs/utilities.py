@@ -923,7 +923,8 @@ class Utilities(commands.Cog):
             raise CommandIntercepted("هذا الأمر للمسؤولين فقط.")
         if ctx.guild is None or ctx.command is None:
             return True
-        if not await activity.gate(getattr(self, "bot", None), ctx):
+        if not await activity.gate(getattr(self, "bot", None), ctx,
+                                   management=command_management_tier(ctx.command) is not None):
             raise activity.Handled()
         guild_id = int(ctx.guild.id)
         reason = await self._management_access_reason(
@@ -969,7 +970,8 @@ class Utilities(commands.Cog):
             return False
         if interaction.guild is None or interaction.command is None:
             return True
-        if not await activity.gate(getattr(self, "bot", None), interaction, slash=True):
+        if not await activity.gate(getattr(self, "bot", None), interaction, slash=True,
+                                   management=command_management_tier(interaction.command) is not None):
             return False
         autocomplete = getattr(interaction, "type", None) is discord.InteractionType.autocomplete
         # ACK before loading policy state or touching any guild data. The
@@ -1170,7 +1172,7 @@ class Utilities(commands.Cog):
             if self._claim_message_dispatch(message):
                 await self._execute_alias_command(message, *shortcut)
             return
-        svc = activity.service(self.bot)
+        svc = activity.service(getattr(self, "bot", None))
         shortcut = activity.bare(content) if svc else None
         if shortcut and (shortcut[0] == "مهماتي" or svc.config(guild_id)["bare"]):
             if self._claim_message_dispatch(message):
@@ -1563,6 +1565,11 @@ class Utilities(commands.Cog):
                 message, requested, "الأمر المطلوب غير موجود حالياً أو لم تتم مزامنته."
             )
             return False
+        svc = activity.service(getattr(self, "bot", None))
+        if svc and svc.config(message.guild.id).get("command_channel"):
+            if not await activity.message_gate(getattr(self, "bot", None), message, command, preview=True,
+                                               management=command_management_tier(command) is not None):
+                return False
         if not hasattr(command, "_check_can_run"):
             return await self._execute_prefix_alias(message, command, arguments, requested)
 
@@ -2409,6 +2416,8 @@ class Utilities(commands.Cog):
             await message.channel.send(f"⚠️ الأمر `{command_name}` غير موجود حالياً.")
             return
         if not can_use(command, message.guild, message.author):
+            return
+        if not await activity.message_gate(getattr(self, "bot", None), message, management=command_management_tier(command) is not None):
             return
         current_alias = message.content.strip()
         label = COMMAND_HELP_LABELS.get(
