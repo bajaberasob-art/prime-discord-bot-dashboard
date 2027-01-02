@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="متجر AIGES لتخصيص بطاقة البروفايل. اختر القالب والألوان والخلفيات والتفاصيل التي تعبّر عنك.">
   <title>AIGES STORE — متجر البروفايل</title>
-  <link rel="stylesheet" href="/profile-store/app.css?v=aiges-orbit-3">
-  <script src="/profile-store/app.js?v=aiges-stock-1" defer></script>
+  <link rel="stylesheet" href="/profile-store/app.css?v=aiges-studio-3">
+  <script src="/profile-store/app.js?v=aiges-studio-3" defer></script>
 </head>
 <body>
   <main class="prime-store" id="primeStore">
@@ -67,7 +67,7 @@
     <section class="custom-background-panel" id="customBackgroundPanel" aria-labelledby="customBackgroundTitle" hidden>
       <div class="custom-background-copy">
         <span class="section-kicker">YOUR PROFILE IMAGE</span>
-        <h2 id="customBackgroundTitle">صوّرتك وخلفيتك الخاصة</h2>
+        <h2 id="customBackgroundTitle">صورتك وخلفية بطاقتك</h2>
         <p>ارفع صورة من جهازك لتكون خلفية القالب أو الصورة الشخصية داخل بطاقة البروفايل. لن يتغير حسابك في Discord، وتُقص الصورة تلقائيًا دون تشويه.</p>
       </div>
       <div class="custom-background-controls">
@@ -78,6 +78,10 @@
             <option value="avatar">الصورة الشخصية داخل البطاقة</option>
           </select>
         </label>
+        <div class="custom-background-file" id="galleryChoice">
+          <label><input type="checkbox" id="showGalleryPhoto"> استخدام صورة من المعرض</label>
+          <small>تستبدل الصورة رسمة قوالب Folio فقط. أوقف الخيار لاستعادة الرسمة بدون حذف صورتك أو دفع رسوم جديدة.</small>
+        </div>
         <label class="custom-background-file" for="customBackgroundFile">
           <span>اختر الصورة من جهازك</span>
           <input id="customBackgroundFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif">
@@ -90,12 +94,13 @@
         </div>
         <div class="custom-background-actions">
           <button type="button" class="primary-button" id="uploadCustomBackground">رفع وتطبيق الصورة</button>
-          <button type="button" class="secondary-button" id="clearCustomBackground" hidden>إزالة الصورة المخصصة</button>
+          <button type="button" class="secondary-button" id="clearCustomBackground" hidden>حذف الصورة المحفوظة</button>
         </div>
       </div>
       <p class="custom-background-status" id="customBackgroundStatus" role="status" aria-live="polite">اختر صورة لبدء التخصيص.</p>
     </section>
 
+    <details id="studio"><summary>✦ استوديو البروفايل <small>تصميم ومقارنة وحفظ</small></summary><section id="studioPanel"></section></details>
     <nav class="catalog-tabs" id="categoryTabs" aria-label="أقسام المتجر" role="tablist"></nav>
 
     <section class="catalog-controls" aria-label="البحث والفرز">

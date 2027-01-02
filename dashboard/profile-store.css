@@ -613,3 +613,38 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .custom-background-actions { flex-direction: column; }
   .custom-background-actions button { width: 100%; }
 }
+
+#galleryChoice[hidden] { display: none; }
+#galleryChoice label { display: flex; align-items: center; gap: 10px; cursor: pointer; min-height: 44px; }
+#galleryChoice input { width: 22px; height: 22px; flex: none; accent-color: #eac077; }
+#galleryChoice:has(input:checked) { border-color: #eac07788; }
+
+#studio {background:#121319;border:1px solid #dfbf833e;border-radius:22px;margin:22px 0;color:#fff9ed}
+#studio summary {list-style:none;cursor:pointer;padding:17px;color:#efce92;font-size:17px;font-weight:750}
+#studio small {font-size:12px;color:#bdbac3;font-weight:400;line-height:1.75}
+#studio summary small {margin-inline-start:12px}
+#studioPanel {padding:0 16px 16px;min-width:0}
+#studioPanel :is(input,button,select){font:inherit;min-height:41px;min-width:0;max-width:100%;border:1px solid #ffffff25;border-radius:10px;background:#23232c;color:inherit;padding:7px;accent-color:#edc373}
+#studioPanel button {cursor:pointer}
+#studioPanel button:hover,#studioPanel button:focus-visible {border-color:#edc373}
+#studioPanel button:disabled {opacity:.52;cursor:default}
+#studioPanel .fsRow {display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-block:10px}
+#studioPanel .fsBody {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+#studioPanel .fsBody>* {min-width:0}
+#studioPanel .fsCrop {width:100%;max-height:310px;object-fit:contain;touch-action:none;cursor:grab;background:#08090c;border-radius:12px}
+#studioPanel .fsControls {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+#studioPanel .fsControls label {font-size:12px;color:#eee3cf}
+#studioPanel .fsControls input {width:100%;display:block}
+#studioPanel input[type=checkbox] {vertical-align:middle;min-height:18px;width:18px}
+#studioPanel .fsRow label {font-size:13px}
+#studioPanel .fsGold {background:#edc373;color:#16130f;font-weight:bold}
+#studioPanel .fsGallery {display:flex;overflow:auto;gap:10px;padding-bottom:9px}
+#studioPanel .fsGallery button {flex:0 0 134px;display:grid;gap:6px;place-items:center;font-size:12px}
+#studioPanel .fsGallery img {height:86px;width:116px;object-fit:contain}
+#studioPanel .fsGallery button[aria-pressed=true] {border-color:#edc373;background:#392f24}
+#studioPanel .fsCompare {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:10px}
+#studioPanel .fsCompare img {width:100%;max-height:560px;object-fit:contain}
+#studioPanel output {color:#edc373;display:block}
+#studioPanel a {color:#f9d49c}
+#studioPanel .fsBar {position:sticky;bottom:8px;padding:8px;background:#16171df7;z-index:2;border-radius:10px}
+@media(max-width:760px){#studioPanel .fsBody{grid-template-columns:minmax(0,1fr)}#studioPanel{padding:0 10px 12px}}

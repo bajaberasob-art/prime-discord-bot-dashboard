@@ -17,6 +17,8 @@ from aiohttp import web
 
 import database
 import profile_store_db
+import folio_store
+import folio_studio
 from profile_card_service import build_profile_card_data
 
 logger = logging.getLogger("PrimeProfileStore")
@@ -309,6 +311,7 @@ async def _store_state(request, session) -> dict:
             """
         ) as cursor:
             category_rows = await cursor.fetchall()
+        studio = await folio_store.library(db, guild_id, user_id)
         settings = dict(settings_row) if settings_row else {}
         async with db.execute(
             """
@@ -338,7 +341,7 @@ async def _store_state(request, session) -> dict:
         ) as cursor:
             custom_settings_row = await cursor.fetchone()
         async with db.execute(
-            "SELECT asset_path, width, height FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ?",
+            "SELECT asset_path, width, height, display_enabled FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ?",
             (guild_id, user_id),
         ) as cursor:
             custom_background_row = await cursor.fetchone()
@@ -363,6 +366,7 @@ async def _store_state(request, session) -> dict:
         "currency": str(custom_settings.get("custom_upload_currency") or "moon"),
         "max_bytes": max(1024, min(5 * 1024 * 1024, int(custom_settings.get("max_custom_upload_bytes") or profile_store_db.DEFAULT_MAX_UPLOAD_BYTES))),
         "has_background": bool(custom_background_row),
+        "show_background": bool(custom_background_row and custom_background_row["display_enabled"]),
         "width": int(custom_background_row["width"]) if custom_background_row else None,
         "height": int(custom_background_row["height"]) if custom_background_row else None,
         "has_avatar": bool(custom_avatar_row),
@@ -422,6 +426,7 @@ async def _store_state(request, session) -> dict:
             for row in category_rows
         ],
         "items": catalog,
+        "studio": studio,
         "custom_upload": custom_upload_state,
     }
 
@@ -492,7 +497,7 @@ def _apply_preview_item(configuration: dict, item: dict) -> dict:
     return result
 
 
-async def _render_profile_preview(request, session, item_id: int) -> bytes:
+async def _render_profile_preview(request, session, item_id: int, studio=None) -> bytes:
     """Render the selected cosmetic through PRIME's real profile-card renderer without persisting it."""
     bot = request.app.get("bot") if hasattr(request, "app") else None
     if bot is None:
@@ -530,6 +535,18 @@ async def _render_profile_preview(request, session, item_id: int) -> bytes:
     item["metadata"] = _json_object(item.pop("metadata_json", "{}"))
 
     profile, configuration = await build_profile_card_data(guild, member)
+    if item.get("item_type") == "card_template":
+        async with database.connect(aiosqlite.Row) as db:
+            saved = await folio_store.one(db, "SELECT settings FROM user_profile_studio WHERE guild_id=? AND user_id=? AND item_id=?",
+                                           (guild_id, user_id, item_id))
+            edition = await folio_store.one(db, "SELECT serial,total FROM user_profile_editions WHERE guild_id=? AND user_id=? AND item_id=?",
+                                             (guild_id, user_id, item_id))
+        if edition:
+            item["edition"] = f"#{edition[0]:03d}/{edition[1]}"
+        if studio is not None:
+            item["studio"] = studio
+        elif saved:
+            item["studio"] = json.loads(saved[0]).get("active")
     configuration = _apply_preview_item(configuration, item)
 
 
@@ -552,14 +569,15 @@ def _valid_item_id(value) -> int | None:
     return item_id if item_id > 0 else None
 
 
-async def _purchase_item(session, item_id: int) -> dict:
+async def _purchase_item(session, item_id: int, *, recipient=None, member=None, expected=None) -> dict:
     guild_id, user_id = int(session["guild_id"]), int(session["user_id"])
+    owner = recipient or user_id
     async with database.connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
         try:
             async with db.execute(
                 """
-                SELECT item_id, slug, name, item_type, price, currency,
+                SELECT item_id, slug, name, item_type, price, currency, metadata_json,
                        sale_price, sale_starts_at, sale_ends_at
                 FROM profile_store_items AS i
                 WHERE i.item_id = ? AND i.is_active = 1 AND i.deleted_at IS NULL
@@ -591,7 +609,7 @@ async def _purchase_item(session, item_id: int) -> dict:
                 SELECT 1 FROM user_profile_inventory
                 WHERE guild_id = ? AND user_id = ? AND item_id = ?
                 """,
-                (guild_id, user_id, item_id),
+                (guild_id, owner, item_id),
             ) as cursor:
                 if await cursor.fetchone():
                     await db.rollback()
@@ -600,6 +618,11 @@ async def _purchase_item(session, item_id: int) -> dict:
             currency = str(item["currency"])
             base_price = int(item["price"])
             price = profile_store_db.effective_catalog_price(dict(item))
+            if recipient and (item["item_type"] != "card_template" or expected != [price, currency]):
+                raise StoreActionError(409, "gift_changed", "حدّث سعر الهدية وحاول مرة أخرى.")
+            if item["item_type"] == "card_template":
+                policy = await folio_store.require_access(db, item, guild_id, owner, member)
+                await folio_store.issue(db, guild_id, owner, item_id, policy["limit"])
             if base_price < 0 or price < 0 or currency not in profile_store_db.STORE_CURRENCIES:
                 await db.rollback()
                 raise StoreActionError(409, "invalid_catalog_item", "بيانات سعر العنصر غير صالحة.")
@@ -667,7 +690,7 @@ async def _purchase_item(session, item_id: int) -> dict:
                     (guild_id, user_id, item_id, price_paid, currency, acquisition_source)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (guild_id, user_id, item_id, price, currency, "free" if price == 0 else "purchase"),
+                (guild_id, owner, item_id, price, currency, "free" if price == 0 else "purchase"),
             )
             await db.execute(
                 """
@@ -677,7 +700,7 @@ async def _purchase_item(session, item_id: int) -> dict:
                 """,
                 (
                     guild_id, user_id, item_id, currency, -price, balance_after,
-                    f"purchase:{str(item['slug'])[:80]}",
+                    f"gift:{owner}" if recipient else f"purchase:{str(item['slug'])[:80]}",
                 ),
             )
             await db.commit()
@@ -702,14 +725,14 @@ class StoreActionError(Exception):
         self.message = message
 
 
-async def _equip_item(session, item_id: int, requested_slot: str | None = None) -> dict:
+async def _equip_item(session, item_id: int, requested_slot: str | None = None, *, member=None) -> dict:
     guild_id, user_id = int(session["guild_id"]), int(session["user_id"])
     async with database.connect(aiosqlite.Row) as db:
         await db.execute("BEGIN IMMEDIATE")
         try:
             async with db.execute(
                 """
-                SELECT item_id, name, item_type FROM profile_store_items
+                SELECT item_id, name, item_type, metadata_json FROM profile_store_items
                 WHERE item_id = ? AND is_active = 1 AND deleted_at IS NULL
                 """,
                 (item_id,),
@@ -730,6 +753,8 @@ async def _equip_item(session, item_id: int, requested_slot: str | None = None) 
                     raise StoreActionError(403, "item_not_owned", "اشترِ العنصر أولاً قبل تجهيزه.")
 
             item_type = str(item["item_type"])
+            if item_type == "card_template":
+                await folio_store.require_access(db, item, guild_id, user_id, member)
             if item_type in _SINGLE_SLOT_COLUMNS:
                 column = _SINGLE_SLOT_COLUMNS[item_type]
                 await db.execute(
@@ -904,9 +929,36 @@ def register_profile_store_public_routes(routes) -> None:
             logger.exception("Could not load PRIME profile storefront state")
             return _error(500, "store_state_failed", "تعذر تحميل المتجر. حاول تحديث الصفحة.")
 
-    @routes.get("/api/profile-store/preview/{item_id}")
-    async def profile_store_preview(request):
+    @routes.post("/api/profile-store/studio")
+    async def studio_save(request):
+        session, failure = await _authorize_request(request, write=True)
+        if failure:
+            return failure
+        try:
+            member = folio_store.member_for(request, int(session["guild_id"]), int(session["user_id"]))
+            await folio_store.save(session, await _read_json(request), member)
+        except StoreActionError as error:
+            return _error(error.status, error.code, error.message)
+        except (ValueError, TypeError):
+            return _error(400, "invalid_design", "تحقق من إعدادات التصميم.")
+        return web.json_response({"ok": True}, headers={"Cache-Control": "no-store"})
+
+    @routes.get("/api/profile-store/studio-art/{item_id}")
+    async def studio_art(request):
         session, failure = await _authorize_request(request)
+        if failure:
+            return failure
+        key = request.match_info["item_id"]
+        if key not in folio_studio.ART:
+            raise web.HTTPNotFound()
+        return web.FileResponse(ROOT / "assets" / "profile_templates" / "studio" / (key + ".webp"),
+                                headers={"Cache-Control":"private, max-age=3600"})
+
+    @routes.get("/api/profile-store/preview/{item_id}")
+    @routes.post("/api/profile-store/preview/{item_id}")
+    async def profile_store_preview(request):
+        custom = getattr(request, "method", "GET") == "POST"
+        session, failure = await _authorize_request(request, write=custom)
         if failure:
             return failure
         item_id = _valid_item_id(request.match_info.get("item_id"))
@@ -924,7 +976,14 @@ def register_profile_store_public_routes(routes) -> None:
                 if stamped < cutoff:
                     _preview_last_render.pop(key, None)
         try:
-            image_bytes = await _render_profile_preview(request, session, item_id)
+            if custom:
+                try:
+                    draft = folio_studio.clean(await _read_json(request))
+                except (TypeError, ValueError):
+                    return _error(400, "invalid_design")
+                image_bytes = await _render_profile_preview(request, session, item_id, draft)
+            else:
+                image_bytes = await _render_profile_preview(request, session, item_id)
             return web.Response(
                 body=image_bytes,
                 content_type="image/png",
@@ -962,6 +1021,30 @@ def register_profile_store_public_routes(routes) -> None:
             raise web.HTTPNotFound()
         mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
         return web.FileResponse(candidate, headers={"Cache-Control": "private, max-age=300", "Content-Type": mime})
+
+    @routes.get("/api/profile-store/custom-background/image")
+    async def profile_store_custom_background_image(request):
+        session, failure = await _authorize_request(request)
+        if failure:
+            return failure
+        gid, uid = int(session["guild_id"]), int(session["user_id"])
+        async with database.connect(aiosqlite.Row) as db:
+            async with db.execute(
+                "SELECT asset_path FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ? AND display_enabled = 1",
+                (gid, uid),
+            ) as cursor:
+                row = await cursor.fetchone()
+        if not row:
+            return _error(404, "item_not_found")
+        from profile_store_admin import profile_asset_root
+        path = _resolve_asset_path(row["asset_path"])
+        expected_parent = profile_asset_root().resolve() / "custom-backgrounds" / str(gid) / str(uid)
+        if not path or path.parent != expected_parent:
+            return _error(404, "item_not_found")
+        return web.FileResponse(path, headers={
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+            "Content-Type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+        })
 
     @routes.get("/api/profile-store/custom-avatar/image")
     async def profile_store_custom_avatar_image(request):
@@ -1146,6 +1229,11 @@ def register_profile_store_public_routes(routes) -> None:
                     """,
                     (guild_id, user_id, relative_path, normalized["width"], normalized["height"], price, currency),
                 )
+                if not avatar:
+                    await db.execute(
+                        "UPDATE user_profile_custom_backgrounds SET display_enabled = 1 "
+                        "WHERE guild_id = ? AND user_id = ?", (guild_id, user_id),
+                    )
                 await db.execute(
                     """
                     INSERT INTO profile_store_custom_upload_transactions
@@ -1204,6 +1292,30 @@ def register_profile_store_public_routes(routes) -> None:
             logger.exception("PRIME custom profile background upload failed")
             return _error(500, "custom_upload_failed", "تعذر رفع الخلفية. لم يتم تأكيد العملية.")
 
+    @routes.post("/api/profile-store/custom-background/display")
+    async def profile_store_background_display(request):
+        session, failure = await _authorize_request(request, write=True)
+        if failure:
+            return failure
+        try:
+            enabled = (await _read_json(request)).get("enabled")
+        except ValueError:
+            enabled = None
+        if not isinstance(enabled, bool):
+            return _error(400, "invalid_display", "اختر عرض الصورة أو إخفاءها.")
+        async with database.connect(aiosqlite.Row) as db:
+            cursor = await db.execute(
+                "UPDATE user_profile_custom_backgrounds SET display_enabled = ? "
+                "WHERE guild_id = ? AND user_id = ?",
+                (int(enabled), int(session["guild_id"]), int(session["user_id"])),
+            )
+            changed = cursor.rowcount
+            await db.commit()
+        if not changed:
+            return _error(404, "missing_background", "ارفع صورة من المعرض أولاً.")
+        return web.json_response({"ok": True, "show_background": enabled},
+                                 headers={"Cache-Control": "no-store"})
+
     @routes.post("/api/profile-store/custom-avatar/clear")
     @routes.post("/api/profile-store/custom-background/clear")
     async def profile_store_custom_background_clear(request):
@@ -1253,7 +1365,17 @@ def register_profile_store_public_routes(routes) -> None:
             item_id = _valid_item_id(body.get("item_id"))
             if not item_id:
                 return _error(400, "invalid_item_id", "العنصر المحدد غير صالح.")
-            result = await _purchase_item(session, item_id)
+            uid, guild_id = int(session["user_id"]), int(session["guild_id"])
+            recipient = None
+            if "recipient" in body:
+                recipient = _valid_item_id(body["recipient"])
+                if not recipient or recipient >= 2**63 or recipient == uid:
+                    raise ValueError("invalid_recipient")
+            member = folio_store.member_for(request, guild_id, recipient or uid)
+            if recipient and (not member or member.bot):
+                return _error(400, "invalid_recipient", "اختر عضوًا آخر موجودًا في السيرفر.")
+            result = await _purchase_item(session, item_id, recipient=recipient, member=member,
+                                          expected=body.get("expected"))
             return web.json_response({"ok": True, "purchase": result}, headers={"Cache-Control": "no-store"})
         except StoreActionError as error:
             return _error(error.status, error.code, error.message)
@@ -1276,7 +1398,8 @@ def register_profile_store_public_routes(routes) -> None:
             requested_slot = body.get("slot_key")
             if requested_slot is not None and not isinstance(requested_slot, str):
                 return _error(400, "invalid_slot", "موضع التجهيز غير صالح.")
-            result = await _equip_item(session, item_id, requested_slot)
+            result = await _equip_item(session, item_id, requested_slot, member=folio_store.member_for(
+                request, int(session["guild_id"]), int(session["user_id"])))
             return web.json_response({"ok": True, "equipped": result}, headers={"Cache-Control": "no-store"})
         except StoreActionError as error:
             return _error(error.status, error.code, error.message)

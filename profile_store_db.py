@@ -211,6 +211,84 @@ def _profile_template_metadata(width: int, height: int, layout: str, template_ke
     }
 
 
+def _folio_template(key, title, accent, deep, alignment):
+    """Geometry matches each native frame, including the replaceable art panel."""
+    if key in {"tide", "midnight", "aurora", "west"}:
+        layout, w, h, art_w, art_h = "wide", 1600, 900, 720, 650
+        cx, cy, radius = 360, 620, 134
+        name_x, name_y, name_width = 1157, 156, 700
+        xp_x, xp_y, xp_w = 808, 398, 698
+        sx, sy, sw, sh = 802, 491, 350, 146
+    elif key in {"orbit", "spire", "snow", "koi"}:
+        layout, w, h, art_w, art_h = "square", 1080, 1080, 1080, 510
+        cx, cy, radius = 182, 500, 112
+        name_x, name_y, name_width = 675, 540, 630
+        xp_x, xp_y, xp_w = 76, 725, 928
+        sx, sy, sw, sh = 70, 798, 460, 107
+    else:
+        layout, w, h, art_w, art_h = "portrait", 1024, 1536, 1024, 680
+        cx, cy, radius, name_x = {
+            "middle": (512, 624, 148, 512),
+            "left": (234, 687, 140, 685),
+            "right": (790, 687, 140, 339),
+        }[alignment]
+        name_y, name_width = (854, 820) if alignment == "middle" else (695, 490)
+        xp_x, xp_y, xp_w = 92, 1057, 840
+        sx, sy, sw, sh = 86, 1140, 415, 139
+
+    def line(x, y, width, size):
+        return dict(x=x, y=y - size // 2, max_width=width, anchor="ma", font_size=size, stroke_width=0)
+
+    stats = [
+        dict(key=field, label=label, x=sx + (i % 2) * (sw + 20),
+             y=sy + (i // 2) * (sh + 17) + 7, w=sw, h=sh - 14,
+             label_font_size=28, font_size=min(46, sh // 3), stroke_width=0)
+        for i, (field, label) in enumerate((
+            ("rank", "الترتيب"), ("messages", "الرسائل"),
+            ("balance", "الرصيد"), ("voice", "الصوت"),
+        ))
+    ]
+    shape = {"wide": "عرضي", "portrait": "طولي", "square": "مربع"}[layout]
+    return {
+        "slug": f"folio-{key}", "name": title,
+        "description": f"{shape} · {w}×{h} · رسمة القالب أو صورة من معرضك",
+        "asset_path": f"assets/profile_templates/folio-{key}.webp",
+        "price": 0, "currency": "moon", "rarity": "common",
+        "style": {"accent": accent, "accent2": accent, "deep": deep, "font_family": "modern"},
+        "metadata": {
+            "layout_engine": "aiges-folio-v1", "layout": layout,
+            "orientation": "landscape" if layout == "wide" else layout,
+            "width": w, "height": h,
+            "background_area": dict(x=0, y=0, width=art_w, height=art_h, fit="cover"),
+            "avatar": {"x": cx - radius, "y": cy - radius, "size": radius * 2},
+            "name": line(name_x, name_y, name_width, 62),
+            "handle": line(name_x, name_y + 66, name_width, 32),
+            "level": dict(line(xp_x + xp_w // 2, xp_y - 55, xp_w, 37), color=accent,
+                          text_template="LV. {level}     ·     {xp} / {required_xp} XP"),
+            "xp_bar": {"enabled": True, "x": xp_x, "y": xp_y, "width": xp_w, "height": 20},
+            "badges": {"x": 58, "y": 57, "size": 52, "limit": 5},
+            "flag": {"x": art_w - 140, "y": 58, "width": 82, "height": 52},
+            "stats": stats,
+        },
+    }
+
+
+FOLIO_TEMPLATES = tuple(_folio_template(*spec) for spec in (
+    ("dunes", "قافلة الذهب", "#EAC077", "#1B1711", "middle"),
+    ("tide", "موج فوجي", "#99C8F2", "#101D30", "left"),
+    ("midnight", "مطر طوكيو", "#FF7269", "#200F14", "right"),
+    ("grove", "وادي الزمرد", "#A6DCA0", "#10231D", "left"),
+    ("sakura", "شفق الساكورا", "#FFB8BB", "#301B2B", "middle"),
+    ("orbit", "مدار فضي", "#D5DCF0", "#171922", "right"),
+    ("aurora", "الشفق القطبي", "#69E4D5", "#08232D", "right"),
+    ("spire", "قلعة الضباب", "#D5ABFD", "#271937", "left"),
+    ("snow", "نمر الثلج", "#87CBFC", "#131F2E", "middle"),
+    ("west", "آخر الغروب", "#FFAA60", "#2D1914", "right"),
+    ("koi", "حديقة الكوي", "#F4B277", "#0F2528", "middle"),
+    ("neon", "مدينة النيون", "#F79BDD", "#271436", "left"),
+))
+
+
 DEFAULT_PROFILE_TEMPLATES = (
     {
         "slug": "profile-neon-wide", "name": "جليد أزرق عريض",
@@ -270,8 +348,19 @@ DEFAULT_PROFILE_TEMPLATES = (
     },
 )
 
+# Keep the original PNG pack independent of the portrait WebP collection.
+BUILTIN_PROFILE_TEMPLATES = DEFAULT_PROFILE_TEMPLATES + FOLIO_TEMPLATES
+
 
 _SCHEMA_STATEMENTS = (
+    """CREATE TABLE IF NOT EXISTS user_profile_studio (
+        guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+        settings TEXT NOT NULL, PRIMARY KEY(guild_id,user_id,item_id))""",
+    """CREATE TABLE IF NOT EXISTS user_profile_editions (
+        guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, item_id INTEGER NOT NULL,
+        serial INTEGER NOT NULL, total INTEGER NOT NULL,
+        PRIMARY KEY(guild_id,user_id,item_id), UNIQUE(item_id,serial))""",
+
     """
     CREATE TABLE IF NOT EXISTS profile_store_migrations (
         version INTEGER PRIMARY KEY CHECK (version > 0),
@@ -609,6 +698,15 @@ async def ensure_profile_store_schema() -> None:
             for statement in _SCHEMA_STATEMENTS:
                 await db.execute(statement)
 
+            async with db.execute("PRAGMA table_info(user_profile_custom_backgrounds)") as cursor:
+                background_columns = {row[1] for row in await cursor.fetchall()}
+            if "display_enabled" not in background_columns:
+                await db.execute(
+                    "ALTER TABLE user_profile_custom_backgrounds ADD COLUMN "
+                    "display_enabled INTEGER NOT NULL DEFAULT 1 CHECK (display_enabled IN (0, 1))"
+                )
+
+            await db.execute("CREATE INDEX IF NOT EXISTS profile_studio_popular ON user_profile_card_settings(guild_id,template_item_id)")
             # Singleton row contains global feature flags and safe upload defaults.
             await db.execute(
                 "INSERT OR IGNORE INTO profile_store_settings (settings_id, custom_upload_enabled) VALUES (1, 1)"
@@ -644,7 +742,7 @@ async def ensure_profile_store_schema() -> None:
                         "style_json": json.dumps(item["style"], ensure_ascii=False),
                         "metadata_json": json.dumps(item["metadata"], ensure_ascii=False),
                     }
-                    for item in DEFAULT_PROFILE_TEMPLATES
+                    for item in BUILTIN_PROFILE_TEMPLATES
                 ],
             )
             # Default templates are seeded with INSERT OR IGNORE above. Do not rewrite
@@ -881,6 +979,18 @@ async def get_profile_card_configuration(guild_id: int, user_id: int) -> dict:
             # (including profile-neon-wide) keep their own layout and artwork.
             template = {"builtin_prime": True}
 
+        if template.get("item_id"):
+            async with db.execute(
+                "SELECT s.settings,e.serial,e.total FROM (SELECT 1) AS seed "
+                "LEFT JOIN user_profile_studio s ON s.guild_id=? AND s.user_id=? AND s.item_id=? "
+                "LEFT JOIN user_profile_editions e ON e.guild_id=? AND e.user_id=? AND e.item_id=?",
+                (guild_id, user_id, template["item_id"]) * 2,
+            ) as cursor:
+                studio = await cursor.fetchone()
+            if studio and studio[0]:
+                template["studio"] = json.loads(studio[0]).get("active")
+            if studio and studio[1]:
+                template["edition"] = f"#{studio[1]:03d}/{studio[2]}"
         background = await fetch_item(settings.get("background_item_id"))
         flag = await fetch_item(settings.get("flag_item_id"))
         badges = []
@@ -916,7 +1026,7 @@ async def get_profile_card_configuration(guild_id: int, user_id: int) -> dict:
     # custom image automatically falls back to the selected catalog background.
     async with database.connect(aiosqlite.Row) as db:
         async with db.execute(
-            "SELECT asset_path, width, height FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ?",
+            "SELECT asset_path, width, height FROM user_profile_custom_backgrounds WHERE guild_id = ? AND user_id = ? AND display_enabled = 1",
             (guild_id, user_id),
         ) as cursor:
             custom_background_row = await cursor.fetchone()
