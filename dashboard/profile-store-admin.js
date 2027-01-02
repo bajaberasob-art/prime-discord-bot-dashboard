@@ -267,7 +267,7 @@ function layoutElements(){
  const meta=normalizeLayoutMetadata(),elements=[];
  for(const key of ['background_area','avatar','name','handle','level','xp_bar','badges','flag']){
   const box=getLayoutBox(key);
-  const label=key==='level'?String(box.text_template||'المستوى {level}').replace('{level}','12'):layoutLabels[key];
+  const label=key==='level'?String(box.text_template||'المستوى {level}').replace('{level}','12').replace('{xp}','742').replace('{required_xp}','1,000'):layoutLabels[key];
   elements.push({key,label,box,kind:layoutKind(key)});
  }
  for(const stat of meta.stats){if(stat&&stat.key)elements.push({key:'stat:'+stat.key,label:stat.label||layoutLabels[stat.key]||stat.key,box:getLayoutBox('stat:'+stat.key),kind:'stat'})}

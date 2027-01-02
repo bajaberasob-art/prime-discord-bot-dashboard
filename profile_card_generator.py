@@ -657,6 +657,8 @@ def _apply_smart_template_layout(metadata: dict, raw_frame: bytes | None) -> dic
     result = dict(metadata or {})
     avatar = result.get("avatar") if isinstance(result.get("avatar"), dict) else {}
     has_curated_avatar = all(key in avatar for key in ("x", "y", "size"))
+    if has_curated_avatar and result.get("layout_engine") == "aiges-folio-v1":
+        return result  # The sun and moon in these designs are not avatar slots.
     detected = _detect_template_avatar_slot(raw_frame)
 
     if has_curated_avatar:
@@ -1205,6 +1207,9 @@ def render_profile_card(
     level = _number(profile.get("level"), 0)
     level_template = str(level_box.get("text_template") or "المستوى {level}")[:100]
     level_text = level_template.replace("{level}", str(level))
+    if metadata.get("layout_engine") == "aiges-folio-v1":
+        level_text = level_text.replace("{xp}", f"{max(0, _number(profile.get('xp'))):,}")
+        level_text = level_text.replace("{required_xp}", f"{max(1, _number(profile.get('required_xp'))):,}")
     level_available = _clamp(level_box.get("max_width"), 100, width, int(width * .44))
     level_default_size = max(30, min(60, int(min(width, height) * .052)))
     level_font_size = _clamp(level_box.get("font_size"), 8, 120, level_default_size)

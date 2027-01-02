@@ -211,6 +211,66 @@ def _profile_template_metadata(width: int, height: int, layout: str, template_ke
     }
 
 
+def _folio_template(key, title, accent, deep, alignment):
+    """Native 1024 × 1536 artwork. Coordinates match the empty etched rings."""
+    center, radius, name_x = {
+        "middle": ((512, 624), 148, 512),
+        "left": ((234, 687), 140, 685),
+        "right": ((790, 687), 140, 339),
+    }[alignment]
+    centered = alignment == "middle"
+    name_y = 854 if centered else 695
+    name_width = 820 if centered else 490
+
+    def line(x, y, width, size):
+        return dict(x=x, y=y - size // 2, max_width=width, anchor="ma", font_size=size, stroke_width=0)
+
+    stats = [
+        dict(key=field, label=label, x=86 + (i % 2) * 437, y=1152 + (i // 2) * 159,
+             w=415, h=116, label_font_size=31, font_size=46, stroke_width=0)
+        for i, (field, label) in enumerate((
+            ("rank", "الترتيب"), ("messages", "الرسائل"),
+            ("balance", "الرصيد"), ("voice", "الصوت"),
+        ))
+    ]
+    return {
+        "slug": f"folio-{key}", "name": title,
+        "description": f"{title} · بطاقة عمودية بإطار للصورة وشريط خبرة مباشر",
+        "asset_path": f"assets/profile_templates/folio-{key}.webp",
+        "price": 0, "currency": "moon", "rarity": "common",
+        "style": {"accent": accent, "accent2": accent, "deep": deep, "font_family": "modern"},
+        "metadata": {
+            "layout_engine": "aiges-folio-v1", "layout": "portrait", "orientation": "portrait",
+            "width": 1024, "height": 1536,
+            "avatar": {"x": center[0] - radius, "y": center[1] - radius, "size": radius * 2},
+            "name": line(name_x, name_y, name_width, 62),
+            "handle": line(name_x, name_y + 66, name_width, 32),
+            "level": dict(line(512, 1002, 834, 37), color=accent,
+                          text_template="LV. {level}     ·     {xp} / {required_xp} XP"),
+            "xp_bar": {"enabled": True, "x": 92, "y": 1057, "width": 840, "height": 20},
+            "badges": {"x": 58, "y": 57, "size": 52, "limit": 5},
+            "flag": {"x": 884, "y": 58, "width": 82, "height": 52},
+            "stats": stats,
+        },
+    }
+
+
+FOLIO_TEMPLATES = tuple(_folio_template(*spec) for spec in (
+    ("dunes", "قافلة الذهب", "#EAC077", "#1B1711", "middle"),
+    ("tide", "موج فوجي", "#99C8F2", "#101D30", "left"),
+    ("midnight", "مطر طوكيو", "#FF7269", "#200F14", "right"),
+    ("grove", "وادي الزمرد", "#A6DCA0", "#10231D", "left"),
+    ("sakura", "شفق الساكورا", "#FFB8BB", "#301B2B", "middle"),
+    ("orbit", "مدار فضي", "#D5DCF0", "#171922", "right"),
+    ("aurora", "الشفق القطبي", "#69E4D5", "#08232D", "right"),
+    ("spire", "قلعة الضباب", "#D5ABFD", "#271937", "left"),
+    ("snow", "نمر الثلج", "#87CBFC", "#131F2E", "middle"),
+    ("west", "آخر الغروب", "#FFAA60", "#2D1914", "right"),
+    ("koi", "حديقة الكوي", "#F4B277", "#0F2528", "middle"),
+    ("neon", "مدينة النيون", "#F79BDD", "#271436", "left"),
+))
+
+
 DEFAULT_PROFILE_TEMPLATES = (
     {
         "slug": "profile-neon-wide", "name": "جليد أزرق عريض",
@@ -268,7 +328,7 @@ DEFAULT_PROFILE_TEMPLATES = (
         "style": {"visualStyle": "amethyst", "accent": "#B68AFF", "accent2": "#E6D4FF", "deep": "#120A22", "glow": "#D0A9FF", "font_family": "soft"},
         "metadata": _profile_template_metadata(1254, 1254, "square", "amethyst_avatar_square"),
     },
-)
+) + FOLIO_TEMPLATES
 
 
 _SCHEMA_STATEMENTS = (
