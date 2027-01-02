@@ -8,7 +8,7 @@ import discord
 from interaction_runtime import mark_manual_response, send_interaction_message
 from . import ASSETS, COLORS, store
 from .color_names import color_role_name
-from .market import check_gradient, gradients_available, label, personal_data, personal_palette
+from .market import check_gradient, gradients_available, label, personal_data, personal_palette, prioritize_personal
 from .store import ShopError
 
 log = logging.getLogger(__name__)
@@ -473,12 +473,50 @@ async def show_browse(it,panel_id,section="all",page=0,query="",*,edit=False):
         await reply(it,str(exc))
 
 
+class ConfirmReplacement(discord.ui.View):
+    def __init__(self, it, panel_id, rid, revision, name, number):
+        super().__init__(timeout=90)
+        self.owner = (it.guild_id, it.channel_id, it.user.id)
+        self.panel_id = panel_id
+        self.args = (rid, name, number, revision)
+        self.used = False
+
+    @discord.ui.button(label="تأكيد الاستبدال وحذف القديمة", style=discord.ButtonStyle.danger)
+    @mark_manual_response
+    async def confirm(self, it, button):
+        if self.used or self.owner != (it.guild_id, it.channel_id, it.user.id):
+            return await reply(it, "هذا التأكيد لصاحبه فقط أو انتهت صلاحيته.")
+        self.used = True
+        self.stop()
+        await it.response.edit_message(view=None, content="جارٍ تجهيز الرتبة البديلة…")
+        try:
+            await active(it, self.panel_id)
+            result = await it.client.get_cog("Economy").market.replace_personal(
+                it.guild, it.user.id, *self.args)
+        except ShopError as exc:
+            result = str(exc)
+        except Exception:
+            log.exception("AIGON personal replacement guild=%s owner=%s", it.guild_id, it.user.id)
+            result = "تعذّر تأكيد الاستبدال. راجع رتبك قبل إعادة المحاولة."
+        await it.edit_original_response(content=result, view=None, allowed_mentions=NONE)
+
+    @discord.ui.button(label="إلغاء", style=discord.ButtonStyle.secondary)
+    @mark_manual_response
+    async def cancel(self, it, button):
+        if self.used or self.owner != (it.guild_id, it.channel_id, it.user.id):
+            return await reply(it, "هذا الطلب لصاحبه فقط أو انتهت صلاحيته.")
+        self.used = True
+        self.stop()
+        await it.response.edit_message(content="أُلغي الاستبدال. بقيت رتبتك كما هي.", view=None)
+
+
 class Pick(discord.ui.Modal):
     _interaction_runtime_private_submit = True
 
-    def __init__(self, panel_id, personal=False, *, editing=False, icons=False):
+    def __init__(self, panel_id, personal=False, *, editing=False, icons=False, replacing=False):
         title = "تعديل رتبتي الشخصية" if editing is True else "رتبتي الشخصية" if personal else "اختر لونك"
-        super().__init__(title=title, timeout=150)
+        self.replacing = replacing
+        super().__init__(title="استبدال رتبتي الشخصية" if replacing else title, timeout=150)
         self.panel_id, self.editing = panel_id, editing
         self.name_input = None
         if personal:
@@ -496,6 +534,23 @@ class Pick(discord.ui.Modal):
         value = self.number.value.strip()
         if not value.isdecimal() or not 1 <= int(value) <= 999:
             return await reply(it, "أدخل رقم اللون الذي تريد اختياره.")
+        if self.replacing:
+            try:
+                data = await active(it, self.panel_id)
+                rid = (await store.roles(it.guild_id)).get(f"p{it.user.id}")
+                if not rid or "personal" not in await store.inventory(it.guild_id, it.user.id):
+                    raise ShopError("ما عندك رتبة شخصية. استخدم زر رتبة شخصية أولًا.")
+                if not data["items"].get("personal", {}).get("enabled"):
+                    raise ShopError("إدارة الرتب الشخصية متوقفة في السيرفر.")
+                rule = personal_palette(data["items"], value)
+                check_gradient(it.guild, rule)
+                name, _ = personal_data(self.name_input.value.strip(), value, rule)
+                return await reply(it, f"استبدال <@&{rid}> برتبة **{discord.utils.escape_markdown(name)}** "
+                                   f"بلون رقم {int(value)} دون خصم؟ ستُحذف الرتبة القديمة وأيقونتها بعد تسليم الجديدة. "
+                                   "لتغيير الاسم واللون مع الاحتفاظ بنفس الرتبة استخدم زر رتبة شخصية.",
+                                   view=ConfirmReplacement(it, self.panel_id, rid, data["revision"], name, value))
+            except ShopError as exc:
+                return await reply(it, str(exc))
         editing = self.editing
         if editing is None:
             try:
@@ -536,7 +591,7 @@ class Panel(discord.ui.View):
     async def interaction_check(self, it):
         # The modal submissions validate the current saved panel before any
         # quote, edit or purchase. Open these forms immediately, without DB I/O.
-        if getattr(it, "data", None) and it.data.get("custom_id") in {"aigon:pick", "aigon:personal"}:
+        if getattr(it, "data", None) and it.data.get("custom_id") in {"aigon:pick", "aigon:personal", "aigon:replace-personal"}:
             return True
         try:
             it.extras["aigon"] = await active(it, it.message.id)
@@ -597,6 +652,11 @@ class Panel(discord.ui.View):
         await reply(it, "اختر الرقم من زر «اختر رقم اللون».", embed=card,
                     file=discord.File(await asyncio.to_thread(preview, keys, items), filename="extra-colors.png"))
 
+    @discord.ui.button(label="استبدال رتبتي الشخصية", custom_id="aigon:replace-personal")
+    @mark_manual_response
+    async def replace_personal(self, it, button):
+        await it.response.send_modal(Pick(it.message.id, True, replacing=True))
+
     @discord.ui.button(label="إزالة اللون", custom_id="aigon:clear")
     async def clear_color(self, it, button):
         try:
@@ -618,7 +678,7 @@ def terms(rule):
 
 
 PANEL_TITLE = "متجر الألوان والرتب  ✦  AIGON"
-PANEL_IDS = {"aigon:browse", "aigon:pick", "aigon:roles", "aigon:personal", "aigon:owned", "aigon:extras", "aigon:clear"}
+PANEL_IDS = {"aigon:browse", "aigon:pick", "aigon:roles", "aigon:personal", "aigon:owned", "aigon:extras", "aigon:clear", "aigon:replace-personal"}
 
 
 def panel_card():
@@ -628,7 +688,7 @@ def panel_card():
                     "يظهر لك السعر والمستوى المطلوب قبل التأكيد.",
     )
     card.add_field(name="🎨 الألوان", value="بدّل بين الألوان التي اقتنيتها دون شراء مكرر، أو استكشف الألوان الإضافية المتاحة لك.", inline=False)
-    card.add_field(name="💎 الرتب", value="اشترِ رتبة تجميلية أو جدّدها، وأنشئ رتبتك الشخصية إذا كانت الميزة مفعلة.", inline=False)
+    card.add_field(name="💎 الرتب", value="اشترِ رتبة تجميلية أو جدّدها، رتبتك الشخصية فوق ألوان المتجر. يمكنك تعديلها أو استبدالها بعد التأكيد.", inline=False)
     card.set_footer(text="AIGON • المقتنيات محفوظة حتى عند إزالة اللون")
     card.set_image(url="attachment://aigon-colors.png")
     return card
@@ -690,10 +750,13 @@ async def repair_published_panels(bot, market):
                 if persist is not None:
                     await persist()
                 await activate_panel(message)
+                try:
+                    await prioritize_personal(guild, await store.roles(guild_id), ceiling=data.get("color_ceiling"))
+                except (ShopError, discord.HTTPException):
+                    log.warning("AIGON personal ordering deferred guild=%s", guild_id, exc_info=True)
                 log.info("AIGON restored panel buttons guild=%s message=%s", guild_id, message.id)
             except (discord.NotFound, discord.Forbidden):
                 # The owner can move or republish the panel from the dashboard.
                 continue
             except Exception:
                 log.warning("AIGON automatic panel repair deferred guild=%s", guild_id, exc_info=True)
-

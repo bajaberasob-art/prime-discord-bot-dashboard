@@ -55,6 +55,26 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         response.send_modal.assert_awaited_once()
         self.assertIsInstance(response.send_modal.await_args.args[0], Pick)
 
+    async def test_replacement_button_and_private_cancellation(self):
+        from aigon.panel import ConfirmReplacement
+        response = NS(send_modal=AsyncMock(), edit_message=AsyncMock())
+        owner = NS(guild_id=10, channel_id=50, user=self.member, message=NS(id=60), response=response)
+        await Panel().replace_personal.callback(owner)
+        modal = response.send_modal.await_args.args[0]
+        self.assertTrue(modal.replacing)
+        self.assertEqual(modal.panel_id, 60)
+        prompt = ConfirmReplacement(owner, 60, 42, 2, "Updated", "2")
+        with patch("aigon.panel.reply", AsyncMock()) as reply:
+            await prompt.confirm.callback(NS(guild_id=10, channel_id=50, user=NS(id=31)))
+            reply.assert_awaited_once()
+            self.assertFalse(prompt.used)
+            await prompt.cancel.callback(owner)
+            self.assertTrue(prompt.used)
+            await prompt.confirm.callback(owner)
+            self.assertEqual(reply.await_count, 2)
+        response.edit_message.assert_awaited_once()
+        self.guild.create_role.assert_not_awaited()
+
     async def test_regular_product_acknowledges_before_quote(self):
         from aigon.panel import Product
         response = NS(send_modal=AsyncMock(), defer=AsyncMock())
@@ -509,6 +529,33 @@ class MarketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await store.shop(10))["items"]["1"]["price"],50)
         with self.assertRaises(agent_services.Notice):
             await agent_aigon.execute(service,it,self.member,req,current,{})
+
+    async def test_personal_replacement_retains_purchase_and_rejects_replay(self):
+        self.items["personal"] = dict(self.items["1"])
+        await store.save(10, 20, 1, self.items)
+        market = Market()
+        old = NS(id=42, name="Original", members=[self.member], delete=AsyncMock())
+        new = NS(id=43, name="Updated", delete=AsyncMock())
+        self.guild.create_role.return_value = old
+        await market.checkout(self.guild, 30, 7, "personal", 2, 40, ("Original", "1"))
+        self.member.roles = [old]
+        self.guild.roles = [old]
+        self.guild.fetch_roles = AsyncMock(return_value=[old, new])
+        self.guild.create_role.return_value = new
+        with patch("aigon.market.check_role", AsyncMock()):
+            self.member.add_roles.side_effect = ShopError("delivery failed")
+            with self.assertRaises(ShopError):
+                await market.replace_personal(self.guild, 30, 42, "Updated", "2", 2)
+            old.delete.assert_not_awaited()
+            new.delete.assert_awaited_once()
+            self.assertEqual((await store.roles(10))["p30"], 42)
+            self.member.add_roles.side_effect = lambda role, **kw: self.member.roles.append(role)
+            await market.replace_personal(self.guild, 30, 42, "Updated", "2", 2)
+            with self.assertRaises(ShopError):
+                await market.replace_personal(self.guild, 30, 42, "Again", "1", 2)
+        old.delete.assert_awaited_once()
+        self.assertEqual((await store.roles(10))["p30"], 43)
+        self.assertEqual(await self.balance(), 60)
 
     async def test_personal_role_edit_is_owner_bound_and_cosmetic(self):
         self.items["personal"] = dict(self.items["1"])
