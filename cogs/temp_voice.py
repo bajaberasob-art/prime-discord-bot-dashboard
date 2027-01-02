@@ -377,10 +377,18 @@ class TempVoice(commands.Cog):
         return embed
 
     async def panel_message_assets(self, guild, config, state=None, *, channel=None):
-        """Return the single panel embed and its optional uploaded banner."""
+        """Keep the configured banner and add a matching guide when files are allowed."""
+        can_attach = channel is None
+        if channel is not None and getattr(guild, "me", None):
+            checker = getattr(channel, "permissions_for", None)
+            if callable(checker):
+                try:
+                    can_attach = bool(checker(guild.me).attach_files)
+                except (AttributeError, TypeError, discord.HTTPException):
+                    log.warning("Cannot verify voice attachment permissions guild=%s", guild.id)
         embeds = [self.embed(config, state)]
         files, streams = [], []
-        if config.get("banner_image_id"):
+        if can_attach and config.get("banner_image_id"):
             from temp_voice_dashboard import get_banner
 
             try:
@@ -400,7 +408,7 @@ class TempVoice(commands.Cog):
                 self.close_panel_files(files, streams)
                 raise
         if channel and config.get("voice_guide", True) and config.get("buttons"):
-            if getattr(channel.permissions_for(guild.me), "attach_files", False):
+            if can_attach:
                 try:
                     payload = await asyncio.to_thread(art.guide, tuple(config["buttons"]))
                     stream = io.BytesIO(payload)
@@ -500,7 +508,7 @@ class TempVoice(commands.Cog):
         permissions = channel.permissions_for(guild.me)
         if not permissions.send_messages or not permissions.embed_links:
             raise ValueError("البوت يحتاج إرسال الرسائل وتضمين الروابط في قناة البانل.")
-        if cfg["banner_image_id"] and not permissions.attach_files:
+        if cfg["banner_image_id"] and not permissions.attach_files and not cfg.get("voice_guide", True):
             raise ValueError("البوت يحتاج إرفاق الملفات لعرض بانر البانل.")
         embeds, files, streams = await self.panel_message_assets(guild, cfg, channel=channel)
         try:

@@ -64,3 +64,25 @@ def test_application_emoji_install_and_live_views(monkeypatch):
     monkeypatch.setattr(art,"status","")
     monkeypatch.setattr(asyncio,"sleep",AsyncMock())
     asyncio.run(run())
+
+
+def test_voice_guide_attachment_and_text_fallback():
+    from cogs.temp_voice import TempVoice
+    async def run():
+        cfg = dict(store.DEFAULTS, buttons=["rename","lock"], banner_url="https://example.com/voice.png")
+        guild = NS(id=11, me=NS())
+        cog = TempVoice(NS())
+        for allowed in (True, False):
+            channel = NS(permissions_for=lambda member: NS(attach_files=allowed))
+            cards, files, streams = await cog.panel_message_assets(guild, cfg, channel=channel)
+            try:
+                assert cards[0].image.url == cfg["banner_url"]
+                if allowed:
+                    assert cards[1].image.url == "attachment://aiges-voice-guide.jpg"
+                    assert files[0].filename == "aiges-voice-guide.jpg"
+                    assert streams[0].getvalue() == art.guide(tuple(cfg["buttons"]))
+                else:
+                    assert not files and "قفل" in cards[0].description
+            finally:
+                cog.close_panel_files(files, streams)
+    asyncio.run(run())

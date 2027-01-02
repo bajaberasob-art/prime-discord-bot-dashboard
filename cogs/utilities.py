@@ -1111,7 +1111,7 @@ class Utilities(commands.Cog):
                 try:
                     done = await art.sync(self.bot)
                     self.help_icons = art.help_set()
-                    voice = self.bot.get_cog("TempVoice")
+                    voice = getattr(self.bot, "get_cog", lambda _: None)("TempVoice")
                     if voice and voice.restoring:
                         await asyncio.shield(voice.restoring)
                     if voice and voice.ready and any(k.startswith("room_") for k in art.icons):
@@ -2590,7 +2590,7 @@ class Utilities(commands.Cog):
                 "لا توجد أوامر متاحة لك في هذا القسم حالياً. استخدم /help لاستكشاف الأقسام.",
                 ephemeral=True,
             )
-        voice = self.bot.get_cog("TempVoice")
+        voice = getattr(self.bot, "get_cog", lambda _: None)("TempVoice")
         cfg = getattr(voice, "configs", {}).get(itx.guild.id, {}) if itx.guild else {}
         icons = art.help_set(cfg.get("help_icon_map")) or self.help_icons
         view = HelpCenter(self.bot, itx.guild, itx.user, selected, icons=icons)
