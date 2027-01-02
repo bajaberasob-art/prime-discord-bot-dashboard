@@ -31,7 +31,7 @@ _CHILD_TABLES = {
 _AIGON_TABLES = {
     "aigon_shops", "aigon_roles", "aigon_orders", "aigon_leases", "aigon_preferences",
     "aigon_audit", "aigon_treasuries", "aigon_treasury_moves", "aigon_missions",
-    "aigon_mission_claims",
+    "aigon_mission_claims", "aigon_activity_config", "aigon_activity_state",
 }
 
 
@@ -312,6 +312,9 @@ def restore_guild_backup(guild_id: int, raw: bytes | str, *, include_aigon: bool
         # importing them. An export that includes AIGON must include every table.
         scoped = _scope_tables(conn, include_aigon=has_aigon)
 
+        if not {"aigon_activity_config", "aigon_activity_state"}.intersection(source_tables):
+            for name in ("aigon_activity_config", "aigon_activity_state"):
+                scoped.pop(name, None)
         if set(source_tables) != set(scoped):
             raise GuildBackupError(
                 "مخطط النسخة مختلف عن قاعدة البيانات الحالية؛ لم يتم تغيير أي بيانات. "

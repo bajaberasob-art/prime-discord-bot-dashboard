@@ -53,6 +53,7 @@ class VoiceLevelUp:
     old_level: int
     new_level: int
     current_xp: int
+    channel: Any = None
 
 
 @dataclass
@@ -73,6 +74,7 @@ class VoiceCredit:
     voice_xp: float = 0.0
     text_xp: float = 0.0
     seconds: float = 0.0
+    last_channel: int = 0
 
 
 def is_blacklisted(
@@ -96,6 +98,7 @@ class TextLevelUp:
     current_xp: int
     xp_required_for_next_level: int
     next_level_total_xp: int
+    channel: Any = None
 
 
 @dataclass(frozen=True)
@@ -506,9 +509,9 @@ class Levels(EngagementXP, commands.Cog):
             self._remember_cooldown(key, monotonic() + remaining)
             return
         self._remember_cooldown(key, monotonic() + cooldown)
-        await self._handle_text_award(message.author, settings, award)
+        await self._handle_text_award(message.author, settings, award, channel=message.channel)
 
-    async def _handle_text_award(self, member, settings, award, milestones=True):
+    async def _handle_text_award(self, member, settings, award, milestones=True, channel=None):
         """Common post-commit text rewards/events for every XP source."""
         progress = text_progress(award["text_xp"])
         if award["text_level"] > award["old_level"]:
@@ -524,7 +527,7 @@ class Levels(EngagementXP, commands.Cog):
                 self.bot.dispatch("prime_role_promotion", promotion)
             self.emit_level_up(TextLevelUp(
                 member.guild, member, award["old_level"], award["text_level"],
-                award["text_xp"], progress["xp_required"], progress["next_level_total_xp"],
+                award["text_xp"], progress["xp_required"], progress["next_level_total_xp"], channel,
             ))
         elif (milestones and settings.get("milestone_alert_enabled", True)
               and progress["percentage"] >= 90):
@@ -1106,6 +1109,7 @@ class Levels(EngagementXP, commands.Cog):
                     credit.text_xp += xp
                 session.eligible_duration += seconds
                 credit.seconds += seconds
+                credit.last_channel = session.channel_id
                 offset += seconds
         session.last_processed = max(session.last_processed, tick)
         session.last_wall = wall
@@ -1507,6 +1511,7 @@ class Levels(EngagementXP, commands.Cog):
             credit.seconds = max(0, credit.seconds - seconds)
             member = guild.get_member(key[1])
             if member:
+                channel = getattr(guild, "get_channel", lambda _: None)(credit.last_channel)
                 if award["voice_level"] > award["old_voice_level"]:
                     granted_roles = await self.apply_voice_rewards(
                         member, award["voice_level"], settings
@@ -1519,9 +1524,9 @@ class Levels(EngagementXP, commands.Cog):
                         self.bot.dispatch("lona_role_promotion", promotion)
                         self.bot.dispatch("prime_role_promotion", promotion)
                     self.bot.dispatch("lona_voice_level_up", VoiceLevelUp(
-                        guild, member, award["old_voice_level"], award["voice_level"], award["voice_xp"]))
+                        guild, member, award["old_voice_level"], award["voice_level"], award["voice_xp"], channel))
                 if text_xp:
-                    await self._handle_text_award(member, settings, award, milestones=False)
+                    await self._handle_text_award(member, settings, award, milestones=False, channel=channel)
         if key not in self.voice_sessions:
             self._voice_pending.pop(key, None)
 

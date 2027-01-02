@@ -370,6 +370,15 @@ class EnterpriseBot(commands.Bot):
     async def close(self):
         logger.info("🛑 جاري إنهاء الجلسات وإيقاف البوت بأمان...")
         self.rotate_status.cancel()
+        economy = self.get_cog("Economy")
+        if getattr(economy, "activity", None):
+            try:
+                economy.activity_writer.stop()
+                await economy.activity.tick()
+                economy.activity.accepting = False
+                await economy.activity.flush()
+            except Exception:
+                logger.exception("Activity final settlement failed")
         if self._gateway_watchdog_task:
             self._gateway_watchdog_task.cancel()
             self._gateway_watchdog_task = None

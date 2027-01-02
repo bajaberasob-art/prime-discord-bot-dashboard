@@ -1,0 +1,16 @@
+.ac-root{max-width:1080px;margin:auto;color:#f5f0df;line-height:1.65;overflow-wrap:anywhere;--line:#ffffff1c;--gold:#edc77d}
+.ac-root :is(h2,h3,p){margin:0}.ac-root h3{color:var(--gold);font-size:1.08rem}
+.ac-root .ac-note{font-size:.88rem;color:#bcbac3}
+.ac-root :is(.ac-form,.ac-stage,.ac-block,.ac-rule,.ac-field,.ac-stat){display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.ac-root :is(.ac-grid,.ac-stats){display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));align-items:start}
+.ac-root .ac-stats{margin:14px 0}.ac-stat strong{font:700 1.45rem system-ui;color:var(--gold);direction:ltr;text-align:right}
+.ac-root :is(.ac-block,.ac-stat){padding:clamp(12px,2vw,23px);border-radius:18px;border:1px solid var(--line);background:linear-gradient(125deg,#211f24,#14151e)}
+.ac-root .ac-rule{border-top:1px solid var(--line);padding-top:12px}
+.ac-root .ac-field{gap:5px;font-size:.9rem}.ac-root .ac-check{display:flex;gap:9px;align-items:center;min-height:38px;cursor:pointer}
+.ac-root input[type=checkbox]{width:20px;height:20px;accent-color:var(--gold);flex:none;appearance:auto}
+.ac-root :is(select,input:not([type=checkbox]),button){box-sizing:border-box;min-height:43px;border:1px solid #ffffff28;border-radius:10px;color:inherit;background:#101119;padding:8px 12px;min-width:0;width:100%;font:inherit}
+.ac-root .ac-pick{border:1px solid var(--line);border-radius:12px;padding:10px 14px;min-width:0}
+.ac-root summary{cursor:pointer}.ac-pick[open] summary{color:var(--gold);margin-bottom:10px}.ac-list{max-height:230px;overflow:auto}
+.ac-root .ac-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;position:sticky;bottom:10px;z-index:4;padding:12px;background:#17171efc;border:1px solid #d4af3755;border-radius:14px}
+.ac-root .ac-actions button{width:auto;cursor:pointer}.ac-root button.ac-save{background:var(--gold);color:#191510;font-weight:750}.ac-root button:disabled{opacity:.6}
+@media(max-width:620px){.ac-root .ac-actions{bottom:calc(70px + env(safe-area-inset-bottom))}.ac-root .ac-rule .ac-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ac-rule .ac-grid label:first-child:nth-last-child(3){grid-column:1/-1}}

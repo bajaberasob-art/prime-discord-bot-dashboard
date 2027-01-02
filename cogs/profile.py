@@ -9,6 +9,7 @@ from __future__ import annotations
 from interaction_runtime import mark_manual_response
 from datetime import datetime
 import logging
+from aigon import activity_routes as activity
 import os
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -182,7 +183,7 @@ class ProfileCommands(commands.Cog):
                 guild=guild,
                 target=target,
                 requester_id=interaction.user.id,
-                send_method=lambda **kwargs: send_interaction_message(interaction, **kwargs),
+                send_method=lambda **kwargs: activity.deliver(interaction, lambda **p: send_interaction_message(interaction, **p), **kwargs),
             )
         except ValueError as error:
             await send_interaction_message(interaction, str(error), ephemeral=True)
@@ -207,7 +208,7 @@ class ProfileCommands(commands.Cog):
                     guild=ctx.guild,
                     target=target,
                     requester_id=ctx.author.id,
-                    send_method=ctx.send,
+                    send_method=lambda **kwargs: activity.deliver(ctx, ctx.send, **kwargs),
                 )
         except ValueError as error:
             await ctx.send(str(error), allowed_mentions=discord.AllowedMentions.none())
@@ -219,6 +220,8 @@ class ProfileCommands(commands.Cog):
             )
 
     async def cog_command_error(self, ctx: commands.Context, error: commands.CommandError):
+        if isinstance(error, activity.Handled):
+            return
         original = getattr(error, "original", error)
         if isinstance(original, commands.NoPrivateMessage):
             message = "أمر البروفايل متاح داخل السيرفرات فقط."
