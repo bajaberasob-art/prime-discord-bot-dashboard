@@ -1,5 +1,7 @@
 """Authenticated REST API for live temporary-voice administration."""
 import hashlib
+import asyncio
+import aiges_icons as art
 import logging
 import re
 import warnings
@@ -278,7 +280,25 @@ async def api_get_banner(req):
                         headers={"Cache-Control": "private,no-store", "X-Content-Type-Options": "nosniff"})
 
 
+async def api_icons(req):
+    ws = context()
+    await ws.authorize(req, management_tier="admin")
+    return web.json_response(art.catalog(), headers={"Cache-Control": "no-store"})
+
+
+async def api_guide_preview(req):
+    ws = context()
+    await ws.authorize(req, management_tier="admin")
+    keys = tuple(req.query.get("buttons", "").split(","))
+    if not 1 <= len(keys) <= 20 or any(k not in store.BUTTONS for k in keys):
+        raise web.HTTPBadRequest()
+    return web.Response(body=await asyncio.to_thread(art.guide, keys), content_type="image/jpeg",
+                        headers={"Cache-Control": "private, max-age=300"})
+
+
 def register_routes(routes):
+    routes.get("/api/temp-voice/{guild_id}/icons")(api_icons)
+    routes.get("/api/temp-voice/{guild_id}/guide-preview")(api_guide_preview)
     routes.get("/api/temp-voice/{guild_id}")(api_get)
     routes.patch("/api/temp-voice/{guild_id}")(api_patch)
     routes.post("/api/temp-voice/{guild_id}/setup")(api_setup)

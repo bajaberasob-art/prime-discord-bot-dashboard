@@ -66,6 +66,7 @@ from database import (
     get_user_reminders,
     set_streak_reminder,
 )
+import aiges_icons as art
 from ticket_panel_images import THUMBNAIL_FILENAME, ticket_thumbnail_bytes
 from interaction_runtime import mark_modal_callback
 from prime_level_controls import render_template
@@ -495,6 +496,7 @@ class TicketTransferCategoryView(discord.ui.View):
 class TicketOptionsView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=120)
+        art.decorate(self, {"tkt_opt_"+k: "ticket_"+k for k in ("add","remove","priority","transfer","note")})
 
     async def _staff_ticket(self, itx, action=None):
         cog = itx.client.get_cog("Community")
@@ -559,6 +561,7 @@ class StreamlinedTicketControlsView(discord.ui.View):
 
     def __init__(self):
         super().__init__(timeout=None)
+        art.decorate(self, {"tkt_ctrl_"+k: "ticket_"+k for k in ("claim","close","options")})
 
     async def _ticket(self, itx, action=None):
         cog = itx.client.get_cog("Community")
@@ -816,6 +819,9 @@ class TicketPanelView(discord.ui.View):
 class TicketControlView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
+        art.decorate(self, {"ticket:"+k: "ticket_"+v for k,v in {
+            "claim":"claim","close":"close","escalate":"priority","add-member":"add",
+            "remove-member":"remove","internal-note":"note","transfer":"transfer"}.items()})
 
     async def _cog(self, itx):
         return itx.client.get_cog("Community")

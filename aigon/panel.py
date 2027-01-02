@@ -1,5 +1,6 @@
 """One persistent panel per guild, with private, requester-bound checkout."""
 import asyncio
+import aiges_icons as art
 import logging
 import time
 import colorsys
@@ -584,9 +585,16 @@ class RolePick(discord.ui.Select):
         await offer(it, self.panel_id, self.values[0])
 
 
+SHOP_ART = {"aigon:"+k: "shop_"+k for k in ("browse","pick","roles","personal","owned","extras","clear")}
+SHOP_ART["aigon:replace-personal"] = "shop_replace"
+
+
 class Panel(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
+        art.decorate(self, SHOP_ART)
+        if self.browse.emoji:
+            self.browse.label = "تصفح المتجر"
 
     async def interaction_check(self, it):
         # The modal submissions validate the current saved panel before any
@@ -707,6 +715,11 @@ def panel_buttons_ready(message):
     ids = {getattr(component, "custom_id", None)
            for row in message.components for component in getattr(row, "children", ())
            if not getattr(component, "disabled", False)}
+    for row in message.components:
+        for item in getattr(row, "children", ()):
+            expected = art.emoji(SHOP_ART.get(getattr(item, "custom_id", None)))
+            if expected and str(getattr(item, "emoji", "")) != str(expected):
+                return False
     return PANEL_IDS <= ids
 
 

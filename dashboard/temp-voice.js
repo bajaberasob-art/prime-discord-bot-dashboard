@@ -355,6 +355,45 @@
       wrap.append(roles);
       parent.append(wrap);
     }
+    function iconLibrary() {
+      var panel = section("مكتبة إيقوس", "تعرض الأيقونات المثبّتة على التطبيق. تخصيص الهلب يخص هذا السيرفر فقط.");
+      var info = node("p",{class:"tv-help",role:"status"});
+      var body = node("div",{});
+      var load = node("button",{class:"tv-action",type:"button",text:"عرض الأيقونات وحالة الرفع",onclick:async function(){
+        load.disabled=true;
+        info.textContent="جارٍ التحقق…";
+        try {
+          var data=await readResponse(await request(url+"/icons"));
+          info.textContent=data.status+" · "+data.installed+" / "+data.total;
+          var gallery=node("div",{style:"display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:8px;max-height:300px;overflow:auto"});
+          var labels={server:"السيرفر",tools:"الأدوات",ai:"الذكاء",profile:"البروفايل",economy:"الاقتصاد",giveaway:"السحوبات",tickets:"التذاكر",applications:"التقديمات",community:"المجتمع",voice:"الصوت",subscription:"الاشتراكات",mod:"الإدارة",security:"الحماية",other:"إضافات",crown:"التاج",about:"عن السيرفر",calendar:"التقويم",dashboard:"الداشبورد",support:"الدعم",invite:"الدعوة",globe:"اللغة",latency:"الاتصال",prev:"السابق",home:"الرئيسية",next:"التالي"};
+          var target=node("select",{"aria-label":"موضع الأيقونة في الهلب"});
+          data.items.filter(x=>x.key.startsWith("help_")).forEach(x=>target.append(node("option",{value:x.key,text:labels[x.key.slice(5)]||x.label})));
+          var preview=node("div",{class:"tv-help"});
+          function refresh(){
+            var key=(cfg.help_icon_map||{})[target.value]||target.value;
+            var icon=data.items.find(x=>x.key===key);
+            preview.replaceChildren("الأيقونة الحالية  ");
+            if(icon&&icon.url)preview.append(node("img",{src:icon.url,width:36,height:36,alt:icon.label}));
+            else preview.append("بانتظار التثبيت");
+          }
+          target.onchange=refresh;
+          data.items.filter(x=>x.url).forEach(x=>{
+            gallery.append(node("button",{type:"button",title:x.key,class:"tv-action",style:"padding:8px;min-width:0",onclick:function(){
+              var map=Object.assign({},cfg.help_icon_map||{}); map[target.value]=x.key;
+              set("help_icon_map",map);refresh();
+            }},node("img",{loading:"lazy",src:x.url,width:34,height:34,alt:x.label})));
+          });
+          body.replaceChildren(node("p",{text:"اختر موضعًا في الهلب، ثم اضغط الأيقونة البديلة واحفظ التغييرات."}),target,preview,gallery,
+            node("button",{type:"button",class:"tv-action",text:"استعادة الأيقونة الأصلية",onclick:function(){
+              var map=Object.assign({},cfg.help_icon_map||{}); delete map[target.value];set("help_icon_map",map);refresh();
+            }}));
+          refresh();
+        }catch(e){info.textContent=e.message;}finally{load.disabled=false;}
+      }});
+      panel.append(load,info,body);
+      return panel;
+    }
     function buttonLayout() {
       function emojiNode(option, id) {
         if (option && option.emoji_url) {
@@ -568,6 +607,12 @@
       root.append(style);
 
       root.append(buttonLayout());
+      var guide = section("دليل التحكم الصوتي", "يتبع ترتيب الأزرار أعلاه، ويظهر مع البانر الذي اخترته.");
+      guide.append(node("label", {class:"tv-role"},node("input",{type:"checkbox",checked:cfg.voice_guide!==false,
+        onchange:function(e){set("voice_guide",e.target.checked);render();}})," إرفاق صورة الشرح مع لوحة الصوت"));
+      if(cfg.voice_guide!==false && cfg.buttons && cfg.buttons.length)
+        guide.append(node("img",{alt:"شرح أزرار الصوت حسب الترتيب الحالي",loading:"lazy",style:"width:100%;height:auto;border-radius:16px",src:url+"/guide-preview?buttons="+encodeURIComponent(cfg.buttons.join(","))}));
+      root.append(guide,iconLibrary());
       var toggles = section("المميزات والصلاحيات", "تُحدّث صلاحيات Discord للقنوات المؤقتة القائمة والجديدة مع الحفاظ على شروط صلاحيات البوت.");
       FLAGS.forEach(function (row) { flagField(toggles, row[0], row[1], row[2]); });
       rolePicker(toggles, "blacklisted_role_ids", "رولات ممنوعة من الإنشاء", "حاملو أي رول هنا لا ينشئون رومًا.");
