@@ -236,3 +236,50 @@ class ColorPriorityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["color_ceiling"], str(BOT))
             self.assertGreater(self.roles[COLOR], self.roles[STAFF])
             self.assertEqual(self.roles[COLOR].position, self.roles[BOT].position - 1)
+
+    async def test_checkout_uses_ceiling_before_first_delivery(self):
+        await store.save(GID, 20, 1, self.items, color_anchor="", color_ceiling=str(BOT))
+        await store.bind(GID, "1", COLOR)
+        member = NS(id=30, bot=False, guild=self.guild, roles=[self.roles[ORDINARY]],
+                    add_roles=AsyncMock(), remove_roles=AsyncMock())
+        self.guild.fetch_member = AsyncMock(return_value=member)
+        await database.get_or_create_user(30, GID)
+
+        async def delivered(role, **kwargs):
+            self.assertGreater(role, self.roles[STAFF])
+            self.assertEqual(role.position, self.roles[BOT].position - 1)
+            member.roles.append(role)
+
+        member.add_roles.side_effect = delivered
+        await Market().checkout(self.guild, 30, 7, "1", 2, 40)
+        member.add_roles.assert_awaited_once()
+
+    async def test_repair_when_single_move_does_not_stick(self):
+        async def simulate_discord(*, positions, reason):
+            if len(positions) == 1:
+                return self.guild.roles
+            self.assertEqual({r.id: pos for r, pos in positions.items()},
+                             {ORDINARY: 1, ANCHOR: 2, COLOR: 3})
+            for role, pos in positions.items():
+                self.role_data[role.id] = (pos, role.permissions)
+            self.roles = self.make_roles()
+            return list(self.roles.values())
+
+        self.guild.edit_role_positions.side_effect = simulate_discord
+        count, failed = await sync_color_positions(self.guild, str(STAFF), {"1": COLOR})
+        self.assertEqual((count, failed), (1, []))
+        self.assertEqual(self.guild.edit_role_positions.await_count, 2)
+        self.assertEqual(self.roles[COLOR].position, 3)
+
+    async def test_failed_repair_refunds_without_delivery(self):
+        await store.save(GID, 20, 1, self.items, color_anchor="", color_ceiling=str(STAFF))
+        await store.bind(GID, "1", COLOR)
+        member = NS(id=30, bot=False, guild=self.guild, roles=[], add_roles=AsyncMock())
+        self.guild.fetch_member = AsyncMock(return_value=member)
+        await database.get_or_create_user(30, GID)
+        self.guild.edit_role_positions.side_effect = None
+        self.guild.edit_role_positions.return_value = self.guild.roles
+        with self.assertRaisesRegex(store.ShopError, "لم يثبت"):
+            await Market().checkout(self.guild, 30, 7, "1", 2, 40)
+        member.add_roles.assert_not_awaited()
+        self.assertEqual((await database.get_or_create_user(30, GID))["balance"], 100)

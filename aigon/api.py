@@ -204,7 +204,7 @@ def register(routes, authorize, read_body, economy):
                         count, failed = await sync_color_positions(guild, ceiling, await store.roles(guild.id))
                         color_sync = {"count": count, "failed": failed}
                         if failed:
-                            warning = f"حُفظ الحد الأعلى، لكن تعذر ترتيب {len(failed)} من رتب الألوان: {'، '.join(failed[:5])}. أعد الحفظ للمحاولة."
+                            warning = f"حُفظ الحد الأعلى. نجح ترتيب {count} وتعذّر ترتيب {len(failed)}. {'، '.join(failed[:5])}."
                     except (ShopError, discord.HTTPException):
                         log.exception("AIGON upper limit sync failed guild=%s", guild.id)
                         warning = "حُفظ الحد الأعلى لكن تعذر تطبيقه على الرتب الحالية. أعد الحفظ بعد مراجعة ترتيب الرتب."
