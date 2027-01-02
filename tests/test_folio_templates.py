@@ -4,12 +4,12 @@ from pathlib import Path
 from PIL import Image, ImageColor
 
 from profile_card_generator import render_profile_card
-from profile_store_db import DEFAULT_PROFILE_TEMPLATES, FOLIO_TEMPLATES
+from profile_store_db import BUILTIN_PROFILE_TEMPLATES, FOLIO_TEMPLATES
 
 
 class FolioTests(unittest.TestCase):
     def test_gallery_assets_and_slots(self):
-        slugs = [row["slug"] for row in DEFAULT_PROFILE_TEMPLATES]
+        slugs = [row["slug"] for row in BUILTIN_PROFILE_TEMPLATES]
         self.assertEqual(len(FOLIO_TEMPLATES), 12)
         for row in FOLIO_TEMPLATES:
             with self.subTest(template=row["slug"]):

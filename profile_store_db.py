@@ -328,7 +328,10 @@ DEFAULT_PROFILE_TEMPLATES = (
         "style": {"visualStyle": "amethyst", "accent": "#B68AFF", "accent2": "#E6D4FF", "deep": "#120A22", "glow": "#D0A9FF", "font_family": "soft"},
         "metadata": _profile_template_metadata(1254, 1254, "square", "amethyst_avatar_square"),
     },
-) + FOLIO_TEMPLATES
+)
+
+# Keep the original PNG pack independent of the portrait WebP collection.
+BUILTIN_PROFILE_TEMPLATES = DEFAULT_PROFILE_TEMPLATES + FOLIO_TEMPLATES
 
 
 _SCHEMA_STATEMENTS = (
@@ -704,7 +707,7 @@ async def ensure_profile_store_schema() -> None:
                         "style_json": json.dumps(item["style"], ensure_ascii=False),
                         "metadata_json": json.dumps(item["metadata"], ensure_ascii=False),
                     }
-                    for item in DEFAULT_PROFILE_TEMPLATES
+                    for item in BUILTIN_PROFILE_TEMPLATES
                 ],
             )
             # Default templates are seeded with INSERT OR IGNORE above. Do not rewrite
