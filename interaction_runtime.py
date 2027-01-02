@@ -128,6 +128,14 @@ async def send_interaction_message(
     **kwargs: Any,
 ) -> Any:
     """Send a response or follow-up without raising Unknown Interaction."""
+    if isinstance(content, str) and content.startswith(("✅", "❌", "⚠️", "⏳", "🔔")):
+        from aiges_icons import emoji
+        for symbol, key in (("✅","success"), ("❌","error"), ("⚠️","warning"), ("⏳","loading"), ("🔔","notify")):
+            if content.startswith(symbol) and emoji("ui_"+key):
+                updated = content.replace(symbol, str(emoji("ui_"+key)), 1)
+                if len(updated) <= 2000:
+                    content = updated
+                break
     response = getattr(interaction, "response", None)
     try:
         if response is not None and not response.is_done():

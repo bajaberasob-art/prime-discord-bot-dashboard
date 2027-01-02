@@ -1,6 +1,7 @@
 """Phase 6 PRIME rank commands. No XP writes, dashboard, or public leaderboard."""
 import asyncio
 import logging
+import aiges_icons as art
 from aigon import activity_routes as activity
 import math
 import re
@@ -53,6 +54,8 @@ class LeaderboardView(discord.ui.View):
         self.message = None
         self.busy = False
         self.mode = mode
+        self.text_button.emoji = art.emoji("ui_chat")
+        self.voice_button.emoji = art.emoji("help_voice")
         self.set_selection()
 
     def set_selection(self):

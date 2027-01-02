@@ -8,7 +8,7 @@ import aiosqlite
 
 import database
 
-PANEL_LAYOUT_VERSION = 4
+PANEL_LAYOUT_VERSION = 5
 
 BUTTONS = {
     "rename": "اسم الروم", "limit": "حد الأعضاء", "privacy": "إخفاء/إظهار",
@@ -74,6 +74,7 @@ DEFAULTS = {
     "embed_color": "#8b5cf6", "theme_color": "#8b5cf6",
     "banner_url": "", "banner_image_id": None,
     "guide_url": "", "guide_image_id": None,
+    "help_icon_map": {}, "voice_guide": True,
     "buttons": list(BUTTONS)[:19] + ["delete"], "button_settings": {},
     "permanent_memory": True, "in_room_interface": True, "ownership_claim": True,
     "owner_embed_color": True, "waiting_room": True, "meeting_mode": True,
@@ -205,6 +206,13 @@ def validate_patch(guild, body, old):
         if key in {"banner_image_id", "guide_image_id"} and value is not None:
             if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value):
                 raise ValueError("معرّف صورة البانر غير صحيح.")
+        if key == "help_icon_map":
+            from aiges_icons import manifest
+            if not isinstance(value, dict) or any(
+                not k.startswith("help_") or k not in manifest() or not isinstance(v, str) or v not in manifest()
+                for k, v in value.items()
+            ):
+                raise ValueError("اختر أيقونة متاحة من مكتبة إيقوس.")
         if key == "buttons":
             if (not isinstance(value, list) or not 1 <= len(value) <= 20
                     or any(not isinstance(x, str) or x not in BUTTONS for x in value)

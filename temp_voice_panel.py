@@ -1,5 +1,6 @@
 """Persistent Discord controls. Every submission is checked against live ownership."""
 import logging
+import aiges_icons as art
 import math
 import re
 
@@ -63,7 +64,7 @@ def _emoji_family_rank(family):
 
 def resolve_button_emojis(guild, actions=None):
     """Use one sufficiently complete, usable server emoji family; otherwise use Unicode."""
-    resolved = dict(store.BUTTON_EMOJIS)
+    resolved = {k: art.emoji("room_"+k, v) for k, v in store.BUTTON_EMOJIS.items()}
     requested = list(dict.fromkeys(store.BUTTONS if actions is None else actions))
     if not guild or not requested:
         return resolved
@@ -102,7 +103,7 @@ def resolve_button_emojis(guild, actions=None):
         key=lambda candidate: (-candidate[2], _emoji_family_rank(candidate[0])),
     )
     for action, (_, emoji) in mapping.items():
-        resolved[action] = emoji
+        resolved[action] = art.emoji("room_"+action, emoji)
     return resolved
 
 

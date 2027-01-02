@@ -1,4 +1,5 @@
 import io
+import aiges_icons as art
 import json
 import math
 import logging
@@ -153,6 +154,7 @@ class AgentApproval(discord.ui.View):
         super().__init__(timeout=90)
         self.cog = cog
         self.operation_id = operation["operation_id"]
+        self.approve.emoji = art.emoji("ui_bot")
         self.reviewed = agent_security.binding(operation)
         self.original = original
         self.actor_id = int(operation["user_id"])
@@ -189,6 +191,9 @@ class PrimeAIActionView(discord.ui.View):
         super().__init__(timeout=None)
         self.cog = cog
         self.operation_id = str(operation_id)
+        self.confirm_button.emoji = art.emoji("ui_success")
+        self.cancel_button.emoji = art.emoji("ui_error")
+        self.details_button.emoji = art.emoji("help_ai")
         suffix = self.operation_id[:70]
         self.confirm_button.custom_id = f"prime-ai:confirm:{suffix}"
         self.cancel_button.custom_id = f"prime-ai:cancel:{suffix}"

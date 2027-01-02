@@ -1,4 +1,5 @@
 import asyncio
+import aiges_icons as art
 from aigon import activity_routes as activity
 import inspect
 import logging
@@ -535,6 +536,7 @@ class Utilities(commands.Cog):
         self.bot = bot
         self.temp_voice = {}
         self.help_icons = {}
+        self.icon_worker = None
         self._help_icon_lock = asyncio.Lock()
         self.auto_responders: dict[int, list[dict[str, Any]]] = {}
         self.shortcuts: dict[int, list[dict[str, Any]]] = {}
@@ -551,6 +553,9 @@ class Utilities(commands.Cog):
         self._check_registered = True
 
     async def cog_unload(self):
+        if getattr(self, "icon_worker", None):
+            self.icon_worker.cancel()
+            await asyncio.gather(self.icon_worker, return_exceptions=True)
         if self._check_registered:
             self.bot.remove_check(self.command_interceptor)
             self._check_registered = False
@@ -1097,11 +1102,25 @@ class Utilities(commands.Cog):
 
     @commands.Cog.listener("on_ready")
     async def refresh_help_icons(self):
-        from cogs.help_center import load_help_emojis
+        if self.icon_worker is None or self.icon_worker.done():
+            self.icon_worker = asyncio.create_task(self.install_icons())
 
-        if not self._help_icon_lock.locked():
-            async with self._help_icon_lock:
-                self.help_icons = await load_help_emojis(self.bot)
+    async def install_icons(self):
+        async with self._help_icon_lock:
+            while not self.bot.is_closed():
+                try:
+                    done = await art.sync(self.bot)
+                    self.help_icons = art.help_set()
+                    voice = self.bot.get_cog("TempVoice")
+                    if voice and voice.restoring:
+                        await asyncio.shield(voice.restoring)
+                    if voice and voice.ready and any(k.startswith("room_") for k in art.icons):
+                        await voice.sync_icon_panels()
+                    if done:
+                        return
+                except Exception:
+                    LOGGER.exception("AIGES icon sync deferred")
+                await asyncio.sleep(900)
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -2571,7 +2590,10 @@ class Utilities(commands.Cog):
                 "لا توجد أوامر متاحة لك في هذا القسم حالياً. استخدم /help لاستكشاف الأقسام.",
                 ephemeral=True,
             )
-        view = HelpCenter(self.bot, itx.guild, itx.user, selected, icons=self.help_icons)
+        voice = self.bot.get_cog("TempVoice")
+        cfg = getattr(voice, "configs", {}).get(itx.guild.id, {}) if itx.guild else {}
+        icons = art.help_set(cfg.get("help_icon_map")) or self.help_icons
+        view = HelpCenter(self.bot, itx.guild, itx.user, selected, icons=icons)
         await itx.response.send_message(view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(

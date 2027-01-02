@@ -1,5 +1,6 @@
 """Upgrade the existing Utilities voice system, with durable ownership and controls."""
 import asyncio
+import aiges_icons as art
 import io
 import logging
 import time
@@ -153,6 +154,35 @@ class TempVoice(commands.Cog):
                                   guild_id, channel.id)
         self.ready = True
         self.heartbeat.start()
+
+    async def sync_icon_panels(self):
+        """Only touch saved bot panels whose actual button icons need upgrading."""
+        for gid, cfg in list(self.configs.items()):
+            guild = self.bot.get_guild(gid)
+            if not guild or not cfg["enabled"]:
+                continue
+            targets = [(cfg["panel_channel_id"], cfg["panel_message_id"], None)]
+            targets.extend((r["channel_id"], r["state"].get("panel_message_id"), r)
+                           for r in list(self.rooms.values()) if r["guild_id"] == gid)
+            for cid, mid, room in targets:
+                channel = guild.get_channel(int(cid)) if cid and mid else None
+                if not channel:
+                    continue
+                try:
+                    message = await channel.fetch_message(int(mid))
+                    if message.author.id != self.bot.user.id:
+                        continue
+                    seen = {b.custom_id: str(b.emoji) for row in message.components
+                            for b in getattr(row, "children", ()) if hasattr(b, "emoji")}
+                    if not any(seen.get("prime:tv:"+k) != str(art.icons["room_"+k])
+                               for k in cfg["buttons"] if "room_"+k in art.icons):
+                        continue
+                    if room:
+                        await self.refresh_room_panel(channel, room, self.configs[gid])
+                    else:
+                        await self.refresh_saved_panel(guild, self.configs[gid])
+                except Exception:
+                    log.warning("Voice icon refresh failed guild=%s channel=%s", gid, cid, exc_info=True)
 
     @staticmethod
     def humans(channel):
@@ -316,7 +346,7 @@ class TempVoice(commands.Cog):
         if cfg["in_room_interface"]:
             files, streams = [], []
             try:
-                embeds, files, streams = await self.panel_message_assets(guild, cfg, state)
+                embeds, files, streams = await self.panel_message_assets(guild, cfg, state, channel=channel)
                 permissions = channel.permissions_for(guild.me)
                 if not permissions.send_messages or not permissions.embed_links:
                     raise ValueError("البوت يحتاج إرسال الرسائل وتضمين الروابط داخل الروم.")
@@ -346,7 +376,7 @@ class TempVoice(commands.Cog):
             embed.set_image(url=config["banner_url"])
         return embed
 
-    async def panel_message_assets(self, guild, config, state=None):
+    async def panel_message_assets(self, guild, config, state=None, *, channel=None):
         """Return the single panel embed and its optional uploaded banner."""
         embeds = [self.embed(config, state)]
         files, streams = [], []
@@ -369,6 +399,22 @@ class TempVoice(commands.Cog):
             except Exception:
                 self.close_panel_files(files, streams)
                 raise
+        if channel and config.get("voice_guide", True) and config.get("buttons"):
+            if getattr(channel.permissions_for(guild.me), "attach_files", False):
+                try:
+                    payload = await asyncio.to_thread(art.guide, tuple(config["buttons"]))
+                    stream = io.BytesIO(payload)
+                    streams.append(stream)
+                    files.append(discord.File(stream, filename="aiges-voice-guide.jpg"))
+                    if config.get("banner_image_id") or config.get("banner_url"):
+                        embeds.append(discord.Embed(color=embeds[0].color))
+                    embeds[-1].set_image(url="attachment://aiges-voice-guide.jpg")
+                except Exception:
+                    log.exception("Cannot generate voice guide guild=%s", guild.id)
+            if not any(f.filename == "aiges-voice-guide.jpg" for f in files):
+                embeds[0].description = "\n".join(
+                    f"{art.text('room_'+k, store.BUTTON_EMOJIS[k])} {store.BUTTONS[k]}"
+                    for k in config["buttons"])
         return embeds, files, streams
 
     @staticmethod
@@ -392,7 +438,7 @@ class TempVoice(commands.Cog):
             log.warning("Saved temp voice panel is not bot-authored guild=%s message=%s",
                         guild.id, message_id)
             return False
-        embeds, files, streams = await self.panel_message_assets(guild, config)
+        embeds, files, streams = await self.panel_message_assets(guild, config, channel=channel)
         try:
             await message.edit(
                 embeds=embeds, attachments=files, view=RoomPanel(self, config, guild=guild),
@@ -406,7 +452,7 @@ class TempVoice(commands.Cog):
         if not message_id:
             return False
         message = await channel.fetch_message(int(message_id))
-        embeds, files, streams = await self.panel_message_assets(channel.guild, config, room["state"])
+        embeds, files, streams = await self.panel_message_assets(channel.guild, config, room["state"], channel=channel)
         try:
             await message.edit(
                 embeds=embeds, attachments=files, view=RoomPanel(self, config, guild=channel.guild),
@@ -456,7 +502,7 @@ class TempVoice(commands.Cog):
             raise ValueError("البوت يحتاج إرسال الرسائل وتضمين الروابط في قناة البانل.")
         if cfg["banner_image_id"] and not permissions.attach_files:
             raise ValueError("البوت يحتاج إرفاق الملفات لعرض بانر البانل.")
-        embeds, files, streams = await self.panel_message_assets(guild, cfg)
+        embeds, files, streams = await self.panel_message_assets(guild, cfg, channel=channel)
         try:
             old = None
             if cfg["panel_message_id"]:
@@ -621,9 +667,13 @@ class TempVoice(commands.Cog):
                 if room["owner_id"] != actor.id and not self.is_admin(actor, cfg):
                     raise ValueError("تغيّرت ملكية الروم؛ لا يمكنك تنفيذ الإجراء.")
                 message = await self.perform(actor, channel, room, cfg, action, value)
+            if art.emoji("ui_success"):
+                message = f"{art.emoji('ui_success')} {message}"
             await itx.followup.send(message, ephemeral=True)
         except (ValueError, discord.HTTPException) as error:
             message = str(error) if isinstance(error, ValueError) else "رفض Discord الإجراء؛ راجع صلاحيات البوت وتسلسل الرولات."
+            if art.emoji("ui_warning"):
+                message = f"{art.emoji('ui_warning')} {message}"
             if itx.response.is_done():
                 await itx.followup.send(message, ephemeral=True)
             else:

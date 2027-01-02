@@ -3,6 +3,7 @@ import time
 from aigon.activity_service import Activity
 import asyncio
 import logging
+import aiges_icons as art
 import random
 import os
 
@@ -329,17 +330,17 @@ class Economy(commands.Cog):
         target = member or itx.user
         user = await get_or_create_user(target.id, itx.guild.id)
         embed = discord.Embed(
-            title=f"✦ AIGON  ·  {target.display_name}",
+            title=f"{art.text('shop_coin', '✦')} AIGON  ·  {target.display_name}",
             color=0xE8B959,
         )
         embed.set_thumbnail(url=target.display_avatar.url)
         embed.add_field(
-            name="المحفظة ✦ AG",
+            name=f"المحفظة {art.text('shop_wallet', '✦')} AG",
             value=f"`{user['balance']:,}`",
             inline=True,
         )
         embed.add_field(
-            name="البنك ✦ AG",
+            name=f"البنك {art.text('shop_bank', '✦')} AG",
             value=f"`{user['bank']:,}`",
             inline=True,
         )

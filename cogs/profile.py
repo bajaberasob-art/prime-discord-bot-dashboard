@@ -9,6 +9,7 @@ from __future__ import annotations
 from interaction_runtime import mark_manual_response
 from datetime import datetime
 import logging
+import aiges_icons as art
 from aigon import activity_routes as activity
 import os
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -90,6 +91,9 @@ class ProfileCardView(discord.ui.View):
         super().__init__(timeout=30 * 60)
         self.owner_id = int(owner_id)
         self.guild_id = int(guild_id)
+        for button, key in ((self.weekly, "rank_level"), (self.aigon_shop, "shop_browse"), (self.edit_profile, "ui_edit")):
+            if art.emoji(key):
+                button.emoji = art.emoji(key)
 
     @discord.ui.button(label="نشاطي هذا الأسبوع",style=discord.ButtonStyle.secondary)
     @mark_manual_response
